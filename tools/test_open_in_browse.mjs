@@ -34,7 +34,7 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
   const page = {
     state, setupPlayers: 2, serverKeepsPositions: false,
     postflopIcm: { request() {} }, postflopSide: { request() {} },
-    isThreeWay: () => false, collectSizes: () => [], editor: { textFor: i => (i ? 'KK' : 'AA') },
+    isThreeWay: () => false, isMultiway: () => false, collectSizes: () => [], editor: { textFor: i => (i ? 'KK' : 'AA') },
     $: () => ({ value: '10', checked: true }), allinThresholdRequest: Number, allinThresholdPercent: Number,
     icmFingerprint: () => null, sideFingerprint: () => null,
   };

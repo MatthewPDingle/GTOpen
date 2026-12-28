@@ -16,7 +16,7 @@ export function evMode(spot) {
 export function evTip(mode, players = 2) {
   if (!mode) return '';
   return mode.what + ' Fold is 0.00. Positive EV beats folding. ' +
-    (players === 3
+    (players > 2
       ? 'When you can fold, each hand counts what the others do after you fold. Otherwise EV is measured from giving the pot to each live opponent in turn, with equal weight.'
       : 'Even when you cannot fold, EV is measured from giving up the pot now.');
 }

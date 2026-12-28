@@ -8,6 +8,7 @@ use crate::{
     },
     parse_sizes,
 };
+use solver::Exit;
 use tree::{Kind, Node};
 
 fn spot_config(board: &str, ranges: [&str; 4], bets: &str, raises: &str) -> Mw4SpotConfig {
@@ -1052,6 +1053,88 @@ fn stopped_run_reports_the_last_completed_iteration() {
     assert_eq!(last.evs, already_stopped.evs);
 }
 
+/// Says "leave" from the `n`th time it is asked on.
+fn after(n: usize) -> impl Fn() -> bool + Sync {
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    move || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= n
+}
+
+#[test]
+fn a_long_round_can_be_left_and_taken_up_again() {
+    let bytes = |s: &mut Mw4Solver| {
+        s.ensure_symmetric();
+        let mut out = vec![];
+        s.save(&mut out).unwrap();
+        out
+    };
+    for (storage, algo) in [
+        (Storage::F32, Algorithm::Dcfr),
+        (Storage::Compressed, Algorithm::PcfrPlus),
+    ] {
+        let spot = Arc::new(Mw4Spot::new(spot_config("Ks9d4c2h", RANGES, "50", "")).unwrap());
+        let mut s = Mw4Solver::new(spot.clone(), storage);
+        s.algo = algo;
+        let mut fresh = Mw4Solver::new(spot.clone(), storage);
+        fresh.algo = algo;
+        let untouched = bytes(&mut fresh);
+
+        // left in the first round: the spot is as it was built
+        for n in [0, 1, 40, 300] {
+            assert!(!s.iterate_until(&after(n)));
+            assert_eq!(s.iteration(), 0);
+            assert!(bytes(&mut s) == untouched, "left after {n} cards");
+        }
+
+        // never asked to leave: the same round as ever
+        while s.iteration() < 6 {
+            assert!(s.iterate_until(&|| false));
+            fresh.iterate();
+        }
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // an accuracy check that is left changes nothing
+        assert!(s.progress_until(&after(30)).is_none());
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // nor does a look at a decision, and a finished one is the usual one
+        let root: &[PathStep] = &[];
+        assert!(s.node_view_until(root, &after(30)).unwrap().is_none());
+        assert!(s.exploit_view_until(root, 1, &after(30)).unwrap().is_none());
+        assert_eq!(
+            serde_json::to_string(&s.node_view_until(root, &|| false).unwrap()).unwrap(),
+            serde_json::to_string(&fresh.node_view(root).unwrap()).unwrap()
+        );
+        assert!(bytes(&mut s) == bytes(&mut fresh));
+
+        // left later on: what it knew is not spoiled, and it still converges
+        let before = s.progress();
+        for n in [10, 200, 700] {
+            assert!(!s.iterate_until(&after(n)));
+            assert_eq!(s.iteration(), 6);
+        }
+        assert!(s.progress().exploit_pct_pot < 2.0 * before.exploit_pct_pot);
+        while s.iteration() < 60 {
+            s.iterate();
+            fresh.iterate();
+        }
+        // which branches were left depends on the threads, so only roughly:
+        // it was 36 to 50 times closer in 30 runs, untouched 49
+        let (left, whole) = (s.progress(), fresh.progress());
+        assert!(left.exploit_pct_pot < before.exploit_pct_pot / 20.0);
+        for (a, b) in left.evs.iter().zip(whole.evs) {
+            assert!((a - b).abs() < 0.05, "{a} {b}");
+        }
+        let back = Mw4Solver::load(&bytes(&mut s)[..], 1_000_000, 1 << 30).unwrap();
+        assert_eq!(back.progress().gaps, left.gaps);
+    }
+
+    // a river has no cards to come and always finishes its round
+    let spot = Arc::new(Mw4Spot::new(spot_config("Ks9d4c2h8d", RANGES, "50", "")).unwrap());
+    let mut s = Mw4Solver::new(spot, Storage::F32);
+    assert!(s.iterate_until(&|| true));
+    assert!(s.progress_until(&|| true).is_some());
+}
+
 #[test]
 fn exact_two_three_and_four_way_split_of_a_raked_pot() {
     // All players use the board quads. Distinct aces tie for best kicker.
@@ -1114,7 +1197,10 @@ fn first_regrets_and_average_against_a_closed_form_river() {
         s.algo = algo;
         let (ev, gaps) = s.exploitability();
         assert_eq!((ev[0], gaps[0]), (24., 9.));
-        assert_eq!(s.measure(0, 0, 0, spot.reach()), [29. / 8., 38. / 8.]);
+        assert_eq!(
+            s.measure(0, 0, 0, spot.reach(), &Exit::when(&|| false)),
+            [29. / 8., 38. / 8.]
+        );
         s.iterate();
         let crate::store::Store::F32(r) = &s.regrets else {
             unreachable!()
@@ -1696,4 +1782,100 @@ fn subnormal_and_unit_reach_with_huge_pot_stays_finite() {
     eval::terminal_cfv(&spot, follow(&spot, &[0; NP]), 0, 0, reach, &mut cfv).unwrap();
     assert!(cfv[0].is_finite());
     assert!((cfv[0] / mass - 5.0 * k).abs() <= 1e-12 * k);
+}
+
+/// With prizes a fold is worth what the others do afterwards, which depends
+/// on the cards p holds. Browse measures every EV from there.
+#[test]
+fn browse_with_payouts_measures_from_a_fold() {
+    let act = |index| PathStep::Action { index };
+    let mut cfg = spot_config(
+        "2c3d7h8sKh",
+        ["AsAd", "KsKc,QdQc,AsQs", "KsKd:0.31,QdQh:0.72", "JsJd"],
+        "a",
+        "",
+    );
+    cfg.tree.starting_pot = 12.0;
+    cfg.tree.stacks = [6.0, 10.0, 14.0, 9.0];
+    cfg.tree.max_raises = 0;
+    let solve = |payouts: Option<&[f64]>| {
+        let mut c = cfg.clone();
+        c.tree.icm =
+            payouts.map(|p| serde_json::from_value(serde_json::json!({ "payouts": p })).unwrap());
+        let mut s = Mw4Solver::new(Arc::new(Mw4Spot::new(c).unwrap()), Storage::F32);
+        for _ in 0..7 {
+            s.iterate();
+        }
+        s
+    };
+    let prizes = solve(Some(&[50.0, 30.0, 20.0]));
+    // P0 jams, P1 may fold. Priced from scratch: the change since the root
+    // of each action less that of the fold, hand by hand.
+    let v = prizes.node_view(&[act(1)]).unwrap();
+    let br = prizes.exploit_view(&[act(1)], 1).unwrap();
+    assert_eq!(v.actions[0].kind, "fold");
+    let l = Exit::when(&|| false);
+    let node = &prizes.spot().tree().nodes[prizes.spot().tree().nodes[0].actions[1].1];
+    let reach = prizes.reach_at(&[act(1)]).unwrap();
+    let raw: Vec<_> = node
+        .actions
+        .iter()
+        .map(|&(_, child)| prizes.measure(child, 0, 1, reach.each_ref().map(Vec::as_slice), &l))
+        .collect();
+    let mut folds = std::collections::BTreeSet::new();
+    for (i, h) in v.players[1].hands.iter().enumerate() {
+        let evs = h.evs.as_ref().unwrap();
+        if h.valid == 0.0 {
+            assert_eq!(evs, &[None, None]);
+            continue;
+        }
+        let fold = raw[0][i] / f64::from(h.valid);
+        folds.insert((fold * 1e4) as i64);
+        let call = raw[1][i] / f64::from(h.valid) - fold;
+        assert_eq!(evs[0], Some(0.0));
+        assert!((f64::from(evs[1].unwrap()) - call).abs() < 1e-5);
+        assert_eq!(br.hands[i].evs.as_ref().unwrap()[0], Some(0.0));
+        assert!(f64::from(br.hands[i].br_ev.unwrap()) >= call.max(0.0) - 1e-5);
+    }
+    assert!(
+        folds.len() > 1,
+        "a fold is not one number for all: {folds:?}"
+    );
+
+    // Nobody can fold at the root: from giving the pot to each of the other
+    // three in turn. A first prize only is the same as chips.
+    let root = prizes.node_view(&[]).unwrap();
+    let node = &prizes.spot().tree().nodes[0];
+    let mut last = 0.0;
+    for w in 1..NP {
+        last += prizes.spot().payoffs.given_up(node, 1 | 1 << w, 0) / 3.0;
+    }
+    let zero = prizes.spot().payoffs.given_up(node, 15, 0);
+    assert!((zero - last).abs() < 1e-12);
+    let aces = &root.players[0].hands[0];
+    let net = prizes.progress().evs[0];
+    assert!((f64::from(aces.ev.unwrap()) - (net - zero)).abs() < 1e-5);
+
+    let chips = solve(None);
+    let first = solve(Some(&[100.0]));
+    for path in [vec![], vec![act(1)], vec![act(0)], vec![act(1), act(0)]] {
+        let [a, b] = [&chips, &first].map(|s| s.node_view(&path).unwrap());
+        for p in 0..NP {
+            for (x, y) in a.players[p].hands.iter().zip(&b.players[p].hands) {
+                assert_eq!(x.ev.is_some(), a.live[p] && x.valid > 0.0);
+                match (x.ev, y.ev) {
+                    (Some(x), Some(y)) => assert!((x - y).abs() < 1e-4, "{path:?} {p}: {x} {y}"),
+                    (x, y) => assert_eq!(x, y),
+                }
+            }
+        }
+    }
+
+    // All fold to the jam: the winner is measured from losing to the last
+    // of them, not from nobody.
+    let end = [act(1), act(0), act(0), act(0)];
+    let v = prizes.node_view(&end).unwrap();
+    assert_eq!(v.live, [true, false, false, false]);
+    let won = v.players[0].hands[0].ev.unwrap();
+    assert!(won.is_finite() && won > 0.0);
 }

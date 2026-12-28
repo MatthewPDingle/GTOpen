@@ -3,7 +3,7 @@
 
 use super::{
     eval,
-    solver::Mw4Solver,
+    solver::{Exit, Mw4Solver},
     tree::{Kind, NP},
 };
 use crate::{
@@ -34,6 +34,9 @@ pub struct Mw4NodeView {
 struct Line {
     idx: usize,
     board: usize,
+    /// Who p can give the pot up to. Where the last fold ended the hand
+    /// this still has the player who made it.
+    rivals: u8,
     reach: [Vec<f64>; NP],
 }
 
@@ -45,7 +48,7 @@ impl Line {
 
 struct Prices {
     valid: Vec<f64>,
-    /// EV and BR rows, in the same pot-share convention as Browse.
+    /// EV and BR rows, measured from giving up the pot as in Browse.
     rows: Vec<f64>,
     actions: Vec<Vec<f64>>,
 }
@@ -88,6 +91,15 @@ fn range_lock(sigma: &mut [f32], weights: &[f32], target: &[f32]) {
     }
 }
 
+/// Take what giving up the pot is worth off the EV and the BR row.
+fn from_giving_up(rows: &mut [f64], zero: &[f64]) {
+    for row in rows.chunks_exact_mut(zero.len()) {
+        for (v, z) in row.iter_mut().zip(zero) {
+            *v -= z;
+        }
+    }
+}
+
 impl Prices {
     fn get(&self, row: &[f64], i: usize, br: bool) -> Option<f32> {
         (self.valid[i] > 0.0)
@@ -101,10 +113,13 @@ impl Mw4Solver {
         let mut line = Line {
             idx: 0,
             board: 0,
+            rivals: 0,
             reach: spot.weights.clone(),
         };
+        let mut before = 0;
         for (i, step) in path.iter().enumerate() {
             let node = &spot.tree.nodes[line.idx];
+            before = node.live;
             match (node.kind, step) {
                 (Kind::Action(p), PathStep::Action { index }) => {
                     let &(_, child) = node
@@ -138,6 +153,12 @@ impl Mw4Solver {
                 _ => return Err(format!("invalid path step {i}")),
             }
         }
+        let node = &spot.tree.nodes[line.idx];
+        line.rivals = if node.kind == Kind::Fold {
+            before
+        } else {
+            node.live
+        };
         Ok(line)
     }
 
@@ -183,34 +204,58 @@ impl Mw4Solver {
         )
     }
 
-    fn prices(&self, l: &Line, p: usize) -> Prices {
+    /// Giving up the pot where p cannot fold, as a row of `measure`.
+    fn fold_row(&self, l: &Line, p: usize, valid: &[f64]) -> Vec<f64> {
+        let spot = &self.spot;
+        let lost = spot.payoffs.given_up(&spot.tree.nodes[l.idx], l.rivals, p);
+        valid.iter().map(|v| lost * v).collect()
+    }
+
+    /// Not to be used once `exit` was taken.
+    fn prices(&self, l: &Line, p: usize, exit: &Exit<'_>) -> Prices {
         let spot = &self.spot;
         let node = &spot.tree.nodes[l.idx];
         let valid = eval::compatible_mass_unchecked(spot, l.board, p, l.weights());
         let nh = valid.len();
+        let prizes = spot.config.tree.icm.is_some();
         let value = |child: usize| {
-            let mut rows = self.measure(child, l.board, p, l.weights());
-            // Convert both rows back to current-node pot share.
-            let shift = if spot.config.tree.icm.is_some() {
-                node.put[p]
-            } else {
-                node.put[p] - spot.tree.nodes[child].put[p]
-            };
-            for row in rows.chunks_exact_mut(nh) {
-                for (v, w) in row.iter_mut().zip(&valid) {
-                    *v += shift * w;
+            let mut rows = self.measure(child, l.board, p, l.weights(), exit);
+            // Chips: both rows become the share of the pot at this node.
+            // Prizes: they stay the change since the root until below.
+            if !prizes {
+                let shift = node.put[p] - spot.tree.nodes[child].put[p];
+                for row in rows.chunks_exact_mut(nh) {
+                    for (v, w) in row.iter_mut().zip(&valid) {
+                        *v += shift * w;
+                    }
                 }
             }
             rows
         };
         if node.kind != Kind::Action(p) {
+            let mut rows = value(l.idx);
+            if prizes {
+                from_giving_up(&mut rows, &self.fold_row(l, p, &valid));
+            }
             return Prices {
-                rows: value(l.idx),
+                rows,
                 valid,
                 actions: vec![],
             };
         }
-        let actions: Vec<_> = node.actions.iter().map(|&(_, i)| value(i)).collect();
+        let mut actions: Vec<_> = node.actions.iter().map(|&(_, i)| value(i)).collect();
+        if prizes {
+            // What the others do after p folds depends on the cards p holds,
+            // so a fold has its own price for each hand.
+            let fold = node.actions.iter().position(|(a, _)| *a == Action::Fold);
+            let zero = match fold {
+                Some(a) => actions[a][..nh].to_vec(),
+                None => self.fold_row(l, p, &valid),
+            };
+            for rows in &mut actions {
+                from_giving_up(rows, &zero);
+            }
+        }
         let sigma = self.average(l.idx, l.board);
         let locked = self.locks.contains_key(&self.lock_id(l.idx, l.board));
         let mut rows = vec![0.0; 2 * nh];
@@ -250,7 +295,30 @@ impl Mw4Solver {
         ))
     }
 
+    /// Each seat's weights once the play on this line has come here.
+    pub fn reach_at(&self, path: &[PathStep]) -> Result<[Vec<f64>; NP], String> {
+        Ok(self.line(path)?.reach)
+    }
+
+    /// The play locked at this decision, one row per action.
+    pub fn lock_at(&self, path: &[PathStep]) -> Result<Option<&[f32]>, String> {
+        let l = self.line(path)?;
+        let lock = self.locks.get(&self.lock_id(l.idx, l.board));
+        Ok(lock.map(Vec::as_slice))
+    }
+
     pub fn node_view(&self, path: &[PathStep]) -> Result<Mw4NodeView, String> {
+        Ok(self.node_view_until(path, &|| false)?.unwrap())
+    }
+
+    /// `node_view`, or None when `quit` said so before it was done. Early on
+    /// a flop it prices the whole tree, which can take as long as a round.
+    pub fn node_view_until(
+        &self,
+        path: &[PathStep],
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Mw4NodeView>, String> {
+        let exit = Exit::when(quit);
         let l = self.line(path)?;
         let spot = &self.spot;
         let b = &spot.boards[l.board];
@@ -258,9 +326,9 @@ impl Mw4Solver {
         let (node_type, player, actions, locked) = self.describe(&l);
         let live = std::array::from_fn(|i| node.live & (1 << i) != 0);
         let players = std::array::from_fn(|p| {
-            let v = self.prices(&l, p);
+            let v = self.prices(&l, p, &exit);
             let nh = v.valid.len();
-            let eq = eval::equity(spot, l.board, node.live, p, l.weights());
+            let eq = eval::equity(spot, l.board, node.live, p, l.weights(), &exit);
             let sigma = (node.kind == Kind::Action(p)).then(|| self.average(l.idx, l.board));
             let hands = spot.hands[p]
                 .iter()
@@ -273,7 +341,7 @@ impl Mw4Solver {
                     reach: l.reach[p][i] as f32,
                     valid: v.valid[i] as f32,
                     eq: (live[p] && v.valid[i] > 0.0).then(|| (eq[i] / v.valid[i]) as f32),
-                    ev: v.get(&v.rows, i, false),
+                    ev: v.get(&v.rows, i, false).filter(|_| live[p]),
                     strategy: sigma
                         .as_ref()
                         .map(|s| s[i..].iter().step_by(nh).copied().collect()),
@@ -284,7 +352,10 @@ impl Mw4Solver {
                 .collect();
             PlayerView { hands }
         });
-        Ok(Mw4NodeView {
+        if exit.left() {
+            return Ok(None);
+        }
+        Ok(Some(Mw4NodeView {
             node_type,
             player,
             actions,
@@ -303,15 +374,29 @@ impl Mw4Solver {
                 .collect(),
             available_cards: matches!(node.kind, Kind::Chance(_))
                 .then(|| b.next.iter().map(|d| card_to_string(d.card)).collect()),
-        })
+        }))
     }
 
     pub fn exploit_view(&self, path: &[PathStep], p: usize) -> Result<ExploitView, String> {
+        Ok(self.exploit_view_until(path, p, &|| false)?.unwrap())
+    }
+
+    /// `exploit_view`, or None when `quit` said so before it was done.
+    pub fn exploit_view_until(
+        &self,
+        path: &[PathStep],
+        p: usize,
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<ExploitView>, String> {
         if p >= NP {
             return Err("exploiter must be a seat in 0..4".into());
         }
         let l = self.line(path)?;
-        let v = self.prices(&l, p);
+        let exit = Exit::when(quit);
+        let v = self.prices(&l, p, &exit);
+        if exit.left() {
+            return Ok(None);
+        }
         let (node_type, player, actions, locked) = self.describe(&l);
         let nh = v.valid.len();
         let mut total = 0.0;
@@ -359,7 +444,7 @@ impl Mw4Solver {
             })
             .collect();
         let avg = |x: f64| (total > 0.0).then(|| (x / total) as f32);
-        Ok(ExploitView {
+        Ok(Some(ExploitView {
             node_type,
             player,
             actions,
@@ -369,7 +454,7 @@ impl Mw4Solver {
             avg_cur_ev: avg(sums[0]),
             avg_br_ev: avg(sums[1]),
             avg_gain: avg(sums[1] - sums[0]),
-        })
+        }))
     }
 
     /// Locks are local to the specified public line and bind every hand

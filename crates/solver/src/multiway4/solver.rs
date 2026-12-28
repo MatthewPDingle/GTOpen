@@ -103,6 +103,34 @@ enum Pass {
     Measure,
 }
 
+/// Lets a long traversal be left before its end. Asked before every card
+/// that is dealt: a river has none and always runs to its end.
+pub(super) struct Exit<'a> {
+    quit: &'a (dyn Fn() -> bool + Sync),
+    /// Some branch was skipped, so what its ancestors add up is not whole.
+    left: AtomicBool,
+}
+
+impl<'a> Exit<'a> {
+    pub(super) fn when(quit: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        Self {
+            quit,
+            left: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn left(&self) -> bool {
+        self.left.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn now(&self) -> bool {
+        if !self.left() && (self.quit)() {
+            self.left.store(true, Ordering::Relaxed);
+        }
+        self.left()
+    }
+}
+
 pub struct Mw4Solver {
     pub(super) spot: Arc<Mw4Spot>,
     pub(super) storage: Storage,
@@ -118,16 +146,7 @@ pub struct Mw4Solver {
 
 impl Mw4Solver {
     pub fn new(spot: Arc<Mw4Spot>, storage: Storage) -> Self {
-        // Tree::build has checked all backing allocations, including
-        // the optional third store, before constructing this immutable spot.
-        let t = &spot.tree;
-        let (regrets, strat) = match storage {
-            Storage::F32 => (Store::f32(t.entries), Store::f32(t.entries)),
-            Storage::Compressed => (
-                Store::i16(t.entries, t.blocks as usize),
-                Store::u16(t.entries, t.blocks as usize),
-            ),
-        };
+        let (regrets, strat) = Self::arenas(&spot, storage);
         Self {
             spot,
             storage,
@@ -139,6 +158,19 @@ impl Mw4Solver {
             locks: HashMap::new(),
             iso: true,
             dirty: false,
+        }
+    }
+
+    fn arenas(spot: &Mw4Spot, storage: Storage) -> (Store, Store) {
+        // Tree::build has checked all backing allocations, including
+        // the optional third store, before constructing this immutable spot.
+        let t = &spot.tree;
+        match storage {
+            Storage::F32 => (Store::f32(t.entries), Store::f32(t.entries)),
+            Storage::Compressed => (
+                Store::i16(t.entries, t.blocks as usize),
+                Store::u16(t.entries, t.blocks as usize),
+            ),
         }
     }
 
@@ -296,9 +328,19 @@ impl Mw4Solver {
 
     /// Returns false without modifying the solver at the u32 iteration limit.
     pub fn iterate(&mut self) -> bool {
+        self.iterate_until(&|| false)
+    }
+
+    /// One iteration that is left as soon as `quit` says so. Returns whether
+    /// it was completed. The decisions it had finished keep what they learned
+    /// and the others stay as they were, which a later iteration evens out,
+    /// so the iteration count does not move. A first iteration that is left
+    /// goes back to the untouched spot: it has nothing worth showing yet.
+    pub fn iterate_until(&mut self, quit: &(dyn Fn() -> bool + Sync)) -> bool {
         let Some(next) = self.iteration.checked_add(1) else {
             return false;
         };
+        let exit = Exit::when(quit);
         if self.algo == Algorithm::PcfrPlus {
             self.pred.get_or_insert_with(|| match self.storage {
                 Storage::F32 => Store::f32(self.spot.tree.entries),
@@ -309,16 +351,26 @@ impl Mw4Solver {
         } else {
             self.pred = None;
         }
-        self.iteration = next;
         self.dirty = self.iso && self.spot.group.len() > 1;
-        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration);
+        let disc = Discounts::for_solve(self.algo, self.spot.board.len(), next);
         for p in 0..NP {
             // Average conditional on holding each hand. Its prior cancels
             // as well, leaving only this player's action probabilities.
             let mut reach = self.spot.reach();
             reach[p] = &[1.0; crate::cards::NUM_COMBOS][..reach[p].len()];
-            self.walk(0, 0, p, reach, Pass::Train(disc));
+            self.walk(0, 0, p, reach, Pass::Train(disc), &exit);
+            if exit.left() {
+                if self.iteration == 0 {
+                    // Free the old arenas before asking for clean ones.
+                    self.pred = None;
+                    (self.regrets, self.strat) = (Store::f32(0), Store::f32(0));
+                    (self.regrets, self.strat) = Self::arenas(&self.spot, self.storage);
+                    self.dirty = false;
+                }
+                return false;
+            }
         }
+        self.iteration = next;
         true
     }
 
@@ -326,7 +378,18 @@ impl Mw4Solver {
     // FUTURE costs. Subtract every bet at its decision, saving a mass
     // evaluation at every showdown and making a fold worth exactly zero.
     // In a tournament every value is a prize delta from the root.
-    fn walk(&self, idx: usize, board: usize, p: usize, reach: Reach<'_>, pass: Pass) -> Vec<f64> {
+    //
+    // Once `exit` was taken the values are not whole: nothing is learned
+    // from them and the caller throws them away.
+    fn walk(
+        &self,
+        idx: usize,
+        board: usize,
+        p: usize,
+        reach: Reach<'_>,
+        pass: Pass,
+        exit: &Exit<'_>,
+    ) -> Vec<f64> {
         let spot = &self.spot;
         let node = &spot.tree.nodes[idx];
         let b = &spot.boards[board];
@@ -364,14 +427,17 @@ impl Mw4Solver {
                     .par_iter()
                     .enumerate()
                     .map(|(i, d)| {
-                        if self.iso && d.rep != i {
+                        if (self.iso && d.rep != i) || exit.now() {
                             return None;
                         }
                         // Every terminal and mass uses this board's filtered
                         // hands, so no blocked opponent can enter a payout.
-                        Some(self.walk(child, d.board, p, reach, pass))
+                        Some(self.walk(child, d.board, p, reach, pass, exit))
                     })
                     .collect();
+                if exit.left() {
+                    return out;
+                }
                 for (i, d) in deals.iter().enumerate() {
                     let rep = if self.iso { d.rep } else { i };
                     let values = results[rep].as_ref().unwrap();
@@ -393,7 +459,7 @@ impl Mw4Solver {
             }
             Kind::Action(actor) => {
                 if node.actions.len() == 1 {
-                    return self.walk(node.actions[0].1, board, p, reach, pass);
+                    return self.walk(node.actions[0].1, board, p, reach, pass, exit);
                 }
                 let block = self.block(node, b);
                 let free = !self.locks.contains_key(&block.id);
@@ -427,7 +493,10 @@ impl Mw4Solver {
                     }
                     let mut r = reach;
                     r[actor] = &next;
-                    let mut v = self.walk(child, board, p, r, pass);
+                    let mut v = self.walk(child, board, p, r, pass, exit);
+                    if exit.left() {
+                        return out;
+                    }
                     if actor != p {
                         for (dst, x) in out.iter_mut().zip(v) {
                             *dst += x;
@@ -486,13 +555,28 @@ impl Mw4Solver {
         out
     }
 
-    pub(super) fn measure(&self, idx: usize, board: usize, p: usize, reach: Reach<'_>) -> Vec<f64> {
-        self.walk(idx, board, p, reach, Pass::Measure)
+    pub(super) fn measure(
+        &self,
+        idx: usize,
+        board: usize,
+        p: usize,
+        reach: Reach<'_>,
+        exit: &Exit<'_>,
+    ) -> Vec<f64> {
+        self.walk(idx, board, p, reach, Pass::Measure, exit)
     }
 
     /// Net average utilities and each seat's gain from a unilateral best
     /// response, conditioned on a legal four-hand deal. Locks bind the BR.
     pub fn exploitability(&self) -> ([f64; NP], [f64; NP]) {
+        self.exploitability_until(&|| false).unwrap()
+    }
+
+    fn exploitability_until(
+        &self,
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Option<([f64; NP], [f64; NP])> {
+        let exit = Exit::when(quit);
         let spot = &self.spot;
         let mut evs = [0.0; NP];
         let mut gaps = [0.0; NP];
@@ -513,7 +597,10 @@ impl Mw4Solver {
                 evs[p] = dot(&net);
                 continue;
             }
-            let v = self.measure(root, 0, p, spot.reach());
+            let v = self.walk(root, 0, p, spot.reach(), Pass::Measure, &exit);
+            if exit.left() {
+                return None;
+            }
             let ev = dot(&v[..w.len()]);
             gaps[p] = (dot(&v[w.len()..]) - ev).max(0.0);
             evs[p] = if spot.config.tree.icm.is_none() {
@@ -522,20 +609,25 @@ impl Mw4Solver {
                 ev
             };
         }
-        (evs, gaps)
+        Some((evs, gaps))
     }
 
     pub fn progress(&self) -> Mw4Progress {
-        let (evs, gaps) = self.exploitability();
+        self.progress_until(&|| false).unwrap()
+    }
+
+    /// `progress`, or None when `quit` said so before it was done.
+    pub fn progress_until(&self, quit: &(dyn Fn() -> bool + Sync)) -> Option<Mw4Progress> {
+        let (evs, gaps) = self.exploitability_until(quit)?;
         let exploit_chips = gaps.iter().sum::<f64>() / NP as f64;
-        Mw4Progress {
+        Some(Mw4Progress {
             iteration: self.iteration,
             evs,
             gaps,
             exploit_chips,
             exploit_pct_pot: 100.0 * exploit_chips / self.spot.config.tree.starting_pot,
             elapsed_secs: 0.0,
-        }
+        })
     }
 
     pub fn run(

@@ -100,9 +100,10 @@
     <div class="setup-heading">
       <div><h1>Setup/Solve Postflop</h1></div>
       <span class="setup-format">
-        <span class="seg-cap" data-tip="How many players are in the hand. Two is the heads-up solver. Three is in beta: find best size, Why, the turn and river reports and Reports are for two players only for now.">PLAYERS</span>
+        <span class="seg-cap" data-tip="How many players are in the hand. Find best size, Why and reports are available with two players.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
           <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: find best size, Why, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
+          <button type="button" id="players-four" class="hidden" disabled data-v="4" aria-pressed="false" data-tip="Four players. In beta, for turns, rivers and flops with short stacks: a flop with deep stacks needs too much memory. Solved on the processor. Find best size, Why, the turn and river reports and Reports are for two players only for now.">4 <small>BETA</small></button>
         </span>
         <span>FLOP / TURN / RIVER</span>
       </span>
@@ -116,6 +117,10 @@
           <button class="rtab only-3" data-player="2" data-tip="Acts first on every street.">BB</button>
           <button class="rtab only-3" data-player="3" data-tip="Acts second on every street.">CO</button>
           <button class="rtab only-3" data-player="4" data-tip="Acts last on every street.">BTN</button>
+          <button class="rtab only-4" data-player="5" data-tip="Acts first on every street.">SB</button>
+          <button class="rtab only-4" data-player="6" data-tip="Acts second on every street.">BB</button>
+          <button class="rtab only-4" data-player="7" data-tip="Acts third on every street.">CO</button>
+          <button class="rtab only-4" data-player="8" data-tip="Acts last on every street.">BTN</button>
           <select id="preset-select" aria-label="Load a Preflop Lab spot" data-tip="Loads the ranges, pot, stacks and rake from a Preflop Lab export."><option value="">from Preflop Lab…</option></select>
         </div>
         <div class="range-editor-wrap">
@@ -143,6 +148,9 @@
         <h2><span class="setup-step">02</span> Board <button type="button" class="info-dot" aria-label="Board cards" data-tip="Cards where the solve starts. 3 = flop, turn and river; 4 = turn and river; 5 = river only.">?</button></h2>
         <div class="setup-board-strip"><div id="board-input-cards" class="board-cards"></div><span id="setup-street" class="setup-street" aria-live="polite"></span></div>
         <div id="deck-picker" class="deck-picker"></div>
+        <label class="only-4 four-dead" data-tip="Optional. Known cards outside this hand. They cannot appear in any range or on the board.">Dead cards
+          <input type="text" id="cfg-dead" placeholder="e.g. As Jh" spellcheck="false" autocomplete="off">
+        </label>
       </section>
 
       <section class="panel" id="panel-money">
@@ -157,6 +165,10 @@
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts first. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-0" value="BB" maxlength="6" aria-label="Name of the player who acts first"> stack</span> <input type="number" id="cfg-stack-0" value="975" min="1" aria-label="Stack of the player who acts first"></label>
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts second. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-1" value="CO" maxlength="6" aria-label="Name of the player who acts second"> stack</span> <input type="number" id="cfg-stack-1" value="975" min="1" aria-label="Stack of the player who acts second"></label>
             <label class="only-3 seat-stack" data-tip="Chips behind for the player who acts last. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-seat-2" value="BTN" maxlength="6" aria-label="Name of the player who acts last"> stack</span> <input type="number" id="cfg-stack-2" value="975" min="1" aria-label="Stack of the player who acts last"></label>
+            <label class="only-4 seat-stack" data-tip="Chips behind for the player who acts first. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-four-seat-0" value="SB" maxlength="12" aria-label="Name of the player who acts first"> stack</span> <input type="number" id="cfg-four-stack-0" value="30" min="0.01" step="any" aria-label="Stack of the player who acts first"></label>
+            <label class="only-4 seat-stack" data-tip="Chips behind for the player who acts second. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-four-seat-1" value="BB" maxlength="12" aria-label="Name of the player who acts second"> stack</span> <input type="number" id="cfg-four-stack-1" value="30" min="0.01" step="any" aria-label="Stack of the player who acts second"></label>
+            <label class="only-4 seat-stack" data-tip="Chips behind for the player who acts third. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-four-seat-2" value="CO" maxlength="12" aria-label="Name of the player who acts third"> stack</span> <input type="number" id="cfg-four-stack-2" value="30" min="0.01" step="any" aria-label="Stack of the player who acts third"></label>
+            <label class="only-4 seat-stack" data-tip="Chips behind for the player who acts last. Click the name to change it."><span><input type="text" class="seat-name" id="cfg-four-seat-3" value="BTN" maxlength="12" aria-label="Name of the player who acts last"> stack</span> <input type="number" id="cfg-four-stack-3" value="30" min="0.01" step="any" aria-label="Stack of the player who acts last"></label>
           </fieldset>
           <fieldset class="field-group">
             <legend>Rake</legend>
@@ -167,13 +179,15 @@
             <legend>All-in</legend>
             <label data-tip="A bet or raise committing this much of the remaining stack becomes all-in; 100 = only a full-stack commitment.">All-in threshold % <input type="number" id="cfg-allinthr" value="67" min="0" max="100" step="any"></label>
             <label class="only-3" data-tip="How many raises a street allows after the first bet. 2 = bet, raise, re-raise.">Max raises <input type="number" id="cfg-maxraises" value="2" min="0" max="4"></label>
+            <label class="only-4" data-tip="How many raises each street allows after the first bet. Fewer raises use less memory.">Max raises <input type="number" id="cfg-four-maxraises" value="1" min="0" max="4"></label>
             <label class="check"><input type="checkbox" id="cfg-addallin"> add all-in</label>
           </fieldset>
         </div>
       </section>
 
       <section class="panel" id="panel-sizes">
-        <h2><span class="setup-step">04</span> Bet sizing <span class="dim">(% pot · “a” = all-in · “2.5x” = raise multiple)</span> <button type="button" class="info-dot" aria-label="Bet size syntax" data-tip="Per street. '33 75' = a third-pot and three-quarter-pot bet. With two players each player has its own rows; with three, one Bet row and one Raise row are used by all three.">?</button></h2>
+        <h2><span class="setup-step">04</span> Bet sizing <span class="dim">(% pot · “a” = all-in · “2.5x” = raise multiple)</span> <button type="button" class="info-dot" aria-label="Bet size syntax" data-tip="Per street. '33 75' = a third-pot and three-quarter-pot bet. Two players have separate rows. Three share one menu. With four, choose shared sizes or a separate menu per player.">?</button></h2>
+        <label class="only-4 check four-size-toggle"><input type="checkbox" id="four-seat-sizes"> Separate sizes for each player</label>
         <table class="sizes-table">
           <thead><tr><th></th><th>flop</th><th>turn</th><th>river</th></tr></thead>
           <tbody id="sizes-body"></tbody>
@@ -196,6 +210,13 @@
                 <label data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods.">Algorithm <select id="run-algo"><option value="dcfr">DCFR</option><option value="cfr+">CFR+</option><option value="pcfr+">PCFR+</option></select></label>
               </div>
             </details>
+            <details class="solve-adv only-4">
+              <summary>Advanced</summary>
+              <div class="field-grid">
+                <label data-tip="The solving method. DCFR is the default and the one to keep unless you are comparing methods. PCFR+ takes half as much memory again.">Algorithm <select id="run-four-algo"><option value="dcfr">DCFR</option><option value="pcfr+">PCFR+</option></select></label>
+              </div>
+            </details>
+            <div id="four-estimate" class="only-4" role="status" aria-live="polite" aria-atomic="true"></div>
             <div class="build-row">
               <button id="btn-build" class="btn" data-tip="Optional. SOLVE builds the tree for you.">BUILD TREE</button>
               <button id="btn-solve" class="btn primary">SOLVE</button>
@@ -214,6 +235,7 @@
               <div class="bignum"><label>elapsed</label><div id="elapsed-now" class="mono">0s</div></div>
               <div class="bignum" tabindex="0" data-tip="Rate is smoothed and includes accuracy checks and checkpoint transfers."><label>speed</label><div id="ips-now" class="mono">—</div><span class="dim">iter/s</span></div>
             </div>
+            <div id="four-results" class="hidden" data-tip="EV is the expected return from this spot. Gap is what this player could gain by changing their own play against the other three. The accuracy figure uses the average of all four gaps as a percentage of the starting pot."></div>
             <canvas id="convergence-chart" width="900" height="320" tabindex="0" data-tip="Exploitability over iterations on a log scale. The dashed line is your target — when the curve crosses it, the solve stops."></canvas>
           </div>
           <div class="solve-saves">

@@ -37,7 +37,8 @@ const BET_SHADES = {
 // act is cyan, the second amber, the last green.
 const EQ_COLORS = ['#8edced', '#46b556'];
 const EQ_COLORS_3 = ['#8edced', '#f2a23a', '#46b556'];
-const playerColor = (p, np) => (np === 3 ? EQ_COLORS_3 : EQ_COLORS)[p];
+const EQ_COLORS_4 = ['#8edced', '#f2a23a', '#c2a4ff', '#46b556'];
+const playerColor = (p, np) => (np === 4 ? EQ_COLORS_4 : np === 3 ? EQ_COLORS_3 : EQ_COLORS)[p];
 /** "BB", "BB and CO": names in a sentence. */
 const joinNames = names => names.length <= 1 ? (names[0] || '')
   : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
@@ -122,7 +123,7 @@ export function freezeableAncestors(path, pathLabels, board, isLocked, isOwn = (
 
 const valueTip = browser => evTip(evMode(browser.currentSpot?.()), browser.np);
 
-/** Tooltips of the modes that name the opposition: [two players, three]. */
+/** Tooltips of the modes that name the opposition: [two players, more]. */
 const MODE_TIPS = {
   eq: [
     "Equity at showdown vs the opponent's current range if all betting stopped. Compare with EV to see which hands over/under-realize their equity.",
@@ -130,7 +131,7 @@ const MODE_TIPS = {
   ],
   exploit: [
     'The best play for the player whose hands are showing, against the other player as that player plays now, locks included. It needs no solve. Lock how someone plays, then read here what beats it. The number is what each hand gains.',
-    'The best play for the player whose hands are showing, against the other two players as they play now. It needs no solve. The number is what each hand gains.',
+    'The best play for the player whose hands are showing, against the other players as they play now, locks included. It needs no solve. The number is what each hand gains.',
   ],
 };
 
@@ -145,7 +146,7 @@ export class Browser {
     this.line = [];        // the full navigated line (cursor can sit anywhere on it)
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
     this.preflop = null;   // {oop, ip, potBb, effStackBb, segments} from preflop study setup, else null
-    this.seats = null;     // seat names of a three-player spot, in the order they act
+    this.seats = null;     // seat names of a multiway spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
@@ -172,10 +173,10 @@ export class Browser {
     this.serverLevel = null;    // what the running server can do (see version.js)
     api.version().then(v => {
       this.serverLevel = v?.server_level ?? 0;
-      if (this.view && this.threeWay) this.renderActions();
+      if (this.view && this.multiway) this.renderActions();
     }).catch(() => {
       this.serverLevel = 0;
-      if (this.view && this.threeWay) this.renderActions();
+      if (this.view && this.multiway) this.renderActions();
     });
     this.lockLabels = [];       // GET /api/locks labels (one per locked node)
     this.lockCells = new Map(); // node label -> cells its per-hand lock covers
@@ -248,7 +249,10 @@ export class Browser {
           e.preventDefault();
         }
       }, { passive: false });
-      window.addEventListener('resize', () => this.updateHistNav());
+      window.addEventListener('resize', () => {
+        if (this.np === 4) revealHistoryStep(this.els.history);
+        this.updateHistNav();
+      });
     }
     window.addEventListener('resize', () => this.drawEquityChart());
     // keyboard: Backspace = step back one node, Escape = unpin
@@ -701,7 +705,7 @@ export class Browser {
       again.textContent = solve.label;
       again.dataset.tip = solve.drift
         ? 'Setup no longer matches the tree you locked, so solving builds a new tree and drops these locks. To keep them, put Setup back the way it was.'
-        : `The solve on screen is from before your last lock change. Solve again with the locks in place, so ${this.threeWay ? 'all players' : 'both players'} adjust around them.`;
+        : `The solve on screen is from before your last lock change. Solve again with the locks in place, so ${this.multiway ? 'all players' : 'both players'} adjust around them.`;
       again.addEventListener('click', () => document.getElementById('btn-solve-top')?.click());
       next.appendChild(again);
     }
@@ -764,16 +768,16 @@ export class Browser {
   }
 
   /** Clear the note once a solve has finished past the edits' baseline.
-   *  In three-player sessions, the server's `locks_moved` flag is checked on
+   *  In multiway sessions, the server's `locks_moved` flag is checked on
    *  every refresh so loaded saves, multi-tab edits, stopped solves, and
    *  completed re-solves always stay in sync. */
   clearPendingAfterSolve() {
-    if (!this.threeWay && (!this.pendingLockEdits || this._pendingBase == null)) return;
+    if (!this.multiway && (!this.pendingLockEdits || this._pendingBase == null)) return;
     const base = this._pendingBase;
     const gen = this._refreshGen;
     api.status().then(st => {
       if (gen !== this._refreshGen) return;
-      if (this.threeWay && typeof st.locks_moved === 'boolean') {
+      if (this.multiway && typeof st.locks_moved === 'boolean') {
         if (st.locks_moved) {
           if (!this.pendingLockEdits) {
             this.pendingLockEdits = 1;
@@ -1006,7 +1010,9 @@ export class Browser {
     }
     // classify every hand for the Filters tab (cheap, done per node)
     const boardCards = this.view.board.map(cardFromString);
-    this.boardSet = new Set(boardCards); // for board-aware combo-count normalization
+    // Dead cards remove possible combos just like board cards, but do not change hand ranks.
+    this.boardSet = new Set(boardCards);
+    if (this.np === 4) for (const card of this.view.dead || []) this.boardSet.add(cardFromString(card));
     this.cats = every.map(p =>
       this.view.players[p].hands.map(h => ({
         ...classify(boardCards, h.c1, h.c2, h.eq),
@@ -1015,7 +1021,7 @@ export class Browser {
     // auto-follow actor: matrix shows the player to act when at action node
     if (this.view.node_type === 'action') this.player = this.view.player;
     // WHY is for two players
-    if (this.threeWay) {
+    if (this.multiway) {
       if (this.mode === 'why') this.mode = 'strategy';
       if (this.handsTab === 'why') this.handsTab = 'hands';
     }
@@ -1112,7 +1118,7 @@ export class Browser {
    *  (from the Preflop Lab or typed in SETUP), else the generic OOP/IP. Used
    *  everywhere the two players are named. */
   posLabel(p) {
-    if (this.np === 3) return cleanName(this.seats?.[p]) || `P${p + 1}`;
+    if (this.multiway) return cleanName(this.seats?.[p]) || `P${p + 1}`;
     return positionLabel(this.positions, p);
   }
 
@@ -1124,11 +1130,10 @@ export class Browser {
     return true;
   }
 
-  /** How many players the spot being browsed has (2 until a node is read). */
-  get np() { return this.view?.players?.length || (this.seats ? 3 : 2); }
+  /** The loaded seats give the player count before the first node is read. */
+  get np() { return this.view?.players?.length || this.seats?.length || 2; }
   everyPlayer() { return Array.from({ length: this.np }, (_, p) => p); }
-  /** A three-player spot: find best size and street reports are for two
-   *  players only for now. */
+  get multiway() { return this.np > 2; }
   get threeWay() { return this.np === 3; }
   /** False for a player who has folded on the way to this node. */
   isLive(p) { return !this.view?.live || !!this.view.live[p]; }
@@ -1270,7 +1275,7 @@ export class Browser {
         lbl.className = 'hist-chip taken';
         // fold vs showdown: HistoryStep doesn't carry it, so look at the
         // action that led here
-        // (with three players a fold ends the hand only when it leaves one)
+        // (with several players a fold ends the hand only when it leaves one)
         const prev = hist[i - 1];
         const folds = hist.slice(0, i).filter(x => x.kind === 'action'
           && x.actions[x.chosen]?.kind === 'fold').length;
@@ -1293,12 +1298,7 @@ export class Browser {
     }
 
     // keep the viewed node's segment in view, then refresh the scroll arrows
-    const cur = el.querySelector('.hist-seg.current');
-    if (cur) {
-      const cr = cur.getBoundingClientRect(), er = el.getBoundingClientRect();
-      if (cr.left < er.left) el.scrollLeft -= er.left - cr.left + 8;
-      else if (cr.right > er.right) el.scrollLeft += cr.right - er.right + 8;
-    }
+    revealHistoryStep(el);
     this.updateHistNav();
   }
 
@@ -1329,18 +1329,19 @@ export class Browser {
       const hands = this.handsFor(actor);
       this.els.actionsTitle.textContent =
         `${this.posLabel(actor)} to act — street ${['flop','turn','river'][this.view.street]}`;
-      // global frequencies: reach-weighted average strategy
+      // Combo counts stay in units of hands even when card removal affects play frequencies.
       let totalReach = 0;
       const freqs = this.view.actions.map(() => 0);
+      const combos = this.view.actions.map(() => 0);
       const evs = this.view.actions.map(() => ({ n: 0, d: 0 }));
       hands.forEach(h => {
         if (!h.strategy) return;
-        totalReach += h.reach;
-        // EVs weight by reach x valid (card-removal-adjusted opponent mass,
-        // when the server provides it); frequencies stay pure reach
+        const mass = playWeight(h, this.np);
+        totalReach += mass;
         const w = h.reach * (h.valid != null ? h.valid : 1);
         h.strategy.forEach((s, a) => {
-          freqs[a] += s * h.reach;
+          freqs[a] += s * mass;
+          combos[a] += s * h.reach;
           if (h.evs && h.evs[a] != null) { evs[a].n += h.evs[a] * w * s; evs[a].d += w * s; }
         });
       });
@@ -1372,7 +1373,7 @@ export class Browser {
           <div class="at-label">${esc(a.label)}</div>
           <div class="at-foot">
             <span class="at-pct">${(freq * 100).toFixed(1)}%</span>
-            <span class="at-combos">${freqs[k].toFixed(1)}<small>combos</small></span>
+            <span class="at-combos">${combos[k].toFixed(1)}<small>combos</small></span>
           </div>` +
           (sel ? `<span class="at-badge" aria-hidden="true" style="position:absolute;top:4px;right:27px;` +
             `font:9px/1 var(--font-disp);letter-spacing:.08em;background:#fff;color:#111;` +
@@ -1412,11 +1413,11 @@ export class Browser {
         return `<i style="width:${(freq * 100).toFixed(2)}%;background:${colors[k]}"></i>`;
       }).join('');
       el.appendChild(sumbar);
-      if (this.threeWay && !this.threeWayLocksSupported()) {
+      if (this.multiway && !this.threeWayLocksSupported()) {
         this.renderTwoOnly(el, ['Node locking', 'Find best size']);
       } else {
         this.renderLockControls(el, colors);
-        if (this.threeWay) this.renderTwoOnly(el, ['Find best size']);
+        if (this.multiway) this.renderTwoOnly(el, ['Find best size']);
       }
     } else if (this.view.node_type === 'chance') {
       this.els.actionsTitle.textContent =
@@ -1432,7 +1433,10 @@ export class Browser {
           b.className = 'pick';
           const glyph = SUIT_GLYPH[SUITS[s]];
           b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${glyph}</span>`;
-          if (!avail.has(cs)) b.classList.add('used');
+          if (!avail.has(cs)) {
+            b.classList.add('used');
+            if (this.np === 4) b.disabled = true;
+          }
           b.addEventListener('click', () => {
             // one pick per fetch: a second card step on the same path is
             // rejected by the server, and refresh()'s recovery would drop the
@@ -1456,7 +1460,7 @@ export class Browser {
       rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
       const path = this.path.slice();
       rep.addEventListener('click', () => this.onStreetReport?.(path));
-      if (this.threeWay) {
+      if (this.multiway) {
         rep.disabled = true;
         rep.dataset.tip = `The ${street} report is for two players only for now.`;
       }
@@ -1467,8 +1471,8 @@ export class Browser {
       banner.className = 'terminal-banner';
       const left = this.everyPlayer().filter(p => this.isLive(p)).map(p => this.posLabel(p));
       banner.textContent = this.view.node_type === 'terminal_fold'
-        ? (this.threeWay ? `everyone else folded — ${left[0] || 'one player'} takes the pot` : 'fold — hand over')
-        : (this.threeWay ? `showdown — ${joinNames(left)}` : 'showdown');
+        ? (this.multiway ? `everyone else folded — ${left[0] || 'one player'} takes the pot` : 'fold — hand over')
+        : (this.multiway ? `showdown — ${joinNames(left)}` : 'showdown');
       el.appendChild(banner);
     }
   }
@@ -1481,13 +1485,13 @@ export class Browser {
     row.innerHTML = names.map(n => `<span>${n}</span>`).join('') +
       '<button type="button" class="info-dot" data-tip-click aria-label="Why these are greyed">?</button>';
     row.querySelector('.info-dot').dataset.tip =
-      `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} for two players only for now. Everything else on this page works with three.`;
+      `${joinNames(names)} ${names.length > 1 ? 'are' : 'is'} for two players only for now. You can still inspect the ranges and best replies of all players.`;
     el.appendChild(row);
   }
 
-  /** Three-player node locking requires server level 44. */
+  /** Three-way locks arrived at level 44, four-way locks at 48. */
   threeWayLocksSupported() {
-    return !this.threeWay || (this.serverLevel ?? 0) >= 44;
+    return !this.multiway || (this.serverLevel ?? 0) >= (this.np === 4 ? 48 : 44);
   }
 
   /** True when a click in the grid picks hands for the lock box: the grid
@@ -1566,10 +1570,11 @@ export class Browser {
         const h = hands[hi];
         if (!h?.strategy) continue;
         n++;
-        tot += h.reach;
-        h.strategy.forEach((x, k) => { agg[k] += x * h.reach; flat[k] += x; });
+        const mass = playWeight(h, this.np);
+        tot += mass;
+        h.strategy.forEach((x, k) => { agg[k] += x * mass; flat[k] += x; });
       }
-      if (tot > 1e-9) return { mix: agg.map(x => x / tot), reach: tot };
+      if (tot > 0) return { mix: agg.map(x => x / tot), reach: tot };
       return { mix: n ? flat.map(x => x / n) : null, reach: 0 };
     };
     const whole = mixOf(hands.map((_, i) => i));
@@ -1581,9 +1586,11 @@ export class Browser {
     const nPicked = target?.kind === 'picked' ? this.lockSel.size : 0;
     const pickedText = nPicked === 1 && target.names.length === 1 ? `${target.names[0]} picked`
       : `${nPicked} hand${nPicked === 1 ? '' : 's'} picked`;
-    const lockTip = this.threeWay
-      ? `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows each other player's best reply at once, and RE-SOLVE lets all players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`
-      : `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`;
+    const lockTip = this.np === 4
+      ? `A lock fixes how ${who} plays on this exact board and line. Other suits stay free. EXPLOIT shows each opponent's best reply, and RE-SOLVE lets all players adjust.`
+      : this.multiway
+        ? `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows each other player's best reply at once, and RE-SOLVE lets all players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`
+        : `A lock fixes how ${who} plays at this decision until you remove it. Then EXPLOIT shows the other player's best reply at once, and RE-SOLVE lets both players adjust. On a turn or river, a lock also covers the runouts that differ only by suit.`;
     wrap.className = 'lock-panel' + (this.lockOpen ? '' : ' collapsed');
     wrap.innerHTML = `
       <div class="lock-head"><button type="button" class="lock-toggle" aria-expanded="${this.lockOpen}" data-tip="Show or hide the lock box."><span class="lock-caret" aria-hidden="true">▸</span>NODE LOCKING</button> <button type="button" class="info-dot" aria-label="How node locking works" data-tip="${esc(lockTip)}">?</button>${summary ? ` <span class="lock-badge" data-lock-summary data-tip="What is locked at this decision now.">${esc(summary)}</span>` : ''}${this.view.fit ? ' <span class="lock-badge">FITTING</span>' : ''}${nPicked ? ` <span class="lock-badge lock-picked" data-tip="Picked in the grid for the lock box. Click to open it.">${esc(pickedText)}</span>` : ''}<span class="lock-history"></span>${locked ? '<button type="button" class="btn ghost xs lock-unlock" data-tip="Remove the lock at this decision. Locks elsewhere stay.">unlock this decision</button>' : ''}</div>
@@ -1761,7 +1768,7 @@ export class Browser {
         });
         foot.appendChild(lock);
       }
-    } else if (whole.reach <= 1e-9) {
+    } else if (whole.reach <= 0) {
       // nothing arrives: there is no range to shift, only single hands to set
       const help = document.createElement('div'); help.className = 'lk-help';
       help.textContent = `None of ${who}'s hands gets here in the solve, so there is no range to shift. Pick hands in the grid to set them one by one.`;
@@ -1780,45 +1787,48 @@ export class Browser {
           '. Locked when the solve ends; one Undo removes it.';
         body.appendChild(st);
       }
-      // which hands move when the range is pushed onto the numbers
-      const methods = [
-        ['rake', 'Scale', 'Every hand shifts its mix by the same factor until the range hits your numbers. A hand that never takes an action still never takes it.'],
-        ['quick', 'Least EV loss', 'The hands that lose the least by switching do the switching. Instant, but a perfect counter can still punish it.'],
-      ];
-      if (!this.threeWay) {
-        methods.push(['full', 'Least exploitable', 'Finds the way to hit your numbers that gives the other player the least. It starts a re-solve and locks the result when the solve ends.']);
+      if (this.np !== 4) {
+        // which hands move when the range is pushed onto the numbers
+        const methods = [
+          ['rake', 'Scale', 'Every hand shifts its mix by the same factor until the range hits your numbers. A hand that never takes an action still never takes it.'],
+          ['quick', 'Least EV loss', 'The hands that lose the least by switching do the switching. Instant, but a perfect counter can still punish it.'],
+        ];
+        if (!this.multiway) {
+          methods.push(['full', 'Least exploitable', 'Finds the way to hit your numbers that gives the other player the least. It starts a re-solve and locks the result when the solve ends.']);
+        }
+        if (!methods.some(m => m[0] === this.fitMethod)) {
+          let saved = null;
+          try { saved = localStorage.getItem('gtopen.fitMethod'); } catch { /* storage off */ }
+          // "Least exploitable" starts a solve, so it is never the remembered default
+          this.fitMethod = saved === 'quick' ? 'quick' : 'rake';
+        }
+        const how = document.createElement('div');
+        how.className = 'lk-how';
+        const cap = document.createElement('span');
+        cap.className = 'dim';
+        cap.textContent = 'Which hands change:';
+        const seg = document.createElement('div');
+        seg.className = 'seg lk-method';
+        for (const [key, name, tip] of methods) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = name;
+          b.dataset.tip = tip;
+          b.className = this.fitMethod === key ? 'active' : '';
+          b.addEventListener('click', () => {
+            this.fitMethod = key;
+            try { localStorage.setItem('gtopen.fitMethod', key); } catch { /* storage off */ }
+            this.renderActions(); // the typed numbers are kept (lockDraft)
+          });
+          seg.appendChild(b);
+        }
+        how.append(cap, seg);
+        body.appendChild(how);
       }
-      if (!methods.some(m => m[0] === this.fitMethod)) {
-        let saved = null;
-        try { saved = localStorage.getItem('gtopen.fitMethod'); } catch { /* storage off */ }
-        // "Least exploitable" starts a solve, so it is never the remembered default
-        this.fitMethod = saved === 'quick' ? 'quick' : 'rake';
-      }
-      const how = document.createElement('div');
-      how.className = 'lk-how';
-      const cap = document.createElement('span');
-      cap.className = 'dim';
-      cap.textContent = 'Which hands change:';
-      const seg = document.createElement('div');
-      seg.className = 'seg lk-method';
-      for (const [key, name, tip] of methods) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = name;
-        b.dataset.tip = tip;
-        b.className = this.fitMethod === key ? 'active' : '';
-        b.addEventListener('click', () => {
-          this.fitMethod = key;
-          try { localStorage.setItem('gtopen.fitMethod', key); } catch { /* storage off */ }
-          this.renderActions(); // the typed numbers are kept (lockDraft)
-        });
-        seg.appendChild(b);
-      }
-      how.append(cap, seg);
-      body.appendChild(how);
+      const method = this.np === 4 ? 'range' : this.fitMethod;
       const lock = document.createElement('button'); lock.type = 'button'; lock.className = 'btn lk-go';
-      lock.textContent = this.fitMethod === 'full' ? 'LOCK + RE-SOLVE' : 'LOCK WHOLE RANGE';
-      lock.dataset.tip = this.fitMethod === 'full'
+      lock.textContent = method === 'full' ? 'LOCK + RE-SOLVE' : 'LOCK WHOLE RANGE';
+      lock.dataset.tip = method === 'full'
         ? 'Start a re-solve that steers the range onto your numbers and locks the result when it ends.'
         : `Make ${who}'s range take each action this often at this decision.`;
       lock.addEventListener('click', async () => {
@@ -1826,14 +1836,14 @@ export class Browser {
         const freqs = readFreqs(ed);
         if (!freqs) return;
         try {
-          if (this.fitMethod === 'full') {
+          if (method === 'full') {
             const out = await api.fit(nodePath, freqs, label, this.keepArg(nodePath));
             this.forgetLockCells(label); // a tree fit replaces per-hand marks
             this.setLockHistory(out.history); this.noteLockEdit();
             toast(`solving towards your numbers${frozenNote(out)}; locked when the solve ends`);
             document.getElementById('btn-solve-top')?.click();
           } else {
-            const out = await this.lockHere({ kind: this.fitMethod === 'quick' ? 'fit' : 'range', freqs }, label, nodePath);
+            const out = await this.lockHere({ kind: method === 'quick' ? 'fit' : 'range', freqs }, label, nodePath);
             toast(`whole range locked${frozenNote(out)}`);
           }
           done();
@@ -1866,7 +1876,7 @@ export class Browser {
 
   /** The server can keep only the locked player's earlier decisions. */
   keepsOwnOnly() {
-    return this.threeWay || (this.serverLevel ?? 0) >= 4;
+    return this.multiway || (this.serverLevel ?? 0) >= 4;
   }
 
   /** Lock the current node with `mode`, keeping the earlier decisions on
@@ -1970,7 +1980,7 @@ export class Browser {
       const line = document.createElement('label');
       line.className = 'chk lk-line';
       line.dataset.tip = own
-        ? `Ticked: how ${who} got here stays the way the solve has it, so a re-solve cannot change ${who}'s earlier play to suit this lock. ${this.oppLabel(this.view.player)}'s earlier play stays free. Unticked: ${this.threeWay ? 'everyone' : 'both'} may change.`
+        ? `Ticked: how ${who} got here stays the way the solve has it, so a re-solve cannot change ${who}'s earlier play to suit this lock. ${this.oppLabel(this.view.player)}'s earlier play stays free. Unticked: ${this.multiway ? 'everyone' : 'both'} may change.`
         : 'Ticked: every earlier decision on this line stays the way the solve has it when you re-solve.';
       const box = document.createElement('input');
       box.type = 'checkbox';
@@ -2059,9 +2069,9 @@ export class Browser {
   }
 
   /** True when EXPLOIT cannot be computed for the viewed player (a folded
-   *  player in a three-player spot has no continuation to best-respond on). */
+   *  player in a multiway spot has no continuation to best-respond on). */
   exploitUnavailable() {
-    return this.threeWay && !this.isLive(this.player);
+    return this.multiway && !this.isLive(this.player);
   }
 
   /** Effective render mode: in EXPLOIT, strategy-style cells when the
@@ -2149,7 +2159,7 @@ export class Browser {
   /** Why WHY has nothing to show at this point, in plain words; null when it has. */
   whyBlock() {
     if (!this.view) return 'No spot loaded.';
-    if (this.threeWay) return 'WHY is for two-player spots.';
+    if (this.threeWay || this.np === 4) return 'WHY is for two-player spots.';
     if (this.view.node_type !== 'action') return 'Nobody acts here. WHY explains a bet: pick a decision in the line above.';
     if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
       return `${this.posLabel(this.view.player)} cannot bet or raise here, so there is no bet to explain.`;
@@ -2673,7 +2683,7 @@ export class Browser {
     const hands = this.handsFor(p);
     const idx = this.handIdx[p];
     let reach = 0, weight = 0, ev = 0, evW = 0, eq = 0, eqW = 0, arrives = 0;
-    let strat = null, na = 0;
+    let strat = null, na = 0, stratWeight = 0;
     if (this.view.node_type === 'action' && this.view.player === p) {
       na = this.view.actions.length;
       strat = new Array(na).fill(0);
@@ -2698,12 +2708,32 @@ export class Browser {
       const w = pr * (h.valid != null ? h.valid : 1);
       if (h.ev != null) { ev += h.ev * w; evW += w; }
       if (h.eq != null) { eq += h.eq * w; eqW += w; }
-      if (strat && h.strategy) h.strategy.forEach((s, k) => strat[k] += s * pr);
+      const mass = playWeight(h, this.np, pr);
+      stratWeight += mass;
+      if (strat && h.strategy) h.strategy.forEach((s, k) => strat[k] += s * mass);
     }
-    if (strat && reach > 1e-12) strat = strat.map(s => s / reach);
+    if (strat) {
+      if (stratWeight > 0) strat = strat.map(s => s / stratWeight);
+      else if (present > 0) {
+        let rW = 0, nS = 0;
+        const rStrat = new Array(na).fill(0), flat = new Array(na).fill(0);
+        for (const [a, b] of combos) {
+          if (this.boardSet && (this.boardSet.has(a) || this.boardSet.has(b))) continue;
+          const hi = idx.get(comboIndex(a, b));
+          if (hi === undefined || !this.gridShows(p, hi, preview)) continue;
+          const h = hands[hi];
+          if (!h.strategy) continue;
+          const pr = this.presence(h, p);
+          rW += pr; nS++;
+          h.strategy.forEach((s, k) => { rStrat[k] += s * pr; flat[k] += s; });
+        }
+        if (rW > 0) strat = rStrat.map(s => s / rW);
+        else if (nS > 0) strat = flat.map(s => s / nS);
+      }
+    }
     return { present, total: possible, reach, weight, arrives,
-             ev: evW > 1e-12 ? ev / evW : null,
-             eq: eqW > 1e-12 ? eq / eqW : null, strat };
+             ev: evW > 0 ? ev / evW : null,
+             eq: eqW > 0 ? eq / eqW : null, strat };
   }
 
   renderMatrix() {
@@ -3521,25 +3551,27 @@ export class Browser {
     const agg = new Map();
     let totalReach = 0;
     hands.forEach((h, i) => {
-      totalReach += h.reach;
+      const mass = playWeight(h, this.np);
+      totalReach += h.reach; // FILTERS and COMPARE share the same bucket percentages
       for (const key of [cats[i].made, cats[i].draw, cats[i].eqs, cats[i].eqa, kindKey(cats[i])]) {
         if (!key) continue;
         let a = agg.get(key);
-        if (!a) { a = { reach: 0, strat: new Array(na).fill(0) }; agg.set(key, a); }
+        if (!a) { a = { reach: 0, mass: 0, strat: new Array(na).fill(0) }; agg.set(key, a); }
         a.reach += h.reach;
-        if (isActor && h.strategy) h.strategy.forEach((s, k) => a.strat[k] += s * h.reach);
+        a.mass += mass;
+        if (isActor && h.strategy) h.strategy.forEach((s, k) => a.strat[k] += s * mass);
       }
     });
 
     const row = (key, label) => {
       const a = agg.get(key);
       const sel = this.filterCats.has(key);
-      if ((!a || a.reach <= 1e-12) && !sel) return '';
-      const pct = a && totalReach > 1e-12 ? (a.reach / totalReach) * 100 : 0;
+      if ((!a || a.reach <= 0) && !sel) return '';
+      const pct = a && totalReach > 0 ? (a.reach / totalReach) * 100 : 0;
       let bar = '';
-      if (isActor && a && a.reach > 1e-12) {
+      if (isActor && a && a.mass > 0) {
         bar = a.strat.map((s, k) =>
-          `<div style="width:${((s / a.reach) * 100).toFixed(1)}%;background:${colors[k]}"></div>`).join('');
+          `<div style="width:${((s / a.mass) * 100).toFixed(1)}%;background:${colors[k]}"></div>`).join('');
       }
       return `<div class="filter-row${sel ? ' sel' : ''}" data-key="${key}"
         data-tip="The bar shows how these hands play here. Point at the row and the grid shows these hands only. Click to keep the filter on.">
@@ -3673,12 +3705,12 @@ export class Browser {
     const tip = ev ? `${ev} ${NO_EQR}`
       : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.';
     const np = this.np;
-    el.classList.toggle('three', np === 3);
+    el.classList.toggle('multi', np > 2);
     el.innerHTML = this.everyPlayer().map(p => {
       // the COMPARE tab shows the same four numbers (range_compare.js)
       const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pot);
-      // three players: one row of numbers each, so the three cards fit
-      if (np === 3) {
+      // Multiway: one row of numbers per player.
+      if (np > 2) {
         const out = !this.isLive(p);
         return `<div class="eqstat" data-tip="${out ? 'This player has folded.' : tip}">
         <div class="eqstat-head"><i style="background:${playerColor(p, np)}"></i>${esc(this.posLabel(p))}<small>${out ? 'folded' : r.toFixed(1) + ' combos'}</small></div>
@@ -3828,7 +3860,7 @@ export class Browser {
 
   /** The ranges side by side: combos, EV, equity and EQR, then how much of
    *  each range sits in each equity bucket. Two players face each other
-   *  across the row's name, bars growing out from the middle; three get a
+   *  across the row's name, bars growing out from the middle; more players get a
    *  column each. The numbers are the whole ranges, whatever filters are on. */
   renderComparePanel(content) {
     const np = this.np;
@@ -3854,18 +3886,18 @@ export class Browser {
     const bar = (r, p) =>
       `<span class="cb"><i style="width:${(r.fill[p] * 100).toFixed(1)}%;background:${playerColor(p, np)}"></i></span>`;
     const line = (r, name, show, tip, key) => {
-      const cells = np === 3
+      const cells = np > 2
         ? every.map(p => `<span class="cc">${bar(r, p)}${val(r, p, show)}</span>`).join('')
         : `${val(r, 0, show)}${bar(r, 0)}<span class="cn">${name}</span>${bar(r, 1)}${val(r, 1, show)}`;
       const sel = key && this.filterCats.has(key) ? ' sel' : '';
       return `<div class="cmp-row${sel}"${key ? ` data-key="${key}"` : ''} data-tip="${tip}">` +
-        `${np === 3 ? `<span class="cn">${name}</span>` : ''}${cells}</div>`;
+        `${np > 2 ? `<span class="cn">${name}</span>` : ''}${cells}</div>`;
     };
     const head = p =>
       `<span class="cw"><i style="background:${playerColor(p, np)}"></i>${esc(this.posLabel(p))}` +
       `${this.isLive(p) ? '' : '<small>folded</small>'}</span>`;
-    content.innerHTML = `<div class="cmp${np === 3 ? ' three' : ''}">
-      <div class="cmp-head">${np === 3 ? '<span></span>' : ''}${every.map(head).join('')}</div>
+    content.innerHTML = `<div class="cmp${np === 4 ? ' multi four' : np === 3 ? ' multi' : ''}">
+      <div class="cmp-head">${np > 2 ? '<span></span>' : ''}${every.map(head).join('')}</div>
       ${top.map(r => line(r, names[r.key], text[r.key], tips[r.key])).join('')}
       ${buckets.length ? `<div class="fsec-title">Equity buckets</div>
       ${buckets.map(r => line(r, r.label, pct, bucketTip, r.key)).join('')}` : ''}
@@ -3902,16 +3934,17 @@ export class Browser {
     const perCard = new Map(); // card -> {reach, strat[]}
     hands.forEach(h => {
       if (!h.strategy || h.reach <= 0) return;
-      totalReach += h.reach;
-      h.strategy.forEach((s, k) => overall[k] += s * h.reach);
+      const mass = playWeight(h, this.np);
+      totalReach += mass;
+      h.strategy.forEach((s, k) => overall[k] += s * mass);
       for (const c of [h.c1, h.c2]) {
         let e = perCard.get(c);
         if (!e) { e = { reach: 0, strat: new Array(na).fill(0) }; perCard.set(c, e); }
-        e.reach += h.reach;
-        if (h.strategy) h.strategy.forEach((s, k) => e.strat[k] += s * h.reach);
+        e.reach += mass;
+        h.strategy.forEach((s, k) => e.strat[k] += s * mass);
       }
     });
-    if (totalReach <= 1e-12) {
+    if (totalReach <= 0) {
       content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">no hands reach this node</div>';
       return;
     }
@@ -3919,7 +3952,7 @@ export class Browser {
 
     const rows = [];
     for (const [c, e] of perCard) {
-      if (boardSet.has(c) || e.reach <= 1e-9) continue;
+      if (boardSet.has(c) || e.reach <= 0) continue;
       const deltas = e.strat.map((x, k) => x / e.reach - overallFreq[k]);
       rows.push({ c, deltas });
     }
@@ -4002,15 +4035,14 @@ export class Browser {
     const freqs = acts.map(() => 0);
     const aev = acts.map(() => ({ n: 0, d: 0 }));
     for (const [h] of present) {
-      reach += h.reach; weight += h.weight;
-      // EV/EQ averages weight by reach x valid (card-removal-adjusted opponent
-      // mass, when the server provides it); frequencies stay pure reach
+      const mass = playWeight(h, this.np);
+      reach += mass; weight += h.weight;
       const w = h.reach * (h.valid != null ? h.valid : 1);
       if (h.ev != null) { ev += h.ev * w; evW += w; }
       if (h.eq != null) { eq += h.eq * w; eqW += w; }
       if (isActor && h.strategy) {
         h.strategy.forEach((s, k) => {
-          freqs[k] += s * h.reach;
+          freqs[k] += s * mass;
           if (h.evs && h.evs[k] != null) { aev[k].n += h.evs[k] * w * s; aev[k].d += w * s; }
         });
       }
@@ -4018,15 +4050,15 @@ export class Browser {
     const stats = `<div class="summary-stats">
       <div class="stat"><label>combos</label><div>${present.length}</div></div>
       <div class="stat"><label>weight</label><div>${weight.toFixed(1)}</div></div>
-      <div class="stat"><label>avg EQ</label><div>${eqW > 1e-9 ? (eq / eqW * 100).toFixed(1) + '%' : '—'}</div></div>
-      <div class="stat"><label>avg EV</label><div>${evW > 1e-9 ? fmt(ev / evW) : '—'}</div></div>
+      <div class="stat"><label>avg EQ</label><div>${eqW > 0 ? (eq / eqW * 100).toFixed(1) + '%' : '—'}</div></div>
+      <div class="stat"><label>avg EV</label><div>${evW > 0 ? fmt(ev / evW) : '—'}</div></div>
     </div>`;
-    if (!isActor || reach <= 1e-9) return stats;
+    if (!isActor || reach <= 0) return stats;
     const bar = `<div class="summary-bar">` + freqs.map((f, k) =>
       `<div style="width:${(f / reach * 100).toFixed(1)}%;background:${colors[k]}"></div>`).join('') + `</div>`;
     const rows = acts.map((a, k) => {
-      const f = reach > 1e-9 ? freqs[k] / reach : 0;
-      const e = aev[k].d > 1e-9 ? fmt(aev[k].n / aev[k].d) : '—';
+      const f = reach > 0 ? freqs[k] / reach : 0;
+      const e = aev[k].d > 0 ? fmt(aev[k].n / aev[k].d) : '—';
       return `<div class="summary-row"><span class="swatch" style="background:${colors[k]}"></span>` +
         `<span class="lab">${esc(a.label)}</span><span class="num"><b>${(f * 100).toFixed(1)}%</b> · EV ${e}</span></div>`;
     }).join('');
@@ -4034,9 +4066,10 @@ export class Browser {
   }
 
   syncSegs() {
-    // one HANDS OF button per player: two, or three for a three-player spot
+    // One HANDS OF button per player.
     const seg = this.els.segPlayer;
     const np = this.np;
+    seg.closest?.('#view-browse')?.classList.toggle('players-4', np === 4);
     if (seg.querySelectorAll('button').length !== np) {
       const tip = seg.querySelector('button')?.dataset.tip || '';
       seg.replaceChildren(...this.everyPlayer().map(p => {
@@ -4053,15 +4086,15 @@ export class Browser {
       b.textContent = this.posLabel(p); // BB/BTN… when the spot knows them, else OOP/IP
     });
     this.els.handsTabs?.querySelectorAll('.htab[data-v="why"]').forEach(b => {
-      b.style.display = np === 3 ? 'none' : '';
+      b.style.display = np > 2 ? 'none' : '';
     });
     const tip = valueTip(this);
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
-      if (b.dataset.v === 'why') b.style.display = np === 3 ? 'none' : ''; // two players only
+      if (b.dataset.v === 'why') b.style.display = np > 2 ? 'none' : ''; // two players only
       // EQ and EXPLOIT say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
-      if (tips) b.dataset.tip = tips[np === 3 ? 1 : 0];
+      if (tips) b.dataset.tip = tips[np > 2 ? 1 : 0];
       if (b.dataset.v === 'ev') {
         b.dataset.chipTip ??= b.dataset.tip;
         b.dataset.tip = tip ? tip + ' Colors rank the hands shown from lowest to highest EV.' : b.dataset.chipTip;
@@ -4073,7 +4106,7 @@ export class Browser {
     const chart = this.els.eqCanvas?.closest('[data-tip]');
     if (chart) {
       chart.dataset.tip = chart.dataset.tip.replace(/equity vs [^)]*\)/,
-        np === 3 ? 'equity vs the ranges of the players still in the hand)' : "equity vs the opponent's range)");
+        np > 2 ? 'equity vs the ranges of the players still in the hand)' : "equity vs the opponent's range)");
     }
   }
 }
@@ -4159,6 +4192,20 @@ function evHeat(ev, range) {
 /** The EQ view's colour: red at 0% equity, green at 100%. */
 function eqHeat(eq) {
   return `hsl(${(eq * 130).toFixed(0)} 75% 52%)`;
+}
+
+function revealHistoryStep(el) {
+  const cur = el.querySelector('.hist-seg.current');
+  if (!cur) return;
+  const cr = cur.getBoundingClientRect(), er = el.getBoundingClientRect();
+  if (cr.left < er.left) el.scrollLeft -= er.left - cr.left + 8;
+  else if (cr.right > er.right) el.scrollLeft += cr.right - er.right + 8;
+}
+
+// Match the four-seat solver's Range lock. A hand's frequency depends on how
+// often the three opponents can all hold compatible cards on this line.
+function playWeight(hand, players, reach = hand.reach) {
+  return players === 4 ? reach * (hand.valid ?? 1) : reach;
 }
 
 function fmt(x) {

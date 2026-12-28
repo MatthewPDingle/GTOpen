@@ -1,6 +1,13 @@
 # Postflop API and player models
 
-The two-player and three-player endpoints, player models after the flop and position names. Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The two-, three- and four-player endpoints, player models after the flop and position names. See [AGENTS.md](../../AGENTS.md) for the rules that apply everywhere.
+
+Only one postflop spot can be open. The build and load routes under `/api/`,
+`/api/mw/` and `/api/mw4/` validate first, then use `replace_postflop` to stop
+the previous worker and install the new session. Keep the replacement under
+the same gate even across player counts. GET `/api/saves` lists all formats
+as `{name, players}`. Two files with the same name can have different counts.
+The page also reads older servers' separate lists.
 
 ## Two players
 
@@ -47,8 +54,8 @@ node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `l
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
 preserving suit isomorphism), `save|load {name}` (`GTOMW4` when carrying locks or explicit
 isomorphism settings), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
-loaded at a time: `/api/spot`, `/api/load`, `/api/mw/spot` and `/api/mw/load`
-each drop the other kind's session. Per-hand `eq` is showdown equity against
+loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
+each drop the other kinds' session. Per-hand `eq` is showdown equity against
 both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
 `others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
 same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
@@ -60,6 +67,53 @@ from its settings. So such a change needs a switch in `MwTreeConfig` that
 `save::read_head` sets for files that do not have it, as `old_unequal_stacks`
 does (issue 347: the all-in threshold and short all-ins with different stacks).
 
+## Four players
+
+`crates/server/src/multiway4_api.rs` connects [the exact CPU solver](../../crates/solver/src/multiway4/README.md)
+to Setup and Browse. The page offers 4 when server level is at least 48
+and GET `/api/mw4/status` exists. The loaded spot and the form can differ
+until a build or load succeeds.
+
+- POST `/api/mw4/estimate` and `spot` take four ranges, four stacks behind
+  and optional seat names in acting order. Use the same board, pot, sizing
+  rows, raise cap, percentages and optional ICM/bounties as for three players.
+  Pass `sizes` as one array of three street rows or four such arrays in
+  acting order. Preserve the latter when loading a native checkpoint.
+  Optional `dead` is a string of cards. There are no side gains. The algorithm
+  is `dcfr` or `pcfr+`. The latter needs a third arena.
+- Estimate builds the betting tree and showdown tables without the arenas.
+  Count ordered runouts against the node limit. Budget exact arena bytes
+  plus an allowance for retained tree data, in decimal MB. Thread scratch
+  is separate. Build chooses F32, then compressed if needed. Try turns,
+  rivers or short stacks first. A deep flop can exceed RAM even compressed.
+- `solve`, `stop`, `status`, `node`, `exploit` and the lock routes follow the
+  three-player shapes. Player indices are 0 through 3. Use the actual card
+  on a path, including a suit twin. Freeze, Range and Hands are available.
+  A Range lock weights hands by reach times the three opponents' compatible
+  mass (`valid`). Keep combo counts in units of hands.
+- Status reports net cash EV (root pot share less a quarter of the starting
+  pot) or ICM EV in chip equivalents. The four gaps are unilateral best
+  response gains. Divide their arithmetic mean by the starting pot and
+  multiply by 100 for `exploit_pct`. Editing locks clears that measurement.
+- `save` and `load` use `saves/<name>.gto4` (GTO4PF01). Optional UI labels
+  live inside the config. Native files can lack those labels. Load rechecks
+  tree, memory and the full checkpoint before replacing the open solve.
+- On a flop one round, one accuracy check or one look in Browse can take
+  minutes, so all three can be left at any dealt card (`iterate_until`,
+  `progress_until`, `node_view_until`, `exploit_view_until`). STOP leaves the
+  round and skips a last check that cannot be done within `LAST_WORDS`. A
+  first round that is left leaves the spot as built. Browse lets go of the
+  game when the page hangs up (`fourNode` in `web/js/api.js` does so when the
+  user goes on to another decision) or another spot replaces it.
+- The page speaks of memory only ("Needs about 43 MB of memory", "Too big for
+  this computer"), not of arenas or precision. The choice of algorithm is
+  under Advanced.
+
+Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests::`,
+`cargo test -p solver --lib --release --locked -- multiway4::` and
+`node tools/test_four_players.mjs`. Also run the three-player tests and
+the full server suite after changing session replacement.
+
 ## Browse EV with payouts or a side game
 
 [Issue 346](https://github.com/MatthewPDingle/GTOpen/issues/346#issuecomment-8131983994)
@@ -68,11 +122,12 @@ player's contribution in constant time, including on check-only lines.
 Show an EV only through `Solver::display_ev`, which also counts the
 [seven-deuce](#seven-deuce) prize a fold gives away. On the page
 `evMode(spot)` must know every setting `TreeConfig::chip_ev` knows.
-With three players use the actual fold value per hand when available.
+With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
 Keep the fit's common offset unchanged for bit stability. Test with
 `cargo test --locked -p solver --release --lib browse_` and the lock tests.
+Four players: `Payoffs::given_up` and `prices` in `multiway4/`.
 
 ## Player models after the flop
 

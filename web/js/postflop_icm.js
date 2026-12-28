@@ -1,6 +1,6 @@
 // Tournament (ICM) payoffs for postflop spots: a collapsible panel that turns
 // the spot request's `icm` on and off, on the Setup/Solve Postflop page for
-// two or three players; the Preflop Lab's flop exports fill it in. Bounties
+// two, three or four players; the Preflop Lab's flop exports fill it in. Bounties
 // are counted in starting bounties here too (preflop_bounties.js).
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
@@ -67,9 +67,9 @@ export function formatStacks(icm) {
 
 /**
  * Builds the panel after `anchor`. `seats` = 2 shows the chips-behind fields
- * (heads-up spots have one effective stack); 3-way spots take each stack
- * from the player rows. `setSeats` switches between the two. `seatNames`
- * gives the three players' names. `onChange` runs after every edit.
+ * (heads-up spots have one effective stack). Multiway spots take each stack
+ * from the player rows. `setSeats` changes the seat count. `seatNames`
+ * gives the players' names in acting order. `onChange` runs after every edit.
  */
 export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st', '2nd', '3rd'], onChange = () => {} } = {}) {
   // The on/off box always shows, so whether a spot uses tournament payouts
@@ -150,7 +150,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
     label.append(name, input);
     return { input, label, name };
   };
-  const own = [0, 1, 2].map(() => bountyBox('',
+  const own = [0, 1, 2, 3].map(() => bountyBox('',
     'This player’s bounty, counted in starting bounties: 3 is three times what everyone started with. '
     + 'Leave empty for the average.'));
   const average = bountyBox('Average bounty (x start)',
@@ -198,7 +198,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
     });
     average.label.hidden = start.label.hidden = !kind.value;
   }
-  const players = () => (seats === 3 ? seatNames() : ['OOP', 'IP']);
+  const players = () => (seats > 2 ? seatNames() : ['OOP', 'IP']);
   const changed = () => { render(); onChange(); };
   onBox.addEventListener('change', () => {
     if (!onBox.checked) releaseRake(true); // the user turned ICM off
@@ -228,7 +228,8 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
         if (behind.some(b => b.value.trim() === '')) throw new Error('ICM: give both players’ chips behind, or neither.');
         icm.behind = behind.map(b => Number(b.value));
       }
-      const names = players();
+      // A label can be edited or shared by two seats. Key bounties by seat.
+      const names = players().map((_, i) => String(i));
       const bounties = held?.seats.length === names.length ? held : spotBounties({
         bounty: kind.value, startBounty: start.input.value, avgBounty: average.input.value,
         rows: Object.fromEntries(names.map((n, i) => [n, own[i].input.value])),
@@ -259,9 +260,9 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
       render();
     },
     get on() { return onBox.checked; },
-    /** 2 shows the chips-behind boxes, 3 hides them (and leaves them out). */
+    /** Only heads-up needs separate chips-behind boxes. */
     setSeats(n) {
-      seats = n === 3 ? 3 : 2;
+      seats = n === 3 || n === 4 ? n : 2;
       for (const l of behindLabels) l.hidden = seats !== 2;
       render();
     },

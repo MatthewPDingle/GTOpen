@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.0 - 2026-12-28
+
+- Four players after the flop (beta). Setup/Solve Postflop has a 4 beside 2 and 3 under "Players": one range and one stack for each seat, side pots, rake, and tournament payouts with or without bounties.
+- It runs on the processor and is made for turns and rivers. A river takes seconds, a turn seconds to minutes. A flop needs far more memory and time, so keep it to short stacks and one bet size. Setup says how much memory the spot needs before you solve, and when it is too big for your computer.
+- Browse Postflop shows all four ranges with strategy, EV and equity, and EXPLOIT for each seat against the other three. NODE LOCKING takes percentages for the whole range or single hands you pick. Find best size, WHY, the reports and Practice are not there for four players yet.
+- Saving a four-player solve keeps its locks. Such a save does not open in an older GTOpen.
+- Two- and three-player spots give the same results as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull requests 379 and 389).
+
 ## 1.78.2 - 2026-12-28
 
 - A loaded solve could say "SETUP changed" though nobody had touched it, and the button then built the spot anew: the solution, the locks and the player model were gone. It happened when a range held a hand at less than 0.05%, as ranges copied in from elsewhere can, and with solves saved by the command-line tool. Refreshing the page had the same effect. Now such a solve goes on with RE-SOLVE like any other, for two players and for three.

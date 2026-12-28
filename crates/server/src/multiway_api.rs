@@ -10,11 +10,8 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock, Mutex,
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
-
-#[cfg(any(feature = "gpu", test))]
-use std::time::Duration;
 
 use axum::{
     extract::State,
@@ -40,7 +37,7 @@ use solver::{
 use crate::{bad_request, lock_unpoisoned, panic_msg, ApiError, AppState};
 
 /// Largest tree the builder will attempt (nodes).
-const MAX_NODES: usize = 150_000_000;
+pub(crate) const MAX_NODES: usize = 150_000_000;
 const SAVE_DIR: &str = "saves/3way";
 
 #[derive(Default)]
@@ -188,11 +185,11 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/saves", get(list_saves))
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SizeRow {
-    bet: String,
-    raise: String,
+pub(crate) struct SizeRow {
+    pub(crate) bet: String,
+    pub(crate) raise: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -230,7 +227,7 @@ pub struct MwSpotRequest {
 
 /// One seat name as it is kept: no markup characters, trimmed, capped to 12
 /// characters (matches `cleanName` in `web/js/positions.js`).
-fn clean_seat_name(name: &str) -> String {
+pub(crate) fn clean_seat_name(name: &str) -> String {
     let stripped: String = name
         .chars()
         .filter(|c| !matches!(c, '<' | '>' | '&' | '"' | '\'' | '`'))
@@ -274,6 +271,18 @@ fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
     }
 }
 
+pub(crate) fn shared_sizes(sizes: &[SizeRow]) -> Result<[StreetSizing; 3], String> {
+    let mut streets: [StreetSizing; 3] = Default::default();
+    for (i, row) in sizes.iter().take(3).enumerate() {
+        streets[i] = StreetSizing {
+            bet: parse_sizes(&row.bet)?,
+            raise: parse_sizes(&row.raise)?,
+            donk: Vec::new(),
+        };
+    }
+    Ok(streets)
+}
+
 fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     if req.starting_pot.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
         || req
@@ -286,14 +295,7 @@ fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     if !(0.0..=100.0).contains(&req.rake_pct) {
         return Err("rake % must be between 0 and 100".into());
     }
-    let mut streets: [StreetSizing; 3] = Default::default();
-    for (i, row) in req.sizes.iter().take(3).enumerate() {
-        streets[i] = StreetSizing {
-            bet: parse_sizes(&row.bet)?,
-            raise: parse_sizes(&row.raise)?,
-            donk: Vec::new(),
-        };
-    }
+    let streets = shared_sizes(&req.sizes)?;
     let mut t = MwTreeConfig::uniform(req.starting_pot, req.stacks[0], &[], &[]);
     t.stacks = req.stacks;
     t.rake_pct = req.rake_pct / 100.0;
@@ -430,16 +432,10 @@ pub(crate) fn drop_session() {
     }
 }
 
-/// Called from heads-up `build_spot` / `load_solve` to enforce one postflop
-/// spot at a time without clobbering parallel multiway unit tests.
-pub(crate) fn drop_session_from_hu() {
-    #[cfg(test)]
-    let _mw = MW_TEST_LOCK.blocking_lock();
-    drop_session();
-}
-
+/// HU builds in unrelated tests must not replace the multiway sessions
+/// held by a test that is exercising either set of routes.
 #[cfg(test)]
-static MW_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static MW_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn lock_sigma_bytes(s: &MwSolver) -> u64 {
     s.locks.values().map(|v| v.len() as u64 * 4).sum()
@@ -530,17 +526,6 @@ fn install(
     st.clone()
 }
 
-/// Unloads whatever postflop spot is loaded, heads-up or 3-way.
-async fn drop_all(app: &Arc<AppState>) -> Result<(), ApiError> {
-    let app = app.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::stop_current(&app, true);
-        drop_session();
-    })
-    .await
-    .map_err(|e| bad_request(e.to_string()))
-}
-
 async fn build(
     State(app): State<Arc<AppState>>,
     Json(mut req): Json<MwSpotRequest>,
@@ -559,7 +544,10 @@ async fn build(
     .map_err(bad_request)?;
     let info = tree_info(&spot, secs);
     let tree_mb = spot.tree.bytes() as f64 / 1e6;
-    let cap = ram_cap_mb() + arena_credit_mb() + crate::old_arena_credit_mb(&app);
+    let cap = ram_cap_mb()
+        + arena_credit_mb()
+        + crate::old_arena_credit_mb(&app)
+        + crate::multiway4_api::arena_credit_mb();
     if info.arena_mb + tree_mb > cap {
         return Err(bad_request(format!(
             "this tree needs {:.0} MB of solver memory + {tree_mb:.0} MB of tree, over the RAM cap of {cap:.0} MB; \
@@ -567,36 +555,31 @@ async fn build(
             info.arena_mb
         )));
     }
-    drop_all(&app).await?;
-    let solver =
-        tokio::task::spawn_blocking(move || MwSolver::new(Arc::new(spot), Storage::Compressed))
-            .await
-            .map_err(|e| bad_request(e.to_string()))?;
-    let info_out = info.clone();
-    tokio::task::spawn_blocking(move || {
-        install(solver, info, "ready", Some(req), None);
+    crate::replace_postflop(app, move |_, old| {
+        drop(old);
+        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
+        install(solver, info.clone(), "ready", Some(req), None);
+        Ok(info)
     })
     .await
-    .map_err(|e| bad_request(e.to_string()))?;
-    Ok(Json(info_out))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SolveRequest {
+pub(crate) struct SolveRequest {
     #[serde(default = "default_iters")]
-    max_iterations: u32,
+    pub(crate) max_iterations: u32,
     #[serde(default = "default_target")]
-    target_exploit_pct: f64,
+    pub(crate) target_exploit_pct: f64,
     /// Measure the accuracy every so many rounds. Left out (the page does),
     /// the solve works out by itself when to look (`CheckPlan`).
     #[serde(default)]
-    check_every: Option<u32>,
+    pub(crate) check_every: Option<u32>,
     /// auto | gpu | cpu
     #[serde(default)]
-    engine: Option<String>,
+    pub(crate) engine: Option<String>,
     #[serde(default)]
-    algorithm: Option<String>,
+    pub(crate) algorithm: Option<String>,
 }
 fn default_iters() -> u32 {
     1000
@@ -860,27 +843,24 @@ fn first_pass(
     }
 }
 
-/// How long a stopped solve on the card may go on: for its last accuracy
-/// check, or for the round without which it has nothing to show. A card on
-/// which either takes longer is given back without.
-#[cfg(any(feature = "gpu", test))]
+/// How long a stopped solve on the card, or of four players, may go on: for
+/// its last accuracy check, or for the round without which it has nothing to
+/// show. Where either takes longer it ends without.
 const LAST_WORDS: Duration = Duration::from_secs(10);
 
-/// When a solve on the card has to come to its end.
-#[cfg(any(feature = "gpu", test))]
-struct LastWords<'a> {
-    stop: &'a AtomicBool,
+/// When a stopped solve has to come to its end.
+pub(crate) struct LastWords<'a> {
+    pub(crate) stop: &'a AtomicBool,
     /// Nobody wants its last words: another spot takes its place.
-    discard: &'a AtomicBool,
+    pub(crate) discard: &'a AtomicBool,
     /// When STOP was first seen.
-    stopped: std::cell::Cell<Option<Instant>>,
+    pub(crate) stopped: Mutex<Option<Instant>>,
 }
 
-#[cfg(any(feature = "gpu", test))]
 impl LastWords<'_> {
     /// Whether to give up on work that began at `began` and takes `whole`:
     /// after STOP, as soon as it cannot be done in time any more.
-    fn too_late(&self, began: Instant, whole: Duration) -> bool {
+    pub(crate) fn too_late(&self, began: Instant, whole: Duration) -> bool {
         if self.discard.load(Ordering::Relaxed) {
             return true;
         }
@@ -888,8 +868,7 @@ impl LastWords<'_> {
             return false;
         }
         let now = Instant::now();
-        let stopped = self.stopped.get().unwrap_or(now);
-        self.stopped.set(Some(stopped));
+        let stopped = *lock_unpoisoned(&self.stopped).get_or_insert(now);
         now.max(began + whole) >= stopped + LAST_WORDS
     }
 }
@@ -1318,9 +1297,9 @@ async fn node(Json(req): Json<NodeRequest>) -> Result<Json<MwNodeView>, ApiError
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExploitRequest {
-    path: Vec<PathStep>,
-    exploiter: usize,
+pub(crate) struct ExploitRequest {
+    pub(crate) path: Vec<PathStep>,
+    pub(crate) exploiter: usize,
 }
 
 async fn exploit(Json(req): Json<ExploitRequest>) -> Result<Json<ExploitView>, ApiError> {
@@ -1338,18 +1317,18 @@ async fn exploit(Json(req): Json<ExploitRequest>) -> Result<Json<ExploitView>, A
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct MwLockRequest {
-    path: Vec<PathStep>,
-    mode: LockMode,
+pub(crate) struct MwLockRequest {
+    pub(crate) path: Vec<PathStep>,
+    pub(crate) mode: LockMode,
     #[serde(default)]
-    label: String,
+    pub(crate) label: String,
     #[serde(default)]
-    lock_path: bool,
+    pub(crate) lock_path: bool,
     #[serde(default)]
-    lock_path_own: bool,
+    pub(crate) lock_path_own: bool,
 }
 
-fn mw_lock_edit_label(mode: &LockMode, at: &str, frozen: usize) -> String {
+pub(crate) fn mw_lock_edit_label(mode: &LockMode, at: &str, frozen: usize) -> String {
     let what = match mode {
         LockMode::Freeze => "Lock as solved".to_string(),
         LockMode::Range { .. } => "Lock frequencies".to_string(),
@@ -1663,7 +1642,10 @@ async fn load(
     // Vet the file (header, algo, tree node limit, RAM cap, exact payload length)
     // BEFORE dropping the loaded spot so a bad/truncated/oversized save cannot
     // destroy unsaved work.
-    let cap = ram_cap_mb() + arena_credit_mb() + crate::old_arena_credit_mb(&app);
+    let cap = ram_cap_mb()
+        + arena_credit_mb()
+        + crate::old_arena_credit_mb(&app)
+        + crate::multiway4_api::arena_credit_mb();
     let probe = path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         let f = std::fs::File::open(&probe).map_err(|e| format!("{}: {e}", probe.display()))?;
@@ -1686,23 +1668,16 @@ async fn load(
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    drop_all(&app).await?;
-    let (s, hdr, secs) = tokio::task::spawn_blocking(move || {
+    crate::replace_postflop(app, move |_, old| {
+        drop(old);
         let t0 = Instant::now();
         let f = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let (s, hdr) =
             solver::multiway::save::load_with_limit(f, Storage::Compressed, Some(MAX_NODES))?;
-        Ok::<_, String>((s, hdr, t0.elapsed().as_secs_f64()))
+        let info = tree_info_for_solver(&s, t0.elapsed().as_secs_f64());
+        Ok(install(s, info, "done", None, hdr.exploit_pct_pot))
     })
     .await
-    .map_err(|e| bad_request(e.to_string()))?
-    .map_err(bad_request)?;
-    let info = tree_info_for_solver(&s, secs);
-    let st =
-        tokio::task::spawn_blocking(move || install(s, info, "done", None, hdr.exploit_pct_pot))
-            .await
-            .map_err(|e| bad_request(e.to_string()))?;
-    Ok(Json(st))
 }
 
 #[derive(Serialize)]
@@ -1713,7 +1688,15 @@ struct SaveEntry {
     exploit_pct: Option<f64>,
 }
 
+pub(crate) fn saved_names() -> Vec<String> {
+    saved_entries().into_iter().map(|s| s.name).collect()
+}
+
 async fn list_saves() -> Json<Vec<SaveEntry>> {
+    Json(saved_entries())
+}
+
+fn saved_entries() -> Vec<SaveEntry> {
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(SAVE_DIR) {
         for e in rd.flatten() {
@@ -1739,7 +1722,7 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
         }
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    Json(out)
+    out
 }
 
 #[cfg(test)]
@@ -1847,7 +1830,7 @@ mod last_words_tests {
         assert!(!last_words.too_late(before, secs(12)));
 
         // the time runs from STOP on, however little the next step takes
-        last_words.stopped.set(now.checked_sub(secs(11)));
+        *lock_unpoisoned(&last_words.stopped) = now.checked_sub(secs(11));
         assert!(last_words.too_late(now, Duration::ZERO));
 
         stop.store(false, Ordering::Relaxed);

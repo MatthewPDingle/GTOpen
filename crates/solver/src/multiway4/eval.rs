@@ -17,6 +17,7 @@ use super::{
     ordered,
     pairs::{Mass, CANCELLATION},
     payoff::{Pot, Prizes, WinnerValues},
+    solver::Exit,
     tree::{Kind, NP},
 };
 use std::cell::RefCell;
@@ -552,6 +553,7 @@ pub(super) fn equity(
     live: u8,
     p: usize,
     reach: Reach<'_>,
+    exit: &Exit<'_>,
 ) -> Vec<f64> {
     let b = &spot.boards[board];
     let mut result = vec![0.0; spot.hands[p].len()];
@@ -573,7 +575,10 @@ pub(super) fn equity(
     } else {
         let (deals, denom) = spot.deals(board, true);
         for d in deals {
-            let sub = equity(spot, d.board, live, p, reach);
+            if exit.now() {
+                break;
+            }
+            let sub = equity(spot, d.board, live, p, reach, exit);
             for (x, y) in result.iter_mut().zip(sub) {
                 *x += y;
             }

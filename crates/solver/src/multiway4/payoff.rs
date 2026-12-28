@@ -30,6 +30,8 @@ pub(super) struct Payoffs {
     pub scale: f64,
     pub equity: Vec<f64>,
     pub tables: Vec<Option<Arc<Table>>>,
+    /// Prices final stacks, from these stacks at the root.
+    icm: Option<(IcmPricer, [f64; NP])>,
 }
 
 fn layers(node: &Node, cfg: &Mw4TreeConfig) -> Table {
@@ -187,8 +189,30 @@ impl Payoffs {
         }
         Ok(Self {
             scale,
-            equity: pricer.map_or_else(Vec::new, |p| p.start_equity().to_vec()),
+            equity: pricer
+                .as_ref()
+                .map_or_else(Vec::new, |p| p.start_equity().to_vec()),
             tables,
+            icm: pricer.map(|p| (p, reference)),
         })
+    }
+
+    /// Browse's zero for p where p has no fold, as with three players: each
+    /// live opponent in turn takes the whole pot now, with equal weight.
+    /// A bet nobody has called yet is part of the pot p gives up.
+    pub fn given_up(&self, node: &Node, live: u8, p: usize) -> f64 {
+        let Some((pricer, reference)) = &self.icm else {
+            return -node.put[p];
+        };
+        let pot = node.put.iter().sum::<f64>();
+        let lost: Vec<f64> = (0..NP)
+            .filter(|&w| w != p && live & (1 << w) != 0)
+            .map(|w| {
+                let mut after: [f64; NP] = std::array::from_fn(|i| reference[i] - node.put[i]);
+                after[w] += pot;
+                pricer.value(&after, |_| 1 << w)[p]
+            })
+            .collect();
+        lost.iter().sum::<f64>() / lost.len() as f64
     }
 }

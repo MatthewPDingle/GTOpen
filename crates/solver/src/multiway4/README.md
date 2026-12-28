@@ -49,7 +49,8 @@ postflop action order. The API is independent of the three-seat solver.
   check all lengths, indices and weights before pricing. Terminal CFVs
   are unnormalized. Internal traversals use the same kernels directly.
 - `node_view` and `exploit_view` accept concrete `PathStep` actions and
-  cards, including suit twins. Hand EV uses the current pot-share convention.
+  cards, including suit twins. Hand EV is measured from giving up the
+  pot now, so a fold is 0. Players who are out get none.
   Weight range averages by `reach * valid`. If tiny priors underflow the
   shared f32 `reach` or `valid` fields, use the averages from
   `exploit_view` and `solver.compatible_mass(path, seat)` for the f64
