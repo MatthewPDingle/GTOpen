@@ -29,7 +29,7 @@ use solver::{
     Solver,
 };
 
-use crate::{bad_request, lock_unpoisoned, ApiError, AppState};
+use crate::{bad_request, browse_lock, lock_unpoisoned, ApiError, AppState};
 
 /// Finished splits kept for a return to the same decision.
 const CACHE: usize = 8;
@@ -206,7 +206,7 @@ fn run(
     let locks = lock_gen.load(Ordering::Relaxed);
     let runs = lock_unpoisoned(&app.status).solves;
     let plan = {
-        let mut s = lock_unpoisoned(solver);
+        let mut s = browse_lock(solver);
         // the pieces lean on suit-symmetric strategies, as /api/node does
         s.ensure_symmetric();
         if let Some(rare) = s.rare_step(&req.path).map_err(bad_request)? {
@@ -235,7 +235,7 @@ fn run(
     }
     // Validate `req.groups` before `line_copy` so bad groups never pay for a
     // private solve; `copy` shares the same `Arc<Spot>`, so `acc` fits both.
-    let mut acc = lock_unpoisoned(solver)
+    let mut acc = browse_lock(solver)
         .reasons_acc(&plan, &req.groups)
         .map_err(bad_request)?;
 
@@ -246,7 +246,7 @@ fn run(
             .is_some_and(|s| Arc::ptr_eq(&s.solver, solver));
         !still_loaded
             || lock_gen.load(Ordering::Relaxed) != locks
-            || lock_unpoisoned(solver).iteration != plan.iteration
+            || browse_lock(solver).iteration != plan.iteration
     };
     let total = plan.len();
     let copy = if plan.unsolved().is_empty() {
@@ -295,7 +295,7 @@ fn run(
                 c.reasons_step(work, done..end, &req.groups, &mut acc);
             }
             None => {
-                let s = lock_unpoisoned(solver);
+                let s = browse_lock(solver);
                 if s.iteration != plan.iteration {
                     drop(s);
                     set(WhyProgress::default());
@@ -431,7 +431,7 @@ fn line_copy(
     }
     const CANNOT: &str = "WHY cannot work out the line the range hardly plays here";
     let mut copy = {
-        let s = lock_unpoisoned(solver);
+        let s = browse_lock(solver);
         if let Err(need_mb) = crate::room_for_copy(&s) {
             return Err(bad_request(format!(
                 "{CANNOT}: it needs {need_mb:.0} MB of free memory."
