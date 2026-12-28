@@ -88,7 +88,7 @@ above.
 - A raise of the player's own bet counts as a bet of 27% of its size, an all-in as
   one of half its size.
 - The hands that stay in raise as often at every size as they do at the usual one.
-- A profile without "fold vs pot-size bet", such as every one saved before 1.85.0,
+- A profile without "fold vs pot-size bet", such as every one saved before 1.86.0,
   minds the size like most players. The locks of a solve are strategies, so a solve
   or a save keeps the model it was made with until a model is put on it again.
 

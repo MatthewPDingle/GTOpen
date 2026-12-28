@@ -23,7 +23,9 @@ POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at.
+last `history` point belong to the iteration it stopped at. `/api/node` answers
+while a solve runs, and `shown_pct` in the status says how accurate what it
+reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
 ## Seven-deuce
 
@@ -48,7 +50,7 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
 max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
 side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`, `solves`, `locks_moved`), `node {path}`, `exploit {path, exploiter}`,
+(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
@@ -98,6 +100,8 @@ until a build or load succeeds.
   pot) or ICM EV in chip equivalents. The four gaps are unilateral best
   response gains. Divide their arithmetic mean by the starting pot and
   multiply by 100 for `exploit_pct`. Editing locks clears that measurement.
+  There is no `shown_pct` in it, so Browse neither opens by itself nor
+  refreshes while a solve runs.
 - `save` and `load` use `saves/<name>.gto4` (GTO4PF01). Optional UI labels
   live inside the config. Native files can lack those labels. Load rechecks
   tree, memory and the full checkpoint before replacing the open solve.
@@ -169,7 +173,7 @@ that stay (`raise_at`). The numbers are counted, not judged:
 `postflop_context.js` together (the page's test compares the two). `fold_to_pot`
 (optional) is one player's own fold to a pot-size bet, the average of the
 streets. The same number as `fold_to_bet` gives a player who does not look at
-the size at all, which is how every model played until 1.84.0. A solve or a save
+the size at all, which is how every model played until 1.85.0. A solve or a save
 keeps the locks a model gave it; only putting a model on uses these rules. Spots
 for three and four players have no models.
 
