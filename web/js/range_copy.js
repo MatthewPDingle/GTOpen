@@ -63,7 +63,9 @@ let what = 'range';
 /** The button in `wrap` and its menu. `ranges()` is read when the menu opens:
  *  [{ name, entries, strategy }], the first for every hand that gets here, the
  *  others for the actions. Only those have a `strategy`: how often each hand
- *  that is here takes the action. With none the menu stays shut. */
+ *  that is here takes the action. With none the menu stays shut. Returns what to
+ *  call when the grid is drawn: an open menu then follows it (a step back with
+ *  Backspace, a solve that goes on), so it never copies another decision. */
 export function initRangeCopy(wrap, ranges) {
   const [button, menu] = wrap.children;
   const open = on => {
@@ -123,13 +125,12 @@ export function initRangeCopy(wrap, ranges) {
     }));
     menu.replaceChildren(...(acts.length ? [choice] : []), caption, ...lines);
   };
-  button.addEventListener('click', () => {
-    if (!menu.classList.contains('hidden')) return open(false);
+  const show = () => {
     const list = ranges();
-    if (!list.length) return;
-    fill(list);
-    open(true);
-  });
+    if (list.length) fill(list);
+    open(list.length > 0);
+  };
+  button.addEventListener('click', () => (menu.classList.contains('hidden') ? show() : open(false)));
   document.addEventListener('click', e => { if (!wrap.contains(e.target)) open(false); });
   wrap.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || menu.classList.contains('hidden')) return;
@@ -137,4 +138,11 @@ export function initRangeCopy(wrap, ranges) {
     open(false);
     button.focus();
   });
+  return () => {
+    if (menu.classList.contains('hidden')) return;
+    const at = [...menu.querySelectorAll('button')].indexOf(document.activeElement);
+    show();
+    // the lines are new: the keyboard stays on the one it was on
+    if (at >= 0) (menu.querySelectorAll('button')[at] || button).focus({ preventScroll: true });
+  };
 }

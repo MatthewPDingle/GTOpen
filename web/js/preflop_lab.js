@@ -179,6 +179,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     '<path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
     '<circle cx="8" cy="11.7" r=".85" fill="currentColor"/></svg>';
   els.nodeTitle.before(reachWarning);
+  let refreshCopyMenu = () => {}; // an open "copy range" menu follows the chart
   const nodeEvidence = document.createElement('div');
   nodeEvidence.id = 'pfl-node-evidence';
   nodeEvidence.className = 'hidden';
@@ -3852,6 +3853,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function hideGrid() {
     els.grid.classList.add('hidden');
     els.fillSeg.classList.add('hidden');
+    els.copyRange?.classList.add('hidden'); // nothing to copy without a chart
+    refreshCopyMenu();
     els.rangeSeg.innerHTML = '';
     els.legend.innerHTML = '';
     els.gridCap.innerHTML = '';
@@ -3934,6 +3937,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
     }
     paintGridText(els.grid);
+    els.copyRange?.classList.remove('hidden');
+    refreshCopyMenu();
   }
 
 
@@ -3941,7 +3946,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
    *  decision, those that take each action and how often a hand does. */
   function copyRanges() {
     const v = S.view, acts = v?.kind === 'action';
-    if (!v) return []; // the chart is still on its way
+    if (!v || els.grid.classList.contains('hidden')) return []; // no chart (yet)
     const who = seatShown()(acts ? v.actor_pos : v.positions[S.rangeSeat]);
     const reach = (acts ? v.reach : v.reaches_all?.[S.rangeSeat]) || [];
     const chart = at => classEntries((i, j) => at((12 - i) * 13 + (12 - j)));
@@ -3955,7 +3960,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       })),
     ];
   }
-  if (els.copyRange) initRangeCopy(els.copyRange, copyRanges);
+  if (els.copyRange) refreshCopyMenu = initRangeCopy(els.copyRange, copyRanges);
 
   function renderLegend(v, colors) {
     els.legend.innerHTML =

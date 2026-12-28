@@ -645,8 +645,9 @@ textarea {
 .vm-item:disabled { background: none; color: var(--ink-dim); cursor: default; }
 /* the menu of "copy range": a range and its combos on each line */
 .copy-menu { white-space: nowrap; }
-.pfl-gridbar .copy-menu, .copy-menu.flip { right: auto; left: 0; }
-.pfl-gridbar .copy-menu.flip { right: 0; left: auto; }
+.copy-menu.flip { right: auto; left: 0; }
+/* on the title's line in the Preflop Lab, no higher than the title */
+.pfl-nodehead .view-menu-btn { padding: 2px 9px; font-size: 10px; }
 .copy-menu .seg { margin: 4px 6px 2px; }
 .copy-menu .seg button { flex: 1; }
 .copy-menu .vm-cap { padding: 5px 10px 3px; font-size: 10px; text-align: right; color: var(--ink-dim); }
@@ -1695,7 +1696,6 @@ button.lb-go:hover { background: var(--panel2); }
   .pfl-grid-wrap { flex-basis: 100%; }
 }
 .pfl-gridbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 6px; }
-#pfl-rangeseg:empty { display: none; }
 .pfl-model-manager-open { margin-bottom: 8px; }
 .pfl-model-manager { width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; box-sizing: border-box;
   border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); color: var(--ink); font: 12px var(--font-body); box-shadow: 0 16px 60px #0009; }

@@ -25,7 +25,9 @@ Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
 clipboard as Setup's range box writes it: every hand that gets here, its part
 that takes one action, or that action's strategy: how often a hand takes it once
 it is here (issue 413; `copyRanges` in `browse.js` and `preflop_lab.js` say what
-is offered). A hand that does not get here has no strategy to copy. `navigator.clipboard` is only there on https and on the
+is offered). A hand that does not get here has no strategy to copy. In EXPLOIT it copies
+the best reply, as the grid shows it. An open menu follows the grid (what
+`initRangeCopy` returns is called on every paint). `navigator.clipboard` is only there on https and on the
 computer itself, so a phone that opens GTOpen over the network copies the old
 way (`execCommand`). Page only.
 

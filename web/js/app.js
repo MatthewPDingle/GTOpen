@@ -1686,7 +1686,7 @@ const browser = new Browser({
 }, { onError: reportError, currentSpot: () => state.builtSpot });
 // expose for console debugging / tooling
 window.browser = browser;
-initRangeCopy($('copy-range'), () => browser.copyRanges());
+browser.onGrid = initRangeCopy($('copy-range'), () => browser.copyRanges());
 // the list of locks offers the solve button by its current name, and says so
 // when that button would rebuild the tree (and drop the locks)
 browser.solveInfo = () => ({
@@ -1772,8 +1772,7 @@ function syncViewMenu() {
   viewMenu.querySelectorAll('[data-orient]').forEach(b =>
     b.classList.toggle('sel', (b.dataset.orient === 'vertical') === browser.comboRows));
 }
-viewMenuBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
+viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
   if (open) syncViewMenu();
@@ -1787,7 +1786,7 @@ viewMenu.querySelectorAll('.vm-item').forEach(b =>
     browser.renderMatrix();
   }));
 document.addEventListener('click', (e) => {
-  if (!viewMenu.classList.contains('hidden') && !e.target.closest('.view-menu-wrap')) {
+  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) {
     viewMenu.classList.add('hidden');
     viewMenuBtn.classList.remove('open');
   }

@@ -52,12 +52,23 @@ const gone = browser();
 gone.view.players[0].hands.push(hand('2d', '2c', 0, [0.5, 0.5]));
 assert.deepEqual(plays(gone), plays(browser()), 'a hand that does not get here has no strategy to copy');
 
+// EXPLOIT: the best reply the grid shows, not the solve's play
+const best = over => browser({
+  mode: 'exploit', path: [], exploitUnavailable: () => false,
+  exploit: { exploiter: 0, player: 0, _path: '[]', hands: [{ ...hand('Ah', 'Kh', 1), br_strategy: [0, 1] }, { ...hand('7d', '7c', 0.5), br_strategy: [1, 0] }] },
+  ...over,
+});
+assert.deepEqual(read(best()), [
+  ["all of BB's hands here", 'AhKh,7d7c:0.5'], ["BB's best reply: Check", '7d7c:0.5'], ["BB's best reply: Bet 45 (75%)", 'AhKh'],
+]);
+assert.deepEqual(best({ exploit: null }).copyRanges(), [], 'the best reply is still on its way');
+
 // ---- the menu: a range or a strategy, and the choice stays for the next time ----
 document.body.innerHTML = '<div id="toast"></div><div id="wrap"><button aria-expanded="false">copy range</button><div class="view-menu copy-menu hidden"></div></div>';
 const wrap = document.getElementById('wrap'), [button, menu] = wrap.children;
 let copied = '', list = () => browser().copyRanges();
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async t => { copied = t; } } } });
-initRangeCopy(wrap, () => list());
+const follow = initRangeCopy(wrap, () => list());
 const lines = () => menu.querySelectorAll('.vm-item').map(b => b.textContent + (b.disabled ? ' (off)' : ''));
 const pick = async (what, k) => {
   if (menu.classList.contains('hidden')) await button.click();
@@ -81,6 +92,17 @@ await button.click();
 assert.deepEqual(lines(), ["all of BTN's hands here0.4"], 'no action here, so only the hands');
 assert.equal(menu.querySelectorAll('.seg').length, 0);
 assert.equal((await pick(null, 0))[0], 'QsQd:0.4');
+
+// ---- an open menu follows the grid, a shut one stays shut ----
+list = () => browser().copyRanges();
+follow();
+assert.equal(menu.classList.contains('hidden'), true);
+menu.classList.remove('hidden');
+follow();
+assert.deepEqual(lines(), ['BB: Check50.0%', 'BB: Bet 45 (75%)50.0%'], 'the lines of the decision on the grid now');
+list = () => [];
+follow();
+assert.equal(menu.classList.contains('hidden'), true, 'nothing to copy any more');
 
 // ---- both pages have the button with its menu behind it ----
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
