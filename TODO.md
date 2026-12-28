@@ -351,9 +351,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
   (docs/technical_reference.md, "Per-seat stacks and side pots").
 - **3-way table as the default?** `three_way_table_v1` is opt-in; decide
   after comparing it with `coupled_deck_v1` on standard 3-handed spots.
-- **External range import**: paste-parse the copy formats of popular
-  solvers/trainers into the range editor (mostly compatible with the
-  existing text syntax already).
 - **Safe re-solve gadget for SEND TO POSTFLOP**: exporting a subgame and
   solving it in isolation is "unsafe" subgame solving (fine for study);
   add an optional maxmargin/reach-style resolve (Libratus lineage) that
@@ -486,7 +483,7 @@ same exploitability, before keeping any of them.
 - **When averaging starts.** Start the strategy average late, or restart
   it once, and see whether a target is reached in fewer rounds.
 - **Browse before the solve is done.** DONE 2026-12-28 for two and three
-  players (1.81.0, `web/js/live_solve.js`; docs/agents/browse-and-page.md).
+  players (1.84.0, `web/js/live_solve.js`; docs/agents/browse-and-page.md).
 
 ### Study features
 
@@ -526,8 +523,8 @@ same exploitability, before keeping any of them.
 
 - **Read PioSOLVER's files.** Tree configuration files (the `#Key#Value`
   header) into Setup, and a folder of ranges with one file per action,
-  named by its line, into the Preflop Lab as a range set. Item 8's
-  "External range import" is the small version of this.
+  named by its line, into the Preflop Lab as a range set. (Ranges copied
+  as text can be pasted into Setup since 1.83.0.)
 - **Report export.** CSV of a report per flop, per hand class and per
   combo, in the layout other tools already read.
 - **A text interface for scripts.** A solver that can be driven line by

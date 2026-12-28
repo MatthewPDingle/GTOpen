@@ -1,6 +1,6 @@
 // My Hands, a check on the real page code (web/js/my_hands.js) against a small
 // server that is made up here: what one session, one preflop game or one page
-// has is never taken for another's.
+// has is never taken for another's, and no page writes away another one's hands.
 // node tools/test_hand_run.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,11 +11,13 @@ import { act, newDraft, play, toHand } from '../web/js/live_hand.js';
 // ----- the server: two sessions, a preflop game, and a worker that is told when it is done -----
 const read = f => readHistory(readFileSync(new URL(`./fixtures/${f}.txt`, import.meta.url), 'utf8')).hands;
 const SEATS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
-/** A game in which the first call of a raise ends the betting. */
+/** A game in which the first call of a raise ends the betting, or with `of3` the big blind's: a flop of three. */
+let of3 = false;
 function node(path) {
   const did = path.map(k => ['fold', 'call', 'raise'][k]), raised = did.indexOf('raise');
   const live = SEATS.map((_, i) => did[i] !== 'fold');
-  if (raised >= 0 && did.at(-1) === 'call') {
+  if (of3 && path.length >= 6) return { kind: 'pot_share', live, exportable3: true, reaches_all: live.map(x => (x ? Array(169).fill(0.4) : [])), actions: [] };
+  if (!of3 && raised >= 0 && did.at(-1) === 'call') {
     const two = SEATS.map((_, i) => i === raised || i === did.length - 1);
     return { kind: 'pot_share', live: two, exportable: true, reaches_all: two.map(x => (x ? Array(169).fill(0.4) : [])), actions: [] };
   }
@@ -28,7 +30,7 @@ function node(path) {
 }
 const db = new Map(), asked = [], failing = new Set();   // `failing`: paths whose next request does not get through
 let running = null, done = 0, ran = null, shares = false;
-let walked = () => {};   // told of every decision of the Lab that is asked for
+let walked = () => {};   // told of every decision of the Lab that is asked for, which waits for what it returns
 let late = null;   // the results of a running check are on their way until this promise is kept
 let config = { positions: SEATS, stack: 100, posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
 const routes = {
@@ -41,12 +43,14 @@ const routes = {
   },
   '/api/hands/save': b => { const was = db.get(b.name); db.set(b.name, { ...was, doc: b.doc, results: b.fresh ? {} : was?.results || {} }); return { ok: true }; },
   '/api/hands/note': b => { const s = db.get(b.name); s.notes = { ...s.notes, [b.id]: { note: b.note } }; return { ok: true }; },
+  '/api/hands/delete': b => { db.delete(b.name); return { ok: true }; },
   '/api/hands/run': b => { running = b.name; ran = b; return { ok: true }; },
   '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
   '/api/share': () => ({ on: true, hands: true }),
   '/api/preflop/session': () => ({ config, state: 'done', iteration: 500, seats: [] }),
-  '/api/preflop/node': async b => { walked(); await wait(0); return node(b.path || []); },
+  '/api/preflop/node': async b => { await walked(); await wait(0); return node(b.path || []); },
   '/api/preflop/action-evs': () => ({ evs: Array.from({ length: 3 * 169 }, (_, i) => Math.floor(i / 169)) }),
+  '/api/preflop/export3': () => ({ ranges: ['AA,T9o', 'KK,T9o', 'QQ'], rake_pct: 5, rake_cap: 3 }),
   '/api/preflop/export': () => ({ range_oop: 'AA,AQo,KJo', range_ip: 'AA,AQo,KJo', pot_bb: 5.5, eff_stack_bb: 97.5, positions: ['BB', 'BTN'] }),
 };
 globalThis.fetch = async (url, opt = {}) => {
@@ -59,12 +63,12 @@ globalThis.fetch = async (url, opt = {}) => {
 
 const { initMyHands } = await import('../web/js/my_hands.js');
 /** One open page, with the clicks the test needs. */
-async function page() {
+async function page(listed = true) {
   const els = Object.fromEntries(['main', 'sessions', 'drop', 'file', 'liveOpen', 'live', 'addNote', 'count'].map(k => [k, new El('div')]));
   document.body.append(...Object.values(els));
   const app = initMyHands({ els, toast: text => assert.fail(text), openHand() {}, namesLab: () => shares });
   await app.show();
-  await until('the sessions are listed', () => els.sessions.querySelector('.mh-lib'));
+  if (listed) await until('the sessions are listed', () => els.sessions.querySelector('.mh-lib'));
   return {
     app, els, text: () => words(els.main),
     open: async name => { await els.sessions.querySelector(`.mh-lib[data-name="${name}"]`).click(); await wait(30); },
@@ -89,6 +93,97 @@ const doneB = () => ({
   results: Object.fromEntries(B.map(h => [h.id, { ok: true, decisions: [LOST], cut: null }])),
 });
 const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summary: { hands: A.length } }, results: {} });
+// a hand whose flop three players saw, the user in the big blind, and what a check from before 1.81 kept of it: no job
+const three = id => ({
+  id, date: '2026-12-28 20:00', bb: 1, n: 6, hero: 5, cards: ['Td', '9s'], ante: 0, posts: [0, 0, 0, 0, 0.5, 1], seats: SEATS.map(pos => ({ pos, stack: 100 })),
+  pre: [...[0, 1, 2].map(p => ({ p, a: 'fold' })), { p: 3, a: 'raise', to: 2.5 }, { p: 4, a: 'call', to: 2.5 }, { p: 5, a: 'call', to: 2.5 }],
+  flop: [{ p: 4, a: 'check' }, { p: 5, a: 'check' }, { p: 3, a: 'bet', to: 5 }, { p: 4, a: 'fold' }, { p: 5, a: 'call', to: 5 }], turn: [], river: [], board: ['9d', '8d', '4s'],
+});
+const pre3 = { decisions: [], cut: null, end: { kind: 'pot_share', three: true, live: [], held: [0, 0, 0, 0.4, 0.4, 0.4] } };
+const doneT = (ids, waiting = 0) => ({
+  doc: {
+    v: 1, name: 'T', bb: 1, hands: ids.map(three), jobs: {}, skips: {}, ranges: [], game: { text: '6 seats, 100 bb', positions: SEATS }, summary: { checked: true, hands: ids.length, lost: 0, waiting },
+    pre: Object.fromEntries(ids.map(id => [id, pre3])),
+  },
+  results: {},
+});
+
+// ----- another session is looked at while the hands are walked, then the first one again: it shows what the check found -----
+{
+  startA(); db.set('B', doneB()); db.set('T', doneT(['t1', 't2']));
+  const pc = await page();
+  await pc.open('A');
+  let goOn;
+  const seen = new Promise(ok => { goOn = ok; });
+  walked = () => seen;
+  pc.check();
+  await pc.open('B'); await pc.open('A');
+  goOn();
+  await until('the flops are being solved', () => asked.includes('/api/hands/run'));
+  await wait(60);
+  walked = () => {};
+  assert.match(pc.text(), /1 checked in full · 3 in part.*IN SHORT/);
+  solveAll('A');
+  await until('the check has ended', () => !pc.app.busy());
+
+  // CHECK THE REST of a session checked before flops of three were solved: they are walked again, and each result shows when it is there
+  of3 = true; ran = null;
+  await pc.open('T');
+  walked = () => new Promise(ok => { goOn = ok; });
+  pc.els.main.querySelector('[data-act="rest"]').click();
+  await wait(20);
+  await pc.open('B'); await pc.open('T');
+  walked = () => {};
+  goOn();
+  await until('the flops are being solved', () => ran);
+  assert.deepEqual(ran.jobs.map(j => [j.id, j.three.spot.ranges]), [['t1', ['AA,T9o', 'KK,T9o', 'QQ']], ['t2', ['AA,T9o', 'KK,T9o', 'QQ']]]);
+  db.get('T').results.t1 = { ok: true, decisions: [{ ...LOST, players: 3 }], cut: null };
+  done = 4;
+  const row = id => words(pc.els.main.querySelector(`.mh-row[data-id="${id}"]`));
+  await until('the first result shows', () => /2\.5$/.test(row('t1')));
+  assert.match(row('t2'), /flop being solved/);
+  running = null; of3 = false; done = 0;
+  await until('the check has ended', () => !pc.app.busy());
+}
+
+// ----- a check that ended while no page was open: opening the session puts its numbers into the list -----
+{
+  // flops that lost nothing, and one hand's flop solved alone, with nothing left to solve before
+  for (const stale of [{ lost: 5, per100: 250, waiting: 2 }, { lost: 0, per100: 0, waiting: 0 }]) {
+    db.clear();
+    db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summary: { hands: A.length } }, results: {} });
+    const left = doneB();
+    left.doc.summary = { checked: true, hands: 2, ...stale };
+    db.set('B', left);
+    running = 'B';
+    const pc = await page();
+    assert.deepEqual(db.get('B').doc.summary, left.doc.summary, 'not while it still runs');
+    running = null;
+    await until('the page sees the end', () => !pc.app.busy());
+    await pc.open('A');
+    db.set('B', left);
+    await pc.open('B');
+    await until('the numbers are kept', () => db.get('B').doc.summary !== left.doc.summary);
+    await pc.open('A');
+    assert.match(words(pc.els.sessions), /B 2 hands 250 bb per 100 lost ✕/);
+  }
+  // the server hands a number back a hair off its last digit: the session is not written again each time it is opened
+  db.clear();
+  const near = doneB();
+  near.doc.summary = { checked: true, hands: 2, lost: 5.000000000000001, per100: 250, waiting: 0 };
+  db.set('B', near);
+  asked.length = 0;
+  await (await page()).open('B');
+  assert.ok(!asked.includes('/api/hands/save'));
+  // a flop of three that is left is not solved because the user took "include 3-way flops" away
+  db.clear();
+  db.set('T', doneT(['t1'], 1));
+  localStorage.setItem('gtopen-hands-opts', '{"three":false}');
+  asked.length = 0;
+  await (await page()).open('T');
+  localStorage.removeItem('gtopen-hands-opts');
+  assert.ok(!asked.includes('/api/hands/save'));
+}
 
 // ----- a file is dropped once more while the list of sessions cannot be read -----
 {
@@ -110,6 +205,39 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   drop(file('table1.txt', text, 0));
   await until('the page has said something', () => /is not answering/.test(words(pc.els.addNote)));
   assert.deepEqual([db.get(name).results, db.size, listed()], [{ solved: 1 }, 2, 2]);
+
+  // it brings the endings a session from before 1.48 lacks. Another page has checked that session meanwhile: its check stays
+  db.get(name).doc.hands.forEach(h => { delete h.end; });
+  await pc.open('B'); await pc.open(name);
+  db.get(name).doc.game = { text: 'a newer game', positions: [] };
+  const result = () => words(pc.els.main.querySelector('.mh-row[data-id="9001"] .net'));
+  assert.equal(result(), '—');
+  drop(file('table1.txt', text, 0));
+  await until('the endings are in', () => db.get(name).doc.hands.some(h => h.end));
+  await wait(30);
+  assert.equal(db.get(name).doc.game.text, 'a newer game');
+  assert.match(result(), /^[+−]\d/, 'and on the page');
+}
+
+// ----- a second file is dropped while the first one is still being read in: two sessions, no hand lost -----
+{
+  db.clear();
+  const { els } = await page(false);
+  const text = readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8');
+  // another table of the same stakes on the same day: only the hands' numbers differ
+  const table2 = text.replace(/(Hand #\D*)(\d+)/g, (_, a, n) => a + String(9e12 + Number(n)));
+  const ids = t => readHistory(t).hands.map(h => h.id), kept = () => [...db.values()].map(s => [s.doc.file, s.doc.hands.map(h => h.id)]);
+  assert.equal(new Set([...ids(text), ...ids(table2)]).size, 2 * ids(text).length);
+  const drop = (name, t) => { els.drop.fire('drop', { dataTransfer: { files: [{ name, arrayBuffer: async () => new TextEncoder().encode(t).buffer }] } }); };
+  const quick = globalThis.fetch;
+  globalThis.fetch = async (...a) => { await wait(20); return quick(...a); };   // both ask for the sessions before either is saved
+  drop('table1.txt', text);
+  await wait(10);
+  drop('table2.txt', table2);
+  await until('the second one is read in', () => kept().some(([file]) => file === 'table2.txt'));
+  globalThis.fetch = quick;
+  assert.deepEqual(kept(), [['table1.txt', ids(text)], ['table2.txt', ids(table2)]]);
+  await wait(60);
 }
 
 // ----- a phone and a PC each begin a session with a typed hand -----
@@ -159,6 +287,41 @@ const startA = () => db.set('A', { doc: { v: 1, name: 'A', bb: 1, hands: A, summ
   await press('new');
   assert.deepEqual([checked().length, checked().filter(x => x.first).length], [4, 0], 'no hand keeps a check against the other game');
   config = lab;
+
+  // one session on three pages: none writes away a hand that came in on another one, and the flop of three it has still waits
+  db.get('Live').doc.hands.push(three('t1'));
+  db.get('Live').doc.pre.t1 = pre3;
+  const waiting = () => db.get('Live').doc.summary.waiting;
+  const tablet = await page(), cards = () => db.get('Live').doc.hands.map(h => h.cards.join(''));
+  const del = async id => {
+    await pc.els.main.querySelector(`.mh-row[data-id="${id}"]`).click(); await wait(20);
+    await pc.els.main.querySelector('[data-act="tdel"]').click(); await wait(60);
+  };
+  await pc.open('Live');
+  await type(phone, ['Jc', 'Jd']);
+  await type(pc, ['Ts', '9s']);
+  assert.deepEqual(cards(), ['AhKh', 'QsQd', '7c7d', '6c6d', 'Td9s', 'JcJd', 'Ts9s'], 'a hand typed on the PC keeps the one typed on the phone');
+  assert.equal(waiting(), 1);
+  await type(tablet, ['8c', '8d']);
+  await pc.open('Live 2'); await pc.open('Live');
+  globalThis.confirm = () => { add('late', ['3c', '3d']); return true; };   // while the question stands there
+  await type(tablet, ['8h', '8s']);
+  await del('two');
+  assert.deepEqual(cards(), ['AhKh', '7c7d', '6c6d', 'Td9s', 'JcJd', 'Ts9s', '8c8d', '8h8s', '3c3d'], 'and so does one deleted there');
+  assert.deepEqual([db.get('Live').doc.summary.hands, waiting()], [9, 1]);
+  assert.equal(pc.els.main.querySelectorAll('.mh-row').length, 9, 'the PC shows what is there now');
+  // the only hand the PC knows of: its session goes with it only when no other hand came in
+  globalThis.confirm = () => true;
+  db.get('Live').doc.hands.splice(1);
+  await pc.open('Live 2'); await pc.open('Live');
+  await type(phone, ['Ac', 'Ad']);
+  await del('one');
+  assert.deepEqual(cards(), ['AcAd']);
+  // a session that was deleted on the phone is not there again, and the page says so
+  db.delete('Live');
+  await type(pc, ['2c', '2d']);
+  assert.match(words(pc.els.live), /it was deleted on another page/);
+  assert.ok(!db.has('Live'));
 }
 
 // ----- another session is opened while the flops solved so far are on their way -----

@@ -67,7 +67,10 @@ Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
 `.gtomw` file holds numbers in the order of its tree and builds that tree again
 from its settings. So such a change needs a switch in `MwTreeConfig` that
 `save::read_head` sets for files that do not have it, as `old_unequal_stacks`
-does (issue 347: the all-in threshold and short all-ins with different stacks).
+does (issue 347: the all-in threshold and short all-ins with different stacks)
+and `old_chip_limit`. With the latter unset "no chips left" grows with the
+amounts (`eps`): from 8.4 million chips on, rounding leaves more of an all-in
+than any fixed limit that suits a spot in bb, and that player would act for ever.
 
 ## Four players
 
@@ -169,8 +172,9 @@ and the trust level are gone. A held or saved spot can write the same thing
 another way, so whatever fills Setup from one passes `{ saved: true }` to the
 range editor, which then gives that text back until the range is edited. The
 raise cap of a two-player spot is kept the same way, since Setup has no field
-for it. Tests: `node tools/test_range_editor.mjs`,
-`node tools/test_open_in_browse.mjs`.
+for it. The ranges of a spot go in together (`putRanges`): with one that cannot be
+read Setup has none, not the ones of the spot before. Tests:
+`node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
 
 ## Position names
 
@@ -183,3 +187,11 @@ session's `spot_request` (echoed by `/api/status`), `POST /api/spot/positions
 them to the save header (`Solver::positions`; older saves load without). The
 page fills them from a Preflop Lab export or the two SETUP boxes, and Browse
 (`posLabel`) falls back to OOP / IP for a player with no name.
+
+## Names of saved things
+
+Windows and macOS keep "BTN vs BB" and "btn vs bb" as one file. Before the page
+saves under a name it looks for the one that would be written over with
+`writtenOver` (`web/js/file_name.js`), never letter by letter: solves, Preflop
+Lab games and reports then ask, a session of My Hands gets a number. Test:
+`node tools/test_file_name.mjs`.

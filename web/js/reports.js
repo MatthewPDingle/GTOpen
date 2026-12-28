@@ -19,8 +19,10 @@ import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
+import { writtenOver } from './file_name.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel } from './positions.js';
+import { allinThresholdPercent } from './threshold.js';
 import { inShort } from './report_short.js';
 import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
 import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
@@ -49,6 +51,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
    *  with a retry where one makes sense. Input prompts stay toasts. */
   const fail = (e, retry = null) =>
     onError ? onError(e, retry) : toast(e instanceof Error ? e.message : String(e), true);
+  /** The same for a report that cannot be read. It may have been deleted in
+   *  another window: the library lets go of it. */
+  const failRead = (e, retry) => { fail(e, retry); void refreshLibrary(); };
   const S = {
     report: null,      // loaded report json
     mode: 'legacy',    // 'lines' when the report carries per-node summaries
@@ -538,7 +543,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if (seq !== S.loadSeq) return;
       store(LAST_KEY, name);
       render();
-    } catch (e) { if (seq === S.loadSeq) fail(e, () => loadReport(name)); }
+    } catch (e) { if (seq === S.loadSeq) failRead(e, () => loadReport(name)); }
     finally {
       if (seq === S.loadSeq) { S.loadingName = null; paintEmptyState(); }
     }
@@ -598,7 +603,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       await loadLine(key);
       if (S.cmp) await loadCompareLine();
       render();
-    } catch (e) { fail(e, () => setLine(key)); }
+    } catch (e) { failRead(e, () => setLine(key)); }
   }
 
   // ------------------------------------------------------- comparison ----
@@ -615,7 +620,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       await loadCompareLine();
       if (seq === S.cmpSeq) render();
     } catch (e) {
-      if (seq === S.cmpSeq) { S.cmp = null; fail(e, () => setCompare(name)); render(); }
+      if (seq === S.cmpSeq) { S.cmp = null; failRead(e, () => setCompare(name)); render(); }
     }
   }
 
@@ -880,15 +885,20 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     document.querySelector('.tab[data-tab="reports"]')?.addEventListener('click', showForm);
   }
 
+  // a double click is one report, not the same one again under a name made up for it
+  let lastRun = { form: '', at: 0 };
   els.run.addEventListener('click', async () => {
     const body = formBody();
     if (!body) return;
+    const form = JSON.stringify(body);
+    if (form === lastRun.form && Date.now() - lastRun.at < 1500) return;
     const name = sanitizeReportName(els.name.value.trim() ||
-      `report ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`);
+      `report ${new Date().toLocaleString('sv').slice(0, 16)}`);   // the user's own clock, in the order Swedes write it: 2026-12-26 03:36
     if (!name) return toast('give the report a name (letters, digits, - _ space)', true);
-    if (libraryNames.some(n => sanitizeReportName(n) === name) &&
-        !confirm(`"${name}" already exists — overwrite it?`)) return;
+    const there = writtenOver(libraryNames.map(sanitizeReportName), name);
+    if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
     body.name = name;
+    lastRun = { form, at: Date.now() };
     try {
       let reply;
       try {
@@ -912,6 +922,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       // nor that of the report before it
       pollStatus(!reply?.queued);
     } catch (e) {
+      lastRun = { form: '', at: 0 };
       if (!S.running) els.progress.textContent = '';
       fail(e, () => els.run.click());
       refreshLibrary();
@@ -1606,7 +1617,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
   const SPOT_FIELDS = [
     ['starting_pot', 'pot', ''], ['effective_stack', 'stack', ''], ['rake_pct', 'rake', '%'],
-    ['rake_cap', 'rake cap', ''], ['max_raises', 'raise cap', ''],
+    ['rake_cap', 'rake cap', ''], ['max_raises', 'raise cap', ''], ['allin_threshold', 'all-in threshold', '%'],
   ];
   const STREETS = ['F', 'T', 'R'];
   const stepText = x => x ? `${x.bet || ''}${x.raise ? '/r' + x.raise : ''}${x.donk ? '/d' + x.donk : ''}` : '';
@@ -1620,9 +1631,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const sa = a.spot || {}, sb = b.spot || {};
     const out = [];
     for (const [key, label, unit] of SPOT_FIELDS) {
-      if ((sa[key] ?? null) !== (sb[key] ?? null))
-        out.push(`${label} ${valueText(sa[key], unit)} vs ${valueText(sb[key], unit)}`);
+      const x = allinThresholdPercent(sa[key]) ?? null, y = allinThresholdPercent(sb[key]) ?? null;   // (one under 1% is an object)
+      if (x !== y) out.push(`${label} ${valueText(x, unit)} vs ${valueText(y, unit)}`);
     }
+    if (!!sa.add_allin !== !!sb.add_allin) out.push(`add all-in ${sa.add_allin ? 'on vs off' : 'off vs on'}`);
     if (sideFingerprint(sa) !== sideFingerprint(sb))
       out.push(prizeLabel(sa) || prizeLabel(sb) ? `${prizeLabel(sa) || 'no 7-2 prize'} vs ${prizeLabel(sb) || 'no 7-2 prize'}` : 'side game');
     for (const side of ['oop', 'ip']) {

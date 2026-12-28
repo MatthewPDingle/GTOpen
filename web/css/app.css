@@ -642,6 +642,16 @@ textarea {
 .vm-item:hover { background: var(--panel2); }
 .vm-item.sel { background: var(--accent-soft); color: var(--accent); }
 .vm-ico { width: 14px; text-align: center; font-size: 11px; opacity: .85; }
+.vm-item:disabled { background: none; color: var(--ink-dim); cursor: default; }
+/* the menu of "copy range": a range and its combos on each line */
+.copy-menu { white-space: nowrap; }
+.copy-menu.flip { right: auto; left: 0; }
+/* on the title's line in the Preflop Lab, no higher than the title */
+.pfl-nodehead .view-menu-btn { padding: 2px 9px; font-size: 10px; }
+.copy-menu .seg { margin: 4px 6px 2px; }
+.copy-menu .seg button { flex: 1; }
+.copy-menu .vm-cap { padding: 5px 10px 3px; font-size: 10px; text-align: right; color: var(--ink-dim); }
+.copy-menu .vm-count { margin-left: auto; padding-left: 18px; font-family: var(--font-data); font-size: 11px; color: var(--ink-dim); }
 .vm-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
 .browse-grid { display: grid; grid-template-columns: minmax(560px, 1.4fr) minmax(360px, 1fr); gap: 5px; align-items: start; }

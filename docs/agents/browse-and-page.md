@@ -18,6 +18,19 @@ whatever filters are on. For [payouts or side games](postflop.md#browse-ev-with-
 `web/js/postflop_ev.js` reads the built spot, even if SETUP has changed.
 Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
 
+## Copy range
+
+"copy range" above the grids of Browse and the Preflop Lab
+(`web/js/range_copy.js`, `node tools/test_range_copy.mjs`) puts a range on the
+clipboard as Setup's range box writes it: every hand that gets here, its part
+that takes one action, or that action's strategy: how often a hand takes it once
+it is here (issue 413; `copyRanges` in `browse.js` and `preflop_lab.js` say what
+is offered). A hand that does not get here has no strategy to copy. In EXPLOIT
+it copies the best reply, as the grid shows it. An open menu follows the grid
+(what `initRangeCopy` returns is called on every paint). `navigator.clipboard`
+is only there on https and on the computer itself, so a phone that opens GTOpen
+over the network copies the old way (`execCommand`). Page only.
+
 ## Hover tips on the hand grids
 
 Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
@@ -79,7 +92,7 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   `exploit_pct` keeps the last solve's figure until the first check, so do not
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
-- Four players have no `shown_pct`, nor has a server before level 51. The page
+- Four players have no `shown_pct`, nor has a server before level 52. The page
   is then as it was: nothing opens, nothing is read meanwhile, no line, and the
   end of a solve is read with the grid dimmed.
 - The line over the grid (`liveNote`) names the accuracy of the numbers ON

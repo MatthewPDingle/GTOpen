@@ -1581,20 +1581,13 @@ async fn lock_redo() -> Result<Json<serde_json::Value>, ApiError> {
     lock_history_step(false).await
 }
 
+/// The file of a save. Its name is made as with two players, which is also
+/// what the page goes by when it asks before a save is written over. Until
+/// 1.83.0 a letter outside a to z became a dash: a file from then is found by
+/// the name it has in the list.
 fn save_path(name: &str) -> Result<std::path::PathBuf, String> {
-    let clean: String = name
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let clean = clean.trim_matches('.').trim().to_string();
-    if clean.is_empty() {
+    let clean = crate::clean_save_name(name);
+    if clean.chars().all(|c| matches!(c, '.' | ' ')) {
         return Err("save name is empty".into());
     }
     crate::named_file(SAVE_DIR, &clean, "gtomw")
@@ -1669,6 +1662,7 @@ async fn load(
     Json(req): Json<NameRequest>,
 ) -> Result<Json<MwStatus>, ApiError> {
     let path = save_path(&req.name).map_err(bad_request)?;
+    crate::still_there(&path, &req.name)?;
     // Vet the file (header, algo, tree node limit, RAM cap, exact payload length)
     // BEFORE dropping the loaded spot so a bad/truncated/oversized save cannot
     // destroy unsaved work.
