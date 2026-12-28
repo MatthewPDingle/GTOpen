@@ -2,14 +2,33 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.90.0 - 2026-12-28
+## 1.92.0 - 2026-12-29
 
 - Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.
-- It says how many of the flops, how much memory they need and how much there is, and RUN REPORT asks whether to run it anyway. When a game, another program or a solve of GTOpen's holds the memory, it says that too.
-- With "Against a player model" or "Explain the bets (WHY)" it also counts the second solve of a flop, which needs more memory than the first one.
-- Nothing changes for a report that fits, or without an NVIDIA card.
+- The line on the form says how many of the flops. Hover it for how much memory they need, how much there is and what would help. RUN REPORT says it too and asks whether to run it anyway. When a game, another program or a solve of GTOpen's holds the memory, it says that as well.
+- With "Against a player model" or "Explain the bets (WHY)" it also counts the second solve of a flop, which needs more memory than the first one. Against a player model it can count too few when the card is nearly big enough.
+- Nothing changes for a report that fits, or without an NVIDIA card. Solving is as fast as before.
 - On a phone or in a narrow window, what did not fit beside the New report form lay under the open report: the library, and with "Find the best bet size" ticked RUN REPORT and STOP too. Now all of it can be reached.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 439).
+
+## 1.91.0 - 2026-12-29
+
+- Practice has a fourth choice, READ THE PLAYER, and it needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of seven types they are: nit, tight-passive, TAG, fish, LAG, whale or maniac.
+- You see what you would see at the table: how many hands they folded at once, where they limped, called, raised or 3-bet, what they did when they were raised, how they bet and folded after the flop, and the cards they had to show.
+- The answer says how likely each type is after exactly these hands, what gave the stranger away, with numbers, and what to do against them.
+- You are judged by what the hands say, not by luck. A type that fits the hands about as well is no mistake. A real mix-up has a price in bb/100, and the ones with a nit or a maniac cost the most.
+- After ten players you see how many you read right, what your reads cost and which types you mix up. The round stays in the list under "Lately".
+- The strangers play like the Preflop Lab's "Data" player types, which were measured on real players, and fold more to a big bet than to a small one, as those do in a solve. Only the maniac raises more and limps less than the one there, whose limps are counted too high.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 431).
+
+## 1.90.0 - 2026-12-29
+
+- Preflop Lab: the grid can show what each hand makes, not only how it plays. Press EV above the grid. Green is better than folding, grey is a fold, red is worse than folding.
+- The numbers are in bb against folding, so a fold is 0, as in Browse. With payouts they are in ICM bb; there, and in side games, a big blind who can check for free has its EVs counted from the deal instead, and the line under the grid says so. Hover a hand to see what each action is worth and how often the hand takes it.
+- It works after a lock too, before you solve again: the EVs are for the ranges as they are now.
+- There are no EVs while a solve runs, on the ready-made charts, or with Trust the read under 100%. The page says why.
+- In a big game the first decision can take a few seconds, later ones are instant. Solving is as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 454).
 
 ## 1.89.0 - 2026-12-28
 
