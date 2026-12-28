@@ -42,6 +42,7 @@ mod preflop_locks;
 use preflop_locks::*;
 mod rangelab;
 mod report_queue;
+mod river_sizes;
 mod share;
 mod sweep;
 mod version;

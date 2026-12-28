@@ -2,16 +2,26 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.79.3 - 2026-12-28
+## 1.80.2 - 2026-12-28
 
 - Turn and river reports: a report of the same cards no longer takes the place of one from another spot. Until now a report made after you locked a play, or in a 3-bet pot on the same flop, silently replaced the one you had. Only the same spot solved the same way still does.
 - Such a report says what it was read from: the pot is named in the library and over the report, with "locked play" or "player model" beside it when you had settled one of the two. Point at the word to see which play or which model.
 - Refresh the page to get this.
 
-## 1.79.2 - 2026-12-28
+## 1.80.1 - 2026-12-28
 
 - Setup: SOLVE solves two-player spots again. Since 1.79.0 it built the tree and then did nothing, the line at the top stayed at "not built", and a report could not be started from an open spot.
 - Refresh the page to get it.
+
+## 1.80.0 - 2026-12-28
+
+- My Hands: on the river, wherever you could bet, the opened hand has a new block, SIZES. It compares a check, 25, 50, 75, 100 and 150% of the pot, all-in and your own bet, and shows:
+  - how much more each size earns with your cards than a check, and what your choice gave up against the best one. Sizes that earn about the same all read BEST.
+  - what the other player folds, calls and raises against each size, by kind of hand.
+  - what each size earns as the one size of your whole range, and a chart of which of your hands like which size.
+- The list of mistakes counts as before: a size that earns less does not add to what a hand lost.
+- Hands you check from now on have it. A hand you checked before gets a SIZES button that solves its flop again.
+- Needs GTOpen restarted.
 
 ## 1.79.1 - 2026-12-28
 
