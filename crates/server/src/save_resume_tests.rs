@@ -329,7 +329,7 @@ async fn save_and_load_child() {
         let was = lock_unpoisoned(&solver).node_view(&river(card)).unwrap();
         let path = river(card);
         let now = get_node(State(state.clone()), Json(NodeRequest { path })).await;
-        let now = now.unwrap().0;
+        let now = now.unwrap().0.view;
         let mut played = 0;
         for (was, now) in was.players[0].hands.iter().zip(&now.players[0].hands) {
             assert_eq!(was.combo, now.combo);
