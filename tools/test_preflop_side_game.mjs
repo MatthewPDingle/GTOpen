@@ -91,7 +91,7 @@ assert.deepEqual(unsupportedPreflopFeatures({ server_level: 41 }, { sideGame: tr
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 42 }, { sideGame: true }), []);
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 41 }, { sideGame: true, sevenDeuce: true }), ['a side game']);
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 42 }, { sideGame: true, sevenDeuce: true }), ['the seven-deuce game']);
-assert.deepEqual(unsupportedPreflopFeatures({ server_level: 44 }, { sideGame: true, sevenDeuce: true }), []);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 45 }, { sideGame: true, sevenDeuce: true }), []);
 
 // The form has the list, the lab reads it, and a flop takes it along.
 const read = file => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
