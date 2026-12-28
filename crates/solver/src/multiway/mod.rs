@@ -9,6 +9,7 @@ pub mod gpu;
 pub mod icm;
 pub mod locks;
 mod pairs;
+pub mod played;
 pub mod query;
 pub mod save;
 pub mod solver;
@@ -16,6 +17,6 @@ pub mod solver;
 mod tests;
 pub mod tree;
 
-pub use game::{MwSpot, MwSpotConfig};
+pub use game::{MwSize, MwSpot, MwSpotConfig};
 pub use solver::{MwProgress, MwSolver};
 pub use tree::{MwTreeConfig, NP};

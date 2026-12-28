@@ -22,7 +22,7 @@ impl Rng {
     }
 }
 
-fn cfg(
+pub(super) fn cfg(
     board: &str,
     ranges: [&str; 3],
     pot: f64,
@@ -45,9 +45,9 @@ fn cfg(
     }
 }
 
-const R0: &str = "AA,KK,QQ,JJ,TT,99,AK,AQ,KQ,QJ,JT,T9s,98s,87s,A5s";
-const R1: &str = "QQ-77,AQ,AJ,KQ,KJs,QJs,JTs,T9s,98s,A4s,A3s";
-const R2: &str = "AA-88,AK,AQ,AJs,KQs,KJs,QJs,JTs,65s,54s";
+pub(super) const R0: &str = "AA,KK,QQ,JJ,TT,99,AK,AQ,KQ,QJ,JT,T9s,98s,87s,A5s";
+pub(super) const R1: &str = "QQ-77,AQ,AJ,KQ,KJs,QJs,JTs,T9s,98s,A4s,A3s";
+pub(super) const R2: &str = "AA-88,AK,AQ,AJs,KQs,KJs,QJs,JTs,65s,54s";
 
 /// Walks the tree collecting (terminal node, dealt cards) pairs, sampling a
 /// few cards per chance node.
@@ -349,7 +349,7 @@ fn tree_continues_heads_up_after_a_fold() {
     assert_eq!(n2.live, 0b101);
 }
 
-fn solve(
+pub(super) fn solve(
     c: MwSpotConfig,
     iters: u32,
     storage: Storage,
