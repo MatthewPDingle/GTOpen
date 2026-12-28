@@ -2,10 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.82.1 - 2026-12-28
+## 1.83.1 - 2026-12-28
 
 - Two-player solves after the flop are about a fifth faster when they run on the processor: on a computer without an NVIDIA card, or for a spot that does not fit on the card. The results are the same to the last digit, and so are saved solves. Solves on a graphics card are as fast as before. Thanks to gag0712 (pull request 400).
 - Needs GTOpen restarted.
+
+## 1.83.0 - 2026-12-28
+
+- Setup: paste ranges from other tools as they are. The range box now also reads one weight for several hands, "[50]AA,KK[/50]" (GTO+, Flopzilla), a space after the colon, "KcQc: 0.56" (GTO Wizard), and a percent sign, "AKs:75%". PioSOLVER's "AA:0.5,AKs:1" and Equilab's "22+,A2s+,KTo+" worked already.
+- A number between square brackets is always a percentage: "[0.5]" is half a percent, "[50]" is half the time.
+- When a part of the text cannot be read, the message names it and your range stays as it was.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 410).
 
 ## 1.82.0 - 2026-12-28
 
