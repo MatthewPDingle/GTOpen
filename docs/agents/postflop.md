@@ -65,7 +65,10 @@ Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
 `.gtomw` file holds numbers in the order of its tree and builds that tree again
 from its settings. So such a change needs a switch in `MwTreeConfig` that
 `save::read_head` sets for files that do not have it, as `old_unequal_stacks`
-does (issue 347: the all-in threshold and short all-ins with different stacks).
+does (issue 347: the all-in threshold and short all-ins with different stacks)
+and `old_chip_limit`. With the latter unset "no chips left" grows with the
+amounts (`eps`): from 8.4 million chips on, rounding leaves more of an all-in
+than any fixed limit that suits a spot in bb, and that player would act for ever.
 
 ## Four players
 
