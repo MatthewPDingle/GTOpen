@@ -128,6 +128,7 @@ export class RangeEditor {
 
   syncText() {
     this.textEl.value = weightsToText(Array.from(this.weights));
+    this.errorEl.hidden = true;   // it was about the text before
   }
 
   setPlayer(p) {

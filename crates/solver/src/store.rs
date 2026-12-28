@@ -294,13 +294,11 @@ pub fn quantize_i16_unbiased(src: &[f32], max: f32, dst: &mut [i16], seed: u64) 
     // permutations and preserves the suit symmetry used by the traversal.
     let uniform = rounding_uniform(seed);
     for (d, &v) in dst.iter_mut().zip(src.iter()) {
-        *d = if v == max {
-            32767
-        } else if v == -max {
-            -32767
-        } else {
-            round_unbiased(v * k, uniform) as i16
-        };
+        // By way of i32 and without branches, so that it compiles to vector
+        // code; the clamp is what `as i16` does.
+        let q = (round_unbiased(v * k, uniform) as i32).clamp(-32768, 32767);
+        let q = if v == max { 32767 } else { q };
+        *d = if v == -max { -32767 } else { q } as i16;
     }
     max
 }
@@ -400,6 +398,41 @@ mod tests {
         for max in [0.0, f32::NAN, f32::INFINITY] {
             assert_eq!(quantize_i16_unbiased(&src, max, &mut repeat, 1), 0.0);
             assert_eq!(repeat, [0; 4]);
+        }
+    }
+
+    /// The vector form of the i16 rounding gives what the plain one did.
+    #[test]
+    fn traversal_rounding_in_vectors_is_the_plain_one() {
+        let mut k = 5u32;
+        let mut next = move || {
+            k = k.wrapping_mul(1664525).wrapping_add(1013904223);
+            (k >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for seed in 0..200 {
+            let len = 1 + seed as usize * 7;
+            let size = 10f32.powf(12.0 * next() - 6.0);
+            let mut src: Vec<f32> = (0..len)
+                .map(|_| size * (2.0 * next() - 1.0) * 10f32.powf(-6.0 * next()))
+                .collect();
+            let max = src.iter().fold(0f32, |m, v| m.max(v.abs()));
+            src.extend([0.0, -0.0, max, -max, f32::NAN]);
+            // beyond the block's maximum, which `as i16` pins to the ends
+            src.extend([max * 2.0, max * -2.0, f32::INFINITY, f32::NEG_INFINITY]);
+            let mut got = vec![0i16; src.len()];
+            quantize_i16_unbiased(&src, max, &mut got, seed);
+            let scale = 32767.0 / max;
+            let uniform = rounding_uniform(seed);
+            for (&v, &got) in src.iter().zip(&got) {
+                let want = if v == max {
+                    32767
+                } else if v == -max {
+                    -32767
+                } else {
+                    round_unbiased(v * scale, uniform) as i16
+                };
+                assert_eq!(got, want, "{v} of {max}, seed {seed}");
+            }
         }
     }
 
