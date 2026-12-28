@@ -29,7 +29,7 @@ import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
 import { GAINS, WHY_COLORS, gainsKey, partLabel, betType, typeLabel } from './why.js';
-import { initBestSizeView } from './best_size.js';
+import { initBestSizeView, typedSizes } from './best_size.js';
 import { cardHtml, cardsHtml } from './cards.js';
 import { initStreetReports, tagsHtml } from './street_report_view.js';
 
@@ -805,9 +805,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       target: 0.35,
     };
     if (sweepToggle?.checked) {
-      const sizes = [...new Set((document.getElementById('rep-sweep-sizes').value.match(/[\d.]+/g) || [])
-        .map(Number).filter(x => x > 0).map(x => +x.toFixed(3)))].sort((a, b) => a - b);
-      if (!sizes.length) return say('find the best bet size: give at least one size, % pot');
+      const { sizes, odd } = typedSizes(document.getElementById('rep-sweep-sizes').value);
+      if (!sizes.length) return say(`find the best bet size: ${odd || 'give at least one size, % pot'}`);
       body.sweep = {
         player: +document.getElementById('rep-sweep-player').value,
         sizes,

@@ -48,9 +48,12 @@ of what a size comes to therefore needs a switch, as under
 size refuses the file (`unknown variant`) and keeps the open spot.
 
 The data pool knows no `e` (`tools/datagen/relay/space/check.py`), so
-`OwnTree::check` (`crates/solver/src/share.rs`) keeps such a solve here. Tests:
-`cargo test --release -p solver --test geometric_sizes` and
-`cargo test --release -p server --bins -- geometric`.
+`OwnTree::check` (`crates/solver/src/share.rs`) keeps such a solve here. The boxes
+that compare bet sizes take numbers only and refuse a word (`typedSizes` in
+`web/js/best_size.js`). The rest of the tree keeps its `e` there. Tests:
+`cargo test --release -p solver --test geometric_sizes`,
+`cargo test --release -p server --bins -- geometric` and
+`node tools/test_best_size_box.mjs`.
 
 ## Seven-deuce
 
