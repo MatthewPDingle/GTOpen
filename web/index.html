@@ -110,7 +110,7 @@
     </div>
     <div class="setup-grid">
       <section class="panel" id="panel-ranges">
-        <h2><span class="setup-step">01</span> Ranges <button type="button" class="info-dot" aria-label="How range painting works" data-tip="Click or drag to paint hands at the brush weight; click a painted hand again to erase it. Diagonal = pocket pairs, above = suited, below = offsuit.">?</button></h2>
+        <h2><span class="setup-step">01</span> Ranges <button type="button" class="info-dot" aria-label="How range painting works" data-tip="Click or drag to paint hands at the brush weight; click a painted hand again to erase it. Diagonal = pocket pairs, above = suited, below = offsuit. Undo takes back the last change of the range on show: painting, clear, fill 100%, applied text or a spot that was opened.">?</button></h2>
         <div class="range-tabs">
           <button class="rtab active only-2" data-player="0" data-tip="Out of position — acts first on every street (e.g. the big blind caller).">OOP</button>
           <button class="rtab only-2" data-player="1" data-tip="In position — acts last on every street (e.g. the button raiser).">IP</button>
@@ -137,9 +137,12 @@
             <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab can be pasted as they are." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
             <div class="btn-row">
               <button id="range-apply-text" class="btn" data-tip="Replaces this player's entire range with the text. If a part of it cannot be read, the range stays as it was and the part is named.">apply text</button>
-              <span id="range-combo-count" class="mono dim" tabindex="0" data-tip="Weighted combos, before board card removal.">0 combos</span>
+              <button type="button" id="range-undo" class="btn ghost" disabled>↶ undo</button>
+              <button type="button" id="range-redo" class="btn ghost" disabled>↷ redo</button>
+              <span id="range-combo-count" class="mono dim" tabindex="0" data-tip="Weighted combos, before board card removal, and their share of all 1,326.">0 combos</span>
             </div>
           </div>
+          <p id="range-note" class="pfl-preview-note" role="status" hidden></p>
         </div>
       </section>
 

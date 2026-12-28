@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.88.0 - 2026-12-28
+
+- Setup: undo and redo for the range grid, with two new buttons beside "apply text" or with Ctrl+Z and Ctrl+Shift+Z (Cmd on a Mac). Until now a range that was gone after "clear" could not be had back.
+- Each change is one step: a stroke over many hands, clear, fill 100%, applied text, or the range of a spot you opened (a loaded solve, or a spot from the Preflop Lab, a report or My Hands). Hover a button to read what it takes back.
+- Each player's range has up to a hundred steps of its own, so undo never changes the range of another player. They are gone after a refresh of the page.
+- When you go back to a range from before a spot you opened, a line under the grid says so. Only that range goes back, the rest of Setup stays as it is.
+- While you type in the range box, Ctrl+Z is for your text there. In Browse and the Preflop Lab it is for your locks, as before.
+- The number of combos under the grid now also says how much of all hands that is.
+- Refresh the page to get this.
+
 ## 1.87.0 - 2026-12-28
 
 - Saved solves after the flop are 20 to 40 times smaller now, for two players and for three. A flop that took 2.7 GB takes about 120 MB. A solve with a player model gets 3 to 5 times smaller, because the model's plays are kept in full.
