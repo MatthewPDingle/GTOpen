@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.81.1 - 2026-12-28
+
+- Three players: a save keeps its name in any alphabet. Letters outside a to z became dashes, so two Korean or Greek names of the same length were one save, and the second replaced the first without asking.
+- Three players in big tournament chips: with stacks of about ten million and more GTOpen could close when you built the spot, or a player who was all in was asked to raise once more by a tiny part of a chip. Such a spot is now the same as in smaller numbers. Saves from before open as they were.
+- A save, a Preflop Lab game or a report that was deleted while it was still in your list: opening it said "No such file or directory (os error 2)". It now says that it is not there any more, and the list lets go of it.
+- Preflop Lab: "Frozen (as solved)" on the seat that HERO is on holds that seat as the table was solved. It was held at HERO's best answer to the others instead, or refused right after you chose HERO. Where only HERO was solved, because every other seat follows a player model, it keeps what HERO plays.
+- Practice: a hand dealt before you opened another spot could go on in the new one. It now always says that another spot was opened.
+- SAVE asks before it replaces a save whose name differs only in upper and lower case, such as "BTN vs BB" and "btn vs bb": Windows and macOS keep the two as one file, and the first was gone without a question. This goes for solves, the Preflop Lab and reports; a session in My Hands gets a number.
+- The question before SAVE is there after a refresh of the page, the rest the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.81.0 - 2026-12-28
 
 - My Hands checks flops that three players saw. Each one gets its own solve with the three ranges that reach it, the real pot and stacks and the bet sizes really used, and your decisions after the flop are graded: the solve's play with your cards, what you lost, and ODDS.

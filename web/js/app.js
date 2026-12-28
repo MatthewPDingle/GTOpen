@@ -19,6 +19,7 @@ import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { createPostflopSideGame, prizeLabel, sideFingerprint } from './postflop_side_game.js';
 import { initPixelGrids } from './pixel_grid.js';
+import { writtenOver } from './file_name.js';
 import { initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
@@ -1567,13 +1568,15 @@ $('run-target').addEventListener('input', () => drawChart(chartHistory));
 let savedSolves = []; // [{ name, players }], for the list and the overwrite confirm
 async function refreshSaves() {
   try {
-    savedSolves = await api.saves();
-    const sel = $('load-select');
+    const now = await api.saves();
+    const sel = $('load-select'), picked = sel.value && savedSolves[+sel.value];
+    savedSolves = now;
     sel.innerHTML = '<option value="">saved solves…</option>';
     savedSolves.forEach((sv, i) => {
       const o = document.createElement('option');
       o.value = String(i);
       o.textContent = sv.players > 2 ? `${sv.name} · ${sv.players} players` : sv.name;
+      o.selected = !!picked && sv.name === picked.name && sv.players === picked.players;
       sel.appendChild(o);
     });
   } catch {}
@@ -1592,8 +1595,8 @@ async function saveSolve() {
   if (!name) return reportError(new Error('enter a save name (letters, digits, - _ . space)'));
   // Saves are separate by player count, so only a save of the
   // loaded spot's kind can be overwritten
-  if (savedSolves.some(sv => sv.name === name && sv.players === spotPlayers()) &&
-      !confirm(`"${name}" already exists — overwrite it?`)) return;
+  const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
+  if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
   try {
     await api.save(name);
     clearError();
@@ -1657,7 +1660,10 @@ async function loadSolve() {
     await pollStatus(); // also refreshes the memory line under SOLVE from the new session
     // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
     if ($('view-browse').classList.contains('active')) browser.refresh();
-  } catch (e) { reportError(e, loadSolve); }
+  } catch (e) {
+    refreshSaves();   // the save may be gone: the list lets go of it
+    reportError(e, loadSolve);
+  }
 }
 $('btn-load').addEventListener('click', loadSolve);
 

@@ -352,6 +352,7 @@ pub(super) async fn load(
     Json(req): Json<SaveRequest>,
 ) -> Result<Json<super::Status>, ApiError> {
     let path = save_path(&req.name)?;
+    crate::still_there(&path, &req.name)?;
     let _preparing = super::PREPARING.lock().await;
     let loaded = tokio::task::spawn_blocking(move || {
         read_save(File::open(path).map_err(|e| e.to_string())?, limits)
