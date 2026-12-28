@@ -176,7 +176,10 @@ class TurnNet(nn.Module):
         self.enter = nn.Sequential(nn.Linear(N_HAND + N_SPOT + STRENGTHS + 3, d), nn.GELU(), nn.Linear(d, d))
         self.blocks = nn.ModuleList(Block(d, looks) for _ in range(blocks))
         self.leave = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
-        self.more_rake = nn.Linear(2 * d, 1) if adds_up else None
+        self.more_rake = nn.Sequential(nn.LayerNorm(2 * d), nn.Linear(2 * d, 1)) if adds_up else None
+        if adds_up:
+            nn.init.zeros_(self.more_rake[1].weight)
+            nn.init.constant_(self.more_rake[1].bias, 0.35)                # about the average
         by_card = torch.zeros(52, HANDS)
         by_card[HIGH_T, torch.arange(HANDS)] = 1.0
         by_card[LOW_T, torch.arange(HANDS)] = 1.0
@@ -200,7 +203,10 @@ class TurnNet(nn.Module):
             return value
         kept, least = left_of_pot(x)
         range_ = (h * share[..., None]).sum(2).flatten(1)
-        both = kept - (kept - least) * torch.sigmoid(self.more_rake(range_)[:, 0].float())
+        part = self.more_rake(range_)[:, 0].float()
+        if not self.training:                                              # free while it trains: one held to 0 to 1
+            part = part.clamp(0, 1)                                        # can get stuck at an end for good
+        both = kept - (kept - least) * part
         with torch.autocast(value.device.type, enabled=False):
             met = x.weight * meets(x.weight, self.by_card)
             met = met / met.sum(2, keepdim=True).clamp_min(1e-9)

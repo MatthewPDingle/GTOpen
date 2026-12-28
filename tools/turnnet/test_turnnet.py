@@ -118,6 +118,16 @@ class Net(unittest.TestCase):
             self.assertLessEqual(total, most + 1e-5)
             self.assertGreaterEqual(total, least - 1e-5)
 
+    def test_the_rake_to_come_cannot_get_stuck(self):
+        torch.manual_seed(1)
+        model = net.TurnNet(32, 1, 4, adds_up=True).train()
+        x = net.Spots(made_up(["Kh7h2cTs", "9c9d4h3s"]), "cpu").batch(slice(None))
+        for far in (-50.0, 50.0):
+            torch.nn.init.constant_(model.more_rake[1].bias, far)
+            model.zero_grad()
+            train.loss_of(model(x), x, 0.25).backward()
+            self.assertGreater(model.more_rake[1].bias.grad.abs().item(), 1e-4)
+
 
 class Files(unittest.TestCase):
     def test_reads_what_the_generator_writes(self):
