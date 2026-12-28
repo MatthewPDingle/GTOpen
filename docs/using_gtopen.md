@@ -78,7 +78,7 @@ To study such a line, give that seat a player model that takes the action, then 
 
 ## Browse Postflop
 
-- **While it solves.** With two or three players, Browse opens by itself once a solve is within about 1.5% of the pot, and the solve goes on to your target. The line above the grid says how accurate the numbers you see are, and they refresh by themselves. With two you can already set locks: the solve starts again with them. WHY and the turn and river reports wait for its end.
+- **While it solves.** With two or three players, Browse opens by itself once a solve is within about 1.5% of the pot, and the solve goes on to your target. The line above the grid says how accurate the numbers you see are, and they refresh by themselves. With two you can already set locks: the solve starts again with them. WHY and the turn and river reports wait for its end. After its first few accuracy checks a solve also says about how long it still takes, in the line at the top and under SOLVE. That is a guess from how it has gone so far.
 - **Lock box.** Click or drag hands in the grid (none picked means the whole range), type how often they take each action, and press **LOCK**. For a whole range, **Scale**, **Least EV loss** and **Least exploitable** are three ways to choose which hands shift; hover each to read what it does.
 - **Lock by group.** Set FILTERS (top pair, flush draws, one suit) and choose "the hands your filters show".
 - **Locks list.** On the HANDS OF line above the grid, each lock is a chip that says who, where and what. Click one to go there, or remove it with its ×. Undo and redo lock edits with the buttons or Ctrl+Z / Ctrl+Shift+Z.

@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.90.0 - 2026-12-29
+
+- A running solve now says about how long it still takes: "about 5 min left". After the flop it stands beside the accuracy, in the line at the top and under SOLVE, with two, three and four players. In the Preflop Lab it is under the progress bar.
+- It is a guess from how the solve has gone so far, so it can be wrong by a third or more. A big Preflop Lab game can be done in half the time it says, because its rounds get quicker along the way. The guess changes when your computer gets busier or a program is closed.
+- It shows after the first few accuracy checks, in a big Preflop Lab game near the middle. Short solves are over before that. After a lock that you set while the solve runs it begins again.
+- On a graphics card, a Preflop Lab game with three or more players says it only in the last part of the solve. The rounds get slower there, and a guess from the quick ones would be much too short.
+- With three players and no graphics card, the round count now goes up with every round. It used to move only at the accuracy checks.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.89.0 - 2026-12-28
 
 - Preflop Lab, tournaments: flops three players see are now valued by the net trained on solved three-player flops, as in cash games since 1.56.0. Until now a game with payouts counted them as checked down to the river, so weak offsuit hands looked too good there, and strong hands and small pairs not good enough. The prizes also took too much from every hand on such a flop, as if three players put their stacks in as often as two do. That now counts half as often.
