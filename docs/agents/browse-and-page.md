@@ -167,3 +167,19 @@ best size is at an edge, so the result can show with the bar near 60%. The box
 and the sweep's Reports view name the players by seat (BB, BTN) when the
 sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
 the bettor's name ("Find best size JsTh6d BB").
+
+## Files of the page, site data and messages
+
+- A browser that is set to keep no site data refuses `localStorage` itself.
+  `web/js/site_data.js`, a plain script in `<head>`, then puts a stand-in there
+  that lasts until a refresh. `node tools/test_storage_off.mjs` fails when the
+  page uses a method the stand-in does not have. Writing can still fail in any
+  browser, when the storage is full (`node tools/test_storage_full.mjs`).
+- The files of the page go out with a mark (an ETag) and without their date
+  (`crates/server/src/page_files.rs`). By date a browser was told "you have it"
+  for every file that is not newer, also for those of another GTOpen on the same
+  address, an older one in a folder of its own, and the page was a mix of both.
+- An error of the server is shown whole, so it can end with what to do
+  (`summarize` in `web/js/api.js`: 500 characters, and 180 of an HTML page that
+  something in between sent). A message stays for as long as it takes to read
+  (`toast`). Test: `node tools/test_error_text.mjs`.
