@@ -2018,7 +2018,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const doc = S.doc;
     if (!doc) {
       els.main.innerHTML = `<div class="mh-empty"><h1>My Hands</h1><p>${S.name ? esc(S.note || 'Loading…')
-        : 'Drop a hand history file on the left. Each hand is checked against the solve, and the list shows where your play cost the most, worst first.'}</p></div>`;
+        : 'Drop a hand history file or enter a live hand. Each hand is checked against the solve, and the list shows where your play cost the most, worst first.'}</p></div>`;
       return;
     }
     const scored = S.rows.filter(r => r.score);

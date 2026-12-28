@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes, the tab the page opens on and what stands where there is nothing to show yet. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -91,6 +91,27 @@ server holds: `web/js/start_tab.js` (`node tools/test_start_tab.mjs`). Only a
 refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
 with the navigation type `reload`), and a `/#line=...` link opens Browse.
 Do not send a fresh open to another tab because a solve is finished.
+
+## While there is nothing to show
+
+`node tools/test_first_look.mjs`. Both places stay empty until the server has
+said what it holds, so that nothing flashes up while a page loads.
+
+- Browse: `#browse-empty` says what to do and hides the rest of the tab
+  (`#view-browse.no-solve`); `nothingOpen` in `app.js` is the rule. Opened
+  before there is a tree, Browse reads once as soon as there is one
+  (`browser.waiting`, the end of `pollStatus`), also when another window built
+  it. A decision that cannot be read makes the page ask what the server holds
+  (`recheck`), so a restarted GTOpen brings up the panel.
+- Browse, a tree nobody has solved (`neverSolved` in `live_solve.js`): the line
+  over the grid says that every action is played equally often. It names SOLVE
+  only while SETUP holds that spot, because the button solves what SETUP holds.
+- Preflop Lab: `noChart` in `preflop_status.js` has the words for the chart's
+  place and `renderNoChart` puts them there. Where the line above already says
+  what is wrong (GTOpen was restarted, another game is open), it says nothing.
+- An empty size box says in grey what it means: "all-in" with All-in ticked and
+  a raise still allowed there, else "no raise", "no 3-bet" or "no 4-bet"
+  (`without` in `preflop_sizing.js`).
 
 ## Browse while a solve runs
 

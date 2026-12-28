@@ -36,7 +36,7 @@ import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenario
 import { estimateView } from './preflop_memory.js';
 import { SITE_SCENARIOS } from './preflop_sites.js';
 import { adaptiveFrom } from './model_defaults.js';
-import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
+import { statusChips as chipsFor, isStopping, runningLabel, endedLabel, noChart } from './preflop_status.js';
 
 // Same key as the Browse matrix (browse.js): fold blue, check/call green,
 // raises in the postflop bet reds — small / medium / large by size rank,
@@ -202,6 +202,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.nodeTitle.parentElement.after(studyPanel);
   const S = {
     built: false,
+    noGame: false,  // the server said that it holds none
     formCfg: null,  // visible settings at build/load; independent of saved model metadata
     builtCfg: null, // actual engine config, including a loaded game's original model
     staleGame: false, // the game on screen is not the server's: 'gone' (GTOpen was restarted) or 'other' (another one is open)
@@ -645,7 +646,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
   })();
 
+  // `switching`: the game that is being built or loaded, in words
   let checking = false, switching = false, starting = false;
+  let solveAsked = false; // from the click on SOLVE until the solve has started
   const lockBox = createPreflopLocks({
     els, cells: S.cells, api, toast,
     context: () => ({
@@ -1042,7 +1045,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         running: S.solveRunning, unsaved: S.built && lastIter > 0 && !gameSaved(), count: lockBox.count,
       });
       if (message && !confirm(message)) return false;
-      switching = true;
+      switching = doing;
+      renderNoChart();
       stopPolling(pollEpoch);
       ++refreshSeq;
       lockBox.suspend();
@@ -1052,6 +1056,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       checking = false;
       if (switching) {
         switching = false;
+        renderNoChart();
         if (S.built && !S.staleGame) {
           startPolling();
           if (!canon.on) refresh();
@@ -1141,6 +1146,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       progressSet(100, 'built \u2713');
       setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
       lastIter = 0;
+      els.solve.textContent = 'SOLVE';
       renderSaveState();
       renderModelStrip();
       clearRightPanel(); // uniform pre-solve strategies aren't worth showing
@@ -1165,6 +1171,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     await initialGame;
     if (S.syncingSeats || starting || switching || heroBusy || lockBox.busy || S.solveRunning) return;
     els.solve.disabled = true;
+    solveAsked = true;
+    renderNoChart();
     try {
       await checkGame();
       if (!S.built || S.staleGame || S.formCfg !== JSON.stringify(config())) {
@@ -1189,7 +1197,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
       await solveTree(lockBox.stamp || undefined);
     } catch (e) { toast(errText(e), true); progressHide(); }
-    finally { els.solve.disabled = false; }
+    finally { els.solve.disabled = false; solveAsked = false; renderNoChart(); }
   });
 
   // The button beside the chart always re-solves the tree on screen. It
@@ -1637,6 +1645,20 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }, { passive: false });
   new ResizeObserver(updateRibbonScroll).observe(els.ribbon);
 
+  /** What to do next, in the chart's place while there is no chart. Where the
+   *  line above it says what is wrong, that is enough. */
+  function renderNoChart() {
+    const say = S.view || (S.staleGame && !canon.on) ? null : noChart({
+      canonical: canon.on, charts: canon.summary?.total,
+      doing: switching, empty: S.noGame, built: S.built,
+      running: solveAsked || starting || S.solveRunning, iteration: lastIter, button: els.solve.textContent,
+    });
+    const [title, text] = els.empty.children;
+    if (say && title.textContent !== say.title) title.textContent = say.title; // only on change: this runs on every poll
+    if (say && text.textContent !== say.text) text.textContent = say.text;
+    els.empty.classList.toggle('hidden', !say);
+  }
+
   function clearRightPanel() {
     ++refreshSeq;
     lockBox.hide();
@@ -1654,6 +1676,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderStudy();
     renderExportCard();
     hideGrid();
+    renderNoChart();
   }
 
   let refreshSeq = 0;
@@ -1933,6 +1956,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function renderNode() {
     const v = S.view;
+    renderNoChart();
     previewBanner.textContent = publicationLabel(v.publication);
     // a line the solution (almost) never plays is not solved: a warning icon by the title says so, in words
     const lineWarning = canon.on || v.strategy_note ? null : lineNote(lineStatus(v));
@@ -4041,6 +4065,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.canonGame.innerHTML = '';
       els.canonNote.innerHTML = 'No chart files found on this computer. Put <code>data.js</code> and <code>cash-data.js</code> in ' +
         sm.dirs.map(d => `<code>${esc(d)}</code>`).join(' or ') + ', then pick “Pre-solved GTO charts” again.';
+      renderNoChart();
       return;
     }
     els.canonGame.innerHTML = sm.games.map(g => `<option value="${esc(g.tag)}">${esc(g.label)}</option>`).join('');
@@ -4126,7 +4151,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     await versionReady;
     let sess;
     try { sess = await readSession(); } catch { return; }
-    if (!sess) { knownEmpty = true; return; }
+    if (!sess) { knownEmpty = S.noGame = true; renderNoChart(); return; }
     try {
       await applyLoadedGame('current session', sess, { quiet: true, onDisk: false });
       els.buildInfo.textContent = 'session resumed';

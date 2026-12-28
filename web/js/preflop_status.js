@@ -42,6 +42,32 @@ export function endedLabel(st, clock) {
   return `done · ${solveCompletionLabel(st)} · ${clock}`;
 }
 
+/** What stands in the chart's place while there is no chart: {title, text}, or
+ *  null when there is nothing to say. `charts`: how many pre-solved GTO charts
+ *  this computer has (undefined: not counted yet), when those are the source
+ *  (`canonical`). `doing`: the game that is being built or loaded, in words.
+ *  `empty`: the server said that it holds no game. `built`, `running` and
+ *  `iteration` are the game's (from the second round on it has a chart, which
+ *  is only on its way), `button` is what its solve button says. */
+export function noChart({ canonical, charts, doing, empty, built, running, iteration, button = 'SOLVE' }) {
+  if (canonical) {
+    return charts !== 0 ? null : {
+      title: 'No pre-solved GTO charts on this computer',
+      text: 'The note under \u201cRanges from\u201d says where the chart files go. Or pick GTOpen\u2019s solver there and solve a game of your own.',
+    };
+  }
+  if (doing) return { title: `${doing}\u2026`, text: '' };
+  if (!built) {
+    return !empty ? null : {
+      title: 'No game yet',
+      text: 'Pick a scenario or set up a game of your own, then press SOLVE. The chart of every decision shows here.',
+    };
+  }
+  if (iteration >= 2) return null;
+  if (running) return { title: 'Solving\u2026', text: 'The chart shows here after the first rounds.' };
+  return { title: 'Not solved yet', text: `Press ${button}. The chart shows here after the first rounds.` };
+}
+
 /** The engine chip {label, tip}, or null when it would repeat the size line
  *  (`formEngine`: the engine that line names, 'gpu' | 'cpu' | null). */
 export function engineChip(st, formEngine = null) {

@@ -553,6 +553,12 @@ textarea {
 
 /* ------------------------------- browse ------------------------------- */
 
+/* a page with nothing open says what to do, in place of its empty parts */
+#browse-empty { padding: 16px; }
+.tab-empty > p { max-width: 620px; font-size: 13px; line-height: 1.5; color: var(--ink-dim); }
+.tab-empty > .btn { margin-top: 12px; }
+#view-browse.no-solve > :not(#browse-empty, h1) { display: none; }
+
 .browse-top {
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   padding: 4px 0 6px;

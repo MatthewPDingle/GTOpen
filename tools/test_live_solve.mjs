@@ -172,6 +172,17 @@ const browser = (over = {}) => {
   b.live.last = Date.now();
   b.followSolve(status(25), 0.3);
   assert.match(b.said(), /from before the first accuracy check and can still change a lot\. The solve is at 25%/);
+  // a tree that is built and not solved: an even mix. With another spot in SETUP the button would solve that one
+  const built = { state: 'ready', tree: { nodes: 9 }, iteration: 0, solves: 0, history: [] };
+  b.followSolve(built, null);
+  assert.equal(b.said(), 'NOT SOLVED This spot is not solved yet: every action is played equally often. Press SOLVE.');
+  b.solveInfo = () => ({ label: 'REBUILD & SOLVE', drift: true });
+  b.renderLiveNote();
+  assert.match(b.said(), /equally often\.$/);
+  b.view.locked = true; // it plays its lock
+  b.renderLiveNote();
+  assert.equal(b.said(), '');
+  b.view.locked = false;
   // the line about the locks stands there until the solve with them has ended; EXPLOIT goes without that one
   b.pendingLockEdits = 1;
   b.followSolve(status(9), 0.3);
