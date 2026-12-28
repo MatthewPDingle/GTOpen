@@ -22,6 +22,7 @@ use std::{
 /// the solve's own slope, which goes up and down from check to check (measured:
 /// docs/agents/solving.md)...
 const POSTFLOP: [f64; 2] = [2.0, 1.6];
+/// (a two-player flop that is solved from nothing falls like a game there)
 const PREFLOP: [f64; 2] = [2.2, 1.8];
 const TURN: f64 = 10.0;
 /// ...but once a solve should be on its later way, one whose gap fell by less
@@ -53,6 +54,8 @@ pub(crate) struct Run {
     every: u32,
     /// A game in the Preflop Lab.
     preflop: bool,
+    /// A flop of two players.
+    flop: bool,
     /// Checks from before say nothing about the rounds to come...
     since: Option<Instant>,
     /// ...but the rounds it may take still count from this one.
@@ -68,6 +71,7 @@ impl Run {
             rounds,
             every: every.max(1),
             preflop: false,
+            flop: false,
             since: None,
             start: None,
             stop: stop.clone(),
@@ -80,6 +84,11 @@ impl Run {
             preflop: true,
             ..self
         }
+    }
+
+    /// The same for a flop of two players.
+    pub(crate) fn flop(self, flop: bool) -> Run {
+        Run { flop, ..self }
     }
 
     /// Its rounds take another time from now on: the graphics card gave up and
@@ -116,7 +125,12 @@ impl Run {
         if last < first + early || done || self.stop.load(Ordering::Relaxed) {
             return None;
         }
-        let [usual, usual_later] = if self.preflop { PREFLOP } else { POSTFLOP };
+        // (with a quick first pass or from an earlier answer a flop is not fresh)
+        let [usual, usual_later] = if self.preflop || (self.flop && fresh) {
+            PREFLOP
+        } else {
+            POSTFLOP
+        };
         // the check at round `to` or the last one before it
         let check_at = |to: f64| *(checks.iter().rfind(|c| c.0 as f64 <= to)).unwrap_or(&checks[0]);
         let (from, was, _) = check_at(WINDOW * last as f64);
@@ -314,6 +328,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Flops of two players that were solved from nothing, as they went: each
+    /// check, and the round the solve ended at. With the powers of a turn the
+    /// guess is a third too long on average, and up to twice.
+    #[test]
+    fn a_flop_from_nothing_falls_faster() {
+        let ks7h2d: &[(u32, f64)] = &[(10, 60.9), (20, 15.6), (30, 9.51), (50, 3.02), (80, 0.725)];
+        let jh9h4c: &[(u32, f64)] = &[(10, 42.1), (20, 12.7), (30, 5.64), (50, 1.73), (80, 0.549)];
+        let six_high: &[(u32, f64)] = &[(10, 57.9), (20, 29.0), (30, 12.8), (50, 4.09), (80, 1.12)];
+        for (seen, met) in [(ks7h2d, 120), (jh9h4c, 110), (six_high, 140)] {
+            let rounds: Vec<u32> = seen.iter().map(|c| c.0).collect();
+            let all = checks(&rounds, |n| seen.iter().find(|c| c.0 == n).unwrap().1);
+            for n in 3..=all.len() {
+                let off =
+                    |run: &Run| rounds_left(run, &all[..n]).unwrap() / (met - rounds[n - 1]) as f64;
+                let (flop, turn) = (off(&run(0.3, 1000).flop(true)), off(&run(0.3, 1000)));
+                assert!((0.8..1.6).contains(&flop), "{met} {n}: {flop}");
+                assert!(flop < turn, "{met} {n}: {flop} {turn}");
+            }
+        }
+        // one that goes on from an earlier answer is no different from a turn
+        let on = checks(&[30, 40, 60], |n| 3000.0 / (n * n) as f64);
+        let left = |flop| rounds_left(&run(0.3, 1000).flop(flop), &on);
+        assert_eq!(left(true), left(false));
     }
 
     /// Checks of the Preflop Lab can be 200 rounds apart, and its rounds get

@@ -1453,7 +1453,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
 
     // SOLVE once more goes on from the answer that is there
-    let goes_on = {
+    let (goes_on, flop) = {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
@@ -1532,7 +1532,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
-        solver.iteration > 0 && !solver.locks_moved()
+        let goes_on = solver.iteration > 0 && !solver.locks_moved();
+        (goes_on, solver.spot.board.len() == 3)
     };
 
     session.stop.store(false, Ordering::Relaxed);
@@ -1542,7 +1543,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     let lock_gen = session.lock_gen.clone();
     let app = state.clone();
     let every = req.check_every.unwrap_or(POSTFLOP_EVERY);
-    let run = time_left::Run::new(req.target_exploit_pct, req.max_iterations, every, &stop);
+    let run =
+        time_left::Run::new(req.target_exploit_pct, req.max_iterations, every, &stop).flop(flop);
 
     // the solve wants the memory, and WHY's private copy is of the old strategies
     state.why.forget_aside();

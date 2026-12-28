@@ -155,6 +155,11 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   half the rounds. Mixing the slope in was no better. Only a solve whose gap fell
   much less than usual lately goes by its own slope, and one that gets no nearer
   takes the rounds it may.
+- A FLOP OF TWO PLAYERS that is solved from nothing falls faster, as a game in the
+  Preflop Lab does, and takes its powers (`Run::flop`). On eight flops (solved to
+  0.3%, on the processor) the guess of the rounds left was off by 1.21 with them
+  and 1.35, always too long, with those of a turn; on four flops that did not help
+  to choose, 1.07 and 1.20. Not after a quick first pass or from an earlier answer.
 - IN THE PREFLOP LAB the powers are 2.2 and 1.8, with the turn at round 500. On
   the nine games they were chosen on that is off by 1.17 (1.28 with the powers
   from after the flop).
