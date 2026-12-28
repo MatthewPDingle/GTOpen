@@ -380,6 +380,147 @@ pub fn board_strength(board: &[Card]) -> Vec<f64> {
         .collect()
 }
 
+/// What [`turn_strength`] tells about a hand.
+pub const STRENGTHS: usize = 8;
+/// The points of a hand's rivers, worst first, at which its river share is told.
+const RIVER_POINTS: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
+
+/// Hands of a full or four-card board in order of strength, weakest first,
+/// as (value, hand). `hands`: every hand's two cards.
+fn ranked(board: &[Card], dead: u64, hands: &[(Card, Card)]) -> Vec<(u32, usize)> {
+    let mut cards = [0 as Card; 7];
+    let n = board.len();
+    cards[..n].copy_from_slice(board);
+    let mut out: Vec<(u32, usize)> = Vec::with_capacity(1128);
+    for (i, &(c1, c2)) in hands.iter().enumerate() {
+        if (card_mask(c1) | card_mask(c2)) & dead == 0 {
+            cards[n] = c1;
+            cards[n + 1] = c2;
+            out.push((evaluate7(&cards[..n + 2]), i));
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// For each hand of `ranked`: the weight it beats (ties count half) and the
+/// weight it can meet, among the other player's hands that share no card
+/// with it.
+fn beats(
+    ranked: &[(u32, usize)],
+    hands: &[(Card, Card)],
+    other: &[f64],
+    mut each: impl FnMut(usize, f64, f64),
+) {
+    let cards = |i: usize| (hands[i].0 as usize, hands[i].1 as usize);
+    let (mut all, mut by_card) = (0f64, [0f64; 52]);
+    for &(_, i) in ranked {
+        let (c1, c2) = cards(i);
+        all += other[i];
+        by_card[c1] += other[i];
+        by_card[c2] += other[i];
+    }
+    let (mut below, mut below_card) = (0f64, [0f64; 52]);
+    let mut a = 0;
+    while a < ranked.len() {
+        let b = a + ranked[a..]
+            .iter()
+            .take_while(|h| h.0 == ranked[a].0)
+            .count();
+        // the level itself goes in by half before its hands are read, and by half after
+        for half in 0..2 {
+            for &(_, i) in &ranked[a..b] {
+                let (c1, c2) = cards(i);
+                let w = other[i] / 2.0;
+                below += w;
+                below_card[c1] += w;
+                below_card[c2] += w;
+            }
+            if half == 0 {
+                for &(_, i) in &ranked[a..b] {
+                    let (c1, c2) = cards(i);
+                    let win = below - below_card[c1] - below_card[c2] + other[i] / 2.0;
+                    let met = all - by_card[c1] - by_card[c2] + other[i];
+                    each(i, win.max(0.0), met.max(0.0));
+                }
+            }
+        }
+        a = b;
+    }
+}
+
+/// How each player's hands stand against the other's range on a four-card
+/// board, with nothing solved. This is what the turn net reads beside the
+/// ranges (tools/turnnet). Per hand, all between 0 and 1:
+/// - 0: its showdown equity, over every river;
+/// - 1: the share of the other range it is ahead of now;
+/// - 2 to 6: its share on a river, at the 10%, 30%, 50%, 70% and 90% point
+///   of its rivers from worst to best (a draw spreads, a made hand does not);
+/// - 7: the share of its own range with less equity, ties by half.
+///
+/// All 0 for a hand that holds a board card.
+pub fn turn_strength(board: &[Card], range: &[Vec<u16>; 2]) -> [Vec<[f32; STRENGTHS]>; 2] {
+    let dead = board.iter().fold(0u64, |m, &c| m | card_mask(c));
+    let weight = [0, 1].map(|p: usize| range[p].iter().map(|&w| w as f64).collect::<Vec<_>>());
+    let share = |win: f64, met: f64| if met > 0.0 { win / met } else { 0.5 };
+    let mut out = [0, 1].map(|_| vec![[0f32; STRENGTHS]; NUM_COMBOS]);
+    let hands: Vec<(Card, Card)> = (0..NUM_COMBOS).map(combo_from_index).collect();
+    let now = ranked(board, dead, &hands);
+    let mut sums = vec![[(0f64, 0f64); 2]; NUM_COMBOS];
+    let mut rivers: Vec<[Vec<f32>; 2]> = vec![[Vec::new(), Vec::new()]; NUM_COMBOS];
+    for p in 0..2 {
+        beats(&now, &hands, &weight[1 - p], |i, win, met| {
+            out[p][i][1] = share(win, met) as f32;
+        });
+    }
+    let mut five = [0 as Card; 5];
+    five[..4].copy_from_slice(board);
+    for river in 0..52 as Card {
+        if card_mask(river) & dead != 0 {
+            continue;
+        }
+        five[4] = river;
+        let then = ranked(&five, dead | card_mask(river), &hands);
+        for p in 0..2 {
+            beats(&then, &hands, &weight[1 - p], |i, win, met| {
+                sums[i][p].0 += win;
+                sums[i][p].1 += met;
+                rivers[i][p].push(share(win, met) as f32);
+            });
+        }
+    }
+    for p in 0..2 {
+        let mut order: Vec<usize> = now.iter().map(|h| h.1).collect();
+        for &i in &order {
+            let (win, met) = sums[i][p];
+            out[p][i][0] = share(win, met) as f32;
+            let r = &mut rivers[i][p];
+            r.sort_by(f32::total_cmp);
+            for (k, at) in RIVER_POINTS.iter().enumerate() {
+                out[p][i][2 + k] = r[((r.len() - 1) as f64 * at).round() as usize];
+            }
+        }
+        order.sort_by(|&a, &b| out[p][a][0].total_cmp(&out[p][b][0]).then(a.cmp(&b)));
+        let all: f64 = order.iter().map(|&i| weight[p][i]).sum();
+        let mut below = 0.0;
+        let mut a = 0;
+        while a < order.len() {
+            let level = out[p][order[a]][0];
+            let b = a + order[a..]
+                .iter()
+                .take_while(|&&i| out[p][i][0] == level)
+                .count();
+            let same: f64 = order[a..b].iter().map(|&i| weight[p][i]).sum();
+            for &i in &order[a..b] {
+                out[p][i][7] = share(below + same / 2.0, all) as f32;
+            }
+            below += same;
+            a = b;
+        }
+    }
+    out
+}
+
 /// The hands that fit the board, strongest first, with noise on the strengths.
 fn noisy_order(rng: &mut Rng, strength: &[f64], board: u64, noise: f64) -> Vec<usize> {
     let mut scored: Vec<(f64, usize)> = Vec::with_capacity(1128);
@@ -1255,6 +1396,86 @@ mod tests {
         assert!(wrong(&|r| r.inputs.range[0][live] = 0).contains("weight"));
         assert!(wrong(&|r| r.inputs.board = "Js7d2c".into()).contains("not a turn"));
         assert!(wrong(&|r| r.exploit_pct_pot = f64::NAN).contains("exploitability"));
+    }
+
+    #[test]
+    fn strength_agrees_with_dealing_every_river() {
+        let board = parse_cards("As9s4s2d").unwrap();
+        let dead = board.iter().fold(0u64, |m, &c| m | card_mask(c));
+        let mask = |i: usize| {
+            let (a, b) = combo_from_index(i);
+            card_mask(a) | card_mask(b)
+        };
+        let mut rng = Rng::new(11);
+        // a sparse second range, so the slow way stays quick
+        let range = [0, 1].map(|p: usize| {
+            (0..NUM_COMBOS)
+                .map(|i| match mask(i) & dead == 0 {
+                    true if p == 0 || rng.f64() < 0.05 => 1 + (rng.f64() * 9_999.0) as u16,
+                    true => 1,
+                    false => 0,
+                })
+                .collect::<Vec<u16>>()
+        });
+        let got = turn_strength(&board, &range);
+        let hand = |text: &str| {
+            let c = parse_cards(text).unwrap();
+            combo_index(c[0], c[1])
+        };
+        for i in ["AcAd", "7s6s", "KdQh"].map(hand) {
+            let (c1, c2) = combo_from_index(i);
+            assert_eq!(mask(i) & dead, 0);
+            let (mut win, mut met) = (0f64, 0f64);
+            let mut shares = Vec::new();
+            for river in 0..52 as Card {
+                if card_mask(river) & (dead | mask(i)) != 0 {
+                    continue;
+                }
+                let five = [board[0], board[1], board[2], board[3], river];
+                let rank = |a, b| evaluate7(&[five[0], five[1], five[2], five[3], five[4], a, b]);
+                let mine = rank(c1, c2);
+                let (mut w, mut m) = (0f64, 0f64);
+                for (j, &weight) in range[1].iter().enumerate() {
+                    if mask(j) & (dead | mask(i) | card_mask(river)) != 0 {
+                        continue;
+                    }
+                    let (a, b) = combo_from_index(j);
+                    let theirs = rank(a, b);
+                    m += weight as f64;
+                    w += weight as f64
+                        * match mine.cmp(&theirs) {
+                            std::cmp::Ordering::Greater => 1.0,
+                            std::cmp::Ordering::Equal => 0.5,
+                            std::cmp::Ordering::Less => 0.0,
+                        };
+                }
+                shares.push(w / m);
+                win += w;
+                met += m;
+            }
+            shares.sort_by(f64::total_cmp);
+            let s = got[0][i];
+            assert!((s[0] as f64 - win / met).abs() < 1e-5, "{i}: {s:?}");
+            assert!((s[4] as f64 - shares[23]).abs() < 1e-5, "{i}: {s:?}");
+            assert!(s[2..7].is_sorted());
+        }
+        // what one range wins the other loses
+        let total: f64 = (0..2)
+            .map(|p| {
+                let (mut sum, mut all) = (0f64, 0f64);
+                for i in 0..NUM_COMBOS {
+                    let met: f64 = (0..NUM_COMBOS)
+                        .filter(|&j| mask(i) & mask(j) == 0)
+                        .map(|j| range[1 - p][j] as f64)
+                        .sum();
+                    sum += range[p][i] as f64 * met * got[p][i][0] as f64;
+                    all += range[p][i] as f64 * met;
+                }
+                sum / all
+            })
+            .sum();
+        assert!((total - 1.0).abs() < 1e-6, "{total}");
+        assert_eq!(got[0][combo_index(board[0], board[1])], [0.0; STRENGTHS]);
     }
 
     #[test]

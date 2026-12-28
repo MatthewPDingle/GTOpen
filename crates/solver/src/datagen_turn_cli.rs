@@ -69,6 +69,57 @@ fn solve_turn(
     })
 }
 
+/// `datagen turn-strength < lines.jsonl > FILE`: for each turn spot on stdin
+/// (lines of a turn job file; header and done lines are passed over) how both
+/// players' hands stand against the other range
+/// ([`datagen_turn::turn_strength`]), nothing solved. Written as whole
+/// numbers of 16 bits, low byte first, 65,535 for 1: 2 players x 1,326 hands
+/// x 8 numbers a spot, in the order of the lines. tools/turnnet reads it.
+pub fn turn_strength() {
+    let stdin = std::io::stdin();
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut lines = stdin.lock().lines();
+    loop {
+        // a few hundred spots at a time: every core busy, little held in memory
+        let block: Vec<String> = lines
+            .by_ref()
+            .take(512)
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|e| fail(e.to_string()));
+        if block.is_empty() {
+            break;
+        }
+        let bytes: Vec<Result<Vec<u8>, String>> = block
+            .par_iter()
+            .map(|line| {
+                let v: serde_json::Value =
+                    serde_json::from_str(line).map_err(|e| format!("turn-strength: {e}"))?;
+                if v["type"] != "example" {
+                    return Ok(Vec::new());
+                }
+                let inputs: TurnInputs =
+                    serde_json::from_value(v).map_err(|e| format!("turn-strength: {e}"))?;
+                let board = solver::cards::parse_cards(&inputs.board)?;
+                if board.len() != 4 {
+                    return Err(format!("turn-strength: board {}", inputs.board));
+                }
+                let strength = datagen_turn::turn_strength(&board, &inputs.range);
+                Ok(strength
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .flat_map(|x| ((x * 65_535.0).round() as u16).to_le_bytes())
+                    .collect())
+            })
+            .collect();
+        for b in bytes {
+            out.write_all(&b.unwrap_or_else(|e| fail(e)))
+                .unwrap_or_else(|e| fail(e.to_string()));
+        }
+    }
+    out.flush().unwrap_or_else(|e| fail(e.to_string()));
+}
+
 /// Solve the flop of a `reached` deal and read its spots' ranges off.
 fn reach_turns(
     flop: &ExampleInputs,
