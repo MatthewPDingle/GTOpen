@@ -1,6 +1,6 @@
 // App bootstrap: tabs, the Setup/Solve Postflop page, browser wiring.
 
-import { api, toast, normalizeError, spotPlayers, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
+import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
 import { Browser, cardChip } from './browse.js';

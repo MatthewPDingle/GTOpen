@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.79.2 - 2026-12-28
+
+- Setup: SOLVE solves two-player spots again. Since 1.79.0 it built the tree and then did nothing, the line at the top stayed at "not built", and a report could not be started from an open spot.
+- Refresh the page to get it.
+
 ## 1.79.1 - 2026-12-28
 
 - My Hands and Practice, ODDS: when you face a bet on the river or an all-in, no betting is left after your call, so EQR is under 100% only because of rake. The EQR line now says so ("40% equity × 97% after rake = 39% of the pot") and the tip on EQR says about how many bb of the pot the rake takes.
