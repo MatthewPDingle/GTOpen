@@ -32,7 +32,9 @@ pub(crate) async fn keep_only_the_same(mut req: Request, next: Next) -> Response
     req.headers_mut().remove(IF_MODIFIED_SINCE);
     let mut res = next.run(req).await;
     if let Some(mark) = mark(&res) {
-        if has.as_ref() == Some(&mark) {
+        // (a tunnel or proxy that packs the file hands the mark on as `W/"..."`)
+        let has = has.as_ref().map(|has| has.as_bytes());
+        if has.is_some_and(|has| has.strip_prefix(b"W/").unwrap_or(has) == mark.as_bytes()) {
             *res.status_mut() = StatusCode::NOT_MODIFIED;
             *res.body_mut() = Body::empty();
             res.headers_mut().remove(CONTENT_LENGTH);
@@ -104,6 +106,11 @@ mod tests {
         let two = Some((IF_NONE_MATCH, &two[ETAG]));
         let (status, text, _) = ask(&page, "/page.js", two.clone()).await;
         assert_eq!((status, &text[..]), (StatusCode::NOT_MODIFIED, ""));
+        // (the same through a tunnel that packs the files)
+        let packed = format!("W/{}", two.as_ref().unwrap().1.to_str().unwrap());
+        let packed = HeaderValue::from_str(&packed).unwrap();
+        let (status, _, _) = ask(&page, "/page.js", Some((IF_NONE_MATCH, &packed))).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED);
 
         // another folder on the same address: its file is older
         write("version one", 30);

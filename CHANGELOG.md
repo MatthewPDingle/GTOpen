@@ -7,6 +7,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
 - A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
 - Browse: after REBUILD & SOLVE the old spot is gone at once, and the new one shows as soon as it can be read. The old one used to stay on screen until the first accuracy check, and with four players until the solve was over.
+- Browse with four players: while the solve goes on, a line over the grid says that the numbers are from an earlier round.
 - The page opens after you switch between this GTOpen and an older one in another folder. The browser could mix the files of both, and the page then stayed half empty.
 - The page also works in a browser that is set to keep no site data. The scenario list and the cards in Setup stayed empty there, and buttons did nothing. What the page remembers then lasts until you refresh it.
 - An error message is shown in full. Long ones were cut short, often just before the part that says what to do. Every message now stays up for as long as it takes to read.

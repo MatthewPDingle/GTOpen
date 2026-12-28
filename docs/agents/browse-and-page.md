@@ -112,8 +112,9 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
 - Four players have no `shown_pct`, nor has a server before level 53. The page
-  is then as it was: nothing opens, nothing is read again meanwhile, no line, and
-  the end of a solve is read with the grid dimmed.
+  is then as it was: nothing opens, nothing is read again meanwhile, and the end
+  of a solve is read with the grid dimmed. The line over the grid only says that
+  the numbers are from an earlier round.
 - REBUILD & SOLVE is in the top bar, so Browse can be open when another tree is
   built. What is drawn of the solve before then goes out of sight (`unread`, set
   by `reset()`), and the first decision of the new tree is read once the solve

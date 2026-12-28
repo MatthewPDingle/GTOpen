@@ -60,7 +60,11 @@ export function pctText(pct) {
  * `old` says that a solve has ended since.
  */
 export function liveNote(st, target, shown, old = false) {
-  if (!st || !('shown_pct' in st)) return ''; // nobody says (see shownPct)
+  if (!st) return '';
+  if (!('shown_pct' in st)) { // nobody says (see shownPct), and nothing is read again before the end
+    return st.state === 'running'
+      ? 'The solve goes on. These numbers are from an earlier round and can still change; the final ones show when it is over.' : '';
+  }
   if (st.state !== 'running') {
     if (!old || (st.state !== 'done' && st.state !== 'stopped')) return '';
     return `The solve has ended. These numbers are from ${shown == null ? 'before its first accuracy check'
