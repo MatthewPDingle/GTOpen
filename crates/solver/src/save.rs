@@ -351,11 +351,7 @@ impl Solver {
     /// stale data. `ensure_symmetric` is idempotent, so callers that already
     /// materialized (or disabled isomorphism) pay nothing.
     pub fn save(&mut self, path: &str) -> Result<(), String> {
-        if !self.has_arenas() {
-            return Err(
-                "a solve without host arenas (Solver::without_arenas) cannot be saved".into(),
-            );
-        }
+        self.require_arenas()?;
         self.ensure_symmetric();
         replace_file(path, |w| self.write_full(w))
     }
@@ -371,6 +367,7 @@ impl Solver {
     /// With "trust the read" below 100% the level and the free villain go
     /// with it, so that it is the same game that goes on.
     pub fn save_small(&self, path: &str, exploit_pct: Option<f64>) -> Result<(), String> {
+        self.require_arenas()?;
         let tree = &self.spot.config.tree;
         let rnr = self.rnr_active();
         let magic = if tree.seven_deuce.is_some() {

@@ -631,6 +631,8 @@ mod tests {
         .unwrap();
         said.push(c.lock_profile(1, &stats, None).unwrap_err());
         said.push(c.fork().err().unwrap());
+        said.push(c.save("never.gto").unwrap_err());
+        said.push(c.save_small("never.gto", None).unwrap_err());
         for err in said {
             assert!(err.contains("no host arenas"), "{err}");
         }
