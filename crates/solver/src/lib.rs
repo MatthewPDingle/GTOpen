@@ -20,6 +20,7 @@ pub mod datagen_mix;
 pub mod datagen_turn;
 pub mod deal;
 pub mod evaluator;
+mod exit;
 #[cfg(feature = "gpu")]
 pub mod first_pass;
 pub mod fit;

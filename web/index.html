@@ -550,6 +550,10 @@
         <div id="pfl-seats"></div>
         <div class="pfl-gridbar hidden" id="pfl-fillseg">
           <div class="seg" id="pfl-rangeseg"></div>
+          <div class="seg hidden" id="pfl-valueseg" role="group" aria-label="What the grid shows">
+            <button type="button" data-v="strategy" class="active" aria-pressed="true" data-tip="How often each hand takes each action.">STRATEGY</button><button type="button" data-v="ev" aria-pressed="false" data-tip="What each hand makes here against folding: a fold is 0, green is better. The number is for the hand as it is played now. Hover a hand for what each action is worth with the best play after it.">EV</button>
+          </div>
+          <span id="pfl-evnote" class="dim" role="status"></span>
         </div>
         <div id="pfl-stale" class="stale-note hidden" role="status"></div>
         <div class="pfl-chart">
