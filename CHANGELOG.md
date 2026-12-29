@@ -9,6 +9,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your own scenarios and saved games keep limps on or off as they were. A GTOpen from before this version cannot open a saved game where only some seats may limp.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn for the idea (issue 567).
 
+## 1.123.2 - 2026-12-30
+
+- Preflop Lab: games with six players or more solve about 10% faster on a graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 574).
+
+## 1.123.0 - 2026-12-30
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works with player models on in a three-player solve too: one, two or all three seats. Each model answers every size at its own price, and whoever has no model answers the models. The sizes in the solve are solved again beside the others so that the rows compare. A solve saved before this has to have its models put on again first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 569).
+
 ## 1.122.4 - 2026-12-30
 
 - Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.

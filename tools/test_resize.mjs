@@ -12,11 +12,11 @@ globalThis.document = {
   scrollingElement: {}, activeElement: null, hidden: false,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
-const { readMenus, menuName, against, verdict, initResize, canResize, SIZES_LEVEL, THREE_SIZES_LEVEL, USUAL } = await import('../web/js/resize.js');
+const { readMenus, menuName, against, verdict, initResize, canResize, SIZES_LEVEL, THREE_SIZES_LEVEL, THREE_MODELS_LEVEL, USUAL } = await import('../web/js/resize.js');
 const { NEEDS_SERVER_LEVEL } = await import('../web/js/version.js');
 assert.ok(SIZES_LEVEL <= NEEDS_SERVER_LEVEL, 'the page asks for a server that can do it');
 assert.equal(THREE_SIZES_LEVEL, 76);
-assert.ok(THREE_SIZES_LEVEL <= NEEDS_SERVER_LEVEL);
+assert.ok(THREE_SIZES_LEVEL <= THREE_MODELS_LEVEL && THREE_MODELS_LEVEL <= NEEDS_SERVER_LEVEL);
 
 // one solve per word; a plus puts sizes in one menu
 assert.deepEqual(readMenus(USUAL), ['25', '33', '50', '75', '125']);
@@ -109,7 +109,7 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
 
   const did = [];
   let running = false, onScreen = true;
-  const box = initResize(el, { posLabel: p => ['BB', 'BTN', 'CO'][p], level: () => THREE_SIZES_LEVEL, running: () => running, onScreen: () => onScreen,
+  const box = initResize(el, { posLabel: p => ['BB', 'BTN', 'CO'][p], level: () => THREE_MODELS_LEVEL, running: () => running, onScreen: () => onScreen,
     show: at => did.push(at), back: () => did.push('back'), reread: () => did.push('reread') });
   const hands = [{ reach: 1 }];
   const view = more => ({ node_type: 'action', street: 1, player: 1, solve: 's', state: server.state,
@@ -430,7 +430,7 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
   box.update(view({ ...three, solve: 'mw-12' }), at);
   press('#rz-toggle');
   assert.match(el.innerHTML, /All three players keep the ranges/);
-  assert.doesNotMatch(el.innerHTML, /A player model answers/);
+  assert.match(el.innerHTML, /A player model answers each size/);
   type('50+75');
   press('#rz-go');
   await settle();

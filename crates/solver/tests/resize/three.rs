@@ -13,6 +13,9 @@ use solver::{
 };
 use std::sync::Arc;
 
+#[path = "three_models.rs"]
+mod models;
+
 fn config(board: &str) -> MwSpotConfig {
     let mut tree = MwTreeConfig::uniform(
         30.0,
@@ -302,7 +305,7 @@ fn a_rare_three_player_step_is_not_a_comparison() {
 }
 
 #[test]
-fn three_player_model_is_refused_clearly() {
+fn three_player_model_is_compared() {
     let mut s = game(config("Ks8s4s2c7d"));
     for _ in 0..40 {
         s.iterate();
@@ -323,12 +326,16 @@ fn three_player_model_is_refused_clearly() {
     for _ in 0..10 {
         s.iterate();
     }
-    let err = s
-        .branch_at(&[])
-        .err()
-        .expect("three-player resize must refuse active player model");
-    assert!(
-        err.contains("three-player model"),
-        "unexpected error: {err}"
-    );
+    let branch = Arc::new(s.branch_at(&[]).unwrap());
+    assert!(branch.has_model());
+    let sizes = parse_sizes("25 100").unwrap();
+    let mut r = branch.solver(branch.spot(Some(&sizes), None).unwrap(), Storage::F32);
+    for _ in 0..40 {
+        r.solver.iterate();
+    }
+    assert!(r.apply_model().unwrap());
+    let counts = r.solver.profile_lock_counts();
+    assert!(counts[1] > 0 && counts[0] + counts[2] == 0, "{counts:?}");
+    let v = r.view(&[act(2)]).unwrap();
+    assert_eq!((v.player, v.locked), (Some(1), true));
 }
