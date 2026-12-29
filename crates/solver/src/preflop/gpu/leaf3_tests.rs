@@ -3,8 +3,9 @@
 //! after the host refreshes and re-uploads it, on every plan, with blockers
 //! and beside the heads-up net's own correction.
 //!
-//! These need a CUDA card:
-//! `cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`.
+//! These need a card:
+//! `cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`
+//! (`--features rocm` for an AMD card).
 //! Two do not, and hold the others up: `the_test_nets_move_the_values` and
 //! `the_net_and_the_rate_move_the_values_of_a_tournament_game`.
 //! A refresh on the card is held to the host's in

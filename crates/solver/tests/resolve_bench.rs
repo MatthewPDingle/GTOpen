@@ -38,7 +38,7 @@ fn list(name: &str, default: &str) -> Vec<u32> {
 }
 
 fn boards() -> Vec<String> {
-    let default = if cfg!(feature = "gpu") {
+    let default = if cfg!(feature = "card") {
         "Ks7h2d,9h8h6d"
     } else {
         "Ks7h2d5c,9h8h6d2c"
@@ -106,7 +106,7 @@ fn run_every(s: &mut Solver, target: f64, every: u32) -> Run {
             out.rounds += every;
         }
     };
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if env("RESOLVE_CPU", "0") != "1" {
         let mut gpu = solver::gpu::GpuSolver::new(s).unwrap();
         step(&mut |n| {
@@ -137,7 +137,7 @@ fn run_every(s: &mut Solver, target: f64, every: u32) -> Run {
 /// waits for the card never waits for the processor. A caller that holds the
 /// turn itself sets GTOPEN_GPU_TURN=0.
 fn turn() -> Option<GpuTurn> {
-    let card = cfg!(feature = "gpu") && env("RESOLVE_CPU", "0") != "1";
+    let card = cfg!(feature = "card") && env("RESOLVE_CPU", "0") != "1";
     card.then(solver::gpu_turn::take)
 }
 

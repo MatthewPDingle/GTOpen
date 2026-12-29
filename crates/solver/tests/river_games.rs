@@ -17,7 +17,7 @@ use solver::{Algorithm, PathStep, RunOptions, Solver, Spot, SpotConfig, Storage}
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 use solver::gpu::GpuSolver;
 
 /// The polarized games trade small mistakes back and forth for a while; an
@@ -31,7 +31,7 @@ const REQUIRED_PCT: f64 = 0.01;
 #[derive(Clone, Copy, Debug)]
 enum Backend {
     Cpu(Storage),
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     Gpu,
 }
 
@@ -59,7 +59,7 @@ fn solve(config: SpotConfig, algo: Algorithm, backend: Backend) -> (Solver, f64)
             let end = solver.run(&options, &AtomicBool::new(false), |_| {});
             (solver, end.exploit_chips)
         }
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         Backend::Gpu => {
             let mut host = Solver::new(spot);
             host.algo = algo;
@@ -556,7 +556,7 @@ river_games! {
     pcfr_plus_cpu: Algorithm::PcfrPlus, Backend::Cpu(Storage::F32);
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 river_games! {
     dcfr_gpu: Algorithm::Dcfr, Backend::Gpu;
     cfr_plus_gpu: Algorithm::CfrPlus, Backend::Gpu;

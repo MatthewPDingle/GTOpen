@@ -4,6 +4,15 @@
 
 use super::{plan::LevelSpan, *};
 
+/// The kernel, for solves in f32 or in small numbers (gpu/small.rs).
+pub(crate) fn kernels(small: bool) -> &'static str {
+    if small {
+        concat!("#define SMALL_REACH\n", include_str!("seven_deuce.cu"))
+    } else {
+        include_str!("seven_deuce.cu")
+    }
+}
+
 pub(super) struct PrizeGpu {
     kernel: CudaFunction,
     gain: f32,
@@ -21,6 +30,12 @@ impl PrizeGpu {
         let Some(prize) = spot.prize.as_ref().filter(|z| z.in_play()) else {
             return Ok(None);
         };
+        // as in `shared_context_and_module`
+        #[cfg(feature = "rocm")]
+        crate::hip::check::passed(match small {
+            false => crate::hip::check::Kernels::SevenDeuce,
+            true => crate::hip::check::Kernels::SevenDeuceSmall,
+        })?;
         // kept with the shared context, as the other kernels are
         static MODULES: std::sync::Mutex<[Option<Arc<CudaModule>>; 2]> =
             std::sync::Mutex::new([None, None]);
@@ -31,16 +46,12 @@ impl PrizeGpu {
             None => {
                 let (major, minor) = ctx.compute_capability().map_err(e)?;
                 let arch = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-                let options = cudarc::nvrtc::CompileOptions {
+                let options = crate::device::nvrtc::CompileOptions {
                     arch: Some(arch),
                     ..Default::default()
                 };
-                let source = if small {
-                    concat!("#define SMALL_REACH\n", include_str!("seven_deuce.cu"))
-                } else {
-                    include_str!("seven_deuce.cu")
-                };
-                let ptx = cudarc::nvrtc::compile_ptx_with_opts(source, options).map_err(e)?;
+                let ptx = crate::device::nvrtc::compile_ptx_with_opts(kernels(small), options)
+                    .map_err(e)?;
                 let module = ctx.load_module(ptx).map_err(e)?;
                 *slot = Some(module.clone());
                 module

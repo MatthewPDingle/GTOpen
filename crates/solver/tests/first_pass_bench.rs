@@ -1,4 +1,4 @@
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 //! Manual benchmark of the quick first pass (`first_pass.rs`): every spot is
 //! solved to the same measured accuracy from nothing and after a first pass.
 //!

@@ -13,7 +13,7 @@ Optional environment:
 | `GTOPEN_HOST` | `127.0.0.1` | HTTP bind address: an IPv4/IPv6 literal, not a hostname. A non-loopback value exposes the unauthenticated API (solves, locks, saves, the served `docs/`/`research/` files) to the network. The Windows launcher probes and opens the selected address. Wildcards use a loopback URL in the same family: `0.0.0.0` opens `127.0.0.1`, and `::` opens `[::1]`. `::1` remains IPv6-local-only; `0.0.0.0` and `::` expose the listener to the network |
 | `SOLVER_THREADS` | physical cores | rayon worker threads (SMT hurts this workload; 12–16 is the sweet spot on a 5950X) |
 | `SOLVER_COMPRESS` | `1` (interactive), auto (reports / My Hands) | `0` = full-precision f32 arenas; `1` = 16-bit compressed; unset keeps reports, size comparisons and My Hands in full precision when the flop is solved on the GPU and RAM allows, 16-bit compressed otherwise (on the CPU f32 is slightly slower) |
-| `SOLVER_GPU` | 1 (if built with `gpu`) | `0` forces the CPU engine even when CUDA is available |
+| `SOLVER_GPU` | 1 (if built with `gpu` or `rocm`) | `0` forces the CPU engine even when there is a card |
 | `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget are solved in smaller numbers or a part at a time, and on the CPU when even that does not fit |
 | `SOLVER_MEM_MB` | 80% of free RAM (≤48 GB) | solver-arena + tree RAM budget; bigger builds are refused |
 | `PREFLOP_EQ_SAMPLES` | unset | Research: price with a Monte-Carlo equity table of this many deals per hand-class pair instead of the exact one |
@@ -112,6 +112,10 @@ less than the player's own stack.
   numbers can stay further off, so they come last. Timings:
   `crates/solver/tests/small_numbers_bench.rs`.
   See [current performance and validation](../research/autoresearch/gpu-pass.md).
+  An AMD card runs the same kernels through HIP (`--features rocm`), after the
+  flop and in the Preflop Lab; only the showdowns and folds of three players are
+  written anew for it. On Windows it plans with the memory other programs leave
+  of the card: [GTOpen on an AMD card](amd-cards.md).
 - **Terminal evaluation**: O(n) sorted showdown sweep with exact card-removal
   (blocker) accounting via per-card prefix sums; precomputed 7-card strengths
   for every river runout.
@@ -509,7 +513,7 @@ script](upi.md).
 `spot.json` matches the `SpotConfig` JSON schema (see `bench_spot.json`).
 Env: `SOLVER_STORAGE=f32|i16` (default i16), `SOLVER_ALGO=dcfr|cfr+|pcfr+`
 (default dcfr), `SOLVER_ISO=0`, `SOLVER_THREADS=N`, `SOLVER_GPU=1`
-(gpu-feature builds), `SOLVER_GPU_BUDGET_MB=N` (the most card memory a solve may
+(builds with `gpu` or `rocm`), `SOLVER_GPU_BUDGET_MB=N` (the most card memory a solve may
 take). Every solve on a card takes its turn there (`gpu_turn.rs`;
 `GTOPEN_GPU_TURN=0` switches that off). Storage and threads apply to every mode; the algorithm
 and isomorphism switch apply to a fresh solve and to batch, realization and
@@ -632,7 +636,7 @@ board there. On Windows the free memory is read from NVIDIA's management library
 produces the pooled value-net training data: seeded random heads-up flop
 spots on the lean `lean-v2` menu, sized to the GPU (`--max-vram`), solved to
 0.5% pot, written as JSONL job files with per-class values.
-Datagen solves on the GPU by default in gpu-feature builds (`SOLVER_GPU=0`
+Datagen solves on the GPU by default in builds with `gpu` or `rocm` (`SOLVER_GPU=0`
 forces the CPU). A game mix can also ask for three-player flops
 (`datagen3.rs`) or for turn spots with a value per hand (`datagen_turn.rs`).
 See [Contribute compute](contribute-compute.md); the sampling and file

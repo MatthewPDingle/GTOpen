@@ -302,28 +302,28 @@ const TIGHT_DEADLINE: Duration = Duration::from_millis(250);
 /// launch overhead make the CPU finish sooner (measured on RTX 5060 vs CPU:
 /// river 4.8 ms CPU vs 25.6 ms warm / 216 ms cold GPU; ~800k-entry turn
 /// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 const GPU_MIN_ROUND_WORK: u64 = 500_000;
 
 /// Smallest expected total walked entries for a solve to pay GPU upload/sync
 /// setup cost in auto mode.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 const GPU_MIN_TOTAL_WORK: u64 = 20_000_000;
 
 /// Shortest time limit worth initializing the GPU for in auto mode.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 const GPU_MIN_TIME: Duration = Duration::from_millis(250);
 
 /// Explicit or automatic choice of whether a solve tries the GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 enum GpuMode {
     Off,
     Auto,
     Force,
 }
 
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn gpu_mode_from(val: Option<&str>) -> GpuMode {
     match val {
         Some("0") => GpuMode::Off,
@@ -332,14 +332,14 @@ fn gpu_mode_from(val: Option<&str>) -> GpuMode {
     }
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn gpu_mode() -> GpuMode {
     gpu_mode_from(std::env::var("SOLVER_GPU").ok().as_deref())
 }
 
 /// Strategy entries visited in one iteration, discounting suit-twin runouts
 /// skipped by isomorphism.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn work_per_round(solver: &Solver) -> u64 {
     let spot = &solver.spot;
     let total = spot.tree.data_size[0] + spot.tree.data_size[1];
@@ -381,7 +381,7 @@ fn work_per_round(solver: &Solver) -> u64 {
 }
 
 /// Whether the graphics card is expected to beat the processor on this solve.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn worth_gpu(solver: &Solver, goal: &Goal) -> bool {
     if goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
         return false;
@@ -400,7 +400,7 @@ fn worth_gpu(solver: &Solver, goal: &Goal) -> bool {
     work.saturating_mul(expected_rounds) >= GPU_MIN_TOTAL_WORK
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
     let manual = std::env::var("SOLVER_GPU_BUDGET_MB")
         .ok()
@@ -413,7 +413,7 @@ fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
 
 /// Result of attempting to offload a solve to the graphics card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 enum Offload {
     /// Finished, stopped, or reached deadline; do not run the CPU loop.
     Done,
@@ -424,7 +424,7 @@ enum Offload {
 
 /// Minimal interface of a GPU solve loop, factored so failure recovery is
 /// testable without a card.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 trait OffloadDevice {
     fn iteration(&self) -> u32;
     fn iterate(&mut self) -> Result<(), String>;
@@ -433,7 +433,7 @@ trait OffloadDevice {
     fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String>;
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 impl OffloadDevice for crate::gpu::GpuSolver {
     fn iteration(&self) -> u32 {
         self.iteration
@@ -455,7 +455,7 @@ impl OffloadDevice for crate::gpu::GpuSolver {
 /// Drive an offloaded solve loop until `last`, `goal.percent`, `deadline` or
 /// `stop`, periodically copying a full coherent checkpoint back to `solver`.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn run_offload(
     device: &mut impl OffloadDevice,
     solver: &mut Solver,
@@ -520,7 +520,7 @@ fn run_offload(
 /// from any start, and `gap` is forgotten, so that the accuracy a script gets
 /// is measured on what it holds.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn run_offload_or_fallback(
     device: &mut impl OffloadDevice,
     solver: &mut Solver,
@@ -570,7 +570,7 @@ impl Game {
         if self.solver.iteration >= last || stopped() {
             return;
         }
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         if self.try_gpu(goal, pot, last, &deadline, &mut checks, &asked, &stopped) == Offload::Done
         {
             return;
@@ -579,7 +579,7 @@ impl Game {
     }
 
     /// `asked`: `stop` was called; `stopped`: that, or the time is up.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[allow(clippy::too_many_arguments)]
     fn try_gpu(
         &mut self,
@@ -608,9 +608,15 @@ impl Game {
         let Some(_turn) = crate::gpu_turn::take_until(asked) else {
             return Offload::Done;
         };
+        // (an AMD card shows first that it computes what the processor does)
+        let refused = crate::device::refused();
         // a time limit is for solving: a solve that waited longer than that for
         // the card would answer without a single round
         deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
+        if let Some(why) = refused {
+            eprintln!("  solving on the processor, not the graphics card: {why}");
+            return Offload::Fallback;
+        }
         if stopped() {
             return Offload::Done;
         }

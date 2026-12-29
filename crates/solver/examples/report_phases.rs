@@ -71,7 +71,7 @@ impl Clock {
     }
 }
 
-#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+#[cfg_attr(not(feature = "card"), allow(unused_variables))]
 fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
     let mut c = Clock(Vec::new(), Instant::now());
     let built = Arc::new(Spot::new(spot(name)).expect("spot"));
@@ -85,9 +85,9 @@ fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
     let mut rounds = 0;
     let pct;
     if on_card {
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         return;
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         {
             // what a batch works out while the card is still busy
             let ready = ahead.then(|| solver::gpu::GpuReady::of_new(&s).expect("new"));
@@ -161,7 +161,7 @@ fn run(name: &str, on_card: bool, storage: Storage, ahead: bool) {
 }
 
 /// Flops for a batch: every suit pattern, paired boards among them.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 const FLOPS: [&str; 16] = [
     "Ks7h2d", "AsQd4c", "9h8h6d", "7c7dAh", "Td9d4s", "5s4s3s", "QcJc2h", "8s5d2c", "KhKd5s",
     "Jh7h3h", "Ac8d3s", "6s6d2h", "QhTs9d", "Ad5d2c", "Kc9s4h", "Th8c7c",
@@ -172,7 +172,7 @@ const FLOPS: [&str; 16] = [
 /// next flop, `lanes` threads solve on the card, one thread reads out.
 /// Prints the wall time and a digest of every flop's report lines: the same
 /// digests mean the same answers to the last digit.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn batch(kind: &str, n: usize, lanes: usize, ahead: bool) {
     use std::hash::{Hash, Hasher};
     use std::sync::{mpsc::sync_channel, Mutex};
@@ -264,9 +264,9 @@ fn main() {
     let names = value("--spots").unwrap_or(NAMES.into());
     let repeat: usize = value("--repeat").map_or(1, |v| v.parse().expect("repeat"));
     let cpu = args.iter().any(|a| a == "--cpu");
-    let card = cfg!(feature = "gpu") && !args.iter().any(|a| a == "--no-card");
+    let card = cfg!(feature = "card") && !args.iter().any(|a| a == "--no-card");
     let ahead = args.iter().any(|a| a == "--ahead");
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if let Some(kinds) = value("--batch") {
         let _turn = solver::gpu_turn::take();
         let n = value("--flops").map_or(8, |v| v.parse().expect("flops"));
@@ -283,7 +283,7 @@ fn main() {
         return;
     }
     let turn = card.then(solver::gpu_turn::take);
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     let _keep = (card && ahead).then(solver::gpu::KeepStaging::new);
     for name in names.split(',') {
         for _ in 0..repeat {

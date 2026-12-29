@@ -190,7 +190,7 @@ fn versioned_save_reload_preserves_tree_and_continuation() {
         .contains("v3"));
     std::fs::remove_file(path).unwrap();
 }
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn gpu_selected_and_ordinary_paths_agree_with_rotated_actor() {
     use solver::preflop::gpu::PreflopGpu;

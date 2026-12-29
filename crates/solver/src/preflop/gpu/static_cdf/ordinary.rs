@@ -37,7 +37,7 @@ pub(crate) fn kernel_source() -> Result<String, String> {
 // Keep the ordinary packed reader and the Gauss tables verbatim. NVRTC
 // would otherwise compile the whole solver a second time for side pots,
 // including the standalone test kernels and the shared-table variants.
-fn side_pot_source() -> Result<String, String> {
+pub(crate) fn side_pot_source() -> Result<String, String> {
     let src = kernel_source()?;
     let between = |start: &str, end: &str| -> Result<&str, String> {
         let begin = src.find(start).ok_or("missing packed CDF definition")?;
@@ -120,7 +120,8 @@ pub(in super::super) fn fault(stream: &Arc<CudaStream>, stage: u32) -> Result<()
         return Ok(());
     }
     FAIL_STAGE.set(0);
-    let err = unsafe { stream.alloc::<u8>(1usize << 50) }.unwrap_err();
+    let err = stream.alloc_zeros::<u8>(1usize << 50).unwrap_err();
+    #[cfg(not(feature = "rocm"))]
     assert_eq!(err.0, sys::CUresult::CUDA_ERROR_OUT_OF_MEMORY);
     Err(format!("C24 allocation stage {stage}: {}", e(err)))
 }
@@ -141,21 +142,24 @@ pub(crate) fn compatible(g: &PreflopGpu) -> bool {
 }
 
 /// `kernel_source` compiled for this card, once per process.
-pub(crate) fn compiled(ctx: &Arc<CudaContext>, sides: bool) -> Result<cudarc::nvrtc::Ptx, String> {
-    static PTX: [std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>>; 2] =
+pub(crate) fn compiled(
+    ctx: &Arc<CudaContext>,
+    sides: bool,
+) -> Result<crate::device::nvrtc::Ptx, String> {
+    static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
         [const { std::sync::OnceLock::new() }; 2];
     PTX[sides as usize]
         .get_or_init(|| {
             crate::gpu::ensure_cuda()?;
             let (major, minor) = ctx.compute_capability().map_err(e)?;
             let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-            cudarc::nvrtc::compile_ptx_with_opts(
+            crate::device::nvrtc::compile_ptx_with_opts(
                 if sides {
                     side_pot_source()?
                 } else {
                     kernel_source()?
                 },
-                cudarc::nvrtc::CompileOptions {
+                crate::device::nvrtc::CompileOptions {
                     arch: Some(arch),
                     ..Default::default()
                 },
@@ -203,8 +207,8 @@ pub(crate) fn promote(
     if final_bytes as u128 + reserve as u128 > budget as u128 * 1_000_000 {
         return Err("C24 final allocation exceeds reserved budget".into());
     }
-    let (free, _) = crate::gpu::wddm::vram_info_bytes_for(&g._ctx)
-        .ok_or_else(|| "CUDA memory info unavailable".to_string())?;
+    let (free, _) = crate::device::memory(&g._ctx)
+        .ok_or_else(|| "the graphics card's memory could not be read".to_string())?;
     let extra = (elements * 4).saturating_sub(g.d_mw_cdf.len() * 4);
     if (metadata + extra + reserve) as u64 > free {
         return Err("C24 metadata construction lacks free-memory reserve".into());

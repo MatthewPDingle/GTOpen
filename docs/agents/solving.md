@@ -334,3 +334,168 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   flop `preflop_lock_tests.rs` in the server and the tests with `lock` in their
   name in `tests/preflop.rs`, `preflop_gpu.rs`, `preflop_gpu_rnr.rs`. Manual bench,
   old against new with a long solve as the judge: `tests/resolve_bench.rs`.
+
+## AMD cards
+
+- The card engines (`gpu/` for two players after the flop, `multiway/gpu.rs`
+  for three, `preflop/gpu.rs` for the Preflop Lab) speak to `crate::device`,
+  not to cudarc. With feature `gpu` alone that IS cudarc; `rocm` puts AMD's HIP
+  behind the same names (`hip/`); with both, the card that is there decides at
+  run time (`device_either.rs`). What the two share is behind feature `card`.
+  The kernels are one text for both, with `hip/prelude.h` in front on AMD and,
+  for three players, two kernels more behind (`hip/three.cu`, below).
+- An RX 6800 XT passed `hip-check` on Windows (switz, issue 483, December 2026).
+  All that follows is from a Radeon RX 9070 XT on Windows (December 2026), in the
+  fork gag0712/GTOpen: every check and test, at the speeds in
+  [amd-cards.md](../amd-cards.md). What this repository has on top (Preflop Lab
+  games with different stacks, "Solve further" in Browse, `solve-cli upi`) has
+  only run on the stand-in below.
+- `hip::check::passed` makes a card prove itself before its first solve, once for
+  every set of kernels; one that computes something else is not used and the CPU
+  solves, with the reason. Do not take that out: the other cards are untried. A
+  card that gets the two-player check wrong is used for nothing, one that gets
+  another wrong only not for that. The checks solve boards with like suits too:
+  a kernel of its own copies what those branches learn.
+- AMD's libraries can end the program that calls them, and what a user has not
+  saved with it. So the server first has a second run of itself
+  (`--try-amd-card`, `hip/apart.rs`) do whatever is new to this driver and this
+  build: load the libraries, compile, check. What that one does not live through
+  within five minutes is not used. `cache/amd_card_tried.txt` notes what went
+  well. `solve-cli` and the tests go without it, but for `tests/hip_apart.rs`.
+- The kernels need waves of 32 threads. A card or a build with 64 is refused in
+  words, for every engine.
+- An AMD card gives a block 64 KB of shared memory, NVIDIA's newer ones more.
+  Three players with very wide ranges run in the slower "lean" showdown layout,
+  and with tournament prizes on top such a spot can need more than there is:
+  the CPU solves it and the note says why. A 20-series card does the same. The
+  Preflop Lab needs at most 10 KB.
+- Three players have kernels of their own on AMD, `hip/three.cu`. They come
+  after `multiway/kernels.cu` in the text the compiler gets (`program_text` in
+  `hip/nvrtc.rs`), take the same arguments and give the same numbers, which
+  `gpu_kernels_that_stand_in_agree` compares. A round takes a third to a quarter
+  of the time with them. What made the others slow on the RX 9070 XT:
+  - Reads of an address that can lie in shared memory or not. `mw_up_show` chose
+    its layout while it ran, so nearly all of its reads were of that kind.
+  - Searches, where every number is waited for before the next one is asked for.
+  - Much shared memory for a block: fewer blocks run at the same time.
+- Tried there and left out: 128 threads instead of 256 for a showdown (slower),
+  `-mcumode` (two players 2 to 5% faster, three no difference) and stores past
+  the caches (`__builtin_nontemporal_store`: up to three times as fast in a
+  kernel that only writes, slower in a solve).
+- For RX 5000 and 6000 cards AMD's compiler (ROCm 7.2) fails on
+  `gpu/kernels_q.cu` with its usual optimization, so `hip/nvrtc.rs` asks once
+  more with `-O1`.
+- The kernels are compiled on the player's computer by the compiler that comes
+  with AMD's driver (comgr, `amd_comgr_3.dll`), asked in the two steps AMD's own
+  hipRTC takes (`hip/nvrtc.rs`). hipRTC and HIP's headers come with AMD's SDK
+  only, so `prelude.h` has the names the kernels use. A kernel that needs one
+  more of CUDA's names needs it there too.
+- Two pairs of AMD's libraries work: runtime 7 with compiler 3, and 6 with 2.
+  The second is all that drivers from before May 2026 have, and the ones AMD
+  still makes for RX 5000 and 6000 cards. That compiler has other numbers for
+  what it is asked and does not know every word 3 knows, so after a change of
+  the kernels both have to take them. The one in the driver of December 2026
+  calls itself 2.9 and goes by the numbers of 3: asked with the old ones it ends
+  the program. `Compiler::new_numbers` finds out which it is, not the version. A
+  new driver on Windows has both pairs, and the RX 9070 XT passes with either:
+  `SOLVER_HIP=6` takes the older one, for tests. On Linux the compilers run
+  without a card, in a container with the packages `comgr`, `hip-runtime-amd`
+  and `rocm-device-libs` of ROCm 6.2.4 and 7.2:
+  `--lib amds_compiler_takes_every_kernel -- --ignored`.
+- When Windows restarts the driver, AMD's runtime says nothing: every call goes
+  on to succeed and does nothing (its waits report it since November 2026, in
+  HIP's source). So after every copy to the host the card has to write a number
+  and give it back (`Pulse` in `hip/driver.rs`).
+- After a change of the kernels or of `prelude.h`: `tools/hip/compile_kernels.sh`
+  (any clang with the amdgcn target, no card). After a change of the host code:
+  `tools/hip/standin/README.md` runs it on a Mac without a card, for either make.
+  A new cudarc call in one of the engines needs its twin in `hip/driver.rs` and
+  `device_either.rs`. The parts for Windows (`hip/windows.rs`, `gpu/wddm.rs`)
+  are compiled by `tools/check-windows.sh` on any other system.
+- Tests: `tests/hip.rs` and, on the card, `tests/gpu.rs`, `gpu_fit.rs`,
+  `gpu_rnr.rs`, `first_pass.rs`, `river_games.rs`, `river_oracle.rs`,
+  `preflop_gpu.rs`, `preflop_gpu_rnr.rs`, `--lib gpu::` and
+  `--lib multiway -- --ignored --skip write_the_small_save_of_today`, with
+  `--features rocm` and `--test-threads=1`; and the server's with `-p server
+  --features rocm`. That took about half an hour on the RX 9070 XT.
+  `solve-cli hip-check` is what a user runs.
+
+### The Preflop Lab on AMD
+
+- **Sets of kernels.** `allowed` in `preflop/gpu.rs` lists the ones a game can
+  use: `Lab` for every game, and one each for different stacks, blockers,
+  prizes, seven-deuce, the trust dial, the two-player net, the three-player net
+  and the payout net. A new kernel file needs a set, a small game that uses it
+  (`hip/check/lab.rs`) and a line in `kernel_texts`, which the check compiles.
+  Every text has to be the same for all games, so that they can be compiled
+  before anybody plays one. The test `no_program_is_forgotten` finds a file that
+  is in no list.
+- **Games of the check.** A small game always gets the fastest plan. The plans
+  for a card with little room are asked for by name (`new_packed`, `new_bare`,
+  `new_unpacked`, `new_large_pinned`). Together the games run every kernel the
+  app can start.
+- **What stays on NVIDIA**: the research engines (`preflop-research` does not
+  build together with `rocm`), the research programs in `examples/`, and the
+  tests that measure time or memory with CUDA's events, pools and error names.
+- How the work is cut up was measured on NVIDIA cards. On the RX 9070 XT the
+  plans come out in the same order of speed.
+
+### The time limit of Windows
+
+- Windows restarts a graphics driver whose card does not answer for about two
+  seconds, and what the card was doing is lost. AMD's runtime collects up to 256
+  launches and hands them over as one piece. In a big Preflop Lab game that can
+  be more than ten seconds of work (an estimate).
+- So `hip/driver.rs` waits for the card after a number of blocks of threads
+  (`Piece`), for all three engines and on every system. How long a block takes
+  depends on the card and the kernel, so it begins with 250,000 blocks, takes
+  half as many after a piece of more than 0.25 seconds, and twice as many, up to
+  2 million, after one of less than a quarter of that. The wait costs less than
+  a hundredth of a piece.
+- The longest piece on an RX 9070 XT was 0.08 seconds on a three-player flop of
+  8.3 GB and 0.05 in the Lab (the two speed lines of `hip-check` say it), and 0.5
+  and 0.15 while another program kept the card busy. No launch is cut in two, so
+  a card many times slower can still get near the limit. The limit itself has not
+  been tried: that PC allows its driver 20 seconds (`TdrDelay` in the registry).
+- AMD's runtime asks Windows not to watch the time, and Windows can interrupt a
+  launch when hardware scheduling is on. Nobody has seen either hold here, so
+  do not count on them.
+
+### Memory other programs use
+
+- On Windows AMD's driver calls everything free that this program has not taken
+  itself, a game's memory too. Windows gives a solve what it asks for all the
+  same and moves what does not fit to the computer's own memory, which slows the
+  card many times: with 13 of 17 GB taken by another program a two-player flop
+  took 373 ms a round instead of 49.
+- So `hip/windows.rs` asks Windows how much others use, and every engine first
+  plans with the rest (`left_by_others` in `gpu/mod.rs`): in more card groups or
+  in smaller numbers, which cost much less. Only a spot that does not fit into
+  the rest gets the old budget. DXGI's answer to the same question is no use: it
+  promises nearly the whole card.
+- Only a 16-bit store can be solved in smaller numbers, so a flop of a report or
+  of My Hands that does not fit beside other programs gets one (`beside_others`
+  in the server).
+- What is free need not be in one stretch, and `hipMalloc` on Windows wants each
+  block in one: with 14.5 GB free there was room for 16 blocks of 512 MB, or for
+  three of 2 GB. A block without a stretch lies in the computer's memory, and no
+  call says so. The only sign is Windows' "Shared Usage" of this program, which
+  grows by it. `hip/pieces.rs` looks there before and after each block of 16 MB
+  or more, and makes one that went astray again: memory by the 16 MB
+  (`hipMemCreate`), put behind one range of addresses (`hipMemMap`). Of those
+  12.6 GB went into the same 14.5, and a solve of 12.1 GB takes 99 ms a round
+  there instead of 434. Every piece is written and read once before it is used.
+- `SOLVER_PIECES=<KB>` makes every buffer of pieces of that size and
+  `SOLVER_PIECES=0` none, for tests. Run the engines' tests with 2048 after a
+  change of it: a copy, a fill or a kernel that takes a buffer for one block of
+  the driver shows then.
+- AMD's runtime gets two settings before it loads (`settle_runtime` in
+  `hip/library.rs`), unless the computer has them already.
+  `GPU_NUM_MEM_DEPENDENCY=0`: it lets a kernel start before the last one is done
+  when the two name different blocks, and two pieces of one buffer are different
+  blocks to it. `GPU_RESOURCE_CACHE_SIZE=64`: it keeps freed blocks for later, up
+  to an eighth of the card.
+- NVIDIA's driver has the same blind spot on Windows. There `gpu/wddm.rs` asks
+  NVIDIA's own library (NVML) what is really free, and that is what
+  `device::memory` gives.
+- `SOLVER_GPU_LEFT_GB` says how much is left, for tests, on any card.

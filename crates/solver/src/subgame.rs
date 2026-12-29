@@ -46,7 +46,7 @@ pub struct Subgame {
     pot: f64,
     /// Begin from nothing instead of going on (see `RARE`).
     clean: bool,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     gpu_host_room: bool,
 }
 
@@ -617,7 +617,7 @@ impl Subgame {
             clean,
             // Plan arrays, the pinned upload/download buffer, unvisited
             // blocks and the flattened showdown tables live on the host too.
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             gpu_host_room: bytes + entries * 16 + nodes * 512 + hands * rivers * 32 + locks <= room,
         })
     }
@@ -734,7 +734,7 @@ impl Look {
 #[derive(Clone, Copy)]
 pub enum Engine {
     Cpu,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     Gpu {
         budget: u64,
         fallback: bool,
@@ -794,9 +794,9 @@ impl Subgame {
             .and_then(|b| b.checked_add(max_iterations))
             .ok_or("too many iterations for this solve")?;
 
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         let Engine::Cpu = engine;
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         let mut gpu = match engine {
             Engine::Cpu => None,
             Engine::Gpu { budget, fallback } => {
@@ -827,20 +827,20 @@ impl Subgame {
             if stopped() {
                 break;
             }
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             if let Some(g) = &mut gpu {
                 g.iterate()?;
             } else {
                 self.work.iterate();
             }
-            #[cfg(not(feature = "gpu"))]
+            #[cfg(not(feature = "card"))]
             self.work.iterate();
             m.iteration = i;
             if stopped() {
                 break;
             }
             if i == max_iterations || checks.due(base + i) {
-                #[cfg(feature = "gpu")]
+                #[cfg(feature = "card")]
                 let gap = match &mut gpu {
                     Some(g) => {
                         // A device check can meet the target by less than
@@ -864,7 +864,7 @@ impl Subgame {
                     }
                     None => self.exploit_pct()?,
                 };
-                #[cfg(not(feature = "gpu"))]
+                #[cfg(not(feature = "card"))]
                 let gap = self.exploit_pct()?;
                 m.subtree_exploit_pct = gap;
                 progress(m);
@@ -874,7 +874,7 @@ impl Subgame {
                 checks.measured(base + i, gap);
             }
         }
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         drop(gpu);
         let improved = if !stopped() && m.subtree_exploit_pct < before {
             self.work.ensure_symmetric();
@@ -1310,9 +1310,9 @@ mod tests {
         a_rare_line_gets_there(Engine::Cpu);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
-    #[ignore = "requires a CUDA card"]
+    #[ignore = "requires a graphics card"]
     fn gpu_rare_line_gets_there_from_nothing() {
         a_rare_line_gets_there(Engine::Gpu {
             budget: 4_000_000_000,
@@ -1491,9 +1491,9 @@ mod tests {
         identical_outside(&before, &s, &[]);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
-    #[ignore = "requires a CUDA card"]
+    #[ignore = "requires a graphics card"]
     fn gpu_turn_river_and_chance_use_original_prices_and_downloaded_gap() {
         let engine = Engine::Gpu {
             budget: 4_000_000_000,
@@ -1573,9 +1573,9 @@ mod tests {
         identical_outside(&before, &s, &[]);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
-    #[ignore = "timing run, requires a CUDA card"]
+    #[ignore = "timing run, requires a graphics card"]
     fn time_turn_and_river_from_the_same_flop() {
         let mut s = lightly_solved_flop();
         let before = s.fork().unwrap();
@@ -1709,7 +1709,7 @@ mod tests {
             assert_eq!(learned.iteration, 0);
             assert!(learned.strat.iter().any(|a| !a.is_blank()));
             assert_ne!(learned.average_epoch, 0, "a GPU upload would assume zeroes");
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             assert!(crate::gpu::GpuReady::of_new(learned).is_none());
         }
         undo.restore(&mut s).unwrap();

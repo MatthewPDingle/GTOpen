@@ -39,10 +39,17 @@ try {
   assert.equal(start('Darwin', 'arm64'), 'cargo build --release -p server --features metal\nserver: an argument\n');
 
   const card = 'cargo build --release -p server --features gpu\nserver: an argument\n';
-  assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': 'exit 0' }), card);
+  const listed = 'echo "GPU 0: NVIDIA GeForce RTX 3090 (UUID: GPU-1)"', none = 'echo "No devices were found"; exit 6';
+  assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': listed }), card);
+  assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': none }), card);
   // a computer with a few thousand libraries: the list goes on long after the one that counts
   const list = 'k=0; echo "libcuda.so.1 => /lib/libcuda.so.1"; while [ $k -lt 9000 ]; do echo "libc.so.6 => /lib/libc.so.6"; k=$((k+1)); done';
   assert.equal(start('Linux', 'x86_64', { ldconfig: list }), card);
+  // AMD's runtime counts where there is no NVIDIA card, whatever is left of its programs
+  const amd = list.replaceAll('libcuda', 'libamdhip64'), both = `${list}; echo "libamdhip64.so.7 => /opt/rocm/lib/libamdhip64.so.7"`;
+  assert.equal(start('Linux', 'x86_64', { ldconfig: amd }), card.replace('gpu', 'rocm'));
+  assert.equal(start('Linux', 'x86_64', { ldconfig: both, 'nvidia-smi': none }), card.replace('gpu', 'rocm'));
+  assert.equal(start('Linux', 'x86_64', { ldconfig: both, 'nvidia-smi': listed }), card);
   console.log('start.sh tests passed');
 } finally {
   rmSync(home, { recursive: true, force: true });

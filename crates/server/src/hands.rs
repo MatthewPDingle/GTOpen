@@ -1171,7 +1171,10 @@ fn gb_free(mb: f64) -> String {
 /// out every flop.
 fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
     let Some((free, total)) = card else {
-        return JobErr::NoCard("No graphics card is answering.".into());
+        return JobErr::NoCard(match card_trouble() {
+            Some(why) => format!("The graphics card cannot be used: {why}."),
+            None => "No graphics card is answering.".into(),
+        });
     };
     let room = format!(
         "{} of its {:.0} GB are free",
@@ -1286,14 +1289,13 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
     let card_mb = check
         .batch
         .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
-    let (storage, arena_mb) =
-        policy
-            .choose(&built, cap_mb, 1.0, card_mb)
-            .map_err(|(_, arena_mb)| {
-                JobErr::Failed(format!(
-                    "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
-                ))
-            })?;
+    let (storage, arena_mb) = policy
+        .choose(&built, cap_mb, 1.0, beside_others(card_mb))
+        .map_err(|(_, arena_mb)| {
+            JobErr::Failed(format!(
+                "the tree is too large ({arena_mb:.0} MB of solver data, cap {cap_mb:.0} MB)"
+            ))
+        })?;
     let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
     let room = check
         .batch
@@ -1507,7 +1509,10 @@ pub(crate) async fn run(
     if req.gpu_only && card_mb().is_none() {
         return Err((
             StatusCode::CONFLICT,
-            "GPU only is ticked, but no graphics card is answering. If this PC has one, close GTOpen and start it again; if not, untick GPU only.".into(),
+            match card_trouble() {
+                Some(why) => format!("GPU only is ticked, but the graphics card cannot be used: {why}"),
+                None => "GPU only is ticked, but no graphics card is answering. If this PC has one, close GTOpen and start it again; if not, untick GPU only.".into(),
+            },
         ));
     }
     std::fs::create_dir_all(hands_dir()).map_err(|e| bad_request(e.to_string()))?;
@@ -1604,7 +1609,7 @@ pub(crate) async fn run(
             // every core, so the hands go one after the other.
             let (room, card) = (pipeline::Room::default(), pipeline::Card::new());
             let overlap = card.budget_mb().is_some();
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             let _keep = overlap.then(solver::gpu::KeepStaging::new);
             let check = Check {
                 stop: &app.hands.stop,
@@ -1778,7 +1783,7 @@ pub(crate) async fn list() -> Json<serde_json::Value> {
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     Json(serde_json::json!({
         "sessions": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(),
-        "card": cfg!(feature = "gpu"),
+        "card": cfg!(feature = "card"),
     }))
 }
 
@@ -2752,7 +2757,7 @@ mod tests {
     /// The page leaves "GPU only" out where this says false.
     #[tokio::test]
     async fn the_list_says_whether_a_card_can_be_used() {
-        assert_eq!(list().await.0["card"], cfg!(feature = "gpu"));
+        assert_eq!(list().await.0["card"], cfg!(feature = "card"));
     }
 
     #[test]

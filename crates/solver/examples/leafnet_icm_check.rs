@@ -33,18 +33,18 @@ type Sums = [Vec<[f64; 2]>; 2];
 
 /// The turn on the card, kept over several flops: a flop takes seconds, and
 /// whoever waits in line takes minutes. Dropped once it has lasted `LONGEST`.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 type Turn = Option<(solver::gpu_turn::GpuTurn, std::time::Instant)>;
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(feature = "card"))]
 type Turn = Option<()>;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(150);
 
 fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums, turn: &mut Turn) -> Result<f64, String> {
     let mut solver = Solver::new(Arc::new(Spot::new(config)?));
     let pot = solver.spot.tree.config.starting_pot;
     let (most, target) = (600u32, 0.15);
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     let gap = {
         turn.get_or_insert_with(|| (solver::gpu_turn::take(), std::time::Instant::now()));
         let mut gpu = solver::gpu::GpuSolver::new_with_budget(&solver, 12 << 30)?;
@@ -59,14 +59,14 @@ fn solve(config: SpotConfig, pot_bb: f64, sums: &mut Sums, turn: &mut Turn) -> R
             }
         }
     };
-    #[cfg(not(feature = "gpu"))]
+    #[cfg(not(feature = "card"))]
     let gap = {
         let _ = (most, target, pot, pot_bb, &mut solver, &sums, turn);
         return Err("build with --features gpu".into());
         #[allow(unreachable_code)]
         0.0
     };
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if turn.as_ref().is_some_and(|t| t.1.elapsed() > LONGEST) {
         *turn = None;
     }

@@ -1,4 +1,4 @@
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 //! Spots too big for the card, on the ways left to solve them: what a normal
 //! solve has (a part at a time, or the processor) against small numbers
 //! (`RiverMode`), each to the same measured accuracy. Manual benchmark:
