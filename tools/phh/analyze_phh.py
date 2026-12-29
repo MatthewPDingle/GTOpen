@@ -109,10 +109,22 @@ def replay(h, per_player, pool, dealt_hist):
     names = h.get('players') or [None] * n
     if len(names) != n:
         names = [None] * n
+    # With two players the format lists blinds and antes the other way round:
+    # player i posts entry "not i" (pokerkit, get_effective_blind_or_straddle).
+    # So the usual heads-up hand lists the small blind first, though the second
+    # player is the button and posts it.
+    if n == 2:
+        blinds, antes = blinds[::-1], antes[::-1]
     # seat i (0-based) = p(i+1). Blinds list marks SB/BB seats; with n>=3 the
     # button is the seat before the SB (last seat when SB is p1).
-    sb_i = next((i for i, b in enumerate(blinds) if b > 0), 0)
-    bb_i = next((i for i in range(sb_i + 1, n) if blinds[i] > 0), sb_i)
+    if n == 2:
+        # the bigger post is the big blind; of two equal ones the second player's,
+        # as pokerkit lets the first one open then
+        bb_i = 1 if blinds[1] >= blinds[0] else 0
+        sb_i = 1 - bb_i
+    else:
+        sb_i = next((i for i, b in enumerate(blinds) if b > 0), 0)
+        bb_i = next((i for i in range(sb_i + 1, n) if blinds[i] > 0), sb_i)
     btn_i = (sb_i - 1) % n if n >= 3 else sb_i
     def posname(i):
         if i == sb_i: return 'SB'

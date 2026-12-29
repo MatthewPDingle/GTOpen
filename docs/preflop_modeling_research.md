@@ -240,11 +240,32 @@ types take the right one. How often each type goes on, in percent:
 |---|---|---|---|
 | Nit | 7 | 9 | 59 |
 | TAG | 13 | 16 | 53 |
-| Tight-passive | 13 | 17 | 57 |
-| LAG | 24 | 24 | 64 |
-| Loose-passive fish | 26 | 29 | 61 |
-| Whale | 48 | 51 | 68 |
-| Maniac | 52 | 45 | 60 |
+| Tight-passive | 13 | 16 | 57 |
+| LAG | 25 | 24 | 64 |
+| Loose-passive fish | 25 | 29 | 61 |
+| Whale | 49 | 51 | 68 |
+| Maniac | 54 | 47 | 60 |
+
+*Correction (2026-12-29).* About one hand in ten (821,900) was dealt to two
+players. In those hands each player posts the other entry in the blinds list.
+The big blind comes first in 3,968 of those lists (0.5%). Previously
+`analyze_phh.py` took the two for each other: a big blind
+who checked was a limper, and a button who limped had done nothing. That hardly shows
+in the tables of 3.1, which are by table size, but the types pool every size, heads-up
+tables too, and some players changed type. First in, in percent:
+
+| type | raises / limps before | now | players before | now |
+|---|---|---|---|---|
+| Nit | 10 / 2 | 10 / 2 | 3,287 | 3,299 |
+| Tight-passive | 10 / 10 | 10 / 10 | 4,115 | 4,101 |
+| TAG | 20 / 1 | 20 / 1 | 4,408 | 4,436 |
+| Loose-passive fish | 14 / 25 | 14 / 24 | 9,861 | 9,661 |
+| LAG | 29 / 6 | 35 / 2 | 1,566 | 1,673 |
+| Whale | 16 / 52 | 17 / 51 | 2,284 | 2,515 |
+| Maniac | 33 / 55 | 60 / 13 | 743 | 579 |
+
+The table above for continuing against a raise also uses the new count.
+The older reports in section 3.1 use different groups and have not been rerun.
 
 *Caveat that matters:* this is online play from July 2009. Live $2/2 in
 2026 is looser and stickier still (more limping, fewer 3-bets, less

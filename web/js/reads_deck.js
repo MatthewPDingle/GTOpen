@@ -48,7 +48,7 @@ export const say = name => SAY[name].a;
 const Say = name => say(name)[0].toUpperCase() + say(name).slice(1);
 
 /** Players of each type in the pool they were measured in (docs/player_types.md, section 1). */
-const PLAYERS = { Nit: 3287, 'Tight-passive': 4115, TAG: 4408, 'Loose-passive fish': 9861, LAG: 1566, Whale: 2284, Maniac: 743 };
+const PLAYERS = { Nit: 3299, 'Tight-passive': 4101, TAG: 4436, 'Loose-passive fish': 9661, LAG: 1673, Whale: 2515, Maniac: 579 };
 
 /**
  * What the wrong read costs, in bb/100: `COST[said][is]`, playing the best
@@ -70,17 +70,6 @@ export const costOf = (said, is) => COST[said][TYPES.indexOf(is)];
 /** From here on a mix-up is a costly one: every mix-up with a nit or a maniac,
  *  and two of the five in the middle. */
 export const COSTLY = 25;
-
-/**
- * What the maniac does first in. The file has 33% raises and 55% limps: heads-up
- * hands had been read with the two blinds the wrong way round, so a big blind
- * who checked counted as a limper. At a table of eight that is a player who
- * raises two in five of the hands they play, a whale by the types' own rule
- * (`classify` in report_phh.py). The same hands read the right way round give 60
- * and 13%, and at this table about the VPIP and PFR the file has for the type.
- * Used only while the file has the maniac limp more than raise.
- */
-const FIRST_IN = { Maniac: { raise: 0.596, limp: 0.134 } };
 
 const NEEDS = {
   stats: {
@@ -117,12 +106,10 @@ export function typesOf(list) {
       ...Object.keys(NEEDS.postflop).filter(k => (Array.isArray(f[k]) || k === 'cbet' || k === 'fold_to_bet' ? three(f[k]) : share(f[k])) === null).map(k => NEEDS.postflop[k]),
     ];
     if (lacks.length) return none(`The numbers of ${say(TYPES[i])} are not complete in cache/archetypes.json. Missing: ${lacks.join(', ')}.`);
-    const first = { raise: share(s.open_raise), limp: share(s.open_limp) };
-    const fixed = FIRST_IN[TYPES[i]];
     const cont = share(s.cont_vs_raise), three3 = share(s.threebet), bands = Array.isArray(s.cont_vs_raise_bands) ? s.cont_vs_raise_bands : [];
     const band = k => (bands.length > 1 ? share(bands.at(k)?.[1]) : null) ?? cont;
     types.push({
-      name: TYPES[i], open: fixed && first.limp > first.raise ? fixed : first,
+      name: TYPES[i], open: { raise: share(s.open_raise), limp: share(s.open_limp) },
       iso: share(s.iso_raise), behind: share(s.limp_behind),
       // a raise to 3.5 bb or less, to 5, to more: the two ends were measured
       cont: [band(0), cont, band(-1)], three: three3,

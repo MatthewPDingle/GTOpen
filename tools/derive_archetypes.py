@@ -143,7 +143,8 @@ def main():
             existing = json.load(f)
     preserved = [a for a in existing if a.get('source', {}).get('group') != 'micro']
     with open('cache/archetypes.json', 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(out + preserved, f, indent=1, ensure_ascii=False)
+        # the layout the file is kept in, so that a recount changes only the lines it moves
+        f.write(json.dumps(out + preserved, indent=2, ensure_ascii=False) + '\n')
     print(f"wrote cache/archetypes.json with {len(out)} archetypes")
     for a in out:
         s = a['stats']; p = a['postflop']
