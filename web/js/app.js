@@ -1342,7 +1342,8 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
     state.running = false; // the server reset its session to "ready"
     state.builtFingerprint = spotFingerprint(cfg); // what the tree now solves
     state.builtSpot = cfg;
-    editor.settle(); // a range that undo brought back belongs to this spot now
+    const players = spotPlayerCount(cfg);
+    editor.settle(firstSlot(players), players); // only the ranges used by this tree
     browser.reset(); // new tree: drop any stale browse line
     // Preflop context for Browse (position labels + ribbon prefix) comes from
     // the last Preflop Lab export — but only while SETUP still matches it. A

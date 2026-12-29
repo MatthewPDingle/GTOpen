@@ -158,11 +158,13 @@ export class RangeEditor {
     return true;
   }
 
-  /** The ranges on the page are a spot of their own from here on (its tree was
+  /** The ranges of these tabs are a spot of their own from here on (its tree was
    *  built), so none of them is older than the rest of Setup any more. */
-  settle() {
-    this.olderThan.fill(null);
-    for (const step of [...this.past, ...this.future].flat()) step.olderThan = null;
+  settle(first, count) {
+    for (let slot = first; slot < first + count; slot++) {
+      this.olderThan[slot] = null;
+      for (const step of [...this.past[slot], ...this.future[slot]]) step.olderThan = null;
+    }
     this.paintSteps();
   }
 

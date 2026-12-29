@@ -45,6 +45,7 @@ assert.match(css, /#view-browse\.unread :is\(#history-wrap, #browse-matrix, #mat
       solve: async () => { if (page.fails) throw new Error('busy'); did.push('solving'); },
     },
     browser: { reset() {}, refresh: () => did.push('Browse'), setPositions() {} }, editor: { settle() {} }, currentSpotRequest: () => ({ range_oop: 'AA', range_ip: 'KK' }), spotFingerprint: () => page.setup,
+    firstSlot: () => 0, spotPlayerCount: () => 2,
     setup: 'a flop', refused: false, fails: false, labCheckedFor: null, positionsReady: null, solveErrorShown: '', solveTarget: null, browseOpener: null, lastTouch: 0,
   };
   for (const name of ['refreshSession', 'clearError', 'toast', 'pollStatus', 'isThreeWay', 'positionNames', 'updateIps', 'reportError', 'spotPlayers', 'startPolling']) page[name] = () => {};

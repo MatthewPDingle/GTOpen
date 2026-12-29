@@ -10,7 +10,7 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
 const part = name => { const at = app.indexOf(name), end = app.indexOf('\n}\n', at) + 3; assert.ok(at > 0 && end > at, name); return app.slice(at, end); };
 const box = { textContent: '2400' }, other = { classList: { contains: () => false } };
 const page = {
-  $: id => (id === 'ips-now' ? box : other), state: {}, browser: { reset() {}, setPositions() {} }, editor: { settle() {} }, localStorage: { setItem() {} },
+  $: id => (id === 'ips-now' ? box : other), state: {}, browser: { reset() {}, setPositions() {} }, editor: { settle() {} }, firstSlot: () => 0, spotPlayerCount: () => 2, localStorage: { setItem() {} },
   api: { buildSpot: async () => ({}) }, currentSpotRequest: () => ({ range_oop: 'AA', range_ip: 'KK' }),
   positionsReady: null, ipsPrev: null, ipsEma: null, labCheckedFor: null,
 };

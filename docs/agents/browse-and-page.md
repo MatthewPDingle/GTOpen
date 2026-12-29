@@ -115,7 +115,8 @@ not on the others: they may have changed since, and nobody would see it.
   `app.js`, `node tools/test_open_in_browse.mjs`). Undo can take its range back,
   because a painted range may exist nowhere else, and a line under the grid says
   that the range is older than the rest of Setup. A tree that is built with it
-  takes the line away (`settle`, called by `buildTree`).
+  takes the line away only for its own tabs (`settle`, called by `buildTree`
+  with the first slot and player count of the request that finished).
 - Without `what` it is the range a tab starts with (a page load, the ranges of
   four players on first use), and no step leads behind it.
 - The keys count only while the grid is on the page and no box is typed in.
