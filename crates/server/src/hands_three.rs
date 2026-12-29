@@ -349,16 +349,20 @@ fn solve_to(
 }
 
 fn on_processor(check: &Check, mut solver: MwSolver, goal: Goal) -> Result<Done, JobErr> {
+    // a round of a big flop takes many seconds: STOP does not wait for its end
+    let stopped = || check.stop.load(Ordering::Relaxed);
     let base = solver.iteration;
     let mut plan = CheckPlan::postflop(base, goal.target);
     loop {
-        if check.stop.load(Ordering::Relaxed) {
+        if !solver.iterate_until(&stopped) {
             return Err(JobErr::Stopped);
         }
-        solver.iterate();
         let last = solver.iteration - base >= goal.rounds;
         if plan.due(solver.iteration) || last {
-            let pct = solver.progress(0.0).exploit_pct_pot;
+            let Some(seen) = solver.progress_until(0.0, &stopped) else {
+                return Err(JobErr::Stopped);
+            };
+            let pct = seen.exploit_pct_pot;
             plan.measured(solver.iteration, pct);
             if pct <= goal.target || last {
                 return Ok(Done {

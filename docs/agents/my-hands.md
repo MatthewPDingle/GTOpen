@@ -122,8 +122,12 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   each one the solver runs (`on_threads`). On an M1 Max (ten threads, 29 Dec
   2026) one needs 30 to 45 ns a round for every entry, the most in pots with
   tight ranges, and a flop takes 80 to 130 rounds. The limits are then about three
-  and ten minutes. A normal raise with two calls 100 bb deep has 800 to 1,350
-  million entries on the narrowest menu: 6 to 8 threads take it, four do not.
+  and ten minutes. A normal raise with two calls 100 bb deep has 1,000
+  to 1,250 million entries on the narrowest menu with ranges from the Preflop Lab
+  (two suits), 1,700 to 2,050 with three suits, and wants 8 to 9 GB: 6 to 8 threads
+  take the first, 9 to 12 the second, four neither. An Intel cloud machine (2.1 GHz)
+  needed 47 to 54 ns. STOP leaves a round or an accuracy check where it is
+  (`iterate_until`, `progress_until`).
 - ORDER: flops of three come after all flops of two, in both orders
   (`solve_order`): they take many times as long, and a stopped check then has
   the most hands done.
