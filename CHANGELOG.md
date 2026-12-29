@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.94.1 - 2026-12-29
+
+- My Hands: without a graphics card GTOpen now also checks the big flops that three players saw. How big a flop may be goes by how many cores your processor has. It was the same for every computer, so a flop after a normal raise and two calls with 100 bb stacks was always left out as "too big for the processor".
+- Such a flop takes about five to ten minutes on a fast processor and up to twenty on a slow one. It needs 7 to 11 GB of free memory, so with 100 bb stacks usually a computer with more than 16 GB. With 8 cores a flop with two cards of one suit is solved, a flop of three suits takes 9 to 12. 3-bet pots get more bet sizes than before when your processor has time for them. Every flop is saved when it is done, and STOP no longer waits for the round.
+- For a hand that was left out before, press CHECK THIS FLOP under it. To leave these flops out, untick "include 3-way flops" beside CHECK.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 453).
+
 ## 1.94.0 - 2026-12-29
 
 - Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.

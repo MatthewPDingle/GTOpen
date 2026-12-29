@@ -118,6 +118,12 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   limit, small pots with deep stacks took four to eight minutes. Six real hands
   (28 Dec 2026) then took 37 s to 3 min 40, 114 s on average, and graded the
   played actions the same. The results are saved after every flop of three.
+- TIME on the processor goes by its threads: `CPU_WORK` and `CPU_MOST` are for
+  each one the solver runs (`on_threads`). On an M1 Max (ten threads, 29 Dec
+  2026) one needs 30 to 45 ns a round for every entry, the most in pots with
+  tight ranges, and a flop takes 80 to 130 rounds. The limits are then about three
+  and ten minutes. A normal raise with two calls 100 bb deep has 800 to 1,350
+  million entries on the narrowest menu: 6 to 8 threads take it, four do not.
 - ORDER: flops of three come after all flops of two, in both orders
   (`solve_order`): they take many times as long, and a stopped check then has
   the most hands done.

@@ -54,9 +54,11 @@ const MOST_MENUS: usize = 12;
 const CARD_WORK: u64 = 2_500_000_000;
 /// ... and what the narrowest menu may still cost.
 const CARD_MOST: u64 = 8_000_000_000;
-/// The same two on the processor: about two and twelve minutes on four cores.
-const CPU_WORK: u64 = 40_000_000;
-const CPU_MOST: u64 = 250_000_000;
+/// The same two on the processor, for each thread that solves: about three
+/// and ten minutes on an M1 Max (a thread takes 30 to 45 ns a round for each, 80
+/// to 130 rounds).
+const CPU_WORK: u64 = 25_000_000;
+const CPU_MOST: u64 = 200_000_000;
 /// A solve stops at this accuracy (% of the pot) or at the check's own, the
 /// coarser of the two: three players' small losses are close calls anyway.
 const TARGET: f64 = 0.5;
@@ -78,6 +80,11 @@ impl Menu {
     }
 }
 
+/// `CPU_WORK` and `CPU_MOST` on this many threads.
+fn on_threads(threads: usize) -> (u64, u64) {
+    (CPU_WORK * threads as u64, CPU_MOST * threads as u64)
+}
+
 /// Memory (MB) of a solve and its tree in the computer's own memory, with
 /// `bytes` for each action of each hand: 8 in full numbers, 4 in small ones.
 fn host_mb(size: &MwSize, bytes: f64) -> f64 {
@@ -93,13 +100,18 @@ struct Choice {
 }
 
 /// The widest menu whose solve fits this computer: its memory, and a few
-/// minutes of its graphics card (`card_mb` free) or its processor. The
-/// narrowest when none does, if that is within reach at all.
-fn choose(three: &Three, cap_mb: f64, card_mb: Option<f64>) -> Result<Choice, String> {
+/// minutes of its graphics card (`card_mb` free) or its processor (`threads`).
+/// The narrowest when none does, if that is within reach at all.
+fn choose(
+    three: &Three,
+    cap_mb: f64,
+    card_mb: Option<f64>,
+    threads: usize,
+) -> Result<Choice, String> {
     let (wanted, most) = match card_mb {
         // (held whole in 16-bit numbers, with what the card needs beside them)
         Some(mb) => (CARD_WORK.min((mb * 1e6 / 4.6) as u64), CARD_MOST),
-        None => (CPU_WORK, CPU_MOST),
+        None => on_threads(threads),
     };
     let mut narrowest: Option<Choice> = None;
     for (menu, sizes) in three.menus.iter().enumerate() {
@@ -141,7 +153,8 @@ impl Job3 {
     /// graphics card estimate, MB): a number of three players takes about ten
     /// times as long as one of two. 0 for a flop that cannot be solved here.
     pub(super) fn cost(&self, cap_mb: f64, card_mb: Option<f64>) -> f64 {
-        choose(&self.three, cap_mb, card_mb).map_or(0.0, |c| c.size.swept as f64 * 80.0 / 1e6)
+        choose(&self.three, cap_mb, card_mb, rayon::current_num_threads())
+            .map_or(0.0, |c| c.size.swept as f64 * 80.0 / 1e6)
     }
 
     pub(super) fn check(&self) -> Result<(), String> {
@@ -205,8 +218,9 @@ pub(super) fn set_up<'a>(check: &Check<'a>, job: &Job3) -> Result<Flop3<'a>, Job
         .batch
         .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
     let cap_mb = check.cap_mb;
+    let threads = rayon::current_num_threads();
     let Choice { menu, config, size } =
-        choose(&job.three, cap_mb, card_mb).map_err(JobErr::Failed)?;
+        choose(&job.three, cap_mb, card_mb, threads).map_err(JobErr::Failed)?;
     let in_full = host_mb(&size, 8.0);
     let full = in_full <= cap_mb;
     let room = check.batch.map(|(room, _)| {
@@ -307,7 +321,7 @@ fn solve_to(
         if check.gpu_only {
             return Err(card_verdict(needs.card_mb, card_mb(), &why));
         }
-        if needs.swept > CPU_MOST {
+        if needs.swept > on_threads(rayon::current_num_threads()).1 {
             return Err(JobErr::Failed(format!(
                 "The graphics card did not solve this flop, and with three players it is too big for the processor ({why})."
             )));
@@ -754,7 +768,7 @@ mod tests {
             .map(|m| MwSpot::measure(&m.config(&job.three.spot).unwrap(), None).unwrap())
             .collect();
         assert!(sizes[0].swept > sizes[1].swept);
-        let menu = |ram: f64, card: Option<f64>| choose(&job.three, ram, card).map(|c| c.menu);
+        let menu = |ram: f64, card: Option<f64>| choose(&job.three, ram, card, 4).map(|c| c.menu);
         assert_eq!(menu(4000.0, None), Ok(0));
         assert_eq!(menu(4000.0, Some(20_000.0)), Ok(0));
         // a card with room for the second one, and one with room for neither:
@@ -770,15 +784,59 @@ mod tests {
         assert!(job.cost(4000.0, None) > 0.0);
         assert_eq!(job.cost(0.0, None), 0.0);
 
-        // 400 bb deep with every hand: no menu here is for a processor
+        // 400 bb deep with nearly every hand: too much for four threads
         let mut deep = job.clone();
         deep.three.spot = serde_json::from_value(serde_json::json!({
             "board": "Ks7d2c", "ranges": ["22+,A2+,K2+,Q2+", "22+,A2+,K2+,Q2+", "22+,A2+,K2+,Q2+"],
             "starting_pot": 6.0, "stacks": [400.0, 400.0, 400.0], "sizes": [],
         }))
         .unwrap();
-        let why = choose(&deep.three, 48_000.0, None).err().unwrap();
+        let why = choose(&deep.three, 48_000.0, None, 4).err().unwrap();
         assert!(why.contains("graphics card"), "{why}");
+    }
+
+    /// With the menus of web/js/hand_three.js: a 3-bet pot, and a normal raise
+    /// that both blinds call 100 bb deep.
+    #[test]
+    fn a_processor_with_more_threads_takes_more() {
+        let menu = |bet: [&str; 3], raise: [&str; 3], raises: u8| {
+            let rows = [0, 1, 2].map(|st| serde_json::json!({"bet": bet[st], "raise": raise[st]}));
+            serde_json::json!({"sizes": vec![rows; 3], "max_raises": raises})
+        };
+        let menus = [
+            menu(["33 75", "75", "33 75"], ["60"; 3], 2),
+            menu(["33 75", "75", "75"], ["60"; 3], 2),
+            menu(["50", "75", "75"], ["60"; 3], 2),
+            menu(["50", "75", "75"], ["100"; 3], 2),
+            menu(["50", "75", "75"], ["100"; 3], 1),
+            menu(["50", "75", "75"], ["150"; 3], 1),
+            menu(["50", "75", "75"], ["100", "", ""], 1),
+        ];
+        let taken = |board: &str, ranges: [&str; 3], pot: f64, behind: f64, threads: usize| {
+            let three = serde_json::json!({"menus": menus, "spot": {
+                "board": board, "ranges": ranges, "sizes": [],
+                "starting_pot": pot, "stacks": vec![behind; 3],
+            }});
+            let three: Three = serde_json::from_value(three).unwrap();
+            choose(&three, 48_000.0, None, threads).map(|c| c.menu).ok()
+        };
+        let raised = [
+            "TT-QQ,AQs+,AKo,KQs,AJs",
+            "99-QQ,AQs+,AKo,KQs,QJs,JTs",
+            "QQ+,AKs,AKo,A5s,A4s,KQs,AQo",
+        ];
+        let threebet = |threads| taken("Ts6d2c", raised, 30.0, 90.0, threads);
+        assert_eq!(
+            [1, 4, 8, 16].map(threebet),
+            [Some(6), Some(2), Some(1), Some(0)]
+        );
+        let wide = [
+            "22-JJ,A2s-AQs,KTs+,QTs+,JTs,T9s,98s,87s,76s,65s,AJo,AQo,KQo",
+            "22-99,A2s-ATs,K2s+,Q5s+,J7s+,T7s+,96s+,86s+,75s+,64s+,54s,A5o-AJo,K9o+,Q9o+,J9o+,T9o,98o",
+            "22+,A2s+,K2s+,Q4s+,J6s+,T6s+,96s+,85s+,75s+,64s+,53s+,A2o+,K8o+,Q9o+,J9o+,T9o",
+        ];
+        let single = |threads| taken("Ks7s2c", wide, 7.5, 97.5, threads);
+        assert_eq!([2, 4, 8].map(single), [None, None, Some(6)]);
     }
 
     #[test]
