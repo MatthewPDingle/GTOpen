@@ -17,6 +17,7 @@ import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, gainsKey, partLabel, storyGroup } from './why.js';
 import { typedSizes } from './best_size.js';
 import * as SR from './street_report.js';
+import { reportTimestamp } from './report_labels.js';
 
 const STREET_UP = ['FLOP', 'TURN', 'RIVER'];
 const TABS = [['chart', 'Chart'], ['grids', 'Grids'], ['paths', 'Barrel paths'], ['sizes', 'Best size'], ['table', 'Table'], ['compare', 'Compare']];
@@ -603,7 +604,7 @@ export function initStreetReports(el, ctx) {
       return;
     }
     const lvl = level();
-    const when = new Date(r.created).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const when = reportTimestamp(r.created / 1000); // as the library writes it beside the report
     el.innerHTML = `<div class="pfl-nodehead"><h1 class="sr-title">${boardHtml(r.board)} · ${r.street} cards <span class="sr-badge">${r.street.toUpperCase()}</span></h1></div>` +
       `<div class="sr-context">${esc(three() ? r.positions.join(' · ') : `${pos(1)} vs ${pos(0)}`)}${r.spot?.starting_pot ? ` · pot ${esc(r.spot.starting_pot)}` : ''}${tagsHtml(tagsOf(r))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
       `<div class="sr-ribbon" id="sr-ribbon"></div>` +
