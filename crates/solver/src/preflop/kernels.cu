@@ -293,6 +293,7 @@ extern "C" __global__ void pf_multiway_cdf_direct(
     }
 }
 
+#ifndef PF_PACKED_SIDE_POTS
 // Five-point Gauss-Legendre integration on [0,1]. With at most eight
 // opponents the product of (strictly-lower mass + t * tied mass) has degree
 // at most eight, so this integrates every tied winner's 1/(ties+1) share.
@@ -466,6 +467,8 @@ extern "C" __global__ void pf_multiway_terminal_minimal(
             val[at] += increment;
     }
 }
+
+#endif
 
 // Terminal values for traverser p. kind: 1 = fold win, 2 = pot share.
 // One block per terminal; threads stride over the 169 classes.
@@ -941,6 +944,7 @@ extern "C" __global__ void pf_side_pot_terminal(
     }
 }
 
+#ifndef PF_PACKED_SIDE_POTS
 // One coupled-model pot: sum over this batch's particles of the Gauss-Legendre
 // tie-sharing integral, the same formula as pf_multiway_sum.
 template<int Q, int O>
@@ -1034,6 +1038,8 @@ extern "C" __global__ void pf_side_pot_multiway(
         }
     }
 }
+
+#endif
 
 // ---- Exact 3-way table: single-pot terminals --------------------------------
 // Pot-share terminals with exactly three live seats and one pot. Runs after

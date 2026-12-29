@@ -195,6 +195,13 @@ game). Config shape (see `PreflopConfig` in
   See "Bounties" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/icm/tests.rs` and
   `node tools/test_preflop_bounties.mjs`.
+- On the normal GPU plan, `PreflopGpu::packed` also covers coupled side
+  pots. Keep the sample windows on whole batches. The writer stores the
+  class and batch-relative prefix location together. For different stacks
+  the ICM pass can share the inner win and split sums by reach block.
+  Refresh every row for a check and the first learning seat, then only the
+  rows owned by the last seat that updated. Test with `gpu::icm_tests`,
+  `gpu::side_pot_tests` and `crates/solver/tests/preflop_side_pot_perf.rs`.
 - New games use `coupled_deck_v1` for 3+ live-player leaves: 1,024 deterministic
   latent-strength samples (seed 90210), whole-pot shares net configured rake,
   no positional realization multiplier. This is not a shared physical deal;

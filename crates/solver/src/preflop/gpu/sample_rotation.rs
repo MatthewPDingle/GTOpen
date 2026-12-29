@@ -116,6 +116,11 @@ fn build_window_offsets(orig_offsets: &[u32], batch: usize, samples: usize) -> (
 }
 
 fn dup_dtod(stream: &Arc<CudaStream>, src: &CudaSlice<u32>) -> Result<CudaSlice<u32>, String> {
+    // The packed side-pot writer carries the order in its prefix map,
+    // and both readers use only the packed hand and offset tables.
+    if src.is_empty() {
+        return stream.null().map_err(e);
+    }
     let mut dst = stream.alloc_zeros::<u32>(src.len()).map_err(e)?;
     stream.memcpy_dtod(src, &mut dst).map_err(e)?;
     Ok(dst)
@@ -131,6 +136,10 @@ fn copy_window_dtod(
     samples: usize,
     row_len: usize,
 ) -> Result<(), String> {
+    if src.is_empty() {
+        debug_assert!(dst.is_empty());
+        return Ok(());
+    }
     let first = (SAMPLES - shift).min(samples);
     let n1 = first * row_len;
     let s1 = shift * row_len;
@@ -166,7 +175,7 @@ impl PreflopGpu {
             return Err("set sample rotation before the first round".into());
         }
         #[cfg(feature = "preflop-research")]
-        if self.research.is_some() || !self.exact_reuse_compatible() {
+        if self.research.is_some() || !self.compact_cdf_compatible() {
             return Err("sample rotation cannot be combined with a research experiment".into());
         }
         let samples_usize = samples as usize;

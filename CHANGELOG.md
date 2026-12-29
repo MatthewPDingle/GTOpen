@@ -9,6 +9,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - How accurate the whole spot is does not show after it, until you press RE-SOLVE or UNDO. SAVE keeps the better play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 442).
 
+## 1.102.1 - 2026-12-29
+
+- Preflop Lab: games in which the players have different stacks solve faster on the graphics card: final tables and other tournament tables, bounty tournaments, and cash games with a short or a deep stack. A final table of nine took 61 seconds instead of 93 on the card we tried, other games 1.25 to 1.5 times as fast as before.
+- The answers are the same to the last digit, and these solves need less graphics memory. Games with equal stacks had this already, so nothing changes for them.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 438).
+
 ## 1.102.0 - 2026-12-29
 
 - Browse has a new tab, RUNOUTS, beside WHY: one hand on every turn and river card that can still come. Pin a hand in the grid to see the tab, or click one of its tiles in HANDS.

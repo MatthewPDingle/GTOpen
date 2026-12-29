@@ -51,6 +51,12 @@ pub(super) fn rewritten(kernels: &str, reuse: &str, unrolled: bool) -> Result<St
 }
 impl PreflopGpu {
     pub(super) fn exact_reuse_compatible(&self) -> bool {
+        self.sp_nterms == 0 && self.compact_cdf_compatible()
+    }
+
+    // The ordinary packed kernels can also price side pots. The kernels
+    // that share identical reaches across slots or seats still cannot.
+    pub(super) fn compact_cdf_compatible(&self) -> bool {
         #[cfg(feature = "preflop-research")]
         if self.research.is_some()
             || self.research_cv.is_some()
@@ -71,7 +77,6 @@ impl PreflopGpu {
             && self.use_mw_normalized
             && self.use_mw_prepared
             && self.use_mw_compact != 0
-            && self.sp_nterms == 0
             && self.use_tw == 0
     }
     #[cfg(feature = "preflop-research")]
