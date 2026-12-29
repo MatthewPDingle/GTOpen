@@ -44,9 +44,16 @@ master that changes `site/` puts the page live; nothing has to be done by hand.
 The demo and the Browse, WHY and node locking pictures are one spot: button
 against big blind, 100 bb, 5% rake with a cap of 3 bb, Qs Th 6h, from the Preflop
 Lab's six-max game (open 2.5 bb, no limps, at most 4 raises). Solve it, keep it
-open and run `node site/make_demo.mjs`. The pictures are cut from the app without
-its top bar, so they do not show a version and get old more slowly. They were
-taken on 1.103, at two device pixels per CSS pixel; only `leaks.webp` is cut from
-the README's 1.50 picture, because that view has not changed. The node locking
-picture is the big blind after the button is locked to bet 33% with every hand,
-solved again.
+open and run `node site/make_demo.mjs`. The preflop picture is that game too: the
+button after a 3-bet from the big blind. Node locking shows the big blind after
+the button is locked to bet 33% with every hand, solved again. All are from 1.103;
+only `leaks.webp` is cut from the README's 1.50 picture, because that view has not
+changed. They leave out the app's top bar, so they show no version and get old
+more slowly.
+
+A hand grid shrunk by the browser loses the thin lines between its hands and turns
+into flat blocks of color. So a picture with a grid is taken near the size the page
+shows it at (1238 CSS pixels for a wide one, 787 beside text), saved at exactly
+twice that, and looked at with the screen scaled to 100%, 125% and 150%. On a
+screen with two device pixels per CSS pixel the app draws those lines half a pixel
+thin: give `web/js/pixel_grid.js` a `devicePixelRatio` of 1 while taking it.
