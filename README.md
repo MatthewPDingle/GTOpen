@@ -156,6 +156,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Range against range.** An equity distribution graph for nut advantage, a COMPARE tab with both ranges' combos, EV, equity, EQR and equity buckets side by side, and each card's blocker effect on the strategy.
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
+- **Solve further.** See how far off the play is at any point of a two-player spot, and solve on from there to about 0.05% of the pot. Rare lines, which a solve hardly works on, come out as exact as the common ones.
 - **Other bet sizes.** At any decision, solve on from there with other sizes for the player to act, see which one earns more, and look at one on the same page with its hands and the streets after it. Both ranges get there as in the solve, so it compares sizes at that decision only.
 - **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
 - **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it. On a phone, tap the hand or the number.

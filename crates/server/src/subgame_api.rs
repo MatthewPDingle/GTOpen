@@ -3,8 +3,11 @@
 //! either kind before dropping its undo and installing another spot.
 
 use std::{
-    sync::{atomic::Ordering, Arc, Mutex, Weak},
-    time::Instant,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -15,18 +18,19 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use solver::{
-    subgame::{Engine, Measurement, Subgame, Undo},
+    subgame::{Engine, Look, Measurement, Subgame, Undo},
     PathStep, Solver,
 };
 
 use crate::{
     bad_request, browse_lock, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual, panic_msg,
-    session_solver, share, ApiError, AppState, HistoryPoint, TrustSweep,
+    resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/subgame/solve", post(solve))
+        .route("/api/subgame/look", post(look))
         .route("/api/subgame/status", get(status))
         .route("/api/subgame/stop", post(stop))
         .route("/api/subgame/undo", post(undo))
@@ -180,6 +184,81 @@ pub(super) async fn edit_if_changed<T: Send + 'static>(
 
 async fn status(State(app): State<Arc<AppState>>) -> Json<Info> {
     Json(lock_unpoisoned(&app.status).subgame.view())
+}
+
+/// An action the range takes less often than this has leftovers behind it, not
+/// a range. Measured by gag0712 (pull request 541) on a flop and a turn: of the
+/// actions under 1% three in 32 were still taken about as often in a solve that
+/// goes on from there, of those from 2 to 5% 22 in 26.
+const LEFTOVERS: f32 = 0.01;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookRequest {
+    path: Vec<PathStep>,
+}
+
+/// What Browse says of a point before anybody presses SOLVE there.
+#[derive(Default, Serialize)]
+struct Seen {
+    /// How far the play from here on is from perfect, % of the pot here. None
+    /// beside other work, and where SOLVE would refuse (it says why).
+    pct: Option<f64>,
+    /// Said where the hands that get here are leftovers.
+    hands: String,
+    /// How the solve stood (`state` of `/api/node`).
+    state: Option<String>,
+}
+
+/// Asked for by the page itself, so it makes way for everything else, and it
+/// ends when the page hangs up: that drops this future.
+async fn look(
+    State(app): State<Arc<AppState>>,
+    Json(req): Json<LookRequest>,
+) -> Result<Json<Seen>, ApiError> {
+    struct HungUp(Arc<AtomicBool>);
+    impl Drop for HungUp {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let (solver, _) = session_solver(&app)?;
+    let state = resize::standing(&app);
+    let gone = Arc::new(AtomicBool::new(false));
+    let _hung_up = HungUp(gone.clone());
+    tokio::task::spawn_blocking(move || {
+        let going = || {
+            !gone.load(Ordering::Relaxed) && !share::busy(&app) && resize::standing(&app) == state
+        };
+        if state.is_none() || !going() {
+            return Ok(Json(Seen::default()));
+        }
+        let (look, hands) = {
+            let s = browse_lock(&solver);
+            let Ok(look) = Look::new(&s, &req.path) else {
+                return Ok(Json(Seen::default()));
+            };
+            let rare = s.step_under(&req.path, LEFTOVERS, false);
+            let hands = rare.map_err(bad_request)?;
+            (look, hands.map(|rare| why::leftover_hands(&s, &rare)))
+        };
+        let mut pct = 0.0;
+        for part in look.parts() {
+            // a std mutex is not fair: step aside so a waiting Browse request gets it
+            std::thread::sleep(Duration::from_millis(2));
+            if !going() {
+                return Ok(Json(Seen::default()));
+            }
+            pct += look.value(&browse_lock(&solver), part);
+        }
+        Ok(Json(Seen {
+            pct: (pct.is_finite() && going()).then_some(pct.max(0.0)),
+            hands: hands.unwrap_or_default(),
+            state,
+        }))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
 }
 
 async fn solve(
@@ -632,6 +711,53 @@ mod tests {
         assert_eq!(old, read(&app, "/api/status").await);
         assert_eq!(before, send(&app, "/api/node", query).await);
         call(&app, UNDO, Some(json!({})), StatusCode::BAD_REQUEST).await;
+    }
+
+    #[tokio::test]
+    async fn subgame_look_says_what_solve_starts_from_and_warns_of_leftovers() {
+        const LOOK: &str = "/api/subgame/look";
+        let state = Arc::new(AppState::default());
+        let app = router(&state);
+        send(&app, "/api/spot", spot()).await;
+        send(&app, "/api/solve", json!({"max_iterations":40})).await;
+        wait(&app, "/api/status", |s| s["state"] == "done").await;
+        let ask = json!({"path":path()});
+        let before = send(&app, "/api/node", ask.clone()).await;
+        let seen = send(&app, LOOK, ask.clone()).await;
+        assert_eq!(seen["hands"], "");
+        assert_eq!(json!(resize::standing(&state)), seen["state"]);
+        let off = seen["pct"].as_f64().unwrap();
+        assert!(off > 0.05, "{seen}");
+        // it changes nothing, and SOLVE starts and ends at its figures
+        assert_eq!(before, send(&app, "/api/node", ask.clone()).await);
+        send(&app, START, json!({"path":path(),"engine":"cpu"})).await;
+        let done = wait(&app, STATUS, |s| s["state"] == "done").await;
+        assert!((done["before_pct"].as_f64().unwrap() - off).abs() < 1e-3);
+        let now = send(&app, LOOK, ask.clone()).await;
+        let end = done["subtree_exploit_pct"].as_f64().unwrap();
+        assert!((now["pct"].as_f64().unwrap() - end).abs() < 1e-3, "{now}");
+        assert_ne!(now["state"], seen["state"]);
+        // the start of the spot is no line, and other work goes first
+        assert!(send(&app, LOOK, json!({"path":[]})).await["pct"].is_null());
+        send(&app, START, long_run()).await;
+        assert!(send(&app, LOOK, ask.clone()).await["pct"].is_null());
+        send(&app, STOP, json!({})).await;
+        // a check nobody makes any more: leftovers, unless the user locked it so
+        let (session, _) = session_solver(&state).unwrap();
+        let rare = |s: &Solver| {
+            let path: Vec<PathStep> = serde_json::from_value(path()).unwrap();
+            s.step_under(&path, LEFTOVERS, false).unwrap()
+        };
+        let freqs = json!({"path":[],"mode":{"kind":"range","freqs":[0.004,0.996,0.0]}});
+        send(&app, "/api/lock", freqs).await;
+        let s = lock_unpoisoned(&session);
+        assert!(rare(&s).is_none());
+        let step = s.step_under(&[PathStep::Action { index: 0 }], LEFTOVERS, true);
+        let said = why::leftover_hands(&s, &step.unwrap().unwrap());
+        assert!(
+            said.starts_with("OOP takes \"Check\" on the turn only 0.4% of the time, so the hands"),
+            "{said}"
+        );
     }
 
     #[tokio::test]
