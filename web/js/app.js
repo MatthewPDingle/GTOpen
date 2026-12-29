@@ -284,19 +284,7 @@ for (const p of [0, 1]) {
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
 /** The server level that came with flop reports for three players; an older
  *  one refuses them. */
-const THREE_REPORT_LEVEL = 73;
-let serverThreeReports = false;
-serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
-/** Whether the flop reports can run what SETUP holds, and if not why. */
-function gateReports() {
-  const why = setupPlayers > 3 ? 'Reports are for two and three players only for now. Set Players to 2 or 3 on the Setup/Solve Postflop page to run one.'
-    : setupPlayers === 3 && !serverThreeReports ? 'Restart GTOpen to run a report with three players.' : '';
-  $('rep-run').disabled = !!why;
-  $('rep-run').dataset.tip = why || REPORT_RUN_TIP;
-}
-/** The server level that came with flop reports for three players; an older
- *  one refuses them. */
-const THREE_REPORT_LEVEL = 57;
+const THREE_REPORT_LEVEL = 75;
 let serverThreeReports = false;
 serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
 /** Whether the flop reports can run what SETUP holds, and if not why. */
