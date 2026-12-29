@@ -254,8 +254,9 @@ export const api = {
   lockUndo: () => req('POST', postflop('locks/undo')),
   lockRedo: () => req('POST', postflop('locks/redo')),
   profileLocks: (player, stats, aggressor, pot_type = null, name = null) =>
-    req('POST', '/api/profile_locks', { player, stats, aggressor, pot_type, name }),
-  profileLocksClear: () => req('DELETE', '/api/profile_locks'),
+    req('POST', postflop('profile_locks'), { player, stats, aggressor, pot_type, name }),
+  profileLocksClear: (player = null) =>
+    req('DELETE', postflop('profile_locks') + (player != null ? `?player=${player}` : '')),
   trust: trust => req('POST', '/api/trust', { trust }),
   reportsRun: body => req('POST', '/api/reports/run', body),
   // run now, or wait in line while another report runs (server level 14)

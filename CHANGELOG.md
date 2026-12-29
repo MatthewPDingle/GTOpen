@@ -2,13 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.104.0 - 2026-12-29
+## 1.105.0 - 2026-12-29
 
 - GTOpen can be installed. There is one file to download for Windows and one for Mac, and nothing else is needed: no Rust, no Git, no waiting for a build. On Windows it solves on your NVIDIA card with nothing to set up.
 - There is a new version to download every week. The top bar says so when it is there. Your saves are in a folder of your own, which an update does not touch.
 - The installed app runs as an icon beside the clock (Windows) or in the Dock (Mac), with a menu to open GTOpen, to open the folder with your saves and to quit.
 - If you built GTOpen yourself, nothing changes: you go on getting every feature as soon as it is there.
 - With an NVIDIA driver that is too old GTOpen says so in plain words, and which one to get.
+
+## 1.104.0 - 2026-12-29
+
+- Browse, three players: "Play as model". Give players a type in the Preflop Lab, such as a nit or a whale, solve, and send a flop that three players see to postflop. In Browse, press the button with the player's name, for one, two or all three of them. They then play every decision after the flop as their type does. RE-SOLVE finds how the others should play against them, and EXPLOIT shows the best reply at once.
+- A model folds more while all three players are still in, as real players do: in 8 million online hands they folded to a bet of about half the pot 64 to 75% of the time then, against 44 to 54% with two players left.
+- SAVE keeps the models that are on. A three-player solve saved from now on does not open in an older GTOpen; older saves open as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 478).
 
 ## 1.103.0 - 2026-12-29
 

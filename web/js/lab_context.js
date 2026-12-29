@@ -1,16 +1,25 @@
-// Which Preflop Lab hand does a built two-player spot belong to?
+// Which Preflop Lab hand does a built spot for two or three players belong to?
 //
 // SEND TO POSTFLOP keeps the last exports in the browser ("from Preflop
 // Lab…" in SETUP). The spot the server holds is matched against them by what
-// an export pins down (both ranges, pot and stack), so Browse gets the
+// an export pins down (the ranges, pot and stacks), so Browse gets the
 // hand's preflop boxes and its player models back after a page refresh, an
 // app restart or a loaded save, not only right after the export.
 
 const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
 
-/** The two-player exports whose pot and stack are the spot's. */
+/** The pot and the stacks of three players as SETUP shows them, in cents. */
+export const cents = x => +(+x).toFixed(2);
+
+/** The exports for as many players whose pot and stacks are the spot's. */
 export function labCandidates(spots, req) {
-  if (!req || Array.isArray(req.ranges)) return [];
+  if (!req) return [];
+  if (Array.isArray(req.ranges)) {
+    const same = sp => cents(sp.pot_bb) === cents(req.starting_pot) &&
+      sp.stacks_bb.every((stack, i) => cents(stack) === cents(req.stacks[i]));
+    return (spots || []).filter(sp => sp?.positions?.length === req.ranges.length &&
+      sp.ranges?.length === req.ranges.length && Array.isArray(sp.stacks_bb) && Array.isArray(req.stacks) && same(sp));
+  }
   return (spots || []).filter(sp => sp && !Array.isArray(sp.positions) &&
     typeof sp.range_oop === 'string' && typeof sp.range_ip === 'string' &&
     num(sp.pot_bb) === num(req.starting_pot) &&
@@ -23,22 +32,26 @@ export function labCandidates(spots, req) {
  * written differently), so the ranges compare as SETUP built them.
  */
 export async function findLabExport(spots, req, setupText) {
+  const ranges = spot => spot.ranges || [spot.range_oop, spot.range_ip];
   for (const sp of labCandidates(spots, req)) {
     try {
-      if (await setupText(sp.range_oop) === req.range_oop &&
-          await setupText(sp.range_ip) === req.range_ip) return sp;
+      const texts = await Promise.all(ranges(sp).map(setupText));
+      if (texts.every((text, i) => text === ranges(req)[i])) return sp;
     } catch { /* an export whose range no longer parses is not a match */ }
   }
   return null;
 }
 
-/** What Browse keeps of an export: the preflop line and the player models. */
+/** What Browse keeps of an export: the preflop line and the player models,
+ *  first to act first. */
 export function labBrowseContext(ex) {
+  // (two players' models had names, oop and ip, until 1.103)
+  const models = ex.villains && !Array.isArray(ex.villains) ? [ex.villains.oop, ex.villains.ip] : ex.villains;
   return {
     potBb: ex.pot_bb,
     effStackBb: ex.eff_stack_bb,
     segments: ex.segments || [],
-    villains: ex.villains || null,
+    villains: models || null,
     aggressor: ex.aggressor ?? null,
     pot_type: ex.pot_type ?? null,
   };
