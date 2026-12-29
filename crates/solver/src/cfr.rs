@@ -883,13 +883,20 @@ impl Solver {
                     );
                     return;
                 }
-                if node.player as usize == p {
-                    let nh = spot.hands[p].len();
+                let actor = node.player as usize;
+                let nh = spot.hands[p].len();
+                let nh_a = spot.hands[actor].len();
+                let n = na * nh_a;
+                // Borrow once per node. The traverser retains every child value
+                // for the update, while the opponent needs only the current child.
+                let extra = if actor == p { n } else { nh_a };
+                let mut scratch = Buf::for_overwrite(n + nh + extra);
+                let (sigma, rest) = scratch.split_at_mut(n);
+                self.current_strategy(node_idx, node, sigma, free);
+                if actor == p {
                     let locked = self.lock_view(node_idx, free).is_some();
-                    let mut sigma = Buf::for_overwrite(na * nh);
-                    self.current_strategy(node_idx, node, &mut sigma, free);
-                    let mut vals = Buf::zeroed(na * nh);
-                    let mut reach_buf = Buf::for_overwrite(nh);
+                    let (reach_buf, vals) = rest.split_at_mut(nh);
+                    vals.fill(0.0);
                     for a in 0..na {
                         let sig = &sigma[a * nh..(a + 1) * nh];
                         for i in 0..nh {
@@ -898,7 +905,7 @@ impl Solver {
                         self.cfr(
                             self.child_of(node, a),
                             p,
-                            &reach_buf,
+                            reach_buf,
                             reach_o,
                             dealt,
                             disc,
@@ -908,7 +915,7 @@ impl Solver {
                     }
                     if !self.fits.is_empty() {
                         if let Some(fit) = self.fits.get(&node_idx) {
-                            fit.apply(&sigma, reach_p, &mut vals, na, nh);
+                            fit.apply(sigma, reach_p, vals, na, nh);
                         }
                     }
                     for a in 0..na {
@@ -919,21 +926,13 @@ impl Solver {
                         }
                     }
                     if !locked {
-                        self.update_node(
-                            node_idx, node, p, &sigma, &vals, out, reach_p, disc, free,
-                        );
+                        self.update_node(node_idx, node, p, sigma, vals, out, reach_p, disc, free);
                     }
                 } else {
-                    let o = 1 - p;
-                    let nh_o = spot.hands[o].len();
-                    let mut sigma = Buf::for_overwrite(na * nh_o);
-                    self.current_strategy(node_idx, node, &mut sigma, free);
-                    let nh = spot.hands[p].len();
-                    let mut reach_buf = Buf::for_overwrite(nh_o);
-                    let mut child_out = Buf::for_overwrite(nh);
+                    let (child_out, reach_buf) = rest.split_at_mut(nh);
                     for a in 0..na {
-                        let sig = &sigma[a * nh_o..(a + 1) * nh_o];
-                        for j in 0..nh_o {
+                        let sig = &sigma[a * nh_a..(a + 1) * nh_a];
+                        for j in 0..nh_a {
                             reach_buf[j] = reach_o[j] * sig[j];
                         }
                         child_out.fill(0.0);
@@ -941,11 +940,11 @@ impl Solver {
                             self.child_of(node, a),
                             p,
                             reach_p,
-                            &reach_buf,
+                            reach_buf,
                             dealt,
                             disc,
                             free,
-                            &mut child_out,
+                            child_out,
                         );
                         for i in 0..nh {
                             out[i] += child_out[i];
@@ -989,7 +988,8 @@ impl Solver {
     }
 
     /// Shared chance-node logic for all traversal kinds. `recurse` is called
-    /// per valid card with fresh reach vectors and a zeroed output buffer.
+    /// per representative with a zeroed output. Mask dealt cards here
+    /// unless the final-board showdown lists already perform that filtering.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn chance_node<F>(
         &self,
@@ -1067,54 +1067,65 @@ impl Solver {
             })
             .unwrap_or(false);
 
-        let run_child = |c: u8| -> (u8, Buf) {
-            let child = self.spot.tree.children[node.children_start as usize + c as usize];
-            let cm = 1u64 << c;
-            let mut rp = Buf::for_overwrite(nh);
-            for (i, h) in spot.hands[p].iter().enumerate() {
-                rp[i] = if h.mask & cm != 0 { 0.0 } else { reach_p[i] };
+        // Keep all representatives in card order. Each worker writes a
+        // disjoint row. A suit twin reads that row through its permutation.
+        let mut values = Buf::for_overwrite(nreps * nh);
+        let blocked = spot.blocked_hands();
+        let run_child = |(dst, &c): (&mut [f32], &u8)| {
+            let child = self.child_of(node, c as usize);
+            dst.fill(0.0);
+            // Sorted final-board lists omit blocked hands on both sides.
+            if self.node(child).kind == KIND_TERM_SHOWDOWN {
+                recurse(self, child, reach_p, reach_o, dealt.push(c), dst);
+                return;
             }
-            // `reach_o` may hold several stacked opponent reach blocks
-            // (the read and free villains under "trust the read").
+
+            let mine = &blocked[p][c as usize];
+            let other = &blocked[1 - p][c as usize];
+            let mut rp = Buf::for_overwrite(nh);
+            rp.copy_from_slice(reach_p);
+            for &i in mine {
+                rp[i as usize] = 0.0;
+            }
+            // RNR can carry two opponent ranges back to back.
             let mut ro = Buf::for_overwrite(reach_o.len());
+            ro.copy_from_slice(reach_o);
             if nh_o > 0 {
-                for (dst, src) in ro.chunks_mut(nh_o).zip(reach_o.chunks(nh_o)) {
-                    for (j, h) in spot.hands[1 - p].iter().enumerate() {
-                        dst[j] = if h.mask & cm != 0 { 0.0 } else { src[j] };
+                for block in ro.chunks_mut(nh_o) {
+                    for &i in other {
+                        block[i as usize] = 0.0;
                     }
                 }
             }
-            let mut child_out = Buf::zeroed(nh);
-            recurse(self, child, &rp, &ro, dealt.push(c), &mut child_out);
-            (c, child_out)
+            recurse(self, child, &rp, &ro, dealt.push(c), dst);
+            for &i in mine {
+                dst[i as usize] = 0.0;
+            }
         };
-
-        let results: Vec<(u8, Buf)> = if parallel {
-            reps.par_iter().map(|&c| run_child(c)).collect()
+        if parallel {
+            values
+                .par_chunks_mut(nh)
+                .zip(reps.par_iter())
+                .for_each(run_child);
         } else {
-            reps.iter().map(|&c| run_child(c)).collect()
-        };
+            values.chunks_mut(nh).zip(reps).for_each(run_child);
+        }
 
-        let mut by_card: [Option<&[f32]>; 52] = [None; 52];
-        for (c, v) in &results {
-            by_card[*c as usize] = Some(&v[..]);
+        let mut by_card = [None; 52];
+        for (&c, row) in reps.iter().zip(values.chunks_exact(nh)) {
+            by_card[c as usize] = Some(row);
         }
         for &c in cards {
             let rep = rep_of[c as usize];
-            let child_out = by_card[rep as usize].expect("orbit rep traversed");
-            let cm = 1u64 << c;
+            let row = by_card[rep as usize].expect("orbit rep traversed");
             if c == rep {
-                for (i, h) in spot.hands[p].iter().enumerate() {
-                    if h.mask & cm == 0 {
-                        out[i] += child_out[i];
-                    }
+                for (sum, &v) in out.iter_mut().zip(row) {
+                    *sum += v;
                 }
             } else {
-                let tbl = &spot.hand_perm[p][perm_of[c as usize]];
-                for (i, h) in spot.hands[p].iter().enumerate() {
-                    if h.mask & cm == 0 {
-                        out[i] += child_out[tbl[i] as usize];
-                    }
+                let perm = &spot.hand_perm[p][perm_of[c as usize]];
+                for (sum, &i) in out.iter_mut().zip(perm) {
+                    *sum += row[i as usize];
                 }
             }
         }

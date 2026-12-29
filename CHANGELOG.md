@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.122.2 - 2026-12-30
+## 1.122.3 - 2026-12-30
 
 - The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.
 - The installed GTOpen should work with older NVIDIA drivers on every card up to the RTX 40 series: from early 2024 on, where it used to take one from 2025. An RTX 50 card needs one from 2025 as before. If your card was left out because of its driver, tell us how it goes.
@@ -10,6 +10,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - If the installed GTOpen's files for the card are missing or damaged, it says so and what helps: installing it again.
 - SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
 - Thanks to gag0712, who built it (pull request 564).
+
+## 1.122.2 - 2026-12-30
+
+- Solves after the flop are faster, with the same answers. On a graphics card two-player rivers take a little over half the time they did and two-player turns up to a quarter less. Three-player flops and turns take 10 to 15% less, three-player rivers 15 to 45% less. Two-player flops on the card take as long as before.
+- On the processor, flops and turns take about 10% less time, for two players and for three.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 560).
 
 ## 1.122.1 - 2026-12-30
 
