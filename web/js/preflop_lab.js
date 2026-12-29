@@ -2197,8 +2197,18 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   /** Open a modeled seat's editor on the tab and brush the studied step needs. */
   function openStudyRanges(si, target) {
     openEditor(si);
-    if (S.editSeat !== si || target.entered || target.bucket >= 4) return;
+    if (S.editSeat !== si) return;
+    if (target.vs4bet) {
+      if (!editingModel()?.profile?.response?.vs_4bet || editorContextualVersion()) {
+        pointAt(document.getElementById('pfe-f4b'));
+        return;
+      }
+    } else if (target.entered || target.bucket >= 4) return;
     document.querySelector(`#pfe-buckets button[data-b="${target.bucket}"]`)?.click();
+    if (target.vs4bet) {
+      S.editReraiseContext = 'vs_4bet';
+      paintBucket(); updateRangeNote();
+    }
     if (target.bucket === 1) {
       const contexts = S.model.seats[si].profile?.response?.limp_contexts || [];
       const at = contexts.findIndex(c => c.limpers === target.limpers && !!c.free_check === target.freeCheck);
@@ -2296,8 +2306,24 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     'Facing limper(s), no raise: limp behind, raise, or fold.',
     'Facing one raise and no callers. The same range is used against every open size.',
     'Facing a raise that has callers: the squeeze spot.',
-    'Facing a re-raise. With money already in and with none in are two separate ranges; choose which one under Situation.',
+    'Facing a re-raise. Choose the situation to see a cold response, the usual response or a separate range against a 4-bet.',
   ];
+
+  // An older engine silently drops unknown profile fields on /table. It
+  // can still serve the original five ranges, including old saved players.
+  const FOLD_TO_4BET_LEVEL = 69;
+  const supportsFoldTo4bet = () => serverLevel >= FOLD_TO_4BET_LEVEL;
+  const restartFor4bet = 'Restart GTOpen to use a separate fold to 4-bet range.';
+  async function savedPlayer(name) {
+    const [profile] = await Promise.all([api.pfProfileGet(name), versionReady]);
+    if (!supportsFoldTo4bet() && profile.response?.vs_4bet) throw new Error(restartFor4bet);
+    return profile;
+  }
+  async function generatePlayer(seat, stats, name, adaptive) {
+    const out = await api.pfGenerate(seat, stats, name, adaptive);
+    if (stats.fold_to_4bet != null && !out.profile.response?.vs_4bet) throw new Error(restartFor4bet);
+    return out;
+  }
 
   // Reuse a color for every seat using the same named model. Keep existing
   // assignments when another seat changes, and recycle unused palette entries.
@@ -2446,12 +2472,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           return;
         }
         const a = ARCHETYPES[+v.slice(5)];
-        const out = await api.pfGenerate(i, a.stats, a.name, adaptiveFrom(a.stats));
+        const out = await generatePlayer(i, a.stats, a.name, adaptiveFrom(a.stats));
         if (!fresh()) return;
         Object.assign(m, { mode: 'ruled', profile: out.profile, implied: out.implied, label: a.name, stats: { ...a.stats },
           postflop: a.postflop ? JSON.parse(JSON.stringify(a.postflop)) : null, painted: false, note: a.note || '' });
       } else if (v.startsWith('saved:')) {
-        const prof = await api.pfProfileGet(v.slice(6));
+        const prof = await savedPlayer(v.slice(6));
         if (!fresh()) return;
         // painted: any paint in a saved profile happened in an earlier
         // session — protect it from silent auto-GENERATE on stat edits
@@ -2465,6 +2491,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       resetPaint(m);
     } catch (e) {
       if (!fresh()) return;
+      m.selValue = prev;
+      sel.value = prev;
       toast(errText(e), true);
     }
     if (S.editSeat === i && m.mode !== 'ruled') closeEditor();
@@ -2692,9 +2720,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     try {
       let draft;
       if (key?.startsWith('saved:')) {
-        const profile = await api.pfProfileGet(key.slice(6));
+        const profile = await savedPlayer(key.slice(6));
         draft = { mode:'ruled', profile, label:profile.name, stats:profile.response?.source_stats || profile.stats || null, postflop:profile.postflop || null, painted:true };
       } else {
+        await versionReady;
         const arch = key ? ARCHETYPES.find(a => `arch:${a.name}` === key) : null;
         const stats = arch ? structuredClone(arch.stats) : defaultModelStats();
         const label = arch ? `${arch.name} copy` : 'New player';
@@ -2743,7 +2772,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     libraryPane.classList.add('hidden');
     if (!manager.open) manager.showModal();
     managerStatus.textContent = draft ? 'Library draft — Save player makes it available in the seat menus.' : 'Editing this seat. Apply model or Re-solve to use the changes in the game.';
-    const st0 = m.stats || m.profile.response?.source_stats || { vpip: 25, pfr: 18, threebet: 6, fold_to_3bet: 50, squeeze: 5, fourbet: null, flatten: 0.2, raise_size: 'min' };
+    const st0 = m.stats || m.profile.response?.source_stats || defaultModelStats();
     const originalStats = structuredClone(st0);
     const measuredBands = st0.cont_vs_raise_bands?.length > 2 ? structuredClone(st0.cont_vs_raise_bands) : null;
     // measured archetypes carry f32 noise (57.299999...) — show one decimal
@@ -2766,8 +2795,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <label data-tip="How often they raise when everyone has folded to them. Leave empty to work it out from PFR.">open-raise % <input id="pfe-or" type="number" value="${st.open_raise != null ? st.open_raise : ''}" min="0" max="100" step="0.5"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they limp when everyone has folded to them. Regulars almost never do; very loose players limp a third to half the time. Leave empty to work it out from VPIP and PFR.">open-limp % <input id="pfe-ol" type="number" value="${st.open_limp != null ? st.open_limp : ''}" min="0" max="100" step="0.5"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they re-raise when facing one raise and no callers. Their strongest hands 3-bet first.">3-bet % <input id="pfe-3b" type="number" value="${st.threebet}" min="0" max="100" step="0.5"></label>
-        <label data-tip="How often they fold to a re-raise after already putting money in.">fold to 3-bet+ % <input id="pfe-f3b" type="number" value="${st.fold_to_3bet}" min="0" max="100"></label>
         <label data-tip="How often they re-raise when a raise has already been called. Most players do this less often than they 3-bet.">squeeze % <input id="pfe-sq" type="number" value="${st.squeeze}" min="0" max="100" step="0.5"></label>
+        <label data-tip="How often they fold after opening and facing a 3-bet.">fold to 3-bet % <input id="pfe-f3b" type="number" value="${st.fold_to_3bet}" min="0" max="100" step="any"></label>
+        <label data-tip="How often they fold after 3-betting or squeezing and facing a 4-bet. Online regulars give up about half of those hands, loose passive players less than a fifth. Their strongest hands stay in. Leave empty to answer as they do against a 3-bet, with almost no folds.">fold to 4-bet % <input id="pfe-f4b" type="number" value="${Number.isFinite(st0.fold_to_4bet) ? st0.fold_to_4bet : ''}" min="0" max="100" step="any" placeholder="as vs 3-bet"></label>
         <label data-tip="How often they fold to one raise with no money in yet. Online players fold 80 to 90% of the time here.">fold vs raise % <input id="pfe-fvr" type="number" value="${st.cont_vs_raise != null ? (100 - st.cont_vs_raise).toFixed(0) : ''}" min="0" max="100"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they fold when they limped and someone raises. Limpers fold much less than players with no money in, about 30 to 55%, and it matters a lot in games with many limpers.">fold vs raise after limping % <input id="pfe-fvrl" type="number" value="${st.cont_vs_raise_limped != null ? (100 - st.cont_vs_raise_limped).toFixed(0) : ''}" min="0" max="100"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they raise when one or more players have limped in front of them.">iso-raise vs limpers % <input id="pfe-ir" type="number" value="${st.iso_raise != null ? st.iso_raise : ''}" min="0" max="100" step="0.5"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
@@ -2853,6 +2883,30 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <button class="btn" id="pfe-save" data-tip="Saves this player, with their numbers and ranges, to the saves/profiles folder. They then show under saved profiles for every seat, in any game.">SAVE PLAYER</button>
       </div>`;
     document.getElementById('pfe-size').value = st.raise_size || 'min';
+    const fold4 = document.getElementById('pfe-f4b');
+    // Measured raise and re-raise policies can stay on. They supply no
+    // separate fold-to-4-bet target, so this override remains editable.
+    if (!supportsFoldTo4bet()) {
+      fold4.disabled = true;
+      fold4.placeholder = 'Restart GTOpen';
+      fold4.closest('label').dataset.tip = restartFor4bet;
+    }
+    const invalidFold4 = 'Fold to 4-bet must be between 0 and 100%, or blank.';
+    function validFold4() {
+      const n = Number(fold4.value);
+      const valid = !fold4.validity?.badInput && Number.isFinite(n) && n >= 0 && n <= 100;
+      fold4.setAttribute('aria-invalid', String(!valid));
+      if (!valid) editorMessage(invalidFold4);
+      else if (managerStatus.textContent === invalidFold4) editorMessage('');
+      return valid;
+    }
+    fold4.addEventListener('input', () => {
+      // Discard pending generations before a late reply can save a range
+      // with the number from a subsequent edit.
+      clearTimeout(genTimer);
+      m.genSeq = (m.genSeq || 0) + 1;
+      validFold4();
+    });
     // Derived values live in the field that uses them: a blank first-in or
     // fold field shows the number the engine would use, marked derived.
     const numOf = id => { const v = document.getElementById(id)?.value; return v === '' || v == null ? null : +v; };
@@ -2950,7 +3004,16 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       m.postflop = collectPf();
       showFoldPot();
     });
-    document.getElementById('pfe-close').addEventListener('click', closeEditor);
+    const changedFold4 = () => {
+      const source = m.profile.response?.source_stats || m.profile.stats;
+      return numOf('pfe-f4b') !== (source?.fold_to_4bet ?? null);
+    };
+    document.getElementById('pfe-close').addEventListener('click', async () => {
+      // Leaving an assigned seat can beat the debounce or an in-flight reply.
+      // Never regenerate a saved or hand-painted range just by closing it.
+      if (!draft && !m.painted && lastIter >= 1 && changedFold4() && !await doGenerate(false)) return;
+      closeEditor();
+    });
     // Every HUD number the editor holds, on top of the seat's current stats
     // (measured overrides the editor has no field for survive a nudge).
     // Fold-vs-raise / big-raise / squeeze are entered as FOLD %, stored as
@@ -2972,6 +3035,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         pfr: +document.getElementById('pfe-pfr').value,
         threebet,
         fold_to_3bet: +document.getElementById('pfe-f3b').value,
+        fold_to_4bet: num('pfe-f4b'),
         squeeze: +document.getElementById('pfe-sq').value,
         fourbet: prev.fourbet != null ? prev.fourbet : null,
         flatten: +document.getElementById('pfe-flat').value,
@@ -2985,12 +3049,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       };
       // Display rounding must not rewrite measured percentages just because a
       // user previews or saves the model, or edits an unrelated field.
-      const fields = {vpip:'pfe-vpip',pfr:'pfe-pfr',threebet:'pfe-3b',fold_to_3bet:'pfe-f3b',squeeze:'pfe-sq',
+      const fields = {vpip:'pfe-vpip',pfr:'pfe-pfr',threebet:'pfe-3b',fold_to_3bet:'pfe-f3b',fold_to_4bet:'pfe-f4b',squeeze:'pfe-sq',
         flatten:'pfe-flat',raise_size:'pfe-size',cont_vs_raise:'pfe-fvr',cont_squeeze:'pfe-fsq',
         cont_vs_raise_limped:'pfe-fvrl',open_raise:'pfe-or',open_limp:'pfe-ol',iso_raise:'pfe-ir',limp_behind:'pfe-lb'};
       for (const [key,id] of Object.entries(fields)) {
         if (inputUnchanged(id) && Object.hasOwn(originalStats,key)) stats[key] = originalStats[key];
       }
+      if (stats.fold_to_4bet == null) delete stats.fold_to_4bet;
       if (measuredBands) {
         stats.cont_vs_raise_bands = measuredBands.map(([bound,value],b) => [bound,
           Math.max(stats.threebet, inputUnchanged(`pfe-band-${b}`) ? value : 100-num(`pfe-band-${b}`))]);
@@ -3003,7 +3068,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return stats;
     };
     async function doGenerate(auto) {
-      if (epoch !== editorEpoch) return false;
+      clearTimeout(genTimer);
+      if (epoch !== editorEpoch || !validFold4()) return false;
       if (!S.model || lastIter < 1) {
         managerStatus.textContent = 'Build and solve a Preflop game first to generate this model’s positional ranges.';
         return false;
@@ -3021,9 +3087,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const seq = (m.genSeq = (m.genSeq || 0) + 1);
       try {
         const adaptive = document.getElementById('pfe-adaptive').value;
-        const out = await api.pfGenerate(i, stats, m.label, adaptive === '' ? null : Number(adaptive) / 100);
+        const out = await generatePlayer(i, stats, m.label, adaptive === '' ? null : Number(adaptive) / 100);
         if (epoch !== editorEpoch || seq !== m.genSeq || (!draft && S.model?.seats[i] !== m)) return false;
         Object.assign(m, { profile: out.profile, implied: out.implied, stats, painted: false, needsGeneration:false });
+        if (!auto) editorMessage(`Ranges generated for ${S.positions[i]}.`);
         resetPaint(m);
         evidencePreviewKey = '';
         evidencePreview = null;
@@ -3070,7 +3137,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // postflop tendencies to every other seat and generate each seat's
     // (positional) profile from them
     document.getElementById('pfe-copyall').addEventListener('click', async () => {
+      if (!validFold4()) return;
       if (lastIter < 1) return editorMessage('Build and solve a Preflop game first');
+      if (!draft && !m.painted && changedFold4() && !await doGenerate(false)) return;
       const stats = collectStats();
       const pf = collectPf();
       const label = m.label;
@@ -3078,12 +3147,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const btn = document.getElementById('pfe-copyall');
       btn.classList.add('busy');
       let n = 0;
+      const failures = [];
       try {
         for (let j = 0; j < S.model.seats.length; j++) {
           if (!draft && j === i) continue;
           const mj = S.model.seats[j];
           try {
-            const out = await api.pfGenerate(j, stats, label, adaptive === '' ? null : Number(adaptive) / 100);
+            const out = await generatePlayer(j, stats, label, adaptive === '' ? null : Number(adaptive) / 100);
             if (!S.model || S.model.seats[j] !== mj) continue;
             Object.assign(mj, {
               mode: 'ruled', profile: out.profile, implied: out.implied, label,
@@ -3092,12 +3162,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
             });
             resetPaint(mj);
             n++;
-          } catch (e) { editorMessage(`${S.positions[j]}: ${errText(e)}`); }
+          } catch (e) { failures.push(`${S.positions[j]}: ${errText(e)}`); }
         }
-        m.stats = stats;
+        if (!m.painted) m.stats = stats;
         m.postflop = pf;
         renderModel();
-        editorMessage(`"${label}" tendencies copied to ${n} seat${n === 1 ? '' : 's'}`);
+        editorMessage([`"${label}" tendencies copied to ${n} seat${n === 1 ? '' : 's'}`, ...failures].join(' · '));
       } finally {
         btn.classList.remove('busy');
       }
@@ -3122,13 +3192,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       document.getElementById('pfe-stats').dispatchEvent(new Event('change'));
     });
     document.getElementById('pfe-stats').addEventListener('change', () => {
+      clearTimeout(genTimer);
+      if (!validFold4()) return;
       if (m.painted) {
         document.getElementById('pfe-gen').classList.add('attn');
         document.getElementById('pfe-implied').textContent =
           'stats edited — GENERATE rebuilds the ranges (replaces your painted edits)';
         return;
       }
-      clearTimeout(genTimer);
       genTimer = setTimeout(() => doGenerate(true), 400);
     });
     document.querySelectorAll('#pfe-buckets button').forEach(b =>
@@ -3179,6 +3250,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     document.getElementById('pfe-save').addEventListener('click', async () => {
       const name = document.getElementById('pfe-name').value.trim();
       if (!name) return editorMessage('Give the model a name before saving');
+      if (!validFold4()) return;
+      if (m.painted && !m.needsGeneration && changedFold4()) {
+        return editorMessage('Choose GENERATE FROM STATS to apply the new fold to 4-bet before saving. This replaces painted hands.');
+      }
       const button = document.getElementById('pfe-save');
       button.disabled = true;
       try {
@@ -3313,6 +3388,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       if (!contextualPreview || contextualPreview.error) return null;
       if (contextualPreview.policy) return contextualPreview.policy;
     }
+    if (S.editBucket === 4 && editorVs4bet()) return m.profile.response.vs_4bet;
     if (S.editBucket === 4 && editorColdReraise()) return m.profile.response.cold_reraise;
     const contexts = m.profile.response?.limp_contexts;
     if (S.editBucket === 1 && contexts?.length) {
@@ -3341,6 +3417,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function editorColdReraise() {
     return S.editReraiseContext === 'cold' && !!editingModel()?.profile?.response?.cold_reraise;
+  }
+
+  function editorVs4bet() {
+    if (!editingModel()?.profile?.response?.vs_4bet) return false;
+    if (!editorContextualVersion()) return S.editReraiseContext === 'vs_4bet';
+    // Outside the predictor's support the saved response applies.
+    return !contextualPreview?.policy && S.editReraiseContext === 'raised'
+      && document.getElementById('pfe-context-depth')?.value === '3';
   }
 
   function editorContextualVersion() {
@@ -3418,18 +3502,23 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (S.editBucket !== 4) return;
     const contextual = !!editorContextualVersion();
     const hasCold = !!editingModel()?.profile?.response?.cold_reraise;
+    const separate = !!editingModel()?.profile?.response?.vs_4bet;
     const select = document.getElementById('pfe-reraise-context');
-    if (select.dataset.contextual !== String(contextual)) {
-      select.dataset.contextual = String(contextual);
+    const layout = contextual ? 'contextual' : separate ? 'separate' : 'shared';
+    if (select.dataset.layout !== layout) {
+      select.dataset.layout = layout;
       select.innerHTML = contextual
         ? '<option value="cold">No voluntary entry yet</option><option value="called">Previously limped / called</option><option value="raised">Previously raised</option>'
-        : '<option value="cold">Facing a re-raise cold</option><option value="entered">After already entering</option>';
-      S.editReraiseContext = 'cold';
+        : '<option value="cold">Facing a re-raise cold</option>' + (separate
+          ? '<option value="entered">Vs 3-bet after entering</option><option value="vs_4bet">Vs 4-bet+ after raising</option>'
+          : '<option value="entered">After already entering</option>');
+      S.editReraiseContext = hasCold || contextual ? 'cold' : 'entered';
       contextualPreviewKey = '';
       resetContextualAmounts();
     }
     select.querySelector('[value="cold"]').disabled = !hasCold;
-    select.value = contextual ? S.editReraiseContext : editorColdReraise() ? 'cold' : 'entered';
+    if (!contextual && !hasCold && S.editReraiseContext === 'cold') S.editReraiseContext = 'entered';
+    select.value = S.editReraiseContext;
     select.onchange = () => {
       S.painting = false;
       S.editReraiseContext = select.value;
@@ -3441,6 +3530,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       ? `${editorContextualConfig().stack}bb starting stack. Each number is how often they do it once they get here, not a share of all hands dealt. This view cannot be edited.`
       : editorColdReraise()
       ? 'No money in yet: for example, an open and a 3-bet before the big blind acts.'
+      : editorVs4bet()
+      ? 'After raising, facing a 4-bet or later raise. The fold target is a share of the hands this player 3-bets, including squeezes.'
+      : separate
+      ? 'Facing a 3-bet after entering. Players who have only limped or called also use this range against later raises.'
       : 'After already limping, calling or raising. Each number is how often they do it once they get here, not a share of all hands dealt.';
     if (contextual) {
       refreshContextualPreview();
@@ -3468,7 +3561,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const prefix = editorWinsUnopened() ? '' : `first-in ${imp.vpip.toFixed(1)}% (raises ${imp.pfr.toFixed(1)}%) · `;
     el.textContent = prefix + `3-bets ${imp.threebet.toFixed(1)}% · folds to a raise ${(100 - imp.cont_vs_raise).toFixed(0)}% cold` +
       (m.stats?.cont_vs_raise_limped != null ? ` / ${(100 - m.stats.cont_vs_raise_limped).toFixed(0)}% after limping` : '') +
-      (editorContextualVersion() ? ' · re-raise responses vary with the situation' : editorWinsUnopened() ? '' : ` · folds to a 3-bet ${(100 - imp.cont_vs_3bet).toFixed(0)}% of its opens`);
+      (editorContextualVersion() ? ' · re-raise responses vary with the situation' : editorWinsUnopened() ? '' : ` · folds to a 3-bet ${(100 - imp.cont_vs_3bet).toFixed(0)}% of its opens`) +
+      (!editorContextualVersion() && !m.painted && Number.isFinite(imp.cont_vs_4bet)
+        ? ` · folds to a 4-bet ${(100 - imp.cont_vs_4bet).toFixed(1)}% of its 3-bets` : '');
   }
 
   /** Read-only provenance for this exact grid, with stale responses discarded. */
@@ -3500,6 +3595,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     };
     const limp = pm.profile.response?.limp_contexts?.[S.editLimpContext || 0];
     if (S.editBucket === 1 && limp) body.limp_context = {limpers:limp.limpers,free_check:limp.free_check};
+    if (S.editBucket === 4 && !contextual && editorVs4bet()) body.vs_4bet = true;
     if (contextual) body.context = {
       entry: S.editReraiseContext,
       raises: Number(document.getElementById('pfe-context-depth').value),
@@ -3524,7 +3620,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     try {
       const out = await api.pfModelEvidence(body);
       if (epoch !== editorEpoch || request !== evidencePreviewRequest) return;
-      const generatedKey = body.cold ? 'cold_reraise' : ['unopened','limps','raise','squeeze','reraise'][body.bucket];
+      const generatedKey = body.vs_4bet ? 'vs_4bet' : body.cold ? 'cold_reraise' : ['unopened','limps','raise','squeeze','reraise'][body.bucket];
       const generated = !pm.painted && pm.implied?.model_evidence?.[generatedKey];
       evidencePreview = !contextual && out.kind === 'saved_policy' && generated?.kind === 'stat_derived' ? {...generated, sizing: out.sizing} : out;
     } catch (e) {
@@ -3536,9 +3632,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   // ----- paint state: the bucket badge, its caption, undo/clear -----
   // A bucket key names the exact policy being painted (limp contexts and the
-  // two re-raise situations are separate policies).
+  // re-raise situations are separate policies).
   const bucketKey = () => S.editBucket === 1 ? `limps:${S.editLimpContext || 0}`
-    : S.editBucket === 4 ? (editorColdReraise() ? 'reraise:cold' : 'reraise:entered')
+    : S.editBucket === 4 ? (editorVs4bet() ? 'vs_4bet' : editorColdReraise() ? 'reraise:cold' : 'reraise:entered')
     : ['unopened', 'limps', 'raise', 'squeeze', 'reraise'][S.editBucket];
   function paintSituation() {
     const m = editingModel();
@@ -3554,12 +3650,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const entry = { cold: 'no voluntary entry', called: 'after limp / call', raised: 'after raising' }[S.editReraiseContext] || S.editReraiseContext;
       return `VS 3-BET+ · ${entry} · ${depth === '3' ? '4-bet+' : '3-bet'}`;
     }
-    return editorColdReraise() ? 'VS 3-BET+ · no voluntary entry' : 'VS 3-BET+ · after entering';
+    if (editorVs4bet()) return 'VS 4-BET+ · after raising';
+    if (editorColdReraise()) return 'VS 3-BET+ · no voluntary entry';
+    return m?.profile?.response?.vs_4bet ? 'VS 3-BET · after entering' : 'VS 3-BET+ · after entering';
   }
   function bucketPolExists() {
     const m = editingModel();
     if (!m?.profile) return false;
-    if (S.editBucket === 4 && editorColdReraise()) return true;
+    if (S.editBucket === 4 && (editorColdReraise() || editorVs4bet())) return true;
     if (S.editBucket === 1 && m.profile.response?.limp_contexts?.length) {
       return !!(S.editLimpContext || 0) || !!m.profile.buckets[1];
     }

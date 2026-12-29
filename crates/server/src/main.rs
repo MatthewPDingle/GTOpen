@@ -3938,6 +3938,8 @@ struct PfModelEvidenceRequest {
     #[serde(default)]
     cold: bool,
     #[serde(default)]
+    vs_4bet: bool,
+    #[serde(default)]
     limp_context: Option<solver::preflop::evidence::LimpEvidenceContext>,
     #[serde(default)]
     context: Option<solver::preflop::contextual::ContextualInput>,
@@ -3966,6 +3968,7 @@ async fn pf_model_evidence(
     let context = solver::preflop::evidence::EvidenceContext {
         bucket: req.bucket,
         cold: req.cold,
+        vs_4bet: req.vs_4bet,
         limp_context: req.limp_context,
         context: req.context,
     };
@@ -6510,11 +6513,26 @@ struct PfProfileSave {
     profile: serde_json::Value,
 }
 
+// Keep the raw JSON (painted ranges and editor-only keys included). Both
+// copies of the optional read must be valid before replacing a saved player.
+fn check_profile_file(value: &serde_json::Value) -> Result<(), String> {
+    use solver::preflop::{validate_fold_to_4bet, SeatProfile};
+    let profile: SeatProfile = serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+    if let Some(response) = profile.response {
+        response.validate_vs_4bet()?;
+    }
+    if let Some(fold) = value.get("stats").and_then(|s| s.get("fold_to_4bet")) {
+        let pct = serde_json::from_value(fold.clone()).map_err(|e| format!("fold_to_4bet: {e}"))?;
+        validate_fold_to_4bet(pct)?;
+    }
+    Ok(())
+}
+
 async fn pf_profile_save(
     Json(req): Json<PfProfileSave>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let path = profile_path(&req.name).map_err(bad_request)?;
-    serde_json::from_value::<solver::preflop::SeatProfile>(req.profile.clone())
+    check_profile_file(&req.profile)
         .map_err(|e| bad_request(format!("not a valid profile: {e}")))?;
     std::fs::create_dir_all("saves/profiles").map_err(|e| bad_request(e.to_string()))?;
     replace_file(&path, &req.profile)?;
@@ -6534,8 +6552,7 @@ async fn pf_profile_get(
     let bytes = std::fs::read(&path).map_err(|e| bad_request(e.to_string()))?;
     let v: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| bad_request(e.to_string()))?;
-    serde_json::from_value::<solver::preflop::SeatProfile>(v.clone())
-        .map_err(|e| bad_request(format!("saved profile is not valid: {e}")))?;
+    check_profile_file(&v).map_err(|e| bad_request(format!("saved profile is not valid: {e}")))?;
     Ok(Json(v))
 }
 
