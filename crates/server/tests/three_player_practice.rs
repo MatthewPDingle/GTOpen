@@ -71,7 +71,13 @@ fn act(s: &Server, deal: &Value, d: &Value, chosen: usize) -> Value {
 fn practice_over_http() {
     let s = Server::start("mw-practice");
     let (code, why) = s.refused("practice/deal", json!({}));
-    assert_eq!((code, why.as_str()), (400, "no 3-way spot built yet"));
+    assert_eq!(
+        (code, why.as_str()),
+        (
+            400,
+            "No solve of three players is open. Open or solve one, then practice against it."
+        )
+    );
     s.post("spot", turn([40, 60, 60]));
     let (code, why) = s.refused("practice/deal", json!({}));
     assert!(code == 400 && why.contains("not solved yet"), "{why}");

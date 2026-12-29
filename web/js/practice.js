@@ -38,7 +38,7 @@ import {
 /** The server level that deals hands from the solves and keeps the rounds. */
 export const PRACTICE_LEVEL = 33;
 /** The server level that deals from a solve with three players. */
-export const THREE_LEVEL = 69;
+export const THREE_LEVEL = 71;
 const NEEDS_NEW = 'This needs the newer GTOpen program: close GTOpen, start it again, then refresh this page.';
 /** Leaks listed before "show all", and rounds in LATELY. */
 const LEAKS_FIRST = 4, LATELY = 10;
@@ -602,7 +602,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
   }
 
   function pickHtml() {
-    return `<h1>What do you want to practice?</h1><div class="sub">You see the table and act. The solve’s answer and WHY come after you do.</div>` +
+    return `<h1>What do you want to practice?</h1><div class="sub">You see the table and act. The solve’s answer comes after you do.</div>` +
       `<div class="pr-cols"><div class="pr-box">${leaksBox()}</div><div class="pr-box">${flopBox()}</div><div class="pr-box">${gameBox()}</div><div class="pr-box">${reads.boxHtml()}</div></div>${latelyHtml()}`;
   }
 
@@ -731,7 +731,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
         const e = timeline(m.hand).at(-1);
         return `<tr class="mh-row" data-p="why" data-v="${i}"><td class="c-h">${cards(m.hand.cards)}</td><td class="seat c-s">${esc(m.hand.seats[m.hand.hero].pos)}</td><td class="w c-w">${esc(spotWords(m.hand))}.${m.hand.board.length ? ` <span class="nw">${cards(m.hand.board)}</span>` : ''}</td>` +
           `<td class="c-y">${youHtml(e)}</td><td class="c-v">${barHtml(m.g)}<span class="mh-bar-t">${esc(solveWords(m.g))}</span></td><td class="lost c-l"><span class="${m.g.off || m.g.unpriced ? 'dim' : lossClass(m.loss)}">${m.g.off || m.g.unpriced ? '—' : bbText(m.loss)}</span></td>` +
-          `<td class="c-b"><button type="button" class="btn sm" data-p="why" data-v="${i}">WHY</button></td></tr>`;
+          `<td class="c-b"><button type="button" class="btn sm" data-p="why" data-v="${i}">${m.item.deal?.cards.length === 3 ? 'ANSWER' : 'WHY'}</button></td></tr>`;
       }).join('') + '</tbody></table>';
     return headHtml(`${R.sub} · ${sum.done} ${sum.done === 1 ? 'hand' : 'hands'} done`, '') +
       `<div class="mh-short"><div class="k">IN SHORT</div><p>${short}</p></div><div class="mh-tiles">${tiles}</div>` +

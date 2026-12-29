@@ -66,7 +66,7 @@ pub(crate) fn draw(weights: impl Iterator<Item = f64> + Clone, rng: &mut Rng) ->
 
 // When these cards only play rare actions, fall back to the range, keeping
 // the same cutoff for both draws.
-fn draw_played(
+pub(crate) fn draw_played(
     share: &[f64],
     all: f64,
     hand: impl Fn(usize) -> f64 + Copy,

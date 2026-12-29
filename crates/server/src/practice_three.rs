@@ -33,6 +33,8 @@ type Cards = (u8, u8);
 /// there (`mixOf` in hand_check.js).
 const HELD: f64 = 0.005;
 
+const NOT_OPEN: &str =
+    "No solve of three players is open. Open or solve one, then practice against it.";
 const RUNNING: &str = "A solve is running. Practice can deal from it when it has stopped.";
 
 /// The open solve and a name for it that no other solve ever has
@@ -49,9 +51,11 @@ async fn with_solve<T: Send + 'static>(
     dealt_from: Option<String>,
     f: impl FnOnce(&Open) -> Result<T, String> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let (solver, name) = match named_solve() {
-        Err(_) if dealt_from.is_some() => return Err(bad_request(MOVED)),
-        found => found?,
+    let Ok((solver, name)) = named_solve() else {
+        return Err(bad_request(match dealt_from {
+            Some(_) => MOVED,
+            None => NOT_OPEN,
+        }));
     };
     if dealt_from.is_some_and(|d| d != name) {
         return Err(bad_request(MOVED));

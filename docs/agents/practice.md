@@ -170,7 +170,7 @@ to press (`typesOf`).
 
 ## Three players
 
-The open solve can be a three-player one (server level 69, `THREE_LEVEL` in
+The open solve can be a three-player one (server level 71, `THREE_LEVEL` in
 `practice.js`): `/api/mw/practice/deal` and `/act` (`practice_three.rs`), dealt
 by `solver/src/multiway/deal.rs`. Same bodies and replies, with three hands in
 `cards`, `stacks` for `stack`, and `won` by player at the end of a hand, since

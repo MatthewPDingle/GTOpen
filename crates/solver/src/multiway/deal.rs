@@ -28,7 +28,7 @@ use super::{
 use crate::{
     cards::*,
     datagen::Rng,
-    deal::{close_call, draw, CLOSE, TRIES},
+    deal::{close_call, draw, draw_played, CLOSE, TRIES},
     evaluator::evaluate7,
     query::{ActionView, HistoryStep, PathStep, PROFILE_LABEL},
     reasons::PLAYED,
@@ -240,20 +240,10 @@ impl MwSolver {
                     }
                     let (na, nh) = (node.num_children as usize, spot.hands[p].len());
                     let sigma = self.average_strategy(idx);
-                    let mut share = shares(&sigma, &reach[p], na);
-                    for s in &mut share {
-                        if *s < PLAYED as f64 {
-                            *s = 0.0;
-                        }
-                    }
-                    let mine = (0..na).map(|a| match share[a] > 0.0 {
-                        true => sigma[a * nh + at[p]] as f64,
-                        false => 0.0,
-                    });
-                    // cards the solve plays some other way only: what the range does
-                    let index = draw(mine, rng)
-                        .or_else(|| draw(share.iter().copied(), rng))
-                        .ok_or("nothing is solved here")?;
+                    let share = shares(&sigma, &reach[p], na);
+                    let mine = |a: usize| sigma[a * nh + at[p]] as f64;
+                    let index =
+                        draw_played(&share, 1.0, mine, rng).ok_or("nothing is solved here")?;
                     path.push(PathStep::Action { index });
                 }
                 KIND_CHANCE => {
