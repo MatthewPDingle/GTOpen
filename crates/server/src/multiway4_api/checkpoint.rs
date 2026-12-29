@@ -138,7 +138,8 @@ pub(super) async fn save(Json(req): Json<SaveRequest>) -> Result<Json<Value>, Ap
                 measured: st
                     .history
                     .last()
-                    .filter(|h| h.iteration == game.solver.iteration() && !st.locks_moved)
+                    .filter(|h| h.iteration == game.solver.iteration())
+                    .filter(|_| !st.locks_moved && !st.part_of_round)
                     .map(|_| Measurement {
                         gaps: st.gaps,
                         evs: st.evs,
