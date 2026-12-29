@@ -117,7 +117,8 @@ that compare with what the card allocates (`..._allocation`). The words are in
 `node tools/test_report_form.mjs`, the form and the question in
 `node tools/test_report_run.mjs`. To see the warning with any card, start the
 server with `SOLVER_GPU_MEM_MB=1200`. The log names each flop that went to the
-processor ("report: no GPU solve of ...").
+processor ("report: no GPU solve of ..."). When GTOpen does not use an AMD card,
+the report's `cpu_because` says why, and the page shows it above the table.
 
 ## A batch's steps overlap (reports and My Hands)
 

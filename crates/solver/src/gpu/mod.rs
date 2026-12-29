@@ -10,7 +10,7 @@ mod arena;
 #[cfg(feature = "preflop-research")]
 mod continuation;
 pub mod plan;
-mod seven_deuce;
+pub(crate) mod seven_deuce;
 pub(crate) mod small;
 pub(crate) mod wddm;
 #[cfg(feature = "preflop-research")]
@@ -23,13 +23,13 @@ pub use continuation_capacity::stored_capacity_plan;
 mod continuation_paging;
 use std::sync::Arc;
 
-use arena::{ArenaLayout, ZeroCheck};
-#[cfg(feature = "preflop-research")]
-pub use continuation_paging::{ContinuationWorkspace, PagedContinuationGpu};
-use cudarc::driver::{
+use crate::device::driver::{
     sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, DevicePtr,
     LaunchConfig, PushKernelArg,
 };
+use arena::{ArenaLayout, ZeroCheck};
+#[cfg(feature = "preflop-research")]
+pub use continuation_paging::{ContinuationWorkspace, PagedContinuationGpu};
 pub use plan::RiverMode;
 use plan::{GpuPlan, HuLayout, LevelSpan, PlanOptions, SweepSpans};
 use rayon::prelude::*;
@@ -342,6 +342,11 @@ pub fn estimate_resident_bytes(spot: &crate::game::Spot, use_iso: bool) -> u64 {
             ..Default::default()
         },
     );
+    resident_bytes(&plan)
+}
+
+/// Bytes of the normal layout of a `plan`, with what a solve leaves free on top.
+fn resident_bytes(plan: &GpuPlan) -> u64 {
     let compact = (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 8;
     plan.staging_bytes() + compact + HEADROOM
 }
@@ -562,7 +567,7 @@ fn prof_acc(
     Ok(())
 }
 
-/// A CUDA error in words for the user.
+/// A failed call of the card in words for the user.
 pub(crate) fn e(err: impl std::fmt::Debug) -> String {
     let text = format!("{err:?}");
     if text.contains("UNSUPPORTED_PTX_VERSION") {
@@ -570,6 +575,10 @@ pub(crate) fn e(err: impl std::fmt::Debug) -> String {
         return "your NVIDIA driver is too old for GTOpen: install the newest one from \
                 nvidia.com/drivers, then restart the computer"
             .into();
+    }
+    if cfg!(feature = "rocm") {
+        // (built for AMD cards too, an error says itself whose it is)
+        return text;
     }
     format!("cuda: {text}")
 }
@@ -1037,9 +1046,46 @@ impl GpuSolver {
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
         ensure_cuda()?;
+        // (every layout below takes its time to be planned)
+        if let Some(why) = crate::device::trouble() {
+            return Err(why);
+        }
         let ready = ready
             .filter(|r| r.usable_for(solver))
             .or_else(|| GpuReady::of_new(solver));
+        Self::auto_beside(solver, left_by_others(budget_bytes), budget_bytes, ready)
+    }
+
+    /// `new_auto_from` when other programs leave `left` bytes of the card, if
+    /// that is less than the budget.
+    fn auto_beside(
+        solver: &Solver,
+        left: Option<u64>,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
+        let Some(left) = left else {
+            return Self::auto(solver, budget_bytes, ready);
+        };
+        // (`ready` is for the normal layout, wherever that fits)
+        let fits = ready
+            .as_ref()
+            .is_some_and(|r| resident_bytes(&r.plan) <= left);
+        let (first, second) = if fits { (ready, None) } else { (None, ready) };
+        let Ok(mut gpu) = Self::auto(solver, left, first) else {
+            return Self::auto(solver, budget_bytes, second);
+        };
+        // (what comes later, a lock for one, may use the rest)
+        gpu.budget = gpu.budget.and(Some(budget_bytes));
+        Ok(gpu)
+    }
+
+    /// `new_auto_from` within `budget_bytes`, whatever others use.
+    fn auto(
+        solver: &Solver,
+        budget_bytes: u64,
+        ready: Option<GpuReady>,
+    ) -> Result<GpuSolver, String> {
         if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
@@ -2938,12 +2984,12 @@ impl Drop for GpuSolver {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "gpu", windows))]
 const NVRTC_MISSING_ERR: &str = concat!(
     "CUDA NVRTC library (nvrtc64_120_0.dll) not found; ",
     "install nvidia-cuda-nvrtc-cu12 into .cuda-nvrtc",
 );
-#[cfg(not(windows))]
+#[cfg(all(feature = "gpu", not(windows)))]
 const NVRTC_MISSING_ERR: &str = concat!(
     "CUDA NVRTC library (libnvrtc.so.12) not found; ",
     "install nvidia-cuda-nvrtc-cu12 into ~/.local/cuda-nvrtc",
@@ -2951,6 +2997,7 @@ const NVRTC_MISSING_ERR: &str = concat!(
 
 /// Whether the CUDA NVRTC runtime compiler library can be loaded.
 /// Caches `true` once found; `false` is re-checked on later calls.
+#[cfg(feature = "gpu")]
 pub fn nvrtc_available() -> bool {
     use std::sync::atomic::{AtomicBool, Ordering};
     static AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -2967,22 +3014,30 @@ pub fn nvrtc_available() -> bool {
 
 /// What every use of the card starts with: cudarc panics when it has to load a
 /// library that is not there. `Err` says in the app's words what is missing.
+/// (For an AMD card `hip/` says that itself.)
 pub fn ensure_cuda() -> Result<(), String> {
-    if !cuda_driver_available() {
-        Err("no NVIDIA GPU found".into())
-    } else if !nvrtc_available() {
-        Err(NVRTC_MISSING_ERR.into())
-    } else {
-        Ok(())
+    #[cfg(feature = "gpu")]
+    if !crate::device::is_amd() {
+        if !cuda_driver_available() {
+            return Err("no NVIDIA GPU found".into());
+        }
+        if !nvrtc_available() {
+            return Err(NVRTC_MISSING_ERR.into());
+        }
     }
+    Ok(())
 }
 
 /// The card cannot be used only because NVRTC is not installed: NVIDIA's
 /// driver is there. What the app then tells the user to do.
 pub fn only_nvrtc_missing() -> bool {
-    !nvrtc_available() && cuda_driver_available()
+    #[cfg(feature = "gpu")]
+    return !nvrtc_available() && cuda_driver_available();
+    #[cfg(not(feature = "gpu"))]
+    false
 }
 
+#[cfg(feature = "gpu")]
 fn cuda_driver_available() -> bool {
     use std::sync::atomic::{AtomicBool, Ordering};
     static AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -3004,6 +3059,9 @@ fn cuda_driver_available() -> bool {
 /// be free to try again, as it was when every solve made its own context.
 fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), String> {
     type Shared = (Arc<CudaContext>, Arc<CudaModule>);
+    // an AMD card shows first that it computes what the CPU does
+    #[cfg(feature = "rocm")]
+    crate::hip::check::passed(crate::hip::check::Kernels::Normal)?;
     static SHARED: std::sync::Mutex<Option<Shared>> = std::sync::Mutex::new(None);
     let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(shared) = slot.as_ref() {
@@ -3019,16 +3077,16 @@ fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), St
     // compute_86 refuses to load on an A100 (8.0) and makes newer cards
     // JIT from stale PTX. (&'static is what cudarc's CompileOptions
     // wants; one tiny leak per process is fine.)
-    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+    static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
         std::sync::OnceLock::new();
     let ptx = PTX
         .get_or_init(|| {
             let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
             let arch: &'static str =
                 Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-            cudarc::nvrtc::compile_ptx_with_opts(
+            crate::device::nvrtc::compile_ptx_with_opts(
                 include_str!("kernels.cu"),
-                cudarc::nvrtc::CompileOptions {
+                crate::device::nvrtc::CompileOptions {
                     arch: Some(arch),
                     ..Default::default()
                 },
@@ -3125,7 +3183,8 @@ impl PinnedBuf {
     fn alloc(ctx: &Arc<CudaContext>, len: usize, pooled: bool) -> Result<PinnedBuf, String> {
         ctx.bind_to_thread().map_err(e)?;
         let alloc_len = len.max(1);
-        let ptr = unsafe { cudarc::driver::result::malloc_host(alloc_len * 4, 0) }.map_err(e)?;
+        let ptr =
+            unsafe { crate::device::driver::result::malloc_host(alloc_len * 4, 0) }.map_err(e)?;
         Ok(PinnedBuf {
             ctx: ctx.clone(),
             ptr: ptr as *mut f32,
@@ -3167,7 +3226,7 @@ impl Drop for PinnedBuf {
         }
         let _ = self.ctx.bind_to_thread();
         unsafe {
-            cudarc::driver::result::free_host(self.ptr as _).ok();
+            crate::device::driver::result::free_host(self.ptr as _).ok();
         }
     }
 }
@@ -3179,11 +3238,35 @@ pub fn estimate_vram(spot: &crate::game::Spot) -> u64 {
     spot.vram_estimate_bytes()
 }
 
+/// The budget to plan a solve with before `budget`: what other programs leave
+/// of the card now, if that is less.
+///
+/// Windows gives a program what it asks for even when others use the card, and
+/// moves what does not fit to the computer's own memory. A solve is much slower
+/// then: a two-player flop took 373 ms a round instead of 49 when a program held
+/// 13 of 17 GB, and a big flop of three players 2.7 s instead of 0.9 in less
+/// memory. What does not fit into the rest is still solved with `budget`, since
+/// Windows takes memory back from programs nobody looks at.
+pub(crate) fn left_by_others(budget: u64) -> Option<u64> {
+    let left = crate::device::left_now()?.saturating_sub(HEADROOM);
+    (left < budget).then_some(left)
+}
+
+/// What other programs hold of the card now (MB), where [`vram_info_mb`] calls
+/// that free: a solve that wants to fit beside them takes it off itself.
+pub fn others_mb() -> Option<f64> {
+    crate::device::others_now().map(|bytes| bytes as f64 / 1e6)
+}
+
 /// (free, total) device VRAM in MB for GPU 0, or None if it can't be queried
 /// (no device / driver / NVRTC). Caches the primary-context handle once
 /// acquired (transient init errors are not cached); always reads live free memory.
 pub fn vram_info_mb() -> Option<(u64, u64)> {
     ensure_cuda().ok()?;
+    #[cfg(feature = "rocm")]
+    if crate::hip::check::hopeless() {
+        return None;
+    }
     static MEM_CTX: std::sync::Mutex<Option<Arc<CudaContext>>> = std::sync::Mutex::new(None);
     let ctx = {
         let mut slot = MEM_CTX.lock().unwrap_or_else(|p| p.into_inner());
@@ -3199,7 +3282,7 @@ pub fn vram_info_mb() -> Option<(u64, u64)> {
             ctx
         }
     };
-    let (free, total) = wddm::vram_info_bytes_for(&ctx)?;
+    let (free, total) = crate::device::memory(&ctx)?;
     Some((free / 1_000_000, total / 1_000_000))
 }
 
@@ -4686,6 +4769,27 @@ mod tests {
         assert!(lean.device_bytes().total() <= three);
         let mut reference = GpuSolver::with_options(&f, &resident(None)).unwrap();
         assert_same_exploitability(&mut reference, &mut lean, &f, 30, "auto, groups");
+    }
+
+    /// What other programs leave of the card is tried first, and the whole
+    /// budget only when nothing fits in there.
+    #[test]
+    fn new_auto_goes_by_what_others_leave_of_the_card() {
+        let s = scratch_solver("KsQs2d", 0.0);
+        let s = Solver::with_storage(s.spot.clone(), crate::store::Storage::Compressed);
+        let need = resident_bytes(&GpuReady::of_new(&s).unwrap().plan);
+        for (left, whole) in [
+            (None, true),
+            (Some(need), true),
+            (Some(need - 1), false),
+            (Some(1), true),
+        ] {
+            let ready = GpuReady::of_new(&s);
+            let gpu = GpuSolver::auto_beside(&s, left, need, ready).expect("test requires CUDA");
+            assert_eq!(gpu.small_numbers().is_none(), whole, "{left:?} of {need}");
+            // (a lock that comes later may use the whole budget)
+            assert_eq!(gpu.budget, (!whole).then_some(need));
+        }
     }
 
     fn small_options(river: RiverMode, cards: usize) -> HuGpuOptions {

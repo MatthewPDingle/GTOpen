@@ -2,6 +2,7 @@
 # GTOpen launcher — sets up the CUDA runtime path so the GPU solver engages
 # (without it the server silently falls back to CPU), then starts the server.
 # On an Apple silicon Mac it builds for the Mac's own GPU.
+# On a computer with AMD's ROCm and no NVIDIA card it builds for the AMD card.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -14,20 +15,28 @@ for d in \
   [ -d "$d" ] && export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 done
 
-# Build with the GPU feature only when an NVIDIA CUDA runtime is actually
-# present (nvidia-smi, or a libcuda the loader can find — WSL puts it in
-# /usr/lib/wsl/lib). On a GPU-less machine this builds and runs CPU-only.
+# Build with a GPU feature only when the runtime of a card is actually present:
+# NVIDIA's CUDA (nvidia-smi, or a libcuda the loader can find — WSL puts it in
+# /usr/lib/wsl/lib) or AMD's HIP. NVIDIA's can be left over from a card that is
+# gone, so without a card on its list AMD's counts first. On a GPU-less machine
+# this builds and runs CPU-only.
 # (No pipe into `grep -q`: that ends at the first find, ldconfig is then cut
 # off in the middle of its list, and pipefail takes that for "not found".)
 # Cargo is incremental, so rebuilding is a fast no-op when nothing changed.
-FEATURES="--features gpu"
+libraries="$(ldconfig -p 2>/dev/null || true)"
 if [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ]; then
   FEATURES="--features metal"
-elif ! command -v nvidia-smi >/dev/null 2>&1 \
-   && [[ "$(ldconfig -p 2>/dev/null)" != *libcuda* ]] \
-   && [ ! -e /usr/lib/wsl/lib/libcuda.so.1 ]; then
+elif [[ "$(nvidia-smi -L 2>/dev/null)" == *"GPU "[0-9]* ]]; then
+  FEATURES="--features gpu"
+elif [[ "$libraries" == *libamdhip64* ]] || ls /opt/rocm*/lib/libamdhip64.so* >/dev/null 2>&1; then
+  FEATURES="--features rocm"
+elif command -v nvidia-smi >/dev/null 2>&1 \
+   || [[ "$libraries" == *libcuda* ]] \
+   || [ -e /usr/lib/wsl/lib/libcuda.so.1 ]; then
+  FEATURES="--features gpu"
+else
   FEATURES=""
-  echo "no NVIDIA CUDA runtime found — building CPU-only"
+  echo "no graphics card to solve on (NVIDIA CUDA or AMD ROCm) — building CPU-only"
 fi
 cargo build --release -p server $FEATURES
 

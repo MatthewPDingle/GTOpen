@@ -2,13 +2,29 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.119.0 - 2026-12-29
+## 1.120.0 - 2026-12-29
 
 - Preflop Lab: player models now fold more to a big raise than to a small one. One number used to stand for every size, so a solve against a model found that the smallest re-raise folds out just as many hands, and played little else. The numbers of a model are now for a usual size. A player with 45% in "fold to 3-bet+" who opened to 2.5 in the hijack folds 43% to a 3-bet to 8, 15% to one to 5 and 64% to one to 12.
 - Where a raise comes from counts too. The big blind folds less than the button to the same raise, because its call costs less. Everyone folds less to a raise from the small blind, and more to one from an early seat or over limpers. A button that opened folds more to a 3-bet than an early seat that did.
 - This goes for the measured types as well ("Data · Whale" and the others). They used to fold as many hands in the big blind against a small steal as anywhere else; each number is now for an ordinary raise of its sizes and moves from there.
 - Hands you paint in the model editor do what you painted against every size. The other hands make up for them.
 - Models and games you saved keep the answers they had. Generate a model again to give it the new ones. The counts are in docs/raise_sizes.md.
+
+## 1.118.0 - 2026-12-29
+
+- Browse, two players: **Solve further** now says how far off the play on screen is, before you press anything. Rest at a decision or a card for a moment and the row shows it in % of the pot there: over 0.5% is rough, up to 0.3% is fine. A line that is hardly ever played can be rough in a good solve.
+- SOLVE in that row now gets rare lines right. Before, it could stop short on a line that is hardly ever played, for example at 0.84% of the pot where it aims for 0.05%. It starts such a line afresh now, reaches its aim and is often faster too. Common lines go on from the solve as before.
+- A triangle in the row warns when the hands on screen are leftovers, because an action on the way is taken less than 1% of the time. SOLVE finds the right play for those hands but cannot change them. Point at the triangle to read what to do instead.
+- WHY says "less than 0.1%" where it said "only 0.0%".
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found that rare lines stay rough and whose pull request 541 this is built on.
+
+## 1.117.0 - 2026-12-29
+
+- GTOpen can now solve on AMD graphics cards: two and three players after the flop, reports, My Hands and the Preflop Lab. On the two cards tried so far, a Radeon RX 9070 XT and an RX 6800 XT with Windows 11, that is 3 to 5 times as fast as the fast processor beside them.
+- There is nothing to set. Before its first solve the card has to get a few small spots right. If it gets one wrong, or its driver crashes, GTOpen solves on the processor instead and says why.
+- For now this is in the copy from GitHub, which finds the card and builds itself for it. The app you download solves on the processor on such a PC, as before.
+- Other Radeons from the RX 5000 series on may work too. If you have one, [this page](docs/amd-cards.md) has a check to run: please tell us how it goes.
+- Nothing changes with an NVIDIA card or without a card. Thanks to gag0712, who built it (pull request 498), and to switz, who tested it.
 
 ## 1.116.0 - 2026-12-29
 

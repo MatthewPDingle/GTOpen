@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { El, reply, until, wait } from './mini_dom.mjs';
-import { Subgame } from '../web/js/subgame.js';
+import { Subgame, LOOK_LEVEL, OFF_TIP } from '../web/js/subgame.js';
 
 const page = new El();
 page.innerHTML = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
@@ -70,6 +70,11 @@ assert.deepEqual(calls.find(c => c[0] === 'solve'), ['solve', 'POST',
   { path: turn }]);
 assert(visible(panel.stop) && !visible(panel.go) && !visible(panel.undo));
 assert.equal(panel.summary.textContent, '1.24% → 0.47% of the pot');
+// one that begins from nothing is worse at first
+status = { ...live, subtree_exploit_pct: 3.1 };
+await until('worse at first', () => panel.summary.textContent === '1.24% → … of the pot');
+status = live;
+await until('better again', () => panel.summary.textContent === '1.24% → 0.47% of the pot');
 panel.node(chance, line, 66, spot); // viewing a different line does not retarget the job
 assert(panel.summary.textContent.startsWith(label + ': '));
 assert.equal(host.querySelector('img'), null);
@@ -152,5 +157,60 @@ assert.equal(changes.length, 5);
   await solve(turn, { ...done, applied: false }); // rounds, and nothing better
   assert.deepEqual(last.lines, [line]);
 }
+// after a rest at a point the row says how far off the play is, and of leftovers
+{
+  const row = new Subgame(host, () => {});
+  const at = state => ({ ...action, state });
+  const asked = () => calls.filter(c => c[0] === 'look').map(c => c[2].path);
+  const from = asked().length, now = () => asked().slice(from);
+  let off = { pct: 1.342, hands: '' };
+  answer = name => reply(200, name === 'look' ? { state: 's1', ...off } : idle);
+  row.node(at('s1'), turn, LOOK_LEVEL - 1, spot); // an older server
+  await wait(800);
+  row.node(at('s1'), line, LOOK_LEVEL, spot);
+  row.node(at('s1'), turn, LOOK_LEVEL, spot); // passed through: only a rest asks
+  assert.equal(row.summary.textContent, '');
+  await until('how far off', () => row.summary.textContent !== '');
+  assert.equal(row.summary.textContent, 'rough: off by 1.34% of the pot');
+  assert.equal(row.summary.getAttribute('data-tip'), OFF_TIP);
+  assert(!visible(row.hands) && visible(row.go));
+  assert.deepEqual(now(), [turn]);
+  // a step away and back asks nothing again; a new solve or lock does
+  row.loading();
+  row.node(at('s1'), line, LOOK_LEVEL, spot);
+  assert.equal(row.summary.textContent, '');
+  assert.equal(row.summary.getAttribute('data-tip'), null);
+  row.node(at('s1'), turn, LOOK_LEVEL, spot);
+  assert.equal(row.summary.textContent, 'rough: off by 1.34% of the pot');
+  await wait(800);
+  assert.deepEqual(now(), [turn]);
+  off = { state: 's2', pct: 0.21, hands: 'BB takes "Bet" <b>only</b> 0.3% of the time' };
+  row.node(at('s2'), turn, LOOK_LEVEL, spot);
+  await until('the new solve', () => row.summary.textContent === 'fine: off by 0.21% of the pot');
+  assert(visible(row.hands));
+  assert.equal(row.hands.dataset.tip, off.hands);
+  // nothing is asked while the solve runs, nor said of numbers from another one
+  row.main({ state: 'running' });
+  row.node(at('s3'), turn, LOOK_LEVEL, spot);
+  await wait(800);
+  assert.equal(now().length, 2);
+  row.main({ state: 'done', tree: {}, iteration: 40 });
+  await until('asked after it', () => now().length === 3);
+  await wait(20);
+  assert.equal(row.summary.textContent, '');
+  // a step away hangs up: a late answer is dropped
+  let late;
+  answer = name => (name === 'look' ? new Promise(resolve => { late = resolve; }) : reply(200, idle));
+  row.node(at('s4'), turn, LOOK_LEVEL, spot);
+  await until('asked', () => late);
+  const { signal } = row.looking;
+  assert(!signal.aborted);
+  row.node(at('s4'), line, LOOK_LEVEL, spot);
+  assert(signal.aborted);
+  late(reply(200, { state: 's4', pct: 3, hands: '' }));
+  await wait(20);
+  assert.equal(row.summary.textContent, '');
+  row.reset();
+}
 assert(!calls.some(([name, method]) => method !== (name === 'status' ? 'GET' : 'POST')));
-console.log('subgame: gating, form, progress, cursor changes, escaping, undo, stop, errors and stale replies passed');
+console.log('subgame: gating, form, how far off, progress, cursor changes, escaping, undo, stop, errors and stale replies passed');

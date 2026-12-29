@@ -12,7 +12,7 @@ fn a_game_that_fits_the_card_solves_there() {
         budget_mb: 30_000,
         total_mb: 34_190,
     };
-    let plan = pf_engine_plan_on(card, 1_000.0, 1_000_000, 2_400.0, NO_LARGE);
+    let plan = pf_engine_plan_on(&card, 1_000.0, 1_000_000, 2_400.0, NO_LARGE);
     assert_eq!((plan.engine, plan.card), ("gpu", "fits"));
     assert!(plan.reason.is_empty());
     assert_eq!(plan.gpu_limit_mb, 34_190.0 - 512.0);
@@ -31,7 +31,7 @@ fn a_game_bigger_than_the_card_solves_on_the_cpu_and_says_so() {
         budget_mb: 32_000,
         total_mb: 34_190,
     };
-    let plan = pf_engine_plan_on(card, 15_611.0, 11_546_836, 33_784.0, NO_LARGE);
+    let plan = pf_engine_plan_on(&card, 15_611.0, 11_546_836, 33_784.0, NO_LARGE);
     assert_eq!((plan.engine, plan.card), ("cpu", "too_big"));
     assert_eq!(
         plan.reason,
@@ -48,7 +48,7 @@ fn a_game_too_big_for_the_normal_gpu_solve_uses_large_game_mode() {
         budget_mb: 33_678,
         total_mb: 34_190,
     };
-    let plan = pf_engine_plan_on(card, 15_611.0, 11_546_836, 33_784.0, 19_095.0);
+    let plan = pf_engine_plan_on(&card, 15_611.0, 11_546_836, 33_784.0, 19_095.0);
     assert_eq!(
         (plan.engine, plan.card, plan.gpu_mode),
         ("gpu", "fits", "large")
@@ -59,14 +59,14 @@ fn a_game_too_big_for_the_normal_gpu_solve_uses_large_game_mode() {
     assert!((plan.ram_mb - (2.0 * 15_611.0 + 11_546_836.0 * 400.0 / 1e6)).abs() < 1e-6);
     // a game that fits the normal solve never uses the mode, whatever it would need there
     for large in [1_000.0, 2_400.0, 5_000.0, NO_LARGE] {
-        let normal = pf_engine_plan_on(card, 1_000.0, 1_000_000, 2_400.0, large);
+        let normal = pf_engine_plan_on(&card, 1_000.0, 1_000_000, 2_400.0, large);
         assert_eq!(
             (normal.engine, normal.gpu_mode, normal.gpu_need_mb),
             ("gpu", "", 2_400.0)
         );
     }
     // too big even a part at a time: the CPU, and the reason names the least the card would need
-    let huge = pf_engine_plan_on(card, 30_000.0, 22_000_000, 65_000.0, 37_000.0);
+    let huge = pf_engine_plan_on(&card, 30_000.0, 22_000_000, 65_000.0, 37_000.0);
     assert_eq!(
         (huge.engine, huge.card, huge.gpu_mode),
         ("cpu", "too_big", "")
@@ -81,12 +81,12 @@ fn a_game_too_big_for_the_normal_gpu_solve_uses_large_game_mode() {
         budget_mb: 9_000,
         total_mb: 34_190,
     };
-    let plan = pf_engine_plan_on(shared, 5_000.0, 3_000_000, 11_000.0, 6_500.0);
+    let plan = pf_engine_plan_on(&shared, 5_000.0, 3_000_000, 11_000.0, 6_500.0);
     assert_eq!(
         (plan.engine, plan.card, plan.gpu_mode),
         ("gpu", "fits", "large")
     );
-    let plan = pf_engine_plan_on(shared, 9_000.0, 5_000_000, 20_000.0, 11_500.0);
+    let plan = pf_engine_plan_on(&shared, 9_000.0, 5_000_000, 20_000.0, 11_500.0);
     assert_eq!((plan.engine, plan.card), ("cpu", "busy"));
     assert_eq!(
         plan.reason,
@@ -100,7 +100,7 @@ fn a_busy_card_is_named_as_the_reason() {
         budget_mb: (8.0 * GB) as u64,
         total_mb: 34_190,
     };
-    let plan = pf_engine_plan_on(card, 9_000.0, 5_000_000, 20.0 * GB, NO_LARGE);
+    let plan = pf_engine_plan_on(&card, 9_000.0, 5_000_000, 20.0 * GB, NO_LARGE);
     assert_eq!((plan.engine, plan.card), ("cpu", "busy"));
     assert_eq!(
         plan.reason,
@@ -108,7 +108,7 @@ fn a_busy_card_is_named_as_the_reason() {
     );
     // exactly at the budget still fits
     let fits = pf_engine_plan_on(
-        PfCard::Ready {
+        &PfCard::Ready {
             budget_mb: 20_000,
             total_mb: 34_190,
         },
@@ -122,19 +122,21 @@ fn a_busy_card_is_named_as_the_reason() {
 
 #[test]
 fn no_usable_card_has_a_plain_reason() {
+    let refused = PfCard::Refused("this AMD card failed the check".into());
     for (card, name, words) in [
         (PfCard::NoEngine, "unsupported", "has no GPU support"),
         (PfCard::Off, "off", "switched off"),
-        (PfCard::Missing, "none", "no NVIDIA GPU found"),
+        (PfCard::Missing, "none", &format!("no {CARDS} GPU found")),
         (PfCard::NoLibrary, "no_library", "NVRTC library"),
+        (refused, "refused", "this AMD card failed the check"),
     ] {
-        let plan = pf_engine_plan_on(card, 100.0, 50_000, 300.0, NO_LARGE);
+        let plan = pf_engine_plan_on(&card, 100.0, 50_000, 300.0, NO_LARGE);
         assert_eq!((plan.engine, plan.card), ("cpu", name));
         assert!(plan.reason.contains(words), "{}", plan.reason);
         assert_eq!(plan.gpu_free_mb, 0.0);
     }
     let huge = pf_engine_plan_on(
-        PfCard::Ready {
+        &PfCard::Ready {
             budget_mb: 30_000,
             total_mb: 34_190,
         },
@@ -161,7 +163,7 @@ fn reasons_use_no_engine_words() {
             total_mb: 2_000,
         },
     ] {
-        let reason = pf_engine_plan_on(card, 9_000.0, 5_000_000, 20_000.0, NO_LARGE)
+        let reason = pf_engine_plan_on(&card, 9_000.0, 5_000_000, 20_000.0, NO_LARGE)
             .reason
             .to_lowercase();
         assert!(
@@ -202,7 +204,7 @@ async fn estimate_and_status_report_the_same_plan() {
         .unwrap();
     let mut with_profile = status.clone();
     with_profile.mirror_trust(&built);
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     assert!(with_profile.size.unwrap().gpu_policy_mb > size.gpu_policy_mb);
     assert_eq!(with_profile.size.unwrap().gpu_tree_mb, size.gpu_tree_mb);
     status.plan = None;

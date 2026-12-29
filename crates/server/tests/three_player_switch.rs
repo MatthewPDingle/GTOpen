@@ -22,8 +22,8 @@ fn a_card_that_is_switched_off_is_left_alone() {
     let why = st["error"].as_str().unwrap_or_default();
     assert_eq!(st["state"], "error", "{st}");
     // (a GTOpen built without the card's engine has another reason)
-    let said = if cfg!(feature = "gpu") {
-        "it is switched off (SOLVER_GPU=0)"
+    let said = if cfg!(feature = "card") {
+        "the graphics card is switched off (SOLVER_GPU=0)"
     } else {
         "cannot use a GPU"
     };

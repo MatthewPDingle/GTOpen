@@ -108,7 +108,7 @@ fn solve(
 /// The rounds on the graphics card, as the server's solve loop runs them:
 /// each learned net is refreshed on the device when it can be, and on the host
 /// from a download of the solve when not. Leaves the host holding the device's last round.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn run_gpu(
     s: &mut PreflopSolver,
     rounds: u32,
@@ -151,7 +151,7 @@ fn run_gpu(
     Ok(())
 }
 
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(feature = "card"))]
 fn run_gpu(
     _s: &mut PreflopSolver,
     _rounds: u32,

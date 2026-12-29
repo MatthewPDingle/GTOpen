@@ -43,7 +43,7 @@ fn postflop(args: &[String]) {
     let every: u32 = number(args, 4, 1);
     let max: u32 = number(args, 5, 600);
     let stop: f64 = number(args, 6, 0.1);
-    let cpu = env("TRACE_CPU").is_some() || cfg!(not(feature = "gpu"));
+    let cpu = env("TRACE_CPU").is_some() || cfg!(not(feature = "card"));
     let mut out = Out(std::io::BufWriter::new(
         std::fs::File::create(&args[3]).expect("out file"),
     ));
@@ -54,9 +54,9 @@ fn postflop(args: &[String]) {
         "nodes": s.spot.tree.nodes.len(), "cpu": cpu}),
     );
     let _turn = turn(cpu);
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     let mut gpu = (!cpu).then(|| solver::gpu::GpuSolver::new(&s).expect("card"));
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if let Some(g) = gpu.as_mut() {
         // the first of each compiles and warms up; leave that out of the times
         let _ = g.exploitability(&s);
@@ -65,7 +65,7 @@ fn postflop(args: &[String]) {
     }
     for round in 1..=max {
         let t = Instant::now();
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         match gpu.as_mut() {
             Some(g) => {
                 g.iterate().unwrap();
@@ -73,19 +73,19 @@ fn postflop(args: &[String]) {
             }
             None => s.iterate(),
         }
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         s.iterate();
         out.line(serde_json::json!({"event": "round", "round": round, "seconds": t.elapsed().as_secs_f64()}));
         if round % every != 0 {
             continue;
         }
         let t = Instant::now();
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         let e = match gpu.as_mut() {
             Some(g) => g.exploitability(&s).unwrap(),
             None => s.exploitability(),
         };
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         let e = s.exploitability();
         let gap = e / pot * 100.0;
         out.line(serde_json::json!({"event": "check", "round": round, "gap": gap, "seconds": t.elapsed().as_secs_f64()}));
@@ -93,7 +93,7 @@ fn postflop(args: &[String]) {
             break;
         }
     }
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if let Some(g) = gpu.as_mut() {
         for _ in 0..3 {
             let t = Instant::now();
@@ -113,7 +113,7 @@ fn preflop(args: &[String]) {
     let every: u32 = number(args, 4, 10);
     let max: u32 = number(args, 5, 2000);
     let stop: f64 = number(args, 6, 0.004);
-    let cpu = env("TRACE_CPU").is_some() || cfg!(not(feature = "gpu"));
+    let cpu = env("TRACE_CPU").is_some() || cfg!(not(feature = "card"));
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/preflop_eq169.bin");
     let data = std::fs::read(path).expect("equity table");
     let eq = Arc::new(EquityTable::load_or_build(
@@ -149,7 +149,7 @@ fn preflop(args: &[String]) {
             }
         }
     }
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if !cpu {
         use solver::preflop::gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
         let switch_every: u32 = env("TRACE_SWITCH_EVERY")
@@ -158,7 +158,7 @@ fn preflop(args: &[String]) {
         let budget = env("TRACE_BUDGET_MB")
             .and_then(|v| v.parse().ok())
             .unwrap_or_else(|| {
-                let (free, _) = solver::gpu::vram_info_mb().expect("no CUDA card");
+                let (free, _) = solver::gpu::vram_info_mb().expect("no graphics card");
                 free.saturating_sub(512)
             });
         let (mut g, selection) = PreflopGpu::new_throughput(&s, budget).expect("card");

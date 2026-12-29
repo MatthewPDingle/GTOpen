@@ -1,5 +1,5 @@
 //! Retained-path qualification in the normal GPU build, without research features.
-#![cfg(all(feature = "gpu", not(feature = "preflop-research")))]
+#![cfg(all(feature = "card", not(feature = "preflop-research")))]
 use std::sync::{atomic::AtomicBool, Arc};
 
 use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
