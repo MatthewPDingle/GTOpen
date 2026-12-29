@@ -641,6 +641,9 @@ impl Solver {
         freqs: &[f32],
         label: String,
     ) -> Result<u32, String> {
+        if self.safe_resolve.is_some() {
+            return Err("least-exploitable fits cannot be combined with safe resolve".to_string());
+        }
         let canon = self.canonical_path(path);
         let walk = self.walk_path(&canon)?;
         let node = &self.spot.tree.nodes[walk.node_idx as usize];

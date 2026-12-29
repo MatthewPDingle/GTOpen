@@ -706,6 +706,9 @@ impl Solver {
     /// Exploitability of the current average strategy profile, in chips
     /// (average of both players' best-response gains).
     pub fn exploitability(&self) -> f64 {
+        if self.safe_resolve.is_some() {
+            return self.safe_resolve_exploitability();
+        }
         if let Some(r) = self.rnr_active() {
             // "trust the read": convergence of the trust game (rnr.rs)
             return self.rnr_exploitability(&r);

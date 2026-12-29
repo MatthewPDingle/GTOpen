@@ -109,6 +109,9 @@ impl Solver {
     /// game, weighted by DCFR's schedule, and a warm-started trust
     /// sweep stalls far from the new equilibrium.
     pub fn set_trust(&mut self, trust: Option<f32>) -> Result<(), String> {
+        if trust.is_some() && self.safe_resolve.is_some() {
+            return Err("the \"trust the read\" dial cannot be combined with safe resolve".into());
+        }
         if let Some(t) = trust {
             if !t.is_finite() || !(0.0..=1.0).contains(&t) {
                 return Err(format!("trust must be between 0 and 1, got {t}"));
@@ -147,6 +150,10 @@ impl Solver {
         if let Some(p) = kept.forgot {
             self.regrets[p].clear();
             self.regret_epoch[p] = self.regret_epoch[p].wrapping_add(1);
+        }
+        if let Some(sr) = self.safe_resolve.as_deref_mut() {
+            let keep_regrets = kept.forgot != Some(sr.config.villain);
+            sr.reset(keep_regrets, kept.averages);
         }
         self.iteration = clock;
         self.regrets_ahead = 0;

@@ -199,6 +199,9 @@ pub struct Solver {
     /// The free villain's own arenas while the dial is on (`rnr.rs`); the
     /// main arenas stay the read villain's (today's locked solve).
     pub(crate) free_arenas: Option<Box<crate::rnr::FreeArenas>>,
+    /// Optional safe subgame re-solving gadget (`safe_resolve.rs`).
+    /// `None` (default) leaves ordinary solving untouched.
+    pub(crate) safe_resolve: Option<Box<crate::safe_resolve::SafeResolveState>>,
     /// Bumped by every restart (`restart_averages`, `restart_after_locks`), so
     /// a GPU solve holding its own arenas can restart too
     /// (`GpuSolver::update_locks`).
@@ -328,6 +331,7 @@ impl Solver {
             fits: std::collections::HashMap::new(),
             trust: None,
             free_arenas: None,
+            safe_resolve: None,
             average_epoch: 0,
             regret_epoch: [0; 2],
             kept: Default::default(),
@@ -353,6 +357,9 @@ impl Solver {
         if self.trust.is_some() || self.free_arenas.is_some() {
             return Err("the \"trust the read\" dial is on".to_string());
         }
+        if self.safe_resolve.is_some() {
+            return Err("a safe re-solve gadget is active".to_string());
+        }
         Ok(Solver {
             spot: self.spot.clone(),
             storage: self.storage,
@@ -371,6 +378,7 @@ impl Solver {
             fits: std::collections::HashMap::new(),
             trust: None,
             free_arenas: None,
+            safe_resolve: None,
             average_epoch: self.average_epoch,
             regret_epoch: self.regret_epoch,
             kept: self.kept,
@@ -398,6 +406,9 @@ impl Solver {
             }
         }
         self.free_arenas = None;
+        if let Some(sr) = self.safe_resolve.as_deref_mut() {
+            sr.reset(false, 0.0);
+        }
         self.iteration = 0;
         self.carried = false;
         self.regrets_ahead = 0;
@@ -496,39 +507,43 @@ impl Solver {
             .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);
         let rnr = self.rnr_active();
         self.sync_free_arenas(rnr);
-        for p in 0..2usize {
-            let nh = self.spot.hands[p].len();
-            let mut out = Buf::zeroed(nh);
-            match rnr {
-                // the hero best-responds to the read/free mixture
-                Some(r) if p != r.villain => self.cfr_rnr_hero(&r, &disc, &mut out),
-                // the read villain (locks bind, main arenas), then the free
-                // villain (profile locks off, his own arenas)
-                Some(_) => {
-                    for free in [false, true] {
-                        out.fill(0.0);
-                        self.cfr(
-                            0,
-                            p,
-                            &self.spot.weights[p],
-                            &self.spot.weights[1 - p],
-                            Dealt::default(),
-                            &disc,
-                            free,
-                            &mut out,
-                        );
+        if self.safe_resolve.is_some() {
+            self.iterate_safe_resolve(&disc);
+        } else {
+            for p in 0..2usize {
+                let nh = self.spot.hands[p].len();
+                let mut out = Buf::zeroed(nh);
+                match rnr {
+                    // the hero best-responds to the read/free mixture
+                    Some(r) if p != r.villain => self.cfr_rnr_hero(&r, &disc, &mut out),
+                    // the read villain (locks bind, main arenas), then the free
+                    // villain (profile locks off, his own arenas)
+                    Some(_) => {
+                        for free in [false, true] {
+                            out.fill(0.0);
+                            self.cfr(
+                                0,
+                                p,
+                                &self.spot.weights[p],
+                                &self.spot.weights[1 - p],
+                                Dealt::default(),
+                                &disc,
+                                free,
+                                &mut out,
+                            );
+                        }
                     }
+                    None => self.cfr(
+                        0,
+                        p,
+                        &self.spot.weights[p],
+                        &self.spot.weights[1 - p],
+                        Dealt::default(),
+                        &disc,
+                        false,
+                        &mut out,
+                    ),
                 }
-                None => self.cfr(
-                    0,
-                    p,
-                    &self.spot.weights[p],
-                    &self.spot.weights[1 - p],
-                    Dealt::default(),
-                    &disc,
-                    false,
-                    &mut out,
-                ),
             }
         }
         if !self.fits.is_empty() {
@@ -809,7 +824,7 @@ impl Solver {
     /// Vector-form CFR traversal for traverser `p`.
     /// `out` must be zeroed on entry; receives counterfactual values for p's hands.
     #[allow(clippy::too_many_arguments)]
-    fn cfr(
+    pub(crate) fn cfr(
         &self,
         node_idx: u32,
         p: usize,
