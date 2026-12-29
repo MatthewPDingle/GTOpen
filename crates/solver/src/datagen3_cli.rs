@@ -15,7 +15,16 @@ use solver::{
     multiway::{MwSolver, MwSpot, NP},
 };
 
-use super::{fail, mix_for, use_gpu, MixProblem, Opts};
+use super::{fail, mix_for, MixProblem, Opts};
+
+/// Whether the card solves these. What fails on it is left out here, not done
+/// on the CPU, so an AMD card that did not pass its check is not asked.
+fn use_gpu() -> bool {
+    #[cfg(feature = "card")]
+    return super::use_gpu() && solver::device::refused_three().is_none();
+    #[cfg(not(feature = "card"))]
+    false
+}
 
 /// Re-solves of a check may differ from the upload by this much (fractions
 /// of the pot: reach-weighted mean, and the largest class with real reach).
@@ -99,7 +108,7 @@ fn ended(pct: f64, iteration: u32, t0: std::time::Instant, o: &Opts) -> Option<&
     }
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn solve_gpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver};
     // One solve-cli at a time on a card: the free memory read below is only
@@ -161,13 +170,13 @@ fn solve_cpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
 pub fn solve_example3(inputs: &Inputs3, tree_bytes: u64, o: &Opts) -> Result<Record3, String> {
     let t0 = std::time::Instant::now();
     let spot = Arc::new(MwSpot::new(inputs.spot_config())?);
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     let solved = if use_gpu() {
         solve_gpu(&spot, o)
     } else {
         solve_cpu(&spot, o)
     };
-    #[cfg(not(feature = "gpu"))]
+    #[cfg(not(feature = "card"))]
     let solved = solve_cpu(&spot, o);
     let (iterations, gaps, cfv, why) = solved?;
     let pot = spot.tree.config.starting_pot;
@@ -369,7 +378,7 @@ pub fn sizes3(o: &Opts) {
             let (entries, _) = ex.tree_size().unwrap_or((0, 0));
             #[allow(unused_mut)]
             let mut real = String::new();
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             if use_gpu() {
                 if let Ok(spot) = MwSpot::new(ex.spot_config()) {
                     let (full, min) = solver::multiway::gpu::estimate_device_bytes(

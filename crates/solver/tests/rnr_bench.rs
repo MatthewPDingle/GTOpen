@@ -3,7 +3,7 @@
 //! and a warm-started trust sweep (p = 1 down to 0) with its readouts.
 //!   cargo test --release -p solver --features gpu --test rnr_bench -- --ignored --nocapture
 
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 
 use std::{sync::Arc, time::Instant};
 

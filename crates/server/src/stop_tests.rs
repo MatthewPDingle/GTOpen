@@ -89,7 +89,7 @@ async fn stop_measures_what_the_solve_leaves() {
     let e = s.exploitability();
     assert!(e > 0.0);
     // a graphics card measures in single precision
-    let tolerance = if cfg!(feature = "gpu") {
+    let tolerance = if cfg!(feature = "card") {
         1e-3 * e.max(1.0)
     } else {
         1e-9

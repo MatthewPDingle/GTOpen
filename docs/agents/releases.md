@@ -22,6 +22,11 @@ each feature as it is built. Both run the same server and page.
   CUDA is needed, only the driver. The version is pinned in `installer/nvrtc.txt`:
   12.6 does not know the RTX 50 cards, 12.9 asks for a newer driver than 12.8
   (570, January 2025).
+- Nothing for AMD cards yet: the Windows servers are built with `gpu` alone. Built
+  with `gpu,rocm` they would use whichever card is there, and AMD's driver brings
+  all that is needed ([solving.md](solving.md#amd-cards)). Then every NVIDIA
+  card is spoken to through `device_either.rs`: a Tesla T4 solved as fast and to
+  the same accuracy that way (2026-12-29). Not tried with an AMD card or on Windows.
 
 ## Folders
 

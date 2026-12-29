@@ -271,7 +271,7 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
                 if stopped() {
                     return Ok(());
                 }
-                #[cfg(feature = "gpu")]
+                #[cfg(feature = "card")]
                 let (card, engine) = if (choice == Choice::Gpu
                     || choice == Choice::Auto && sub.entries() >= 50_000)
                     && crate::gpu_enabled()
@@ -285,7 +285,12 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
                                 fallback: choice == Choice::Auto,
                             },
                         ),
-                        None if choice == Choice::Gpu => return Err("GPU unavailable".into()),
+                        None if choice == Choice::Gpu => {
+                            return Err(match crate::card_trouble() {
+                                Some(why) => format!("GPU unavailable: {why}"),
+                                None => "GPU unavailable".into(),
+                            })
+                        }
                         None => (None, Engine::Cpu),
                     }
                 } else if choice == Choice::Gpu {
@@ -293,7 +298,7 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
                 } else {
                     (None, Engine::Cpu)
                 };
-                #[cfg(not(feature = "gpu"))]
+                #[cfg(not(feature = "card"))]
                 let engine = {
                     let _ = choice;
                     Engine::Cpu
@@ -310,7 +315,7 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
                         lock_unpoisoned(&app.status).subgame.info.update(m);
                     },
                 )?;
-                #[cfg(feature = "gpu")]
+                #[cfg(feature = "card")]
                 drop(card);
                 let measurement = result.measurement;
                 // STOP and replacement set the flag under this same gate.
@@ -361,12 +366,13 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
 
 // Respect a manual cap, but also leave room for the desktop and any other
 // work that has taken the card since the open spot was built.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn gpu_room_mb() -> Option<u64> {
     if !crate::gpu_enabled() {
         return None;
     }
     let (free, _) = solver::gpu::vram_info_mb()?;
+    let free = crate::beside_others(Some(free as f64))? as u64;
     let available = free.saturating_sub(crate::GPU_MARGIN_MB);
     Some(available.min(crate::gpu_manual_mb().unwrap_or(u64::MAX)))
 }
@@ -541,9 +547,9 @@ mod tests {
     const UNDO: &str = "/api/subgame/undo";
     const STOP: &str = "/api/subgame/stop";
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[tokio::test]
-    #[ignore = "requires a CUDA card"]
+    #[ignore = "requires a graphics card"]
     async fn subgame_gpu_http_refines_the_line_and_restores_the_parent() {
         let state = Arc::new(AppState::default());
         let app = router(&state);

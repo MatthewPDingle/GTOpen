@@ -40,19 +40,28 @@ fn pack(net: &PayoutNet) -> Result<(Vec<f32>, usize, usize), String> {
     Ok((out, width, pool))
 }
 
+/// Layer sizes of the shipped net, for the check of AMD cards.
+#[cfg(feature = "rocm")]
+pub(super) const SHIPPED: (usize, usize) = (64, 24);
+
+/// The kernel's text for a net's layer sizes.
+pub(super) fn kernel_source(width: usize, pool: usize) -> String {
+    format!(
+        "#define WIDTH {width}\n#define POOL {pool}\n{}",
+        include_str!("leaf_icm.cu")
+    )
+}
+
 /// The compiled kernel for a net's layer sizes.
-fn ptx(width: usize, pool: usize, arch: &'static str) -> Result<cudarc::nvrtc::Ptx, String> {
-    static DONE: Mutex<Vec<((usize, usize), cudarc::nvrtc::Ptx)>> = Mutex::new(Vec::new());
+fn ptx(width: usize, pool: usize, arch: &'static str) -> Result<crate::device::nvrtc::Ptx, String> {
+    static DONE: Mutex<Vec<((usize, usize), crate::device::nvrtc::Ptx)>> = Mutex::new(Vec::new());
     let mut done = DONE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((_, ptx)) = done.iter().find(|(k, _)| *k == (width, pool)) {
         return Ok(ptx.clone());
     }
-    let ptx = cudarc::nvrtc::compile_ptx_with_opts(
-        format!(
-            "#define WIDTH {width}\n#define POOL {pool}\n{}",
-            include_str!("leaf_icm.cu")
-        ),
-        cudarc::nvrtc::CompileOptions {
+    let ptx = crate::device::nvrtc::compile_ptx_with_opts(
+        kernel_source(width, pool),
+        crate::device::nvrtc::CompileOptions {
             arch: Some(arch),
             ..Default::default()
         },
@@ -107,7 +116,7 @@ impl PayoutGpu {
         &self,
         stream: &Arc<CudaStream>,
         net: &net::NetGpu,
-        room: &cudarc::driver::CudaView<'_, f32>,
+        room: &crate::device::driver::CudaView<'_, f32>,
         start: usize,
         count: usize,
         add: bool,
@@ -141,4 +150,11 @@ impl PayoutGpu {
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, feature = "rocm"))]
+#[test]
+fn the_check_compiles_the_shipped_nets_sizes() {
+    let (_, width, pool) = pack(&PayoutNet::load_shipped("v1").unwrap()).unwrap();
+    assert_eq!((width, pool), SHIPPED);
 }

@@ -90,7 +90,12 @@ async fn a_solve_ends_where_checks_every_10_rounds_would_end_it() {
         assert!(own.history.len() <= plain.history.len());
         if target < 1.0 {
             let (own, plain) = (own.history.len(), plain.history.len());
-            assert!(own * 3 < plain * 2, "{own} checks, {plain} before");
+            // (a fast card is through its rounds before many are saved)
+            let few = match cfg!(feature = "card") {
+                true => own < plain,
+                false => own * 3 < plain * 2,
+            };
+            assert!(few, "{own} checks, {plain} before");
         }
     }
 }
@@ -115,7 +120,10 @@ async fn an_edited_spot_goes_on_from_the_last_answer() {
             ("ready", 0, 0)
         );
     }
-    let (st, warm) = solve(&state, 0.15).await;
+    // (on a card to 2% of the pot: after 20 rounds it is at 1.3% and a cold one
+    // at 4%, while the last tenths take as long as rounding has it)
+    let target = if cfg!(feature = "card") { 2.0 } else { 0.15 };
+    let (st, warm) = solve(&state, target).await;
     assert_eq!(st.iteration, WARM_CLOCK + warm);
     drop(edited);
 
@@ -127,7 +135,7 @@ async fn an_edited_spot_goes_on_from_the_last_answer() {
     drop(build(&state, other).await);
     solve(&state, 1.0).await;
     drop(build(&state, edit).await);
-    let (st, cold) = solve(&state, 0.15).await;
+    let (st, cold) = solve(&state, target).await;
     assert_eq!(st.iteration, cold);
     assert!(warm < cold, "{warm} vs {cold}");
 }
@@ -208,7 +216,7 @@ fn a_report_answers_a_player_in_full() {
 /// STOP during the quick first pass of a flop (`solver::first_pass`): the
 /// solve ends on the real game, and the accuracy shown is the real one of the
 /// strategy it leaves.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[tokio::test]
 async fn stop_in_the_first_pass_shows_the_real_accuracy() {
     let state = Arc::new(AppState::default());

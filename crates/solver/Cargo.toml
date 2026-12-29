@@ -16,6 +16,8 @@ cudarc = { version = "0.19", default-features = false, features = [
     "dynamic-loading",
     "cuda-12060",
 ], optional = true }
+# opens AMD's libraries at run time; cudarc does the same with NVIDIA's
+libloading = { version = "0.9", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -49,11 +51,21 @@ name = "solve-cli"
 path = "src/bin/solve_cli.rs"
 
 [features]
-gpu = ["dep:cudarc"]
+# solve on NVIDIA cards (CUDA)
+gpu = ["dep:cudarc", "card"]
+# solve on AMD cards (HIP); may be built together with `gpu`
+rocm = ["dep:libloading", "card"]
+# (set by the two above: what they share)
+card = []
 # Heads-up postflop solving on an Apple silicon GPU; does nothing on other systems.
 metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 preflop-research = ["gpu"]
 continuation-transfer-research = ["preflop-research", "serde_json/float_roundtrip"]
+
+[[test]]
+name = "hip_apart"
+harness = false
+required-features = ["rocm"]
 
 [[example]]
 name = "learned_decisions"
@@ -265,12 +277,12 @@ required-features = ["preflop-research"]
 
 [[example]]
 name = "large_game_plan"
-required-features = ["gpu"]
+required-features = ["card"]
 
 [[example]]
 name = "large_game_bench"
-required-features = ["gpu"]
+required-features = ["card"]
 
 [[example]]
 name = "preflop_layouts"
-required-features = ["gpu"]
+required-features = ["card"]

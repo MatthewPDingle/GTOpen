@@ -896,9 +896,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     use crate::gpu::plan::{GpuPlan, PlanOptions};
-    #[cfg(not(feature = "gpu"))]
+    #[cfg(not(feature = "card"))]
     use crate::metal::plan::{GpuPlan, PlanOptions};
     use crate::{
         cfr::Solver,

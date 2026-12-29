@@ -36,7 +36,7 @@ pub(crate) enum Decided {
 /// One terminal where a player can win the prize.
 pub(crate) struct Stake {
     /// Read by the GPU engine.
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
     pub node: u32,
     pub decided: Decided,
     pub live: u32,
