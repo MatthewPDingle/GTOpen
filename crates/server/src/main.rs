@@ -41,6 +41,8 @@ mod pipeline;
 mod practice;
 mod preflop_locks;
 use preflop_locks::*;
+mod preflop_saved;
+use preflop_saved::PfSave;
 mod rangelab;
 mod report_card;
 mod report_queue;
@@ -357,6 +359,14 @@ struct PreflopStatus {
     /// A pending lock edit or save reserves the current game.
     #[serde(skip)]
     writing: bool,
+    /// The save this game was last written to or opened from.
+    #[serde(skip)]
+    save: Option<PfSave>,
+    /// The name of that save as long as the game in it is this one (filled in
+    /// when the status is read), else null.
+    saved: Option<String>,
+    /// Opened from a save and not solved since.
+    opened: bool,
     /// "idle" | "running" | "done" | "stopped"
     state: String,
     /// While running: "waiting" (for a stopped solve to give the graphics
@@ -2827,6 +2837,10 @@ impl PreflopStatus {
                 && self.accuracy_iteration == Some(self.published_iteration),
         }
     }
+    /// The name of the save that holds this very game, if one does.
+    fn save_name(&self) -> Option<String> {
+        self.save.as_ref()?.name(self.locks.revision)
+    }
 
     /// The last accuracy check, for a save of the game.
     fn measured(&self) -> Option<solver::preflop::Measured> {
@@ -2950,6 +2964,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
         abandon.store(false, Ordering::Relaxed);
         st.plan = st.size.map(|size| size.plan());
         st.state = "running".into();
+        st.opened = false;
         st.locks.revision += 1;
         st.stop_reason.clear();
         st.preview_note.clear();
@@ -3756,6 +3771,7 @@ async fn pf_status(State(state): State<Arc<AppState>>) -> Json<PreflopStatus> {
     if st.state != "running" {
         st.plan = st.size.map(|size| size.plan());
     }
+    st.saved = st.save_name();
     Json(st)
 }
 
@@ -4163,18 +4179,18 @@ async fn pf_save_game(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let write = PfWrite::begin(&state, req.expected.as_deref())?;
     let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
-    let iteration = tokio::task::spawn_blocking(move || {
+    let (iteration, saved) = tokio::task::spawn_blocking(move || {
         let s = write.solver()?;
         std::fs::create_dir_all(state.pf_games_dir()).map_err(|e| bad_request(e.to_string()))?;
         let measured = lock_unpoisoned(&write.status).measured();
         s.save_measured(path.to_str().unwrap(), measured)
             .map_err(bad_request)?;
-        Ok::<u32, ApiError>(s.iteration)
+        Ok::<_, ApiError>((s.iteration, write.saved(&path)))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))??;
     Ok(Json(
-        serde_json::json!({ "ok": true, "iteration": iteration }),
+        serde_json::json!({ "ok": true, "iteration": iteration, "saved": saved }),
     ))
 }
 
@@ -4190,18 +4206,21 @@ async fn pf_load_game(
     // stop AND join a running preflop solve before replacing the session
     pf_stop_and_join(&state, req.expected.as_deref()).await?;
     let loaded = tokio::task::spawn_blocking(move || {
+        // before the file is read: one put in its place meanwhile is another
+        // game (which starts at revision 0)
+        let save = PfSave::at(&path, 0);
         let (loaded, measured) = solver::preflop::PreflopSolver::load_measured(
             path.to_str().unwrap(),
             preflop_equity(),
         )?;
         let size = PfSize::of(&loaded);
         let locks = loaded.point_locks_view();
-        Ok::<_, String>((loaded, measured, size, locks))
+        Ok::<_, String>((loaded, measured, size, locks, save))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    let (loaded, measured, size, locks) = loaded;
+    let (loaded, measured, size, locks, save) = loaded;
     let seats: Vec<serde_json::Value> = (0..loaded.cfg.positions.len())
         .map(|i| {
             serde_json::json!({
@@ -4226,6 +4245,8 @@ async fn pf_load_game(
     });
     let mut status = PreflopStatus {
         size: Some(size),
+        save,
+        opened: true,
         state: "stopped".into(),
         iteration: loaded.iteration,
         published_iteration: loaded.iteration,
@@ -4260,13 +4281,14 @@ async fn pf_load_game(
 /// and solve state — in the shape `/api/preflop/load` returns, so a
 /// reloaded lab tab can adopt the running (or solved) game instead of
 /// showing an empty lab whose next BUILD/SOLVE would silently kill it.
+/// `saved` names the save that holds this very game, as in the status.
 async fn pf_session_info(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, _, status) = pf_session(&state)?;
     let out = tokio::task::spawn_blocking(move || {
         let s = pf_solver_lock(&solver);
-        let st = lock_unpoisoned(&status);
+        let st = lock_unpoisoned(&status).clone();
         let seats: Vec<serde_json::Value> = (0..s.n)
             .map(|i| {
                 serde_json::json!({
@@ -4293,6 +4315,7 @@ async fn pf_session_info(
             "multiway_equity_model": s.multiway_equity_model(),
             "icm": s.icm_summary(),
             "state": st.state,
+            "saved": st.save_name(),
         })
     })
     .await

@@ -2,12 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.99.1 - 2026-12-29
+## 1.100.1 - 2026-12-29
 
 - Macs: GTOpen asks how much memory there is, as it does on Windows and Linux. Until now it went by two fixed numbers, whatever the Mac had.
 - Preflop Lab: every game over about 2.4 GB was turned down on a Mac. A game may now take up to about 5 GB on a Mac with 16 GB of memory and about 20 GB on one with 64 GB, more when a lot of it is free. It is less while a big spot after the flop is open, since that stays in memory; the other way round too.
 - After the flop a tree could take up to 48 GB on any Mac, also on one with 8 GB. It may now take about half of the Mac's memory, more when a lot is free, and 48 GB at most. A tree that is too big is turned down before it is built, with the numbers.
 - Nothing changes on Windows and Linux. On a Mac, close GTOpen and start it again to get this. Thanks to gag0712, who built it (pull request 440).
+
+## 1.100.0 - 2026-12-29
+
+- Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.
+- It says "unsaved" as soon as the game is solved on, locked or changed, in whatever window that happens, and when its file was deleted or replaced. A page you come back to looks by itself. If its game was closed meanwhile, it says so then and not at your next click.
+- The Scenario list names the scenario a game was built from, also after a refresh and when you open a saved game, your own scenarios included. Until now it said "Current game (custom settings)" there, for every one of the built-in scenarios. Some poker sites have tables with the same numbers: then it is the one you picked last.
+- A game solved with older flop values says "Older flop values" before that name. Pick the scenario itself in the list to build it with the values of today.
+- A game you open says "opened" and no longer "stopped". SAVE offers the name of the solved game, also when you have typed another stack into the form since.
+- Browse, WHY: the words in the grid are in a narrower font, so "semi-bluff" and "eq. denial" stand there in full on a laptop too. On a phone they are still the short ones, "semi" and "denial".
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 445).
 
 ## 1.99.0 - 2026-12-29
 

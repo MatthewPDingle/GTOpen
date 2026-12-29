@@ -96,7 +96,7 @@ export function statusChips(st, { positions = [], formEngine = null, stopping = 
     const stoppedEarly = st.state === 'stopped' && st.stop_reason === 'stopped';
     if (iteration > 0) {
       chips.push({
-        label: `${st.locks_moved ? 'OLD SOLVE' : st.state} · iter ${iteration}`,
+        label: `${st.locks_moved ? 'OLD SOLVE' : st.opened ? 'opened' : st.state} · iter ${iteration}`,
         tip: st.locks_moved ? 'Node locks changed. Re-solve to update the other decisions.'
           : `${solveCompletionLabel(st)}. The iteration count carries over resumes and loads.`,
       });
