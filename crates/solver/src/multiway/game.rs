@@ -240,6 +240,11 @@ fn board_and_hands(
             return Err("range too large".into());
         }
     }
+    let combo_hand = hand_index(&hands);
+    Ok((board, board_mask, hands, combo_hand))
+}
+
+fn hand_index(hands: &[Vec<HandInfo>; NP]) -> [Vec<u16>; NP] {
     let mut combo_hand: [Vec<u16>; NP] = Default::default();
     for p in 0..NP {
         combo_hand[p] = vec![NO_HAND; NUM_COMBOS];
@@ -248,7 +253,7 @@ fn board_and_hands(
             combo_hand[p][k] = i as u16;
         }
     }
-    Ok((board, board_mask, hands, combo_hand))
+    combo_hand
 }
 
 impl MwSpot {
@@ -309,6 +314,41 @@ impl MwSpot {
         max_nodes: Option<usize>,
     ) -> Result<MwSpot, String> {
         let (board, board_mask, hands, combo_hand) = board_and_hands(&config)?;
+        Self::assemble(
+            config, board, board_mask, hands, combo_hand, max_nodes, None,
+        )
+    }
+
+    pub(super) fn from_start(
+        config: MwSpotConfig,
+        board: Vec<Card>,
+        hands: [Vec<HandInfo>; NP],
+        start: &super::tree::St,
+        sizes: Option<&[crate::tree::BetSize]>,
+        max_nodes: Option<usize>,
+    ) -> Result<Self, String> {
+        let board_mask = board.iter().fold(0, |m, &c| m | card_mask(c));
+        let combo_hand = hand_index(&hands);
+        Self::assemble(
+            config,
+            board,
+            board_mask,
+            hands,
+            combo_hand,
+            max_nodes,
+            Some((start, sizes)),
+        )
+    }
+
+    fn assemble(
+        config: MwSpotConfig,
+        board: Vec<Card>,
+        board_mask: u64,
+        hands: [Vec<HandInfo>; NP],
+        combo_hand: [Vec<u16>; NP],
+        max_nodes: Option<usize>,
+        branch: Option<(&super::tree::St, Option<&[crate::tree::BetSize]>)>,
+    ) -> Result<Self, String> {
         let hand_combo: [Vec<u16>; NP] = std::array::from_fn(|p| {
             let combo = |h: &HandInfo| combo_index(h.c1, h.c2) as u16;
             hands[p].iter().map(combo).collect()
@@ -329,13 +369,13 @@ impl MwSpot {
         let weights: [Vec<f32>; NP] =
             std::array::from_fn(|p| hands[p].iter().map(|h| h.weight).collect());
         let root_street = (board.len() - 3) as u8;
-        let tree = MwTreeBuilder::build(
-            &config.tree,
-            board_mask,
-            root_street,
-            std::array::from_fn(|p| hands[p].len()),
-            max_nodes,
-        )?;
+        let counts = std::array::from_fn(|p| hands[p].len());
+        let tree = match branch {
+            Some((start, sizes)) => {
+                MwTreeBuilder::build_from(&config.tree, board_mask, counts, max_nodes, start, sizes)
+            }
+            None => MwTreeBuilder::build(&config.tree, board_mask, root_street, counts, max_nodes),
+        }?;
         let icm = match (&config.tree.icm, &config.tree.side_gains) {
             (Some(_), Some(_)) => return Err(crate::side_game::NOT_WITH_ICM.into()),
             (None, Some(gains)) => {
@@ -401,7 +441,10 @@ impl MwSpot {
         let e: u64 = self.tree.data_size.iter().sum();
         match storage {
             crate::store::Storage::F32 => e * 8,
-            crate::store::Storage::Compressed => e * 4 + self.tree.nodes.len() as u64 * 16,
+            // A scale per node for each of the three players' two stores.
+            crate::store::Storage::Compressed => {
+                e * 4 + self.tree.nodes.len() as u64 * 8 * NP as u64
+            }
         }
     }
 

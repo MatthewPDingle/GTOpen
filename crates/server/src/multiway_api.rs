@@ -126,6 +126,10 @@ pub struct MwStatus {
     /// Session generation this status belongs to (not serialized).
     #[serde(skip)]
     session_gen: u64,
+    /// Only a session whose sizes were compared has anything to let go
+    /// of on a lock edit. Do not keep the server alive from the static MW.
+    #[serde(skip)]
+    comparing: std::sync::Weak<AppState>,
     /// Zero-lock GPU VRAM baselines (bytes) for O(num_locks) interactive
     /// updates on lock edits without rebuilding GPU layouts under lock.
     #[serde(skip)]
@@ -787,6 +791,7 @@ async fn solve(
             lock_unpoisoned(&sess.solver).algo = a;
         }
         sess.stop.store(false, Ordering::Relaxed);
+        app_start.resize.forget();
         let sess_gen = sess.gen;
         {
             let mut st = lock_unpoisoned(&MW.status);
@@ -1519,29 +1524,64 @@ struct NodeReply {
     view: MwNodeView,
     /// PRACTICE can deal hands at this decision (`MwSolver::can_deal_at`).
     drill: bool,
-    /// The solve it was read from, for the drill.
+    /// The solve it was read from, for the drill and size comparisons.
     solve: String,
+    state: String,
+}
+
+fn name(gen: u64) -> String {
+    format!("3-{}", crate::practice::solve_name(gen))
+}
+
+fn standing(st: &MwStatus) -> String {
+    format!("{}/{}/{}", name(st.session_gen), st.solves, st.lock_edits)
+}
+
+pub(crate) fn still_open(state: &str) -> bool {
+    let st = lock_unpoisoned(&MW.status);
+    st.state != "running" && standing(&st) == state
+}
+
+pub(crate) fn resize_source(
+    app: &Arc<AppState>,
+) -> Result<(Arc<Mutex<MwSolver>>, String, String), ApiError> {
+    let (solver, gen) = session_solver_with_gen()?;
+    let mut st = lock_unpoisoned(&MW.status);
+    if st.session_gen != gen {
+        return Err(crate::why::conflict("Another spot was opened since then."));
+    }
+    if st.state == "running" {
+        return Err(crate::why::conflict(crate::resize::RUNNING));
+    }
+    st.comparing = Arc::downgrade(app);
+    Ok((solver, name(gen), standing(&st)))
 }
 
 async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
-    let (solver, solve) = crate::practice_three::named_solve()?;
+    let (solver, gen) = session_solver_with_gen()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
         let view = if req.strategy_only {
-            strategy_view(&s, &req.path)?
+            strategy_view(&s, &req.path)
         } else {
-            node_view(&s, &req.path)?
-        };
-        Ok::<_, String>(NodeReply {
+            node_view(&s, &req.path)
+        }
+        .map_err(bad_request)?;
+        let drill = s.can_deal_at(&req.path).map_err(bad_request)?;
+        let st = lock_unpoisoned(&MW.status);
+        if st.session_gen != gen {
+            return Err(crate::why::conflict("Another spot was opened since then."));
+        }
+        Ok(NodeReply {
             view,
-            drill: s.can_deal_at(&req.path)?,
-            solve,
+            drill,
+            solve: name(gen),
+            state: standing(&st),
         })
     })
     .await
-    .map_err(|e| bad_request(e.to_string()))?
-    .map_err(bad_request)?;
+    .map_err(|e| bad_request(e.to_string()))??;
     Ok(Json(v))
 }
 
@@ -1647,6 +1687,9 @@ fn sync_status_after_lock_edit(
         return Ok(());
     }
     st.lock_edits += 1;
+    if let Some(app) = st.comparing.upgrade() {
+        app.resize.forget();
+    }
     st.locks_moved = s.locks_moved();
     if moved_changed || s.locks_moved() {
         st.history.clear();

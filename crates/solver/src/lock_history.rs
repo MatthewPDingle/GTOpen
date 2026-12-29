@@ -14,7 +14,7 @@
 //! still holds the value the edit left and refuses (clearing the history)
 //! when something else changed it in between.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use serde::Serialize;
 
@@ -39,6 +39,8 @@ pub(crate) struct LockEdit {
     pub(crate) label: String,
     /// (node, before, after), sorted by node.
     pub(crate) changes: Vec<(u32, LockValue, LockValue)>,
+    /// Two models can play the old sizes alike and a new size differently.
+    pub(crate) models: [Option<Arc<crate::query::PlayerModel>>; 2],
     pub(crate) bytes: usize,
 }
 
@@ -206,11 +208,13 @@ impl Solver {
             return edit(self).map(|(r, _)| r);
         }
         self.lock_history.journal = Some(HashMap::new());
+        let model = self.model.clone();
         let out = edit(self);
         let journal = self.lock_history.journal.take().unwrap_or_default();
         let (result, label) = match out {
             Ok(x) => x,
             Err(e) => {
+                self.model = model;
                 if !journal.is_empty() {
                     for (idx, before) in journal {
                         self.restore_lock(idx, before);
@@ -225,7 +229,7 @@ impl Solver {
             .filter(|(idx, before)| !self.lock_holds(*idx, before))
             .map(|(idx, before)| (idx, before, self.lock_value(idx)))
             .collect();
-        if changes.is_empty() {
+        if changes.is_empty() && model == self.model {
             return Ok(result);
         }
         changes.sort_unstable_by_key(|c| c.0);
@@ -242,6 +246,7 @@ impl Solver {
             h.undo.push(LockEdit {
                 label,
                 changes,
+                models: [model, self.model.clone()],
                 bytes,
             });
             h.trim();
@@ -271,12 +276,13 @@ impl Solver {
             .changes
             .iter()
             .all(|(idx, before, after)| self.lock_holds(*idx, if undo { after } else { before }));
-        if !current_ok {
+        if !current_ok || self.model != edit.models[usize::from(undo)] {
             self.lock_history.clear();
             return Err("locks changed outside the edit history since this edit; \
                         the history has been cleared"
                 .to_string());
         }
+        self.model = edit.models[usize::from(!undo)].clone();
         for (idx, before, after) in &edit.changes {
             self.restore_lock(*idx, if undo { before.clone() } else { after.clone() });
         }
@@ -310,7 +316,7 @@ impl Solver {
     /// The path from the root to node `target`. Nodes are numbered parent
     /// first, then each child's whole subtree in turn, so the way down is
     /// always the child with the largest index not above the target.
-    fn path_to_node(&self, target: u32) -> Option<Vec<PathStep>> {
+    pub(crate) fn path_to_node(&self, target: u32) -> Option<Vec<PathStep>> {
         let tree = &self.spot.tree;
         let mut idx = 0u32;
         let mut path = Vec::new();

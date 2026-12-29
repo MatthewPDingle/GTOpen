@@ -91,6 +91,10 @@ pub(crate) fn started() -> u128 {
 /// What a hand of a solve that is no longer open is told.
 pub(crate) const MOVED: &str = "Another spot was opened since then.";
 
+pub(crate) fn solve_name(generation: u64) -> String {
+    format!("{:x}-{generation}", started())
+}
+
 /// The open postflop solve and a name for it that no other solve ever has: a
 /// hand, and a decision Browse shows, belong to it.
 pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
@@ -98,7 +102,7 @@ pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, Strin
     let open = session
         .as_ref()
         .ok_or_else(|| bad_request("no spot built yet"))?;
-    let name = format!("{:x}-{}", started(), state.opened.load(Ordering::Relaxed));
+    let name = solve_name(state.opened.load(Ordering::Relaxed));
     Ok((open.solver.clone(), name))
 }
 

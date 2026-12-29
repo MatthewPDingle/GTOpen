@@ -166,12 +166,16 @@ pub(super) async fn edit_if_changed<T: Send + 'static>(
         if !changed {
             return Ok(value);
         }
-        generation.fetch_add(1, Ordering::Relaxed);
         let mut st = lock_unpoisoned(&app.status);
         let job = &mut st.subgame;
         if job.owner.ptr_eq(&Arc::downgrade(&solver)) {
             *job = Job::default();
         }
+        drop(st);
+        // Release `solver` before `note_lock_edit` locks `app.session` to keep
+        // the server's canonical `session -> solver -> status -> resize` order.
+        drop(s);
+        crate::note_lock_edit(&app, &generation);
         Ok(value)
     })
     .await
@@ -434,6 +438,7 @@ async fn undo(State(app): State<Arc<AppState>>) -> Result<Json<Info>, ApiError> 
         st.subgame = Job::default();
         drop(st);
         app.why.forget_aside();
+        app.resize.forget();
         Ok(Json(Info::default()))
     })
     .await

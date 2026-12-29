@@ -12,9 +12,11 @@ globalThis.document = {
   scrollingElement: {}, activeElement: null, hidden: false,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
-const { readMenus, menuName, against, verdict, initResize, SIZES_LEVEL, USUAL } = await import('../web/js/resize.js');
+const { readMenus, menuName, against, verdict, initResize, canResize, SIZES_LEVEL, THREE_SIZES_LEVEL, USUAL } = await import('../web/js/resize.js');
 const { NEEDS_SERVER_LEVEL } = await import('../web/js/version.js');
 assert.ok(SIZES_LEVEL <= NEEDS_SERVER_LEVEL, 'the page asks for a server that can do it');
+assert.equal(THREE_SIZES_LEVEL, 75);
+assert.ok(THREE_SIZES_LEVEL <= NEEDS_SERVER_LEVEL);
 
 // one solve per word; a plus puts sizes in one menu
 assert.deepEqual(readMenus(USUAL), ['25', '33', '50', '75', '125']);
@@ -107,14 +109,14 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
 
   const did = [];
   let running = false, onScreen = true;
-  const box = initResize(el, { posLabel: p => ['BB', 'BTN'][p], running: () => running, onScreen: () => onScreen,
+  const box = initResize(el, { posLabel: p => ['BB', 'BTN', 'CO'][p], level: () => THREE_SIZES_LEVEL, running: () => running, onScreen: () => onScreen,
     show: at => did.push(at), back: () => did.push('back'), reread: () => did.push('reread') });
   const hands = [{ reach: 1 }];
   const view = more => ({ node_type: 'action', street: 1, player: 1, solve: 's', state: server.state,
     actions: [{ kind: 'check' }, { kind: 'bet' }], players: [{ hands }, { hands }], ...more });
   const at = act(0), other = act(1);
 
-  // not for more than two players and an older server (no view), nor where
+  // not for four players and an older server (no view), nor where
   // nobody acts or no hand gets to
   for (const v of [null, view({ node_type: 'chance' }), view({ players: [{ hands }, { hands: [{ reach: 0 }] }] })]) {
     box.update(v, at);
@@ -413,6 +415,55 @@ const act = (...i) => i.map(index => ({ type: 'action', index }));
   assert.deepEqual(sent().map(x => x[0]), ['/stop']);
   box.update(null, []);
   assert.equal(text(), '');
+
+  // A three-player node needs a solve name and state. A folded hand's
+  // range stays in the spot, and the third seat can act and SHOW.
+  const three = { players: [{ hands }, { hands }, { hands }], live: [true, false, true], player: 2, street: 0 };
+  for (const v of [view({ ...three, solve: null }), view({ ...three, state: null }),
+    view({ ...three, players: [...three.players, { hands }] })]) {
+    box.update(v, at);
+    assert.equal(text(), '');
+  }
+  sent();
+  did.length = 0;
+  server.state = 'mw-12/2/0';
+  box.update(view({ ...three, solve: 'mw-12' }), at);
+  press('#rz-toggle');
+  assert.match(el.innerHTML, /All three players keep the ranges/);
+  assert.doesNotMatch(el.innerHTML, /A player model answers/);
+  type('50+75');
+  press('#rz-go');
+  await settle();
+  assert.deepEqual(asked(), [{ path: at, solve: 'mw-12', menus: ['50 75'], by_itself: false }]);
+  change({ running: false, rows: [row('50 75', 10.2)], best: 0 });
+  await pass(400);
+  press('[data-show="0"]');
+  await settle();
+  assert.equal(did.pop().name, 'CO bets 50% + 75%');
+  server.state = 'mw-12/2/1';
+  box.update(view({ ...three, solve: 'mw-12' }), at);
+  assert.equal(rows().length, 0, 'a three-player lock invalidates the comparison');
+
+  server.state = 's/10/4';
+  box.update(view({ street: 0, locked: true }), other);
+  assert.match(el.innerHTML, /A manual lock keeps each hand/);
+  assert.match(el.innerHTML, /A player model answers each new size/);
+  server.refuse = 'This decision is locked. Keep exactly its actions or unlock it and solve again.';
+  press('#rz-go');
+  await settle();
+  assert.match(text(), /This decision is locked. Keep exactly/);
+  server.refuse = null;
+  box.update(view({ street: 0 }), at);
+  press('#rz-go');
+  await settle();
+  change({ model: true, answering: true });
+  await pass(400);
+  assert.match(text(), /answering the model at 50% \+ 75%/);
+  change({ running: false, rows: [row('50 75', 10.1)], best: 0 });
+  await pass(400);
+  assert.match(text(), /with the player model/);
+  assert.equal(rows().length, 2);
+  box.update(null, []);
   Object.assign(globalThis, { setTimeout: real.set, clearTimeout: real.clear });
 }
 
@@ -461,6 +512,9 @@ const { Browser } = await import('../web/js/browse.js');
   const note = name => { b.sizes = name && { name }; b.renderSizesNote(); return b.sizesNote.innerHTML.replace(/<[^>]*>/g, ' ').trim(); };
   assert.match(note('BB bets 75%'), /^OTHER SIZES +BB bets 75%, solved again from that decision with the ranges both players bring there\. +BACK TO THE SOLVE$/);
   assert.equal(b.sizesNote.style.display, 'flex');
+  b.seats = ['SB', 'BB', 'BTN'];
+  assert.match(note('BTN bets 50%'), /ranges all three players bring there/);
+  b.seats = null;
   assert.equal(note(null), '');
   assert.equal(b.sizesNote.style.display, 'none');
 
@@ -549,11 +603,11 @@ const { Browser } = await import('../web/js/browse.js');
 // ----- app.js: who the boxes are for, and the ways into Browse -----
 {
   const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const hooks = app.slice(app.indexOf('let comparesSizes = '), app.indexOf('// HANDS OF has a button per player'));
+  const hooks = app.slice(app.indexOf('let sizesLevel = '), app.indexOf('// HANDS OF has a button per player'));
   const told = async (players, level, sizes, early = false) => {
     const out = {}, browser = { sizes, view: null, viewPath: act(0, 1) };
-    new Function('browser', 'spotPlayers', 'serverLevel', 'SIZES_LEVEL', 'browseBestSize', 'browseSizes', hooks)(browser, () => players,
-      Promise.resolve(level), SIZES_LEVEL, { update: v => { out.best = v; } }, { update: (v, path) => { out.box = v; out.path = path; }, showing: (...a) => { out.shown = a; } });
+    new Function('browser', 'spotPlayers', 'serverLevel', 'canResize', 'browseBestSize', 'browseSizes', hooks)(browser, () => players,
+      Promise.resolve(level), canResize, { update: v => { out.best = v; } }, { update: (v, path) => { out.box = v; out.path = path; }, showing: (...a) => { out.shown = a; } });
     const read = () => { browser.view = 'view'; browser.onNodeChange('view', act(0, 1)); };
     if (early) read();
     await null;
@@ -563,7 +617,11 @@ const { Browser } = await import('../web/js/browse.js');
   const [now, old] = [SIZES_LEVEL, SIZES_LEVEL - 1], path = act(0, 1);
   assert.deepEqual(await told(2, now, null), { best: 'view', box: 'view', path, shown: [null, false] });
   assert.deepEqual(await told(2, now, null, true), { best: 'view', box: 'view', path, shown: [null, false] }, 'read before the level was known');
-  for (const n of [3, 4]) assert.equal((await told(n, now, null)).box, null, 'two players only');
+  for (const early of [false, true]) {
+    assert.deepEqual(await told(3, THREE_SIZES_LEVEL, null, early), { best: null, box: 'view', path, shown: [null, false] });
+    assert.equal((await told(3, THREE_SIZES_LEVEL - 1, null, early)).box, null);
+    assert.equal((await told(4, THREE_SIZES_LEVEL, null, early)).box, null);
+  }
   for (const early of [false, true]) assert.equal((await told(2, old, null, early)).box, null, 'an older server');
   // other sizes on the page: "find best size" is about the solve, and this box keeps its numbers
   assert.deepEqual(await told(2, now, { i: 2, path: act(0, 1) }), { best: null, shown: [2, false] });

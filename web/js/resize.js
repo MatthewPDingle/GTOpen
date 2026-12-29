@@ -20,6 +20,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
 
 /** The first server that compares sizes (see version.js). */
 export const SIZES_LEVEL = 61;
+export const THREE_SIZES_LEVEL = 75;
+export const canResize = (players, level) =>
+  (players === 2 && level >= SIZES_LEVEL) || (players === 3 && level >= THREE_SIZES_LEVEL);
 /** What the box compares until something else is typed, % of the pot. */
 export const USUAL = '25 33 50 75 125';
 /** Rest on a decision this long before the box starts by itself, and ask this
@@ -74,13 +77,20 @@ export function verdict(st, who) {
   return `Best here: ${rowName(best)}${also}, ${over}.`;
 }
 
-export const FIXED_TIP = 'Solves on from this decision with other sizes for the player to act, one solve per size. ' +
-  'Put a plus between sizes to give both at once (33+75), "a" is all-in, 3x is a raise to three times the bet. ' +
-  'Both players keep the ranges they bring here in the solve, and everything after this decision keeps the sizes from Setup. ' +
-  'So it compares sizes at this decision. It does not say how good the whole game would be with them: ' +
-  'if a player used another size here, both would get here with other hands. Your solve stays as it is.';
+function sizesTip(three, level) {
+  const players = three ? 'All three players' : 'Both players';
+  const locks = level >= THREE_SIZES_LEVEL
+    ? ' A manual lock keeps each hand’s play. Keep the bet leading to it in every menu. A locked decision needs its original menu.' : '';
+  const model = !three && level >= THREE_SIZES_LEVEL
+    ? ' A player model answers each new size from the play solved for that menu. Your trust setting guides the response. EV is against the model, as in Browse.' : '';
+  return 'Solves on from this decision with other sizes for the player to act, one solve per menu. ' +
+    'Put a plus between sizes to give both at once (33+75), "a" is all-in, 3x is a raise to three times the bet. ' +
+    `${players} keep the ranges they bring here in the solve, and later decisions keep the sizes from Setup. ` +
+    'So it compares sizes at this decision. It does not say how good the whole game would be with them. ' +
+    'With other sizes the players might get here with other hands. Your solve stays as it is.' + locks + model;
+}
 
-/** The box for the loaded two-player solve. `ctx`: posLabel(p); running(), the
+/** The box for the loaded solve. `ctx`: posLabel(p); running(), the
  *  solve itself runs; onScreen(); show(at) and back(), a solved menu on the
  *  page and the solve again; reread(), the decision on screen once more. */
 export function initResize(el, ctx) {
@@ -96,6 +106,7 @@ export function initResize(el, ctx) {
 
   const raises = view => view.actions.some(a => a.kind === 'fold');
   const sizable = view => view?.node_type === 'action' &&
+    (view.players.length === 2 || (view.players.length === 3 && view.solve && view.state)) &&
     (view.players[view.player].hands || []).some(h => h.reach > 1e-9);
   /** The request that is worked on, as far as its last answer. */
   const runs = () => S.again || (S.st?.running ? S.st : null);
@@ -239,7 +250,8 @@ export function initResize(el, ctx) {
   function progressHtml(run) {
     const n = run.menus.length, k = Math.min((run.at ?? 0) + 1, n);
     const how = run.exploit_pct != null ? `: accurate to ${run.exploit_pct.toFixed(2)}% of the pot, going to ${run.target_pct}%` : '';
-    return `solving ${esc(menuName(run.menus[k - 1]))}${n > 1 ? ` (${k}/${n})` : ''}${how}` +
+    const doing = run.answering ? 'answering the model at' : 'solving';
+    return `${doing} ${esc(menuName(run.menus[k - 1]))}${n > 1 ? ` (${k}/${n})` : ''}${how}` +
       (n > 1 ? `<div class="bsb-bar" role="progressbar" aria-label="Sizes solved" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${k - 1}"><i style="width:${(100 * (k - 1) / n).toFixed(1)}%"></i></div>` : '');
   }
 
@@ -287,8 +299,8 @@ export function initResize(el, ctx) {
       }
     }
     const html = `<div class="bs-browse-head"><button type="button" class="lock-toggle rz-toggle" id="rz-toggle" aria-expanded="${S.open}"><span class="lock-caret" aria-hidden="true">▸</span><b>Other bet sizes</b></button>` +
-      ` <span class="dim">${esc(who)}'s ${raises(S.view) ? 'raise' : 'bet'} here</span>` +
-      ` <button type="button" class="info-dot" data-tip-click aria-label="How other bet sizes are compared" data-tip="${esc(FIXED_TIP)}">?</button></div>${body}`;
+      ` <span class="dim">${esc(who)}'s ${raises(S.view) ? 'raise' : 'bet'} here${st?.model ? ' with the player model' : ''}</span>` +
+      ` <button type="button" class="info-dot" data-tip-click aria-label="How other bet sizes are compared" data-tip="${esc(sizesTip(S.view.players.length === 3, ctx.level?.()))}">?</button></div>${body}`;
     const get = q => el.querySelector(q);
     // asked again and again while it runs: only what is new is drawn, so the
     // cursor, the control the keyboard is on and an open tip stay

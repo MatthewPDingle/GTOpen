@@ -384,8 +384,12 @@ that stay (`raise_at`). The numbers are counted, not judged:
 (optional) is one player's own fold to a pot-size bet, the average of the
 streets. The same number as `fold_to_bet` gives a player who does not look at
 the size at all, which is how every model played until 1.85.1. A solve or a save
-keeps the locks a model gave it; only putting a model on uses these rules. Spots
-for four players have no models.
+keeps the locks a model gave it; only putting a model on uses these rules. For
+Browse's other bet sizes a heads-up solve also keeps the stats, aggressor and
+pot type (`PlayerModel`, optional in the save header and carried through lock
+undo and redo): each new menu gets its own model locks through the same
+`profile_from` walk, and older saves with model locks need the model applied
+again to compare sizes. Spots for four players have no models.
 
 ### Models with three players
 
@@ -394,7 +398,8 @@ for four players have no models.
 player of a solved three-player spot, by the rules above. In Browse it is the
 same Play as model as with two players, with a button for each seat that has a
 model in the Preflop Lab hand (`Browser.seatModel`, `modelOn`). Trust the read is
-for two players only.
+for two players only; comparing other bet sizes while a three-player model is on
+is not yet supported (`MwSolver::branch_at` refuses it clearly).
 
 - POST `/api/mw/profile_locks {player, stats, aggressor?, pot_type?, name?}`,
   players 0 to 2 in acting order. The reply is the heads-up one: `locked`,
