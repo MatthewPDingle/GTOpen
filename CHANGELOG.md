@@ -2,13 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.95.0 - 2026-12-29
+## 1.96.0 - 2026-12-29
 
 - Browse has a new box, "Other bet sizes", under "Find best size". At any decision after the flop it solves on from there with other sizes for the player to act and shows which one earns more. SHOW puts a size on the same page, with its hands, the answers to it and the streets after it. BACK TO THE SOLVE brings you back to where you were.
 - On the turn and the river an open box compares 25, 33, 50, 75 and 125% of the pot by itself where that is quick. On the flop, and in bigger spots, press COMPARE. Type your own sizes, "a" for all-in, or "33+75" to give both at once.
 - Both players keep the hands they bring to that decision in your solve. So it says which size does better there, and not how good the whole game would be with it: for that, "Find best size" solves the whole game once per size. Sizes too close to tell apart are called level.
 - Your solve, your locks and your saves stay as they are. It is for two players, and it says so when it cannot compare: while a solve runs, where the decision or one after it is locked, with a player model on, or after an action the solve hardly ever takes.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 444).
+
+## 1.95.0 - 2026-12-29
+
+- Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
+- A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
+- A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
 
 ## 1.94.1 - 2026-12-29
 

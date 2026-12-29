@@ -31,8 +31,9 @@ How the engine works is in `docs/technical_reference.md`, the data pool in
 
 ## Rules that hold everywhere
 
-- GitHub checks that a pull request builds, lints and is formatted. It runs no
-  tests, so run the ones the part's page names, and say which you ran.
+- GitHub checks that a pull request builds, lints and is formatted, and runs
+  the page tests (`node --test tools/test_*.mjs`). It runs no Rust tests, so run
+  the ones the part's page names, and say which you ran.
 - What the pages mark with a name or as the user's wish ("Pan, 2026-12-17",
   "the user's choice") is what the owner asked for. Do not undo it without
   asking.

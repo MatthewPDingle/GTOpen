@@ -5,7 +5,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 ## Units
 
 - **Preflop:** every amount is in big blinds, the blinds too. For $2/$5, enter a small blind of `0.4` and a big blind of `1`.
-- **Postflop bet sizes** are percentages of the pot. `33 75` offers two sizes, `a` means all-in, and `2.5x` means a raise multiple.
+- **Postflop bet sizes** are percentages of the pot. `33 75` offers two sizes, `a` means all-in, `a300` means all-in only where that is at most 300% of the pot, and `2.5x` means a raise multiple.
 - **Preflop Lab action labels** read in bb: "Raise 4 bb", "Call 3 bb", "3-bet 11 bb (2.75x)". A raise shows the total it goes to, a call shows what you add.
 
 ## Preflop Lab
@@ -75,6 +75,10 @@ With a hero seat chosen, the **trust** slider sets how far to trust your read on
 The solver works on a spot in proportion to how often hands reach it. The ranges behind an action the solution almost never takes (shown as `<0.1%` in the action strip) are not a strategy, and two solves of the same game can disagree completely there. The Preflop Lab marks these spots and says which action led off the solution.
 
 To study such a line, give that seat a player model that takes the action, then solve again. **How to study this line**, beside the title of such a spot, lists the steps for that exact action: which player type to pick, which tab and brush of its editor to use, then RE-SOLVE. The result is how to play against that player, not the equilibrium of the original game.
+
+## Setup/Solve Postflop
+
+**A tree from PioSOLVER.** Copy the tree's settings in PioSOLVER and paste them into the range box. Or pick **PioSOLVER tree…**, the last entry of the list beside the range tabs: its window also opens the `.txt` file they were saved in. The ranges, board, pot, stacks, rake and bet sizes go into Setup, for two players, and payouts or a side game of the spot before are switched off. A link under the ranges says what is not the same in GTOpen.
 
 ## Browse Postflop
 

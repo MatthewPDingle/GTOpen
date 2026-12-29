@@ -87,6 +87,7 @@ impl State {
                     self.street_bet[opp] * m
                 }
                 BetSize::AllIn => max_to,
+                BetSize::AllInUpTo(_) => panic!("no research menu has an all-in limit"),
             };
             values.push(value);
         }
