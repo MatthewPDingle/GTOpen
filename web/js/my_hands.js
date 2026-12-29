@@ -50,6 +50,7 @@ import {
   POTS, PARTS, FLOPS, STREETS, LOSSES, NOTES,
 } from './hand_filter.js';
 import { TAGS, NOTE_MAX, markOf, changed, isMarked, markWords } from './hand_mark.js';
+import { timeLeft } from './time_left.js';
 
 /** Said where a hand typed in has no ending. */
 const NO_END_TYPED = 'You did not say who won this hand. CHANGE THIS HAND adds it.';
@@ -267,14 +268,6 @@ export function busyText(run) {
   return `checking hands · flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
 }
 
-/** About how long is left, in words. */
-export function timeLeft(seconds) {
-  if (!(seconds > 0)) return '';
-  if (seconds < 90) return 'about a minute left';
-  if (seconds < 3600 * 1.5) return `about ${Math.round(seconds / 60)} min left`;
-  return `about ${(seconds / 3600).toFixed(1)} hours left`;
-}
-
 // ------------------------------------------------------------ ranges --
 
 // The job as the server takes it: the ranges written out.
@@ -402,6 +395,25 @@ const rulesOf = game => {
   return (h >>> 0).toString(36);
 };
 
+/** A preflop game whose seats can still gain more than this between them (bb a
+ *  hand) gets a tag: ten times the target of a solve. */
+export const ROUGH_GAP = 0.05;
+
+/** What the seats that the solver plays can still gain, together (bb a hand);
+ *  0 when it was not measured. Also 0 with a player model that rules only some
+ *  of its seat's play: what the seat gives away there is in the sum. */
+export function gameGap(game) {
+  const part = s => !s.frozen && s.profile && s.profile.response?.adaptive_from == null && (s.profile.buckets || []).some(b => !b);
+  return (game.seats || []).some(part) ? 0 : +game.publication?.gap_total || 0;
+}
+
+/** The tag of a game that is far from solved ('' for one that is close).
+ *  `then`: what that means where it is shown, and what to do about it. */
+export function roughTag(gap, then = 'So its play before the flop is rough, and so are the ranges it brings to the flop. Press RE-SOLVE in the Preflop Lab and let it run, then check your hands against it.') {
+  if (!(gap > ROUGH_GAP)) return '';
+  return ` <span class="mh-tag warn" data-tip="This game is only roughly solved: the seats the solver plays could still gain ${gap.toFixed(gap >= 1 ? 1 : 2)} bb a hand between them, and in a finished solve it is less than 0.005. ${then}">rough solve</span>`;
+}
+
 // The game a check ran against, in a few words.
 function gameInfo(game) {
   const cfg = game.config || {};
@@ -409,7 +421,7 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm, rules: rulesOf(game),
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, payouts: !!cfg.icm, rules: rulesOf(game), gap: gameGap(game),
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? `, tournament payouts${cfg.icm.bounties ? ' and bounties' : ''}` : ''}${sideGameName(cfg) ? `, ${sideGameName(cfg)}` : ''}`,
   };
 }
@@ -476,6 +488,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     tby: null,
     game: undefined, gameWhy: '', run: null, note: '', noteFor: null, old: false, addNote: '',
     opts: readOpts(store?.getItem(OPTS_KEY)), level: 0,
+    // can this GTOpen use a graphics card at all? (an older one does not say)
+    card: true,
     // the blocks of an opened hand the user folded to one line
     fold: readFold(store?.getItem(FOLD_KEY)),
   };
@@ -484,6 +498,8 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   const keepOpts = () => { try { store?.setItem(OPTS_KEY, JSON.stringify(S.opts)); } catch { /* kept for this visit only */ } };
   // an older GTOpen program takes no order and no GPU only: the choice is not shown
   const canChoose = () => S.level >= OPTS_LEVEL;
+  // without the part for graphics cards "GPU only" would stop every check
+  const gpuOnly = () => S.card && S.opts.gpuOnly;
   // what a check does with the flops of three players (`rowsOf`)
   const three = () => (S.level < THREE_LEVEL ? null : S.opts.three ? 'on' : 'off');
   let stopAsked = false;
@@ -502,7 +518,9 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
   async function loadSessions() {
     let wrong = null;
     try {
-      S.sessions = (await api.handsList()).sessions || [];
+      const list = await api.handsList();
+      S.sessions = list.sessions || [];
+      S.card = list.card !== false;
       S.old = false;
     } catch (e) {
       wrong = e;
@@ -1045,7 +1063,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       // the page shows what the check has: after a look at another session it has read a copy of its own
       if (S.name === name) { S.doc = doc; S.results = results; }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
-        canChoose() ? { order: S.opts.order, gpu_only: S.opts.gpuOnly } : {});
+        canChoose() ? { order: S.opts.order, gpu_only: gpuOnly() } : {});
       S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
       rebuild(); render(); renderSide();
       poll();
@@ -1100,7 +1118,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       if (hand && !doc.jobs?.[id] && threeOnFlop(hand, doc.pre?.[id])) await addThree(name, doc, [hand]);
       const job = doc.jobs?.[id];
       if (!job || stopAsked) { S.run = null; return void await finish(name); }
-      await api.handsRun(name, [unpackJob(job, doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: S.opts.gpuOnly } : {});
+      await api.handsRun(name, [unpackJob(job, doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: gpuOnly() } : {});
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -1967,7 +1985,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         const hands = n => `${many(n)} hand${n === 1 ? '' : 's'}`;
         const restTip = `Solves the flop${waiting === 1 ? '' : 's'} of the ${hands(waiting)} whose flop is not solved yet. Everything checked so far is kept.`;
         const bigTip = `The flop${big === 1 ? '' : 's'} of ${big === waiting ? (big === 1 ? 'this hand' : 'these hands') : `${many(big)} of these hands`} did not fit the graphics card last time. ` +
-          (S.opts.gpuOnly ? 'With GPU only ticked they are tried again, and left out again unless the card has more room now. Untick GPU only to solve them on the processor, which is slow.' : 'GPU only is not ticked, so this time they are solved on the processor, which is slow.');
+          (gpuOnly() ? 'With GPU only ticked they are tried again, and left out again unless the card has more room now. Untick GPU only to solve them on the processor, which is slow.' : 'GPU only is not ticked, so this time they are solved on the processor, which is slow.');
         const fresh = doc.hands.filter(h => !doc.pre[h.id]).length;
         const newBtn = !fresh ? '' : `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="new" ${off} data-tip="Checks the hands typed in since the last check. The others keep theirs, unless another game is open in the Preflop Lab now: then every hand is checked against that one.">CHECK THE ${fresh === 1 ? 'NEW HAND' : `${fresh} NEW HANDS`}</button></span>`;
         left = newBtn + (waiting ? `<span ${can || !other ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn primary sm" data-act="rest" ${other ? 'disabled' : ''} data-tip="${esc(restTip)}">CHECK THE REST · ${hands(waiting).toUpperCase()}</button></span>` +
@@ -1981,13 +1999,13 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
       left += `<span class="mh-opts"><span class="seg" role="group" aria-label="The order the flops are solved in">` +
         seg('quickest', 'QUICKEST FIRST', 'Solves the small flops first, so most hands are checked early and the long solves come last.') +
         seg('file', 'FILE ORDER', 'Solves the flops in the order of the hands in your file.') + `</span>` +
-        `<label class="chk" data-tip="Never solves a flop on the processor. A flop too big for the graphics card is left out and marked, and the check stops with a note if the card cannot be used. Without the tick such a flop is solved on the processor, which can take many minutes."><input type="checkbox" data-act="gpuonly" ${S.opts.gpuOnly ? 'checked' : ''}> GPU only</label>` +
+        (S.card ? `<label class="chk" data-tip="Never solves a flop on the processor. A flop too big for the graphics card is left out and marked, and the check stops with a note if the card cannot be used. Without the tick such a flop is solved on the processor, which can take many minutes."><input type="checkbox" data-act="gpuonly" ${S.opts.gpuOnly ? 'checked' : ''}> GPU only</label>` : '') +
         (three() ? `<label class="chk" data-tip="Solves the flops that three players saw too, after all the others. They take longer than a flop of two players. Without the tick each of these hands has its own button, CHECK THIS FLOP. A flop with four or more players is not checked."><input type="checkbox" data-act="three3" ${S.opts.three ? 'checked' : ''}> include 3-way flops</label>` : '') + `</span>`;
     }
     const g = run || !doc.pre ? S.game : doc.game;
     const how = `Before the flop every hand is walked down the game open in the Preflop Lab; a hand with fewer players is played from the later seats. A hand that ${three() ? 'two or three' : 'two'} players take to the flop then gets its own flop solve, with the ranges that reach it and the bet sizes really used. What a decision lost is what the best solved action is worth with your cards, less what yours is worth.`;
     const gameLine = g
-      ? `${doc.pre && !run ? 'Checked against' : 'Checks against'} the Preflop Lab game: <b>${esc(g.text)}</b>${g.models ? ' <span class="mh-tag" data-tip="A seat of this game plays a player model, so the check is against that table, not against GTO.">player model</span>' : ''}`
+      ? `${doc.pre && !run ? 'Checked against' : 'Checks against'} the Preflop Lab game: <b>${esc(g.text)}</b>${g.models ? ' <span class="mh-tag" data-tip="A seat of this game plays a player model, so the check is against that table, not against GTO.">player model</span>' : ''}${roughTag(g.gap)}`
       : S.game === undefined ? 'Looking at the game in the Preflop Lab…' : `<span class="warn">${esc(S.gameWhy || '')}</span>`;
     // another session's check is running: say so here too, with the way to it
     const elsewhere = other
@@ -2019,7 +2037,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
     const doc = S.doc;
     if (!doc) {
       els.main.innerHTML = `<div class="mh-empty"><h1>My Hands</h1><p>${S.name ? esc(S.note || 'Loading…')
-        : 'Drop a hand history file on the left. Each hand is checked against the solve, and the list shows where your play cost the most, worst first.'}</p></div>`;
+        : 'Drop a hand history file or enter a live hand. Each hand is checked against the solve, and the list shows where your play cost the most, worst first.'}</p></div>`;
       return;
     }
     const scored = S.rows.filter(r => r.score);

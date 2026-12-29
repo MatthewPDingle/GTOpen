@@ -40,6 +40,19 @@ game). Config shape (see `PreflopConfig` in
   their rake: when one does, change its rows and say so in the change log.
   A table's own rules (an ante, a forced straddle) are best read off a
   screenshot of the lobby or table, not an old hand history.
+- Which scenario a game comes from (`syncScenarioSelection`, after a refresh and
+  LOAD): a game does not keep the name, and its settings come back written out (a
+  stack for every seat, the sizes an empty box stood for). So the games are
+  compared that two scenarios build (`scenarioGame` in
+  `web/js/preflop_scenarios.js`), not what is in their boxes. A new box of the form
+  goes into `scenarioConfig` as into `config()`. Some sites have tables with the
+  same numbers: then the list names the one picked or saved last on this browser
+  (`gtopen-pfl-scenario` in localStorage). A game with older flop values
+  reads "Older flop values: <scenario>" there, as an entry of its own: picking the
+  scenario is how to get today's values, and a list fires nothing for the entry
+  that is chosen already. `node tools/test_preflop_saved.mjs`
+  builds, saves and opens every built-in one, `node tools/test_preflop_scenarios.mjs`
+  has the rule.
 - Rake type (the form's "Rake type", `web/js/preflop_rake.js`,
   `node tools/test_preflop_rake.mjs`): No Flop, No Drop is the default
   (`no_flop_no_drop: true`); Full is `no_flop_no_drop: false` and rakes every
@@ -221,7 +234,9 @@ solved equilibrium — solve a baseline first; returns `profile` + `implied`
 readback), `table` `{"seats":[{"frozen":bool,"profile":obj|null}...]}` (rule
 seats; a table where all non-hero seats are ruled makes a plain solve = hero
 max-exploit; 409 while running), `hero`, `lock`/`unlock`, `save`/`load`/`saves`
-(named baselines — save solved baselines, reloading beats re-solving),
+(named baselines — save solved baselines, reloading beats re-solving; a save
+keeps the last accuracy check when it was taken at the game's last round,
+`Measured` in `preflop/save.rs`, an optional field that an older GTOpen skips),
 `export` (send a HU flop node to the postflop solver).
 
 `HudStats` for `generate`: `vpip, pfr, threebet, fold_to_3bet, squeeze,
@@ -291,18 +306,20 @@ same number as the container rule in app.css). Narrower, it goes above the
 chart, so the chart never shrinks for it. Until the player folds or opens it,
 it is open beside the chart and folded above it. Their choice is kept in
 localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick.
+box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart but its numbers in the line under it
+([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and
 Space/Enter to pick hand classes (← and → only while a cell has its ring, else
 they [go along the line](browse-and-page.md#the-keys-that-walk-a-line)). Esc
-drops the picks. Freeze keeps every hand's exact strategy. Click a lock to go
-there, × to remove it, or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or
-Ctrl+Y) and Clear all. RE-SOLVE in this box solves the game on screen, even if
-the setup form has been edited. HERO, frozen seats and player models still
-constrain who can adjust. The pre-solved GTO charts and decisions with no
-strategy have no lock editor.
+drops the picks. Freeze keeps every hand's exact strategy, but for the hands
+that hardly ever came there (below). Click a lock to go there, × to remove it,
+or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y) and Clear all.
+RE-SOLVE in this box solves the game on screen, even if the setup form has been
+edited. HERO, frozen seats and player models still constrain who can adjust.
+The pre-solved GTO charts and decisions with no strategy have no lock editor.
 
 - Under `/api/preflop`, POST `lock` with `{"path":[0,0,0,1,0],"target":{"method":"least_loss","freqs":[0.7,0.2,0.1]}}`
   for BB facing a BTN raise when the menus are fold/open and fold/call/3-bet.
@@ -328,6 +345,20 @@ strategy have no lock editor.
   displayed percentages can move. `{"method":"hands","hands":[168,167],"freqs":[0,0,1]}`
   edits AA and AKs. Like Browse, the decision holds every other hand at its
   current play. Suits within a class share a strategy.
+- A seat that learns nothing more, with HERO on or frozen as solved, plays its
+  averages whatever a lock brings it, and a decision locked as solved plays the
+  lock. For a hand that hardly ever came to a decision the average is the play
+  of the first rounds, which was still random. So `settle_averages` (when a
+  seat is held) and `settled_average` (when a lock is made from the solve) in
+  `locks.rs` give such a hand the play the solve would make now, from its
+  regrets. "Hardly ever" is under 5% of the weight of the hand that came most
+  (`NEWCOMER`). It was measured with three seats, 100 bb and 500 rounds: the
+  button is made to open and faces a 3-bet, the others play as solved. What its
+  answer loses per hand: 1.68 bb before and 0.000 now for its usual 2.5 bb
+  open; for a 14 bb open the solve hardly uses 2.07 bb before, 1.92 at 0.1%,
+  0.17 at 1% and 0.035 at 5%. Without a lock no seat's EV moved by more than
+  0.00002 bb after 200 rounds. A held seat whose decision was locked all
+  through the solve keeps the lock's play there when the lock is taken off.
 - GET `locks` lists each path, line, actor, reachability, edited `hands` (when
   present) and whole-range action frequencies. `hand_freqs` is the mix of the
   edited hands if all of them play alike. POST `unlock` with a path, or
@@ -352,6 +383,17 @@ strategy have no lock editor.
   includes HERO's temporary freezes. The save indicator and the lock list
   each belong to their own revision, even when a model reset leaves zero
   iterations.
+- SAVED OR NOT is the server's word (`crates/server/src/preflop_saved.rs`, server
+  level 63): `status` and `session` have `saved`, the name of the save that holds
+  the game exactly as it is now, or null. It goes by the revision, which every
+  solve, lock and change of the table moves on, not by the number of iterations: a
+  solve after a lock can end at the round the save was made at. And it goes by the
+  size and time of the file, so a save that was deleted or written over names no
+  game. `save` returns the name as the list has it ("a" over "A" is one file on
+  macOS and Windows). `status.opened` is true from `load` to the next solve. The
+  page takes the name from every status (`takeSaved`). It does not poll while
+  nothing runs, so it asks once when the user comes back to it (`lookAgain`).
+  Without the field (an older server) it goes by what it did itself.
   `locks_moved` keeps OLD SOLVE
   visible until a new answer is published. Strip comparisons use the line
   visible before the first pending edit and last only on this page.

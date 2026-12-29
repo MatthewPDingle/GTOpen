@@ -25,9 +25,6 @@ export const splashConfig = value => {
 /** Whether a game needs a GTOpen program that knows splash pots. */
 export const usesSplash = cfg => splashAmount(cfg?.splash) > 0;
 
-/** Whether a saved scenario's splash is the form's (`cur` is the form). */
-export const sameSplash = (scenario, cur) => splashAmount(scenario?.splash) === splashAmount(cur?.splash);
-
 /** The form's box. `input` is the number input inside its label. */
 export function createSplashBox(input) {
   // the user's amount while tournament payouts hold the box at 0

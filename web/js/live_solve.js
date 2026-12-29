@@ -48,6 +48,12 @@ export function openBrowse({ st, target, tab, busy }) {
   return 'open';
 }
 
+/** A tree is open and no round has been played on it: every decision is an
+ *  even mix of its actions. Also a save of such a tree. */
+export function neverSolved(st) {
+  return !!st?.tree && st.state !== 'running' && !(st.iteration > 0);
+}
+
 /** 0.84 as "0.84%", 3.27 as "3.3%", 41.8 as "42%". */
 export function pctText(pct) {
   return `${pct.toFixed(pct < 1 ? 2 : pct < 10 ? 1 : 0)}%`;

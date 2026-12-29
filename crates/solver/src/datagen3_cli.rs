@@ -490,7 +490,7 @@ pub fn leaves3(o: &Opts) {
     let eq = Arc::new(EquityTable::standard());
     let s = PreflopSolver::load_game(game, eq).unwrap_or_else(|e| fail(format!("{game}: {e}")));
     // Only a plain solve's ranges are the game's own (the rule of `share_situation`).
-    if s.has_overrides() || s.hero.is_some() {
+    if !s.is_plain_solve() {
         fail(format!(
             "{game}: not a plain solve (it has a player model, a hero or a lock)"
         ));

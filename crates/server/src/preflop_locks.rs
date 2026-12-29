@@ -110,6 +110,14 @@ impl PfWrite {
         }
         Ok(s)
     }
+
+    /// The game was written to `path`. Returns the name of that save.
+    pub(super) fn saved(&self, path: &std::path::Path) -> Option<String> {
+        let save = PfSave::at(path, self.revision);
+        let name = save.as_ref().and_then(|s| s.name(self.revision));
+        lock_unpoisoned(&self.status).save = save;
+        name
+    }
 }
 
 impl Drop for PfWrite {

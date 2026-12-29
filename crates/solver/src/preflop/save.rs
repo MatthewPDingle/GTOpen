@@ -125,6 +125,37 @@ struct Header {
     /// file with a regret and a strategy arena of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     free_seats: Option<Vec<usize>>,
+    /// The last accuracy check of the solve (older saves have none, and an
+    /// older GTOpen does not look at it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Measured>,
+}
+
+/// What the last accuracy check of a solve found. A save keeps it, so that a
+/// game says how far its solve got when it is opened again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Measured {
+    /// The round it was taken at.
+    pub iteration: u32,
+    /// What each seat could still gain, and what a held one loses (bb).
+    pub gaps: Vec<f64>,
+    /// The sum over the seats that still learn.
+    pub gap_total: f64,
+    pub evs: Vec<f64>,
+    pub target_gap: Option<f64>,
+    /// Why the solve ended ("target_reached", "iteration_limit", "stopped").
+    pub stop_reason: String,
+}
+
+impl Measured {
+    /// Whether it was taken on this game as it is.
+    fn fits(&self, s: &PreflopSolver) -> bool {
+        self.iteration == s.iteration
+            && self.gaps.len() == s.n
+            && self.evs.len() == s.n
+            && (self.gaps.iter().chain(&self.evs)).all(|x| x.is_finite())
+            && self.gap_total.is_finite()
+    }
 }
 
 fn write_slice(w: &mut BufWriter<std::fs::File>, slice: &[f32]) -> Result<(), String> {
@@ -232,13 +263,20 @@ fn validate_header(s: &PreflopSolver, header: &Header) -> Result<(), String> {
 
 impl PreflopSolver {
     pub fn save_game(&self, path: &str) -> Result<(), String> {
+        self.save_measured(path, None)
+    }
+
+    /// Saves the game with the last accuracy check of its solve. One that was
+    /// taken at another round is left out.
+    pub fn save_measured(&self, path: &str, measured: Option<Measured>) -> Result<(), String> {
+        let measured = measured.filter(|m| m.fits(self));
         // Stage into `{path}.tmp`, then rename over the destination (the
         // idiom the server's report writer uses): creating the destination
         // directly truncates the previous valid save BEFORE the new bytes
         // exist, so disk-full or a kill mid-write destroyed the only copy.
         let tmp = format!("{path}.tmp");
         let res = self
-            .write_game(&tmp)
+            .write_game(&tmp, measured)
             .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| e.to_string()));
         if res.is_err() {
             std::fs::remove_file(&tmp).ok();
@@ -246,7 +284,7 @@ impl PreflopSolver {
         res
     }
 
-    fn write_game(&self, path: &str) -> Result<(), String> {
+    fn write_game(&self, path: &str, measured: Option<Measured>) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut w = BufWriter::new(file);
         let rnr = self.rnr_active();
@@ -309,6 +347,7 @@ impl PreflopSolver {
             table_locks_moved: self.table_locks_moved.then_some(true),
             trust: self.trust(),
             free_seats: free.map(|f| f.seats.clone()),
+            measured,
         };
         let hjson = serde_json::to_string(&header).map_err(|e| e.to_string())?;
         w.write_all(hjson.as_bytes()).map_err(|e| e.to_string())?;
@@ -336,6 +375,14 @@ impl PreflopSolver {
     }
 
     pub fn load_game(path: &str, eq: Arc<EquityTable>) -> Result<PreflopSolver, String> {
+        Self::load_measured(path, eq).map(|(s, _)| s)
+    }
+
+    /// A saved game, and the accuracy check it was saved with.
+    pub fn load_measured(
+        path: &str,
+        eq: Arc<EquityTable>,
+    ) -> Result<(PreflopSolver, Option<Measured>), String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut r = BufReader::new(file);
         let mut magic = [0u8; 12];
@@ -533,7 +580,8 @@ impl PreflopSolver {
             s.refresh_leaf_values();
             s.refresh_leaf3_values();
         }
-        Ok(s)
+        let measured = header.measured.filter(|m| m.fits(&s));
+        Ok((s, measured))
     }
 }
 
@@ -634,6 +682,50 @@ mod tests {
         out.extend(serde_json::to_vec(&header).unwrap());
         out.extend_from_slice(&bytes[end..]);
         std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn a_save_keeps_the_accuracy_it_was_measured_at() {
+        let mut s = fixture();
+        (0..20).for_each(|_| s.iterate());
+        let path =
+            std::env::temp_dir().join(format!("gtopen-measured-{}.gtop", std::process::id()));
+        let path = path.to_str().unwrap();
+        let found = Measured {
+            iteration: 20,
+            gaps: vec![0.25, 0.1, 0.05],
+            gap_total: 0.4,
+            evs: vec![-0.1, 0.0, 0.1],
+            target_gap: Some(0.005),
+            stop_reason: "stopped".into(),
+        };
+        let back = |m: Option<Measured>| {
+            s.save_measured(path, m).unwrap();
+            let (loaded, m) = PreflopSolver::load_measured(path, s.eq.clone()).unwrap();
+            assert_eq!(loaded.iteration, 20);
+            m
+        };
+        assert_eq!(back(Some(found.clone())), Some(found.clone()));
+        // taken before the last rounds, or no answer for this game: left out
+        for wrong in [
+            Measured {
+                iteration: 10,
+                ..found.clone()
+            },
+            Measured {
+                gaps: vec![0.4],
+                ..found.clone()
+            },
+            Measured {
+                evs: vec![f64::NAN; 3],
+                ..found.clone()
+            },
+        ] {
+            assert_eq!(back(Some(wrong)), None);
+        }
+        // a save without one, as an older GTOpen wrote them
+        assert_eq!(back(None), None);
+        std::fs::remove_file(path).ok();
     }
 
     #[test]

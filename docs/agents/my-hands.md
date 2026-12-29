@@ -90,7 +90,15 @@ another program may make room). CHECK THE REST carries the number of hands
 it is for, and beside it how many of them were left out as too big (Pan,
 2026-12-11: "It's unclear to me how many of My Hands I can Check The Rest
 for"). Pan's overnight check once crawled on the processor for hours
-after a driver crash; that is what GPU only is for.
+after a driver crash; that is what GPU only is for. A GTOpen without the part
+for graphics cards has no such box (`card` in GET `/api/hands`): there it would
+stop every check.
+
+The line that names the game gets a yellow tag "rough solve" (`roughTag`, also
+in Practice) when its seats could still gain more than `ROUGH_GAP` (0.05 bb a
+hand) between them. `gameGap` reads that from the session. It says nothing with
+a player model that rules only part of its seat's play, because what that seat
+gives away is in the sum.
 
 ## Three players on the flop
 

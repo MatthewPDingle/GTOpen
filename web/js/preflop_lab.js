@@ -15,11 +15,12 @@ import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
 import { initRangeCopy, classEntries } from './range_copy.js';
+import { createHandLine } from './hand_line.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
 import { createEvGrid } from './preflop_ev_grid.js';
-import { blindSizes, blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
+import { blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes, usualFoldToPot } from './postflop_context.js';
@@ -27,17 +28,18 @@ import { defaultGame } from './rangelab_ref.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
-import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from './preflop_ante.js';
-import { createSplashBox, sameSplash, usesSplash } from './preflop_splash.js';
-import { createSideGame, sameSideGame, usesSevenDeuce, usesSideGame } from './preflop_side_game.js';
-import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from './preflop_jam.js';
+import { anteBy, anteConfig, anteOf, usesBbAnte } from './preflop_ante.js';
+import { createSplashBox, usesSplash } from './preflop_splash.js';
+import { createSideGame, usesSevenDeuce, usesSideGame } from './preflop_side_game.js';
+import { JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, scenarioJamPct } from './preflop_jam.js';
 import { BRUSH_ACTIONS, DRAW_ORDER, pureBrush, setShare, brushParts, handBrush, brushText, rangeTotals, copyChart, pasteChart,
   wheelActions, nudgeHand, rememberMix, mixBrush, sameMix } from './preflop_brush.js';
-import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from './preflop_rake.js';
+import { RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, usesThreeBetRake } from './preflop_rake.js';
 import { estimateView } from './preflop_memory.js';
 import { SITE_SCENARIOS } from './preflop_sites.js';
+import { scenarioGame } from './preflop_scenarios.js';
 import { adaptiveFrom } from './model_defaults.js';
-import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
+import { statusChips as chipsFor, isStopping, runningLabel, endedLabel, noChart } from './preflop_status.js';
 import { actionKeys, pressed, walkByKeys } from './line_keys.js';
 
 // Same key as the Browse matrix (browse.js): fold blue, check/call green,
@@ -204,10 +206,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.nodeTitle.parentElement.after(studyPanel);
   const S = {
     built: false,
+    noGame: false,  // the server said that it holds none
     formCfg: null,  // visible settings at build/load; independent of saved model metadata
     builtCfg: null, // actual engine config, including a loaded game's original model
     staleGame: false, // the game on screen is not the server's: 'gone' (GTOpen was restarted) or 'other' (another one is open)
-    savedStamp: null, // revision persisted by SAVE GAME / load
+    savedStamp: null, // revision that is on the disk: SAVE GAME, a load, or the server says so
     savedName: null,  // on-disk name shown in the save chip
     cursor: [],     // action indices to the node being VIEWED
     lineP: [],      // the full line (cursor is always a prefix of it)
@@ -300,6 +303,18 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.saveGame.closest('.btn-row').after(saveChip);
   const saveStamp = () => lockBox.stamp || 'legacy';
   const gameSaved = () => S.savedStamp === saveStamp();
+  /** What to call the built game. (The form can hold another one by now.) */
+  const gameName = () => `${S.positions.length}-max ${JSON.parse(S.builtCfg).stack}bb`;
+  /** The server's word on it: the save that holds this very game, or null.
+   *  It knows what another window saved or solved, and of a file that is
+   *  gone. An older one says nothing. */
+  function takeSaved(name) {
+    const stamp = name === null ? null : saveStamp();
+    if (name === undefined || (stamp === S.savedStamp && name === S.savedName)) return;
+    S.savedStamp = stamp;
+    S.savedName = name;
+    renderSaveState();
+  }
   function renderSaveState() {
     saveChip.classList.toggle('hidden', canon.on);
     els.saveGame.classList.toggle('hidden', canon.on);
@@ -312,7 +327,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       saveChip.dataset.tip = 'A save stores the solved strategies.';
       return;
     }
-    const name = gameSaved() && S.savedName ? S.savedName : `${S.positions.length}-max ${els.stack.value}bb`;
+    const name = gameSaved() && S.savedName ? S.savedName : gameName();
     saveChip.innerHTML = `<span>${esc(name)}</span><span>·</span><span>iter ${lastIter}</span><span>·</span>` +
       `<b style="color:${gameSaved() ? '#8fbf8a' : '#e4c377'}">${gameSaved() ? 'saved' : 'unsaved'}</b>`;
     saveChip.dataset.tip = gameSaved()
@@ -647,7 +662,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
   })();
 
+  const handLine = createHandLine(els.grid);
+  // `switching`: the game that is being built or loaded, in words
   let checking = false, switching = false, starting = false;
+  let solveAsked = false; // from the click on SOLVE until the solve has started
   const lockBox = createPreflopLocks({
     els, cells: S.cells, api, toast,
     context: () => ({
@@ -749,29 +767,27 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // remembered numbers replace the zero the form is displaying
     ...icmControls.scenario(),
   });
+  // Two poker sites can have a table with the same numbers: then it is the one
+  // picked or saved last.
+  const LAST_SCENARIO = 'gtopen-pfl-scenario';
+  const rememberScenario = name => { try { localStorage.setItem(LAST_SCENARIO, name); } catch { /* storage full or off */ } };
+  /** The list names the scenario that builds the game on the form. */
   function syncScenarioSelection() {
-    const cur = currentScenario();
-    const same = s => Object.entries(cur).every(([k, v]) =>
-      k === 'smallBlind' || k === 'bigBlind' ? Math.abs(blindSizes(s).smallBlind / blindSizes(s).bigBlind - cur.smallBlind / cur.bigBlind) < 1e-9 :
-      k === 'positionSizes' || k === 'seatStacks' || k === 'seatBounties' ? JSON.stringify(s[k] || {}) === JSON.stringify(v) :
-      k === 'laterMult' || k === 'limperExtra' || k === 'multOop' || k === 'laterOop' ? String(s[k] || '') === String(v) :
-      k === 'callerMoney' ? !!s[k] === v :
-      k === 'jamPct' ? sameJam(s, cur) :
-      k === 'rakeType' ? sameRakeType(s, cur) :
-      k === 'ante' || k === 'anteBy' ? sameAnte(s, cur) :
-      k === 'splash' ? sameSplash(s, cur) :
-      k === 'sideGame' ? sameSideGame(s, cur, positionsFor(cur.players)) :
-      k === 'straddle' ? Number(s.straddle || 0) === v :
-      k === 'straddleType' || k === 'straddleSeat' || k === 'straddleFirst' || k === 'straddleAmounts' ? String(s[k] || '') === v :
-      k === 'opens' || k === 'mult' ? String(s[k]).replace(/\s/g, '') === String(v).replace(/\s/g, '') : s[k] === v);
-    const idx = SCENARIOS.findIndex(same);
-    if (idx >= 0) {
-      els.preset.value = String(idx);
+    const game = scenarioGame(currentScenario());
+    const fits = game ? SCENARIOS.filter(s => scenarioGame(s) === game) : [];
+    let last = null;
+    try { last = localStorage.getItem(LAST_SCENARIO); } catch { /* storage off */ }
+    const from = fits.find(s => s.name === last) || fits[0];
+    // An older game keeps its flop values when it is built again, and only
+    // picking its scenario gives the ones of today: then that one must not be
+    // chosen already, or picking it does nothing.
+    const older = from && !leafNets.today(+els.players.value, icmControls.config().icm);
+    const idx = older ? -1 : SCENARIOS.indexOf(from);
+    if (idx < 0) {
+      const own = els.preset.querySelector('option[value="-1"]') || els.preset.appendChild(new Option('', '-1'));
+      own.textContent = older ? `Older flop values: ${from.name}` : 'Current game (custom settings)';
     }
-    else {
-      if (!els.preset.querySelector('option[value="-1"]')) els.preset.add(new Option('Current game (custom settings)', '-1'));
-      els.preset.value = '-1';
-    }
+    els.preset.value = String(idx);
     if (els.scnDel) els.scnDel.classList.toggle('hidden', !(SCENARIOS[idx]?.mine));
   }
   function renderScenarios(selectName) {
@@ -816,7 +832,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }
   els.preset.addEventListener('change', () => {
     const s = SCENARIOS[+els.preset.value];
-    if (s) applyPreset(s);
+    if (s) { applyPreset(s); rememberScenario(s.name); }
     if (els.scnDel) els.scnDel.classList.toggle('hidden', !(s && s.mine));
     updateEstimate();
   });
@@ -826,6 +842,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (!name) return;
     try {
       await api.pfScenarioSave(name, { ...currentScenario(), realization: DEFAULT_REALIZATION });
+      rememberScenario(name);
       await loadScenarios(name);
       toast(`scenario "${name}" saved`);
     } catch (e) { toast(errText(e), true); }
@@ -1045,13 +1062,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         return false;
       }
       const message = discardMessage(doing, recovered ? {
-        running: recovered.state === 'running', unsaved: recovered.iteration > 0,
+        running: recovered.state === 'running', unsaved: recovered.iteration > 0 && !recovered.saved,
         count: recovered.lock_state?.lock_count ?? recovered.locks?.length,
       } : lost ? {} : {
         running: S.solveRunning, unsaved: S.built && lastIter > 0 && !gameSaved(), count: lockBox.count,
       });
       if (message && !confirm(message)) return false;
-      switching = true;
+      switching = doing;
+      renderNoChart();
       stopPolling(pollEpoch);
       ++refreshSeq;
       walk.forget();
@@ -1062,6 +1080,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       checking = false;
       if (switching) {
         switching = false;
+        renderNoChart();
         if (S.built && !S.staleGame) {
           startPolling();
           if (!canon.on) refresh();
@@ -1151,6 +1170,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       progressSet(100, 'built \u2713');
       setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
       lastIter = 0;
+      els.solve.textContent = 'SOLVE';
       renderSaveState();
       renderModelStrip();
       clearRightPanel(); // uniform pre-solve strategies aren't worth showing
@@ -1175,6 +1195,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     await initialGame;
     if (S.syncingSeats || starting || switching || heroBusy || lockBox.busy || S.solveRunning) return;
     els.solve.disabled = true;
+    solveAsked = true;
+    renderNoChart();
     try {
       await checkGame();
       if (!S.built || S.staleGame || S.formCfg !== JSON.stringify(config())) {
@@ -1199,7 +1221,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       }
       await solveTree(lockBox.stamp || undefined);
     } catch (e) { toast(errText(e), true); progressHide(); }
-    finally { els.solve.disabled = false; }
+    finally { els.solve.disabled = false; solveAsked = false; renderNoChart(); }
   });
 
   // The button beside the chart always re-solves the tree on screen. It
@@ -1286,7 +1308,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       && !heroBusy && !lockBox.busy && expected === lockBox.stamp;
     if (!S.built || lastIter < 1) return toast('solve something first — a save stores the solved strategies', true);
     if (pendingChanges().length) return toast('APPLY the unapplied table changes first — SAVE stores the engine’s table', true);
-    const def = `${S.positions.length}-max ${els.stack.value}bb iter${lastIter}`;
+    const def = `${gameName()} iter${lastIter}`;
     const raw = window.prompt('save game as…', def);
     if (!raw || !raw.trim()) return;
     const name = sanitizeGameName(raw);
@@ -1313,10 +1335,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         return;
       }
       S.savedStamp = saveStamp(); // it IS the on-disk copy now
-      S.savedName = name;
+      S.savedName = out.saved ?? name; // a file that was there keeps its capitals
       renderSaveState();
-      toast(`game saved — "${name}" (iter ${out.iteration})`);
+      toast(`game saved — "${S.savedName}" (iter ${out.iteration})`);
       refreshSavedGames();
+      startPolling(); // drops a status read from before the file was there
     } catch (e) { if (noGame(e)) gameChanged('gone'); else toast(e.message, true); }
     finally { els.saveGame.textContent = 'SAVE'; renderSaveState(); }
   });
@@ -1481,6 +1504,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (lockBox.stamp && lockStamp(st) !== lockBox.stamp) return;
     S.syncingSeats = false;
     S.solveFrom = null;
+    takeSaved(st.saved);
     if (st.multiway_equity_model !== undefined && st.multiway_equity_model !== S.multiwayModel) {
       S.multiwayModel = st.multiway_equity_model;
       renderModelStrip();
@@ -1534,7 +1558,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const shown = publishedIteration(st);
     // each fact once: the progress bar has a running solve's iteration and
     // gap, the size line has memory and the planned engine (preflop_status.js)
-    statusChips.replaceChildren(...chipsFor(st, { positions: S.positions, formEngine: S.formEngine })
+    statusChips.replaceChildren(...chipsFor(st, {
+      positions: S.positions, formEngine: S.formEngine, stopping: isStopping(st, S.stopRequested),
+    })
       .map(chip => statusChip(chip.label, chip.tip)));
     const warnings = [err, realizationNote, st.preview_note || ''].filter(Boolean);
     statusWarn.textContent = warnings.join(' \u00b7 ');
@@ -1647,6 +1673,20 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }, { passive: false });
   new ResizeObserver(updateRibbonScroll).observe(els.ribbon);
 
+  /** What to do next, in the chart's place while there is no chart. Where the
+   *  line above it says what is wrong, that is enough. */
+  function renderNoChart() {
+    const say = S.view || (S.staleGame && !canon.on) ? null : noChart({
+      canonical: canon.on, charts: canon.summary?.total,
+      doing: switching, empty: S.noGame, built: S.built,
+      running: solveAsked || starting || S.solveRunning, iteration: lastIter, button: els.solve.textContent,
+    });
+    const [title, text] = els.empty.children;
+    if (say && title.textContent !== say.title) title.textContent = say.title; // only on change: this runs on every poll
+    if (say && text.textContent !== say.text) text.textContent = say.text;
+    els.empty.classList.toggle('hidden', !say);
+  }
+
   function clearRightPanel() {
     ++refreshSeq;
     walk.forget();
@@ -1665,6 +1705,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderStudy();
     renderExportCard();
     hideGrid();
+    renderNoChart();
   }
 
   let refreshSeq = 0;
@@ -1718,7 +1759,17 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     let st;
     try { st = await api.pfStatus(); } catch { return; } // the request itself will say what is wrong
     if (lockBox.stamp && st.session_id !== lockBox.session) gameChanged(lostTo(st));
+    else if (lockStamp(st) === lockBox.stamp) takeSaved(st.saved); // BUILD and LOAD ask before an unsaved game goes
   }
+
+  // An idle page asks nothing. Another window can have saved the game, solved
+  // it on or closed it since, or its save can be gone: so it asks once when
+  // the user comes back to it.
+  function lookAgain() {
+    if (S.built && !S.staleGame && S.polling === null && !checking && !switching && !starting && !document.hidden) startPolling();
+  }
+  window.addEventListener('focus', lookAgain);
+  document.addEventListener('visibilitychange', lookAgain);
 
   // The game on screen is not the server's any more. Everything that acts on
   // it goes dead, but the form stays the user's: SOLVE, BUILD and LOAD open
@@ -1984,6 +2035,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function renderNode() {
     const v = S.view;
+    renderNoChart();
     previewBanner.textContent = publicationLabel(v.publication);
     // a line the solution (almost) never plays is not solved: a warning icon by the title says so, in words
     const lineWarning = canon.on || v.strategy_note ? null : lineNote(lineStatus(v));
@@ -2019,6 +2071,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return;
     }
     let continuation = null;
+    if (v.kind !== 'action' || canon.on) handLine.clear();
     if (v.kind === 'action') {
       const colors = actionColors(v.actions);
       // headline: who acts, and what (if anything) they're facing
@@ -2036,9 +2089,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.remove('hidden');
       paintGrid();
       renderLegend(v, colors);
-      els.gridCap.innerHTML =
-        `Showing <b>${esc(shown(v.actor_pos))}</b>. Hover a hand for exact numbers.`;
-      if (canon.on) {
+      if (!canon.on) {
+        els.gridCap.innerHTML = '<div class="pfl-hand"></div>';
+        handLine.show(els.gridCap.firstElementChild, S.cursor.join('/'),
+          `Showing <b>${esc(shown(v.actor_pos))}</b>. Point at a hand, or tap it, for exact numbers.`);
+      } else {
         els.gridCap.innerHTML =
           `Grid = <b>${esc(v.actor_pos)}</b>'s pre-solved GTO chart at this point (${esc(v.game.label)} · ${esc(v.game.variant_label)} · ${esc(v.game.depth)} bb)` +
           (v.chart ? `: <b>${esc(v.chart.family_label)}</b>, ${esc(v.chart.label)}` : '') +
@@ -3923,6 +3978,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   });
 
   function hideGrid() {
+    handLine.clear();
     els.grid.classList.add('hidden');
     els.fillSeg.classList.add('hidden');
     els.copyRange?.classList.add('hidden'); // nothing to copy without a chart
@@ -4095,6 +4151,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.canonGame.innerHTML = '';
       els.canonNote.innerHTML = 'No chart files found on this computer. Put <code>data.js</code> and <code>cash-data.js</code> in ' +
         sm.dirs.map(d => `<code>${esc(d)}</code>`).join(' or ') + ', then pick “Pre-solved GTO charts” again.';
+      renderNoChart();
       return;
     }
     els.canonGame.innerHTML = sm.games.map(g => `<option value="${esc(g.tag)}">${esc(g.label)}</option>`).join('');
@@ -4179,9 +4236,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     await versionReady;
     let sess;
     try { sess = await readSession(); } catch { return; }
-    if (!sess) { knownEmpty = true; return; }
+    if (!sess) { knownEmpty = S.noGame = true; renderNoChart(); return; }
     try {
-      await applyLoadedGame('current session', sess, { quiet: true, onDisk: false });
+      await applyLoadedGame(sess.saved || 'current session', sess, { quiet: true, onDisk: !!sess.saved });
       els.buildInfo.textContent = 'session resumed';
       if (sess.state === 'running') { progressSet(0, 'solving'); }
     } catch (e) { console.warn('could not adopt the preflop session', e); }

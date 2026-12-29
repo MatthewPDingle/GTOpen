@@ -666,6 +666,34 @@ fn a_shared_solve_ends_when_the_user_wants_the_solver() {
     assert!(rounds.get() <= 4, "it looked {} times", rounds.get());
 }
 
+/// A flop on the list waits while Browse compares bet sizes, also when nobody
+/// pressed for it.
+#[test]
+fn a_shared_solve_waits_for_bet_sizes_compared_by_themselves() {
+    let app = AppState {
+        share: ShareState::at(temp("sizes"), "http://127.0.0.1:9".into()),
+        ..Default::default()
+    };
+    let share = &app.share;
+    let s = situation();
+    share.keep(s.clone());
+    with_pool(share);
+    offer(
+        share,
+        &spot_of(&s, "AsKd7c"),
+        &["AsKd7c".to_string()],
+        "postflop",
+    );
+    let mut w = worker();
+    *lock_unpoisoned(&share.last_busy) = Instant::now() - QUIET;
+    app.resize.pretend_running();
+    assert!(!busy(&app), "it makes way itself");
+    assert!(!tick(&app, &mut w));
+    assert_eq!(w.queue.len(), 1);
+    assert!(lock_unpoisoned(&share.last_busy).elapsed() < QUIET);
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
 /// The whole way on the CPU (a minute or more, so not in the usual run):
 /// `cargo test --release -p server share -- --ignored --nocapture`. With
 /// `GTOPEN_SOLVE_CLI` naming a built solve-cli, the file is also put through

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { JAM_PCT_BEFORE, JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, sameJam, scenarioJamPct } from '../web/js/preflop_jam.js';
+import { JAM_PCT_BEFORE, JAM_PCT_DEFAULT, jamConfig, jamPct, jamPctOf, scenarioJamPct } from '../web/js/preflop_jam.js';
 
 // The box: a percent, or off when empty, 100 or nonsense.
 assert.equal(jamPct('30'), 30);
@@ -45,10 +45,6 @@ for (const v of ['30', '85', '12.5', '']) {
 assert.equal(scenarioJamPct({}), 85);
 assert.equal(scenarioJamPct({ jamPct: 30 }), 30);
 assert.equal(scenarioJamPct({ jamPct: '' }), '');
-assert.equal(sameJam({}, { jamPct: 85 }), true);
-assert.equal(sameJam({}, { jamPct: 30 }), false);
-assert.equal(sameJam({ jamPct: '' }, { jamPct: '' }), true);
-assert.equal(sameJam({ jamPct: 30 }, { jamPct: '30' }), true);
 assert.equal(JAM_PCT_DEFAULT, 30);
 
 // The form: one row with the three raise controls, new games at 30, and no

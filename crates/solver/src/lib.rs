@@ -41,6 +41,7 @@ pub mod query;
 pub mod range;
 pub mod reasons;
 pub mod report;
+pub mod resize;
 pub mod rnr;
 pub mod save;
 pub mod scratch;
