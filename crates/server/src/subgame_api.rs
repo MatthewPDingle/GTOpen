@@ -503,7 +503,13 @@ mod tests {
         let bytes = to_bytes(reply.into_body(), 4 << 20).await.unwrap();
         assert_eq!(code, expected, "{path} {}", String::from_utf8_lossy(&bytes));
         if code.is_success() {
-            serde_json::from_slice(&bytes).unwrap()
+            let mut reply: Value = serde_json::from_slice(&bytes).unwrap();
+            if path == "/api/node" {
+                // names how the solve stands (`resize::standing`): new after
+                // every refinement and undo, also when the play is the same
+                reply.as_object_mut().unwrap().remove("state").unwrap();
+            }
+            reply
         } else {
             Value::String(String::from_utf8(bytes.to_vec()).unwrap())
         }
