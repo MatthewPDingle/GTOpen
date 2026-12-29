@@ -1,6 +1,7 @@
 # Tests are not run here: the release suite is slow (thin LTO, codegen-units=1)
 # and the GPU suites need a card. Run `cargo test --release -p solver` locally
-# before a release.
+# before a release. The one exception is the last job: a few quick tests of the
+# code only ARM processors run.
 name: Build
 
 on:
@@ -85,3 +86,25 @@ jobs:
       # The gpu feature is not linted here.
       - name: Lint the workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  # Apple silicon Macs run some sums written for ARM processors only, which the
+  # jobs above never compile. The tests hold them to the plain loops bit for bit.
+  arm:
+    name: ARM code (Macs)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: -C target-cpu=generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: linux-arm
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: Test the sums
+        run: cargo test -p solver --lib --locked -- preflop::pairwise batched_equities_match_scalar_bits
