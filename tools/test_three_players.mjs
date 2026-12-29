@@ -51,6 +51,9 @@ for (const [fn, url] of [
   [() => api.lockHistory(), 'GET /api/mw/locks/history'],
   [() => api.lockUndo(), 'POST /api/mw/locks/undo'],
   [() => api.lockRedo(), 'POST /api/mw/locks/redo'],
+  [() => api.profileLocks(2, {}, 1, null, 'Nit'), 'POST /api/mw/profile_locks'],
+  [() => api.profileLocksClear(2), 'DELETE /api/mw/profile_locks?player=2'],
+  [() => api.profileLocksClear(), 'DELETE /api/mw/profile_locks'],
 ]) {
   await fn();
   assert.equal(last(), url);
@@ -108,8 +111,11 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
   const { Browser, solvesEnded } = await import('../web/js/browse.js');
   const prevDoc = globalThis.document;
   const mkEl = tag => ({
-    tag, className: '', innerHTML: '', textContent: '', dataset: {},
+    tag, className: '', _html: '', textContent: '', dataset: {}, attrs: {},
     style: {}, children: [], _listeners: {},
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = v; if (!v) this.children = []; },
+    setAttribute(k, v) { this.attrs[k] = v; },
     classList: {
       _s: new Set(),
       toggle(k, v) {
@@ -480,6 +486,62 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     globalThis.document.createTextNode = prevCreateTextNode;
     assert.match(foot3.children[0].dataset.tip, /BB and CO's earlier play stays free/, '3-way keep-earlier tooltip names both opponents');
     assert.match(foot3.children[0].dataset.tip, /everyone may change/);
+
+    // 3-way LOCKS bar renders seat 2 models cleanly, never shows HU trust dial,
+    // and removes a single player's model via DELETE /api/mw/profile_locks?player=2.
+    setSpotPlayers(3);
+    const bar3 = mkEl('div');
+    const barTop = mkEl('div');
+    let dialCalled = 0;
+    const barBrowser = mkBrowser({
+      locksBar: bar3,
+      browseTop: barTop,
+      staleNote: null,
+      locksView: { locks: [], profile: [0, 0, 12] },
+      lockLabels: [],
+      lockCells: new Map(),
+      pendingLockEdits: 0,
+      path: [],
+      player: 0,
+      villainLocked: null,
+      modelDial: () => { dialCalled++; return { label: 'trust 100%', open: false }; },
+      renderStaleNote: () => {},
+      renderVillainLocks: () => {},
+      setLockHistory: () => {},
+      noteLockEdit: () => {},
+      refresh: async () => {},
+      fail: e => { throw e; },
+      view: {
+        node_type: 'action',
+        player: 0,
+        pot: 10,
+        board: ['Ks', '7h', '2d'],
+        actions: [{ kind: 'check', label: 'Check' }],
+        players: [{ hands: emptyHands }, { hands: emptyHands }, { hands: emptyHands }],
+        live: [true, true, true],
+        history: [],
+      },
+    });
+    barBrowser.syncVillainLocked({ profile_players: [2] });
+    assert.equal(barBrowser.villainLocked, null, '3-way never arms HU villainLocked');
+    barBrowser.renderLocksBar();
+    assert.equal(bar3.style.display, 'flex', 'seat 2 profile alone keeps LOCKS bar visible');
+    assert.equal(dialCalled, 0, '3-way never opens HU trust dial');
+    const chips3 = bar3.children.filter(c => c.className.includes('lb-chip'));
+    assert.equal(chips3.length, 1);
+    assert.match(chips3[0].children[0].textContent, /^BTN · every decision/);
+    assert.ok(!bar3.children.some(c => c.className === 'lb-note' && c.textContent === 'none'), 'no bogus none badge');
+    // Removing P3 model calls 3-way endpoint with ?player=2
+    replies = { '/api/mw/profile_locks?player=2': { cleared: 12, history: { undo: [], redo: [], profile_players: [] } } };
+    const xBtn = chips3[0].children.find(c => c.className === 'lb-x');
+    assert.ok(xBtn);
+    await xBtn._listeners.click();
+    assert.equal(last(), 'DELETE /api/mw/profile_locks?player=2');
+    // Two models (P1 + P3) count as 2 and show clear all
+    barBrowser.locksView = { locks: [], profile: [8, 0, 12] };
+    barBrowser.renderLocksBar();
+    assert.equal(bar3.children.filter(c => c.className.includes('lb-chip')).length, 2);
+    assert.ok(bar3.children.some(c => c.textContent === 'clear all'), 'clear all shown for two 3-way models');
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;

@@ -57,7 +57,7 @@ side_gains?}`;
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
+preserving suit isomorphism), `profile_locks` ([player models](#models-with-three-players)), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
 it comes in ([solving.md](solving.md#stop-in-the-middle-of-a-round-and-the-solve-after-it)). ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
@@ -186,7 +186,8 @@ holds the whole solve.
 ## Player models after the flop
 
 Player models after the flop (`PostflopStats`, `crates/solver/src/query.rs`;
-used only by Play as model, `/api/profile_locks`, and vs-villain reports):
+used only by Play as model, `/api/profile_locks`, `/api/mw/profile_locks` and
+vs-villain reports):
 `cbet[3]`, `fold_to_bet[3]`, `raise_bet`, then `lead` (bets first into the
 player who made the last bet or raise and has not checked since) and `stab`
 (bets without the initiative once that player checked, this street or by
@@ -222,7 +223,42 @@ that stay (`raise_at`). The numbers are counted, not judged:
 streets. The same number as `fold_to_bet` gives a player who does not look at
 the size at all, which is how every model played until 1.85.1. A solve or a save
 keeps the locks a model gave it; only putting a model on uses these rules. Spots
-for three and four players have no models.
+for four players have no models.
+
+### Models with three players
+
+`MwSolver::lock_profile` and `lock_profile_context`
+(`crates/solver/src/multiway/profile.rs`) put the same `PostflopStats` on one
+player of a solved three-player spot, by the rules above. The page has no
+button for it yet.
+
+- POST `/api/mw/profile_locks {player, stats, aggressor?, pot_type?, name?}`,
+  players 0 to 2 in acting order. The reply is the heads-up one: `locked`,
+  `rows` (target and achieved), `root_evidence?`, `history`.
+- Each player has a model of their own. A new one replaces that player's alone,
+  so two can be modeled while the third answers both. Locks the user set win and
+  stay (their labels do not start with `profile:`).
+- DELETE `/api/mw/profile_locks` takes all models off, with `?player=` or
+  `{"player": …}` that player's alone (`clear_profile_locks`,
+  `clear_profile_locks_for`). Both routes are one undoable edit and answer 409
+  while a solve runs. `profile` in `locks/list` has three counts here.
+- What a third player adds: only a raise of the player's OWN bet counts as 27%
+  of its size, for who comes in cold it is a bet like any other. A player who is
+  all-in no longer has the initiative. Everyone who acts before the last to bet
+  can lead into them.
+- Read `achieved`, not the profile. In 16 bits a model misses as heads-up (a
+  river after 1,000 rounds: folds 51% of 73%, heads-up 47% of 70%). A card
+  solves in 32 bits when they fit, and there it meets its percentages.
+- Saves: a small one keeps no traces for three players, so put models on before
+  saving. All locks go in the header, which may take 128 MiB here: a flop with
+  two models was over it at 55 combos a player.
+- `profile.rs` shares the bet-size and fold/raise formulas of `query.rs` directly,
+  and `PostflopStats::validate` checks all base rates (`cbet`, `fold_to_bet`,
+  `raise_bet`, `donk`) are finite and in `0..=100`.
+
+Tests: `cargo test -p solver --release --test multiway_profile`, `cargo test -p
+server --release --bin gto-server -- profile_lock_api`, and with a card `cargo
+test -p solver --release --features gpu --test multiway_profile -- --ignored`.
 
 ## Setup and the held spot
 

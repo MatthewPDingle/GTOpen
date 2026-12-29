@@ -304,7 +304,7 @@ pub fn save_small(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> 
         None => MAGIC_SMALL,
     };
     write_head(&mut w, magic, &hdr)?;
-    // without traces (`pack.rs`): there are no player models for three
+    // without traces (`pack.rs`): small saves for three players do not keep trace shares
     pack::write(s, s.algo, s.iteration, false, &mut w)?;
     w.flush().map_err(|e| e.to_string())
 }
