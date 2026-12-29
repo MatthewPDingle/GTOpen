@@ -377,6 +377,7 @@
         <label class="chk" style="font-size:11px" id="rep-villain-row" data-tip="Solves each flop once more against the player model of your Preflop Lab export, so the report shows how to play against that player."><input type="checkbox" id="rep-vsvillain"> Against a player model</label>
         <label class="pfl-row" style="font-size:11px" id="rep-villain-trust-row" data-tip="How sure you are of the player model: at p% the player follows it p% of the time and otherwise plays like a solver. 100% = max exploit, 0% = GTO. Below 100% each flop also records the EV against the read and in the worst case.">Trust the read % <input type="number" id="rep-villain-trust" value="100" min="0" max="100" step="5" style="width:64px"></label>
         <div id="rep-estimate" class="rep-estimate hidden"></div>
+        <div id="rep-card-warn" class="rep-card-warn hidden" role="status"></div>
         <div class="btn-row">
           <button id="rep-run" class="btn primary">RUN REPORT</button>
           <button id="rep-stop" class="btn danger hidden" data-tip="Stops the report that is running. Its finished flops are kept. The next report in the queue then starts.">STOP</button>

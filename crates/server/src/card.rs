@@ -37,7 +37,16 @@ pub(crate) fn take(stop: &Arc<AtomicBool>, waits: impl FnOnce()) -> CardUse<'sta
     CARD.take(stop, waits)
 }
 
+/// Whether a solve uses the card now.
+pub(crate) fn in_use() -> bool {
+    CARD.in_use()
+}
+
 impl Users {
+    fn in_use(&self) -> bool {
+        !lock_unpoisoned(&self.0).is_empty()
+    }
+
     fn take(&self, stop: &Arc<AtomicBool>, waits: impl FnOnce()) -> CardUse<'_> {
         let mut waits = Some(waits);
         loop {
@@ -73,6 +82,18 @@ impl Drop for CardUse<'_> {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn the_card_is_in_use_until_the_last_solve_has_ended() {
+        let card = Users::default();
+        let [one, two] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+        assert!(!card.in_use());
+        let (first, second) = (card.take(&one, || ()), card.take(&two, || ()));
+        drop(first);
+        assert!(card.in_use());
+        drop(second);
+        assert!(!card.in_use());
+    }
 
     #[test]
     fn a_solve_waits_for_a_stopped_one_only() {
