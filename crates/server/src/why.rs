@@ -132,8 +132,9 @@ pub(crate) fn conflict(msg: &str) -> ApiError {
     (StatusCode::CONFLICT, msg.to_string())
 }
 
-const MOVED: &str = "the strategies changed while this was being worked out";
-const SUPERSEDED: &str = "a newer request replaced this one";
+pub(crate) const SOLVING: &str = "a solve is running: stop it or let it finish first";
+pub(crate) const MOVED: &str = "the strategies changed while this was being worked out";
+pub(crate) const SUPERSEDED: &str = "a newer request replaced this one";
 
 pub(crate) async fn why_view(
     state: State<Arc<AppState>>,
@@ -150,9 +151,7 @@ async fn why_split(
 ) -> Result<Arc<ReasonsView>, ApiError> {
     let (solver, lock_gen) = crate::session_solver(&state)?;
     if lock_unpoisoned(&state.status).busy() {
-        return Err(conflict(
-            "a solve is running: stop it or let it finish first",
-        ));
+        return Err(conflict(SOLVING));
     }
     let me = state.why.newest.fetch_add(1, Ordering::SeqCst) + 1;
     let app = state.clone();

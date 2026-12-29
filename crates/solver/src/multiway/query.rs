@@ -280,7 +280,7 @@ fn build_history(
     Ok((history, idx, dealt))
 }
 
-fn perm_index(spot: &super::game::MwSpot, perm: &[u8; 4]) -> Result<usize, String> {
+pub(super) fn perm_index(spot: &super::game::MwSpot, perm: &[u8; 4]) -> Result<usize, String> {
     spot.suit_perms
         .iter()
         .position(|pm| pm == perm)
