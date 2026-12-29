@@ -3,8 +3,9 @@
 //
 // A report solves the spot in SETUP on many flops, one report at a time. The
 // form says which spot that is, how long it will likely take (the server's
-// guess from an earlier report: POST /api/reports/estimate) and, while a
-// report runs, adds the new one to a queue (POST /api/reports/queue).
+// guess from an earlier report: POST /api/reports/estimate), what of it does not
+// fit on the graphics card (POST /api/reports/card) and, while a report runs,
+// adds the new one to a queue (POST /api/reports/queue).
 
 import { positionLabel } from './positions.js';
 import { prizeLabel } from './postflop_side_game.js';
@@ -38,7 +39,7 @@ export function durationWords(seconds) {
 
 /**
  * The form's time line from an estimate reply ({flops, estimate?: {seconds,
- * basis, from}}): {text, tip}, or null when the server has nothing to go by.
+ * basis, from}}): {text, tip, rough}, or null when the server has nothing to go by.
  */
 export function estimateLine(reply) {
   const e = reply?.estimate;
@@ -47,12 +48,51 @@ export function estimateLine(reply) {
   if (!words) return null;
   const from = e.from ? `“${e.from}”` : 'an earlier report';
   if (e.basis === 'same') {
-    return { text: `Takes about ${words}`, tip: `Going by ${from}, a report of this same spot on this PC.` };
+    return { text: `Takes about ${words}`, rough: false, tip: `Going by ${from}, a report of this same spot on this PC.` };
   }
   return {
     text: `Takes roughly ${words}`,
+    rough: true,
     tip: `Going by ${from}, the newest report on this PC. It is another spot or another kind of run, so this is only a rough guide.`,
   };
+}
+
+/**
+ * The form's warning that the graphics card cannot hold all of a run: {text,
+ * tip, now}, or null when it can or there is none. `reply` is the answer of
+ * POST /api/reports/card ({short: null | {flops, over, after, step, need_gb,
+ * room_gb, room}}, report_card.rs), `body` the run it was asked about. `now`:
+ * an empty card would do better.
+ */
+export function cardWarning(reply, body) {
+  const s = reply?.short;
+  if (!s || !(s.over + s.after > 0)) return null;
+  const why = s.step === 'why';
+  const step = why ? 'the second solve for WHY' : 'the answer to the player model';
+  const upTo = why ? 'up to ' : '';   // only a flop where a player bets nearly always gets one
+  const flops = n => (n < s.flops ? `${n} of the ${s.flops} flops` : `all ${n} flops`);
+  const card = s.room === 'most' ? 'on your graphics card' : 'in what is free on your graphics card now';
+  const there = `${num(s.room_gb)} GB`;
+  const room = { others: `${there} is free`, beside: `the solve that is running leaves ${there}` }[s.room] || `GTOpen can use ${there}`;
+  const one = s.over === 1;
+  const slower = 'on the processor, many times slower';
+  // the line on the form is short: the rest is in its tip and in RUN REPORT's question
+  let short = s.over && s.over === s.flops ? `none of the ${s.flops} flops fits ${card}, so all will run ${slower}`
+    : s.over ? `${flops(s.over)} ${one ? 'does' : 'do'} not fit ${card} and will run ${slower}`
+    : `on ${upTo}${flops(s.after)} ${step} does not fit ${card} and will run ${slower}`;
+  if (body?.sweep) short = `with the smallest bet size, ${short}`;
+  short = short[0].toUpperCase() + short.slice(1);
+  const more = [
+    s.over && s.after && `On ${upTo}${s.after} more, ${step} does not fit either`,
+    `${s.over && !one ? 'They need' : 'It needs'} up to ${num(s.need_gb)} GB of the card's memory, and ${room}`,
+    s.room === 'others' && 'Closing other programs that use the card, such as a game, can help',
+    s.room === 'beside' && 'It is quicker to start the report when that solve has ended',
+    'Fewer bet sizes or narrower ranges make a flop smaller',
+    s.after && why && 'Without Explain the bets (WHY) there is no second solve',
+    s.after && body?.villain?.trust < 1 && 'At 100% trust the answer to the player model needs less',
+    'The results are as accurate either way',
+  ];
+  return { text: `${short}.`, tip: more.filter(Boolean).map(line => `${line}.`).join(' '), now: s.room !== 'most' };
 }
 
 /** One waiting report: "2 · BTN vs BB SRP · 95 flops · about 40 min". */

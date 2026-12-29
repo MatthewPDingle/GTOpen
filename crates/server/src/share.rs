@@ -363,15 +363,15 @@ impl ShareState {
         self.settings().on
     }
 
+    /// True while a shared solve has the solver.
+    pub(crate) fn on_solver(&self) -> bool {
+        self.on_solver.load(Ordering::SeqCst)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_test_on_solver(&self, on: bool) {
         self.stop.store(false, Ordering::SeqCst);
         self.on_solver.store(on, Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_test_on_solver(&self) -> bool {
-        self.on_solver.load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
