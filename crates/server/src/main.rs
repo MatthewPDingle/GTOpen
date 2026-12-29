@@ -3634,10 +3634,22 @@ async fn pf_status(State(state): State<Arc<AppState>>) -> Json<PreflopStatus> {
     Json(st)
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfPathRequest {
     path: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PfActionEvsRequest {
+    path: Vec<usize>,
+    #[serde(default = "default_true")]
+    hands: bool,
 }
 
 // ---- player profiles ----
@@ -6471,22 +6483,38 @@ async fn pf_node(
     Ok(Json(view))
 }
 
-/// What each action at a preflop decision is worth to every hand class of
-/// the seat to act, in bb (`PreflopSolver::action_values`): My Hands prices a
-/// played action with it. `evs` is `na x 169`, action-major like `strategy`.
+/// EVs at a preflop decision for every hand class of the seat to act, in bb
+/// from the deal on (`PreflopSolver::measured_node_evs_for`). `evs` is what
+/// each action is worth, `na x 169`, action-major like `strategy`: My Hands
+/// prices a played action with it (passing `"hands": false` to skip the
+/// per-hand array). `hand` (169, null when `"hands": false`) is what each class
+/// makes as the chart plays it, null where there is none: the EV view of the
+/// lab's grid. `note` says why when no class has one, `publication` which
+/// strategy it is about.
 async fn pf_action_evs(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<PfPathRequest>,
+    Json(req): Json<PfActionEvsRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, _, status) = pf_session(&state)?;
     tokio::task::spawn_blocking(move || {
         // the solver lock first, as every reader of a game that may be solving
-        let s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let evs = s.action_values(&req.path).map_err(bad_request)?;
+        let mut s = pf_solver_lock(&solver);
+        // check idle and snapshot publication under one lock before computing:
+        // a concurrent RE-SOLVE bumps status.locks.revision before waiting on `solver`
+        let publication = {
+            let st = lock_unpoisoned(&status);
+            st.check_idle(None)?;
+            st.publication()
+        };
+        let evs = s
+            .measured_node_evs_for(&req.path, req.hands)
+            .map_err(bad_request)?;
         Ok(Json(serde_json::json!({
-            "evs": evs,
+            "evs": evs.actions,
+            "hand": req.hands.then_some(evs.hands),
+            "note": evs.note,
             "iteration": s.iteration,
+            "publication": publication,
         })))
     })
     .await
@@ -9021,6 +9049,98 @@ mod server_stability_tests {
             assert!(!stop.load(Ordering::Relaxed), "{bad_name}");
             assert!(!abandon.load(Ordering::Relaxed), "{bad_name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod preflop_ev_tests {
+    use super::*;
+
+    /// The EV view of the lab's grid asks `action-evs` for the decision that
+    /// `node` shows: the hands' EVs average to the seat's EV on the status, they
+    /// are stamped with the strategy they belong to, and My Hands still finds
+    /// what it read there before. No answer while a solve is running.
+    #[tokio::test]
+    async fn action_evs_carry_every_hands_ev_and_whose_strategy_it_is() {
+        use solver::preflop::equity::{class_prob, EquityTable, NUM_CLASSES};
+        let cfg = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 10.0,
+            "open_raises": [2.0], "raise_mults": [3.0], "max_raises": 2, "add_allin": true,
+            "limp": true, "realization": "raw"
+        }))
+        .unwrap();
+        let mut s =
+            solver::preflop::PreflopSolver::new(cfg, Arc::new(EquityTable::build(200))).unwrap();
+        for _ in 0..20 {
+            s.iterate();
+        }
+        let (_, seats) = pf_measured_gaps(&mut s);
+        let actions = s.action_values(&[]).unwrap();
+        let status = Arc::new(Mutex::new(PreflopStatus {
+            state: "done".into(),
+            iteration: 20,
+            published_iteration: 20,
+            ..Default::default()
+        }));
+        let state = Arc::new(AppState::default());
+        *state.preflop.lock().unwrap() = Some(PreflopSession {
+            solver: Arc::new(Mutex::new(s)),
+            stop: Arc::new(AtomicBool::new(false)),
+            abandon: Arc::new(AtomicBool::new(false)),
+            status: status.clone(),
+            worker: None,
+        });
+        let evs_req = |body: serde_json::Value| Json(serde_json::from_value(body).unwrap());
+        let evs = |path| {
+            pf_action_evs(
+                State(state.clone()),
+                evs_req(serde_json::json!({ "path": path })),
+            )
+        };
+
+        let Json(out) = evs(serde_json::json!([])).await.unwrap();
+        assert_eq!(out["evs"], serde_json::json!(actions));
+        assert_eq!(out["iteration"], 20);
+        assert!(out["note"].is_null());
+        let hand: Vec<f64> = serde_json::from_value(out["hand"].clone()).unwrap();
+        assert_eq!(hand.len(), NUM_CLASSES);
+        let average: f64 = (0..NUM_CLASSES)
+            .map(|h| class_prob(h) as f64 * hand[h])
+            .sum();
+        assert!(
+            (average - seats[0]).abs() < 1e-6,
+            "{average} vs {}",
+            seats[0]
+        );
+        let node = pf_node(
+            State(state.clone()),
+            Json(serde_json::from_value(serde_json::json!({ "path": [] })).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            out["publication"],
+            serde_json::to_value(&node.publication).unwrap()
+        );
+
+        // My Hands can opt out of the per-hand array
+        let Json(actions_only) = pf_action_evs(
+            State(state.clone()),
+            evs_req(serde_json::json!({ "path": [], "hands": false })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actions_only["evs"], serde_json::json!(actions));
+        assert!(actions_only["hand"].is_null());
+        assert!(actions_only["note"].is_null());
+        assert_eq!(actions_only["publication"], out["publication"]);
+
+        // a line's end is no decision, and a running solve is not read
+        let err = evs(serde_json::json!([0, 0])).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        status.lock().unwrap().state = "running".into();
+        let err = evs(serde_json::json!([])).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
     }
 }
 

@@ -8,6 +8,9 @@
 // What is dealt, how an answer is graded and what a round came to is in
 // practice_deck.js; the table is hand_table.js and the answer hand_panel.js, the
 // same as an opened hand of My Hands.
+//
+// READ THE PLAYER asks who somebody is instead of what to do, and needs no
+// solve: its page is reads.js, its rules reads_deck.js.
 
 import { api, spotPlayers } from './api.js';
 import { rowsOf, readFold, dayText, gameGap, roughTag } from './my_hands.js';
@@ -17,10 +20,13 @@ import { replayFrames, stepWords, uncalled } from './hand_replay.js';
 import { timeline, num } from './hand_words.js';
 import { counted, bbText } from './hand_check.js';
 import { tableHtml, cardsHtml as cards } from './hand_table.js';
+import { initReads } from './reads.js';
+import { recordCost } from './reads_deck.js';
 import { handPanel, youHtml, barHtml, solveWords, lossClass } from './hand_panel.js';
 import { seatNames } from './seat_names.js';
 import { sameSpot } from './street_report.js';
 import { PHONE } from './live_page.js';
+import { pressed } from './line_keys.js';
 import {
   ROUND, leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, streetKey,
   solveHand, preflopHand, endingOf, leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, roughSolve, drillTitle,
@@ -372,12 +378,19 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
   let saving = Promise.resolve();
   function keepRound() {
     const sum = sumOf(S.R);
-    if (!sum.done) return;
-    const rec = roundRecord(S.R, sum);
+    if (sum.done) keepRecord(roundRecord(S.R, sum));
+  }
+  function keepRecord(rec) {
     S.rounds = [...S.rounds.filter(r => r.id !== rec.id), rec];
     if (S.level < PRACTICE_LEVEL) return put(ROUNDS_KEY, S.rounds.slice(-50));
     saving = saving.then(() => api.practiceKeep(rec)).catch(() => put(ROUNDS_KEY, [...(kept(ROUNDS_KEY) || []).filter(r => r.id !== rec.id), rec].slice(-50)));
   }
+
+  // A round of players to read, not of hands to play.
+  const reads = initReads({
+    el, list: api.pfArchetypes, sentence, keep: keepRecord, pick: drawPick, draw, active: () => shown() && S.view === 'reads',
+    go: on => { S.view = on ? 'reads' : 'pick'; S.R = null; S.review = null; draw(true); if (!on) show(); },
+  });
 
   // ----------------------------------------------------------- the picks --
 
@@ -432,14 +445,16 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
       '<div class="go"><button type="button" class="btn primary" data-p="predeal">DEAL</button></div>';
   }
 
-  const titleOf = r => `${esc(r.title)}${r.board?.length ? ` ${cards(r.board)}` : ''}${r.who ? ` <span class="dim">you as ${esc(r.who)}</span>` : ''}`;
+  const titleOf = r => `${esc(r.title)}${r.board?.length ? ` ${cards(r.board)}` : ''}${r.who ? ` <span class="dim">you as ${esc(r.who)}</span>` : ''}${r.watch ? ` <span class="dim">${esc(r.watch)} hands watched</span>` : ''}`;
   function latelyHtml() {
     const list = [...S.rounds].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, LATELY);
     if (!list.length) return '';
     const each = (x, n) => (Number.isFinite(x) && n ? (x / n).toFixed(2) : '');
+    // players that were read cost bb/100, as the round itself says it
+    const cost = r => (Number.isFinite(r.lost) && r.hands ? `${esc(recordCost(r))}<em> bb/100</em>` : '');
     return `<h2>Lately</h2><table class="mh-list pr-list"><thead><tr><th>DATE</th><th>WHAT YOU PRACTICED</th><th class="r net">HANDS</th><th class="r net">AS THE SOLVE</th><th class="r net">LOST, BB PER HAND</th><th class="r net">WHEN YOU PLAYED THEM</th></tr></thead><tbody>` +
-      list.map(r => `<tr><td class="day">${esc(dayOf(localDay(r.at)))}</td><td class="w">${titleOf(r)}</td><td class="net c-n">${r.hands}</td><td class="net c-r">${r.right}</td>` +
-        `<td class="net c-l">${each(r.lost, r.hands)}</td><td class="net c-w dim">${each(r.was, r.hands)}</td></tr>`).join('') + '</tbody></table>';
+      list.map(r => `<tr><td class="day">${esc(dayOf(localDay(r.at)))}</td><td class="w">${titleOf(r)}</td><td class="net c-n">${r.hands}${r.kind === 'reads' ? `<em> ${r.hands === 1 ? 'player' : 'players'}</em>` : ''}</td><td class="net c-r">${r.right}${r.kind === 'reads' ? `<em> right${r.fair ? `, ${+r.fair} as good` : ''}</em>` : ''}</td>` +
+        `<td class="net c-l${r.kind === 'reads' ? ' a-player' : ''}">${r.kind === 'reads' ? cost(r) : each(r.lost, r.hands)}</td><td class="net c-w dim">${each(r.was, r.hands)}</td></tr>`).join('') + '</tbody></table>';
   }
   // the day on this machine's clock, as the hands' own dates are written
   function localDay(at) {
@@ -449,7 +464,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
 
   function pickHtml() {
     return `<h1>What do you want to practice?</h1><div class="sub">You see the table and act. The solve’s answer and WHY come after you do.</div>` +
-      `<div class="pr-cols"><div class="pr-box">${leaksBox()}</div><div class="pr-box">${solveBox()}</div><div class="pr-box">${gameBox()}</div></div>${latelyHtml()}`;
+      `<div class="pr-cols"><div class="pr-box">${leaksBox()}</div><div class="pr-box">${solveBox()}</div><div class="pr-box">${gameBox()}</div><div class="pr-box">${reads.boxHtml()}</div></div>${latelyHtml()}`;
   }
 
   // ------------------------------------------------------------ the table --
@@ -570,8 +585,9 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
 
   const shown = () => el.closest('.view')?.classList.contains('active');
   function draw(top = false) {
-    el.className = `panel pr${S.view === 'play' || S.review ? ' pr-on' : ''}${S.view === 'end' && !S.review ? ' pr-ended' : ''}`;
-    el.innerHTML = S.view === 'pick' ? pickHtml() : S.view === 'play' ? playHtml() : endHtml();
+    const reading = S.view === 'reads', on = reading ? reads.whole() : S.view === 'play' || S.review;
+    el.className = `panel pr${on ? ' pr-on' : ''}${S.view !== 'pick' && !on ? ' pr-ended' : ''}`;
+    el.innerHTML = S.view === 'pick' ? pickHtml() : reading ? reads.html() : S.view === 'play' ? playHtml() : endHtml();
     document.body.classList.toggle('lh-open', phone.matches && shown() && el.classList.contains('pr-on'));
     if (!top) return;
     el.scrollTop = 0;
@@ -623,8 +639,8 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
   document.addEventListener('keydown', e => {
     if (!shown() || S.view !== 'play' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (e.target.closest?.('input, select, textarea')) return;
-    const t = turnOf(cur()), key = e.key.toUpperCase();
-    if (key === ' ' || key === 'ENTER') {
+    const t = turnOf(cur()), key = pressed(e);
+    if (key === ' ' || key === 'Enter') {
       if (e.target.closest?.('button, a')) return;   // the button itself takes it
       e.preventDefault();
       goOn();
@@ -639,7 +655,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
     draw();
     if (S.view !== 'pick') return;
     await readLevel();
-    readSolves(); readRounds(); readHands();
+    readSolves(); readRounds(); readHands(); reads.load();
   }
   /** Another tab was opened. */
   function hide() {

@@ -213,7 +213,9 @@ solve then ends with one last accuracy check, so `gaps` and
 "final_check"`; a build or load over a running solve skips the check; `phase:
 "waiting"` is a solve that waits for a stopped postflop solve to free the card),
 `node` `{"path":[i,j,...]}` (action indices; returns actor, actions+freqs,
-`strategy` as na×169 action-major flat array, per-class reach), `generate`
+`strategy` as na×169 action-major flat array, per-class reach), `action-evs` `{"path":[i,j,...]}` (plus optional `"hands": false` to skip the
+per-hand array, used by My Hands at server level ≥ 56; what each hand and action
+is worth at a decision, see "EV view of the grid"; 409 while a solve runs), `generate`
 `{"seat":i,"stats":{...},"name":"..."}` (stat-driven profile from the CURRENT
 solved equilibrium — solve a baseline first; returns `profile` + `implied`
 readback), `table` `{"seats":[{"frozen":bool,"profile":obj|null}...]}` (rule
@@ -231,6 +233,58 @@ blend can't express sticky pools). Class order for 169-vectors: index
 `= hi*13+lo` for suited, `lo*13+hi` for offsuit, and `rank*14` for pairs; see
 `class_parts()` in `crates/solver/src/preflop/equity.rs`.
 
+### EV view of the grid
+
+The Strategy | EV switch above the grid. `web/js/preflop_ev_grid.js` holds all of
+it; the lab calls `show` when it has painted a decision and `leave` when a
+player's range is opened for painting. The EVs are
+`PreflopSolver::measured_node_evs_for` (`preflop/ev_view.rs`) through POST
+`action-evs`, which needs server level 56. They are asked for only while EV is
+on, one question at a time (each holds the solver), and kept by `publication`
+and line. For every non-seven-deuce game, `actions` and `hands` are computed in
+one paired `traverse_checkpoint` pass over the decision's children (sharing all
+terminal evaluations instead of traversing the subtree twice); only seven-deuce
+games run a separate `avg` pass when `hands` are needed, and My Hands passes
+`"hands": false` at server level ≥ 56 so it skips `avg` altogether.
+
+- The grid counts from a fold, as Browse does (`foldEvs` in the page): a fold is 0,
+  green beats folding. Counted from the deal, four in five of the hands the big blind
+  rightly defends against a button raise were red. A seat that can only check loses what it has in when it
+  gives up; with prizes or a side game nobody has priced that, so there the grid stays
+  with the server's count and the line under it says so.
+- The server sends both numbers counted from the start of the hand, like `status.evs` and My Hands:
+  in a game for chips a fold is worth exactly minus what the seat has in (0 with
+  nothing in, -0.5 for the small blind, -1 for the big blind). Prizes and side
+  games also pay a folded seat by who wins, so there it is not. `diagnostic_action_evs`
+  counts from a fold = 0 instead.
+- `hand` (169) is the hand as the chart plays it, now and later: `traverse` mode 1
+  from this decision. Over the first seat's range at the first decision it averages
+  to that seat's EV as `evaluate` measures it. `status.evs` is measured just before
+  a solve that ends prices its three-player flops for the last time, so it is a
+  little off that while the gap is large. `evs` (na×169, `action_values`) is each
+  action with the best play after it, so the best action is worth a little more
+  than the hand. Never build `hand` from `evs` and the frequencies.
+- After a lock or a changed player, and before the next solve, the learned flop
+  values are worked out for the new ranges just for the answer (`evaluate` leaves
+  them in place). With the values of the last solve, a small blind who calls a tenth
+  more often put single hands off by up to 0.45 bb, one who always calls by 1.4
+  (three players, 40 bb). Of the three-player flops only those behind the decision are
+  priced again: in a 166,000-node game that made the first decision 6 s instead of 2,
+  the big blind's stayed at 0.03 s. The next solve is the same whether or not somebody
+  looked.
+- In a seven-deuce game the prize on a flop goes by the whole range that gets
+  there, and `evs` prices an action as if the whole range took it. So there a hand
+  can stand a little above its best action (0.009 bb at most in a 60 bb game of
+  three).
+- An EV that does not exist is null, never 0: the hand does not get here, it has no
+  strategy here, or the others never come. With Trust the read under 100% every
+  `hand` is null and `note` says why.
+- The unit is the built game's (`evUnit`): bb, ICM bb, or bb incl. side game. The
+  color scale is the same on both sides of 0 and goes by the square root.
+- Tests: `cargo test -p solver --lib --release --locked -- preflop::ev_view`,
+  `cargo test -p server --bin gto-server --release --locked -- preflop_ev` and
+  `node tools/test_preflop_ev_grid.mjs`.
+
 ### Node locking beside the chart (issue 312)
 
 The box sits beside the chart only where a full-size chart leaves room (the
@@ -243,12 +297,14 @@ box; its heading names the pick.
 
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and
-Space/Enter to pick hand classes. Esc drops the picks. Freeze keeps every
-hand's exact strategy. Click a lock to go there, × to remove it, or use Undo
-(Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y) and Clear all. RE-SOLVE in
-this box solves the game on screen, even if the setup form has been edited.
-HERO, frozen seats and player models still constrain who can adjust. The
-pre-solved GTO charts and decisions with no strategy have no lock editor.
+Space/Enter to pick hand classes (← and → only while a cell has its ring, else
+they [go along the line](browse-and-page.md#the-keys-that-walk-a-line)). Esc
+drops the picks. Freeze keeps every hand's exact strategy. Click a lock to go
+there, × to remove it, or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or
+Ctrl+Y) and Clear all. RE-SOLVE in this box solves the game on screen, even if
+the setup form has been edited. HERO, frozen seats and player models still
+constrain who can adjust. The pre-solved GTO charts and decisions with no
+strategy have no lock editor.
 
 - Under `/api/preflop`, POST `lock` with `{"path":[0,0,0,1,0],"target":{"method":"least_loss","freqs":[0.7,0.2,0.1]}}`
   for BB facing a BTN raise when the menus are fold/open and fold/call/3-bet.

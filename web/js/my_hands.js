@@ -44,6 +44,7 @@ import {
 } from './hand_panel.js';
 import { initLivePage, PHONE } from './live_page.js';
 import { sideGameName } from './preflop_side_game.js';
+import { EV_SERVER_LEVEL } from './preflop_ev_grid.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
   POTS, PARTS, FLOPS, STREETS, LOSSES, NOTES,
@@ -997,7 +998,7 @@ export function initMyHands({ els, toast, openHand, namesLab = () => false }) {
         S.run.total = hands.length;
         let noEvs = false;
         // an older server has no values per action: the mix is still shown
-        const io = walker(path => api.pfActionEvs(path).catch(e => { if (e?.status === 404 || e?.status === 405) { noEvs = true; return null; } throw e; }));
+        const io = walker(path => api.pfActionEvs(path, S.level >= EV_SERVER_LEVEL ? { hands: false } : undefined).catch(e => { if (e?.status === 404 || e?.status === 405) { noEvs = true; return null; } throw e; }));
         const exportAt = memo(path => api.pfExport(path)), exportThree = memo(path => api.pfExport3(path).catch(() => null));
         const old = k => (adds ? doc[k] : null);
         const pre = { ...old('pre') }, skips = { ...old('skips') }, jobs = { ...old('jobs') };

@@ -41,3 +41,85 @@ a hand is dealt from it: `roughSolve` (over `ROUGH_PCT`, 1% of the pot; a lock o
 a player model is held in that figure, so it does not count as rough) and My
 Hands' `roughTag`. Rounds are kept in `saves/practice.json` (the last 200), saved
 after every answer.
+
+## Read the player
+
+The fourth choice of the start page: a stranger's hands, who is this, the
+answer. It needs no solve and asks the server only for the list of the player
+types (`/api/preflop/archetypes`, several MB: `once` in `api.js` loads it once
+for the Preflop Lab and Practice). The rules are `web/js/reads_deck.js`, without
+page code; the page is `web/js/reads.js`, which `practice.js` asks for its box
+and its screens. `node tools/test_reads.mjs` (about half a minute).
+
+**The deal.** A table of eight, 200 bb deep, like the $2/$5 game of
+[player_types.md](../player_types.md), section 4. The stranger is any of the
+seven `Data · <type>` entries, each as likely as the next, in a new seat every
+hand. `mix(type, spot)` is how often they do what:
+
+- First in and over limpers: the type's own numbers over all seats, wider late
+  than early by the profile generator's seat prior (`bySeat`).
+- Facing a raise: `cont_vs_raise` with its size bands and `threebet`. Once
+  somebody has called that raise: `cont_squeeze` and `squeeze`.
+- After the flop: `cbet` for whoever raised or bet last and `donk` for the
+  others. Against a bet `fold_to_bet` and `raise_bet`, which move with its size
+  as in the player models (`answerTo` in `postflop_context.js`,
+  [bet_sizes.md](../bet_sizes.md)).
+- The same for every type, so no evidence: the sizes they bet and raise, how
+  often a limper re-raises, and who goes on when a raise they called is raised
+  again (`CALLED`, `LIMPED`).
+- The other seats play the average of the pool. Walks are dealt again, nobody
+  5-bets, and a hand that gets to the end is always shown.
+
+**The evidence** (`evidence`) uses the same `mix`, so the deal and the answer
+cannot drift apart. What to keep to:
+
+- Only what the page shows may count. Hands folded at once are only counted
+  there, so they count by the average over the seats (`rates`); all else is in
+  the words of `handWords`. Something new the types differ in has to be shown
+  there too.
+- "70%" comes true 7 times in 10, because every type is dealt as often as the
+  next. At a real table a fish is far more common than a maniac, and the tip on
+  the bars says so.
+- Which cards a type shows is our own estimate: the part of the deck they play
+  that way before the flop (`holds`), times how well it goes with the play after
+  it (`sense`, the same for every type). So a strange hand is a hint and never a
+  proof.
+
+**The answer** is judged by the hands, not by luck (`judge`). A type they fit at
+least two thirds as well as the true one, and at least 10%, is no mistake. Any
+other costs what the plan for the named type gives up against the true one:
+`COST[said][is]`, the $2/$5 table of player_types.md, section 4.2, a costly one
+from 25 bb/100 on. `cuesFor` names the two or three things that tell those two
+types apart best, and only where the two numbers it writes show it (`POINTS`,
+`SEEN`, `APART`). What to do against the player (`against`) is from sections 3
+and 4 there: add no advice the study does not have. Station and folder are said
+by type, since the file's flop number is for smaller bets than the study's.
+
+How often the likeliest type is the right one (3,000, 2,000, 1,000 and 300
+players of each type). The start page promises the first three of "all":
+
+| hands | all | nit | tight-passive | TAG | fish | LAG | whale | maniac |
+|---|---|---|---|---|---|---|---|---|
+| 12 | 55% | 60 | 40 | 37 | 50 | 41 | 78 | 80 |
+| 25 | 71% | 68 | 58 | 53 | 73 | 63 | 92 | 93 |
+| 60 | 87% | 82 | 83 | 76 | 90 | 82 | 99 | 100 |
+| 150 | 98% | 98 | 97 | 93 | 100 | 97 | 100 | 100 |
+
+**The maniac first in.** The file has 33% raises and 55% limps, because
+`tools/phh/analyze_phh.py` takes the two blinds of a heads-up hand for each other:
+a big blind who checked counts as a limper. At a full table such a player is a
+whale. `FIRST_IN` has what the same hands give when they are read right, 60 and
+13%, and is used only while the file has the maniac limp more than raise. A file
+that is right is taken as it is.
+
+**The round** is ten players, kept like the others (`readsRecord`): `kind:
+'reads'`, players for `hands`, and `lost` in bb a hand (bb/100 over 100), so a
+page that does not know the kind still shows it right. `watch` is how many hands
+were watched, `fair` the guesses that were no mistake though not right.
+
+**The words.** The stranger is "they", the type's name or "this player". In the
+list of hands every verb is the stranger's ("limps first in, then folds to CO's
+raise to 6"). The test reads every text of 300 players for both.
+
+When the file or a number in it is missing, the box says so and there is nothing
+to press (`typesOf`).

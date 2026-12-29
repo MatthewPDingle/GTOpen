@@ -17,9 +17,9 @@ use super::{
     ordered,
     pairs::{Mass, CANCELLATION},
     payoff::{Pot, Prizes, WinnerValues},
-    solver::Exit,
     tree::{Kind, NP},
 };
+use crate::exit::Exit;
 use std::cell::RefCell;
 
 /// One probability per root hand in each seat, in `Mw4Spot::hands` order.

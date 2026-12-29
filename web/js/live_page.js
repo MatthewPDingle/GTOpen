@@ -18,6 +18,7 @@ import {
 import { tableHtml, cardHtml, cardsHtml, EMPTY_CARD } from './hand_table.js';
 import { positionsFor } from './seat_names.js';
 import { SUIT_GLYPH } from './cards.js';
+import { pressed } from './line_keys.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KEEP = 'gtopen-live-hand', KEEP_GAME = 'gtopen-live-game';
@@ -455,7 +456,7 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
       if (e.key === 'Escape') { e.target.blur(); if (S.ask) { reset(); draw(); } }
       return;
     }
-    const s = now(), g = stage(s), k = e.key.toLowerCase();
+    const s = now(), g = stage(s), k = pressed(e).toLowerCase();
     if (e.key === 'Backspace') { e.preventDefault(); return undo(); }
     if (e.key === 'Escape') { if (S.ask || S.edit != null || S.pick.length) { reset(); draw(); } return; }
     if (wants(g, s)) {
@@ -469,9 +470,9 @@ export function initLivePage({ root, save, sessions, status, dayText, close }) {
     if (k === 'f' && c.fold) { e.preventDefault(); doAct('fold'); }
     else if (k === 'c' || k === 'x') { e.preventDefault(); doAct(c.check ? 'check' : 'call'); }
     else if (k === 'a' && c.raise) { e.preventDefault(); doRaiseTo(c.maxTo); }
-    else if (/^[\d.]$/.test(k) && c.raise) {
+    else if (/^[\d.]$/.test(e.key) && c.raise) { // (as it is written: the field takes the rest of it)
       const field = root.querySelector('[data-l="amount"] input');
-      if (field) { e.preventDefault(); field.focus(); field.value = k; S.amount = k; }
+      if (field) { e.preventDefault(); field.focus(); field.value = e.key; S.amount = e.key; }
     }
   });
   phone.addEventListener?.('change', () => draw());
