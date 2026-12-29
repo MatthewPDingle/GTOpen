@@ -85,11 +85,8 @@ pub fn shipped(name: &str) -> Option<&'static ShippedNet> {
 
 /// Where a shipped net's file is, if this build has it.
 pub fn shipped_path(net: &ShippedNet) -> Option<PathBuf> {
-    // the server runs from the repo root; tests run from crates/solver
-    ["cache", "../../cache"]
-        .iter()
-        .map(|dir| Path::new(dir).join(net.file))
-        .find(|p| p.is_file())
+    let path = crate::files::shipped(&format!("cache/{}", net.file));
+    path.is_file().then_some(path)
 }
 
 fn repo_roots() -> Vec<PathBuf> {

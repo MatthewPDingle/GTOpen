@@ -562,8 +562,16 @@ fn prof_acc(
     Ok(())
 }
 
-fn e(err: impl std::fmt::Debug) -> String {
-    format!("cuda: {err:?}")
+/// A CUDA error in words for the user.
+pub(crate) fn e(err: impl std::fmt::Debug) -> String {
+    let text = format!("{err:?}");
+    if text.contains("UNSUPPORTED_PTX_VERSION") {
+        // the driver is older than the NVRTC library that compiled the kernels
+        return "your NVIDIA driver is too old for GTOpen: install the newest one from \
+                nvidia.com/drivers, then restart the computer"
+            .into();
+    }
+    format!("cuda: {text}")
 }
 
 /// Raw device pointer of a buffer. Everything in a `GpuSolver` runs on one

@@ -23,7 +23,7 @@ import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js
 import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { writtenOver } from './file_name.js';
-import { initVersion } from './version.js';
+import { initUpdate, initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
@@ -37,7 +37,10 @@ const $ = id => document.getElementById(id);
 initTooltips();
 initPixelGrids();
 const versionInfo = api.version().catch(() => null); // an older server has no /api/version
-initVersion($('app-version'), () => versionInfo, $('app-restart'));
+initVersion($('app-version'), () => versionInfo, $('app-restart')).then(async () => {
+  // (a phone on a tunnel cannot install anything on the computer GTOpen runs on)
+  if (['127.0.0.1', 'localhost'].includes(location.hostname)) initUpdate($('app-restart'), await versionInfo);
+});
 /** True once the running server is known to keep position names with a spot
  *  (server level 9). An older one refuses a spot request that carries them,
  *  so until then the names stay on this page only. */

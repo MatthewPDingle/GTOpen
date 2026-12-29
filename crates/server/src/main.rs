@@ -7650,6 +7650,16 @@ fn init_rayon() {
     println!("solver threads: {threads}");
 }
 
+/// The installed app (crates/desktop) starts this server and holds the other
+/// end of its standard input. That end closes when the app quits, or is ended,
+/// so no server stays behind without an icon to close it.
+fn end_with_the_app() {
+    std::thread::spawn(|| {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).ok();
+        std::process::exit(0);
+    });
+}
+
 /// Resolve the HTTP listen address from `GTOPEN_HOST` (an IPv4/IPv6 literal,
 /// loopback by default) and `PORT`. Hostnames are rejected: resolving one can
 /// yield several addresses, and the loopback default already covers
@@ -7679,6 +7689,9 @@ fn browser_addr(mut addr: SocketAddr) -> SocketAddr {
 
 #[tokio::main]
 async fn main() {
+    if solver::files::installed() {
+        end_with_the_app();
+    }
     init_rayon();
     let state = Arc::new(AppState {
         session: Mutex::new(None),
@@ -7703,8 +7716,8 @@ async fn main() {
     });
     share::start(state.clone());
 
-    let serve_dir =
-        tower_http::services::ServeDir::new("web").append_index_html_on_directories(true);
+    let serve_dir = tower_http::services::ServeDir::new(solver::files::shipped("web"))
+        .append_index_html_on_directories(true);
 
     let app = Router::new()
         .route("/api/version", get(version::get_version))

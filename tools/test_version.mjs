@@ -63,3 +63,39 @@ console.log('version label tests passed');
   assert.equal(+/pub const SERVER_LEVEL: u32 = (\d+);/.exec(rs)[1], NEEDS_SERVER_LEVEL);
 }
 console.log('restart note tests passed');
+
+// The installed app: how to quit it, and a note when a newer weekly release is out.
+{
+  const { updateNote, initUpdate } = await import('../web/js/version.js');
+  const app = { version: '1.9.3', date: '2027-01-04', commit: null, installed: 'windows' };
+  assert.match(versionTip(app), /goes on running when you close this page.*beside the clock\.$/);
+  assert.match(versionTip({ ...app, installed: 'macos' }), /in the Dock\.$/);
+  assert.doesNotMatch(versionTip(info), /goes on running/);
+
+  const at = 'https://github.com/MatthewPDingle/GTOpen/releases/download/v1.10.0/';
+  const release = { tag_name: 'v1.10.0', assets: ['GTOpen-Setup.exe', 'GTOpen.dmg'].map(name => ({ name, browser_download_url: at + name })) };
+  assert.equal(updateNote(app, release).text, '\u2193 1.10.0 is out');
+  assert.equal(updateNote(app, release).href, at + 'GTOpen-Setup.exe');
+  assert.equal(updateNote({ ...app, installed: 'macos' }, release).href, at + 'GTOpen.dmg');
+  for (const same of ['1.10.0', '1.10.1', '2.0.0']) assert.equal(updateNote({ ...app, version: same }, release), null);
+  // a copy built from the source is updated with git, whatever is released
+  assert.equal(updateNote({ ...app, installed: null }, release), null);
+  // no release yet, a reply that is something else, an installer that is missing or somewhere else
+  for (const odd of [null, {}, { message: 'Not Found' }, { ...release, tag_name: 'nightly' }, { ...release, assets: [] },
+    { ...release, assets: [{ name: 'GTOpen-Setup.exe', browser_download_url: 'https://example.org/GTOpen-Setup.exe' }] }]) {
+    assert.equal(updateNote(app, odd), null);
+  }
+
+  const note = () => ({ dataset: {}, hidden: true, held: [], ownerDocument: { createElement: () => ({}) },
+    replaceChildren(...all) { this.held = all; }, classList: { remove() { n.hidden = false; } } });
+  let n = note();
+  await initUpdate(n, app, async () => release);
+  assert.equal(n.hidden, false);
+  assert.equal(n.held[0].href, at + 'GTOpen-Setup.exe');
+  assert.match(n.dataset.tip, /quit GTOpen and open the file/);
+  n = note();
+  await initUpdate(n, app, async () => { throw new Error('offline'); });
+  assert.equal(n.hidden, true);
+  await initUpdate(n, info, () => assert.fail('a copy built from the source does not ask'));
+}
+console.log('update note tests passed');

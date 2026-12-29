@@ -49,6 +49,7 @@ use super::{
 use crate::{
     cfr::{Algorithm, Discounts},
     clusters::{self, Branch, CardGroups, Clusters},
+    gpu::e,
     gpu::{small, RiverMode},
     store::{Storage, Store},
     tree::SENTINEL,
@@ -62,10 +63,6 @@ const MAX_ACTIONS_Q: usize = 16;
 
 /// kernels.cu for solves in small numbers.
 const SMALL_KERNELS: &str = concat!("#define SMALL_NUMBERS 1\n", include_str!("kernels.cu"));
-
-fn e(err: impl std::fmt::Debug) -> String {
-    format!("cuda: {err:?}")
-}
 
 /// Pushes every argument (bound to a local so it outlives the launch) and
 /// launches `$f` on `$stream`.

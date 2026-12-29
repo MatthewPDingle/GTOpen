@@ -18,6 +18,7 @@ use cudarc::driver::{
 
 use super::{PreflopSolver, KIND_ACTION, KIND_POT_SHARE};
 use crate::{
+    gpu::e,
     gpu::PinnedBuf,
     preflop::equity::{class_prob, NUM_CLASSES},
 };
@@ -92,10 +93,6 @@ mod terminal_locality;
 mod terminal_tiles;
 #[cfg(test)]
 mod three_way_tests;
-
-fn e(err: impl std::fmt::Debug) -> String {
-    format!("cuda: {err:?}")
-}
 
 pub struct PreflopGpu {
     #[cfg(feature = "preflop-research")]
