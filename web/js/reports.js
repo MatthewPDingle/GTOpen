@@ -399,7 +399,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       row.className = 'report-item' + (isOpen ? ' active' : '');
       row.setAttribute('aria-pressed', String(isOpen));
       row.dataset.tip = `A ${m.street} report: one decision on every ${m.street} card, read from the solve that was open in Browse. Kept in this browser.`;
-      const seats = [positionLabel(m.positions, 1), positionLabel(m.positions, 0)].join(' vs ');
+      const seats = m.positions?.length === 3 ? m.positions.join(' · ') : [positionLabel(m.positions, 1), positionLabel(m.positions, 0)].join(' vs ');
       row.innerHTML = `<b>${m.board.map(cardHtml).join(' ')} · ${esc(m.street)} cards</b><span class="report-context"><i class="sr-badge">${esc(m.street.toUpperCase())}</i>${esc(seats)}${m.pot ? ` · pot ${esc(m.pot)}` : ''} · ${m.cards} cards${tagsHtml(m.tags)}</span>` +
         `<span class="report-stamp">${esc(reportTimestamp(m.created / 1000))}</span><span class="report-state">from the open solve</span>`;
       row.addEventListener('click', () => openStreet(m.name));
