@@ -19,11 +19,15 @@ use solver::{
 use super::{fail, mix_for, use_gpu, vram_cap, EnvOpts, MixProblem, Opts};
 use crate::{solve_quiet, WhenFull};
 
-/// A re-solve of a turn spot may differ from the upload by this much
-/// (fractions of the pot: mean weighted by the ranges, and the largest among
-/// the hands a range really holds).
+/// A re-solve of a turn spot may differ from the upload by this much on
+/// average (a fraction of the pot, hands weighted by the ranges).
 const MAX_MEAN_TURN: f64 = 0.01;
-const MAX_DIFF_TURN: f64 = 0.06;
+/// And this much of a range may be more than [`datagen_turn::FAR_OFF`] apart.
+/// There is no limit for a single hand: two versions of GTOpen solve at another
+/// pace and stop at other, equally good answers, in which one rare hand can be
+/// a fifth of the pot apart. That happens in 1 spot of 90, and it turned good
+/// uploads of 30 jobs down. In 800 spots no range was more than 4% far off.
+const MAX_FAR_TURN: f64 = 0.10;
 /// The ranges a flop solve leads to may differ from the upload by this much
 /// ([`datagen_turn::range_distance`]): half of a deal's ranges by less than
 /// the first, every one by less than the second.
@@ -507,18 +511,22 @@ pub fn verify_turn(file: &str, o: &Opts, env: &EnvOpts) -> ! {
                     Ok(mine) => {
                         for (&i, m) in picks.iter().zip(&mine) {
                             let r = &records[i];
-                            let (mean, max) = datagen_turn::compare_turn_values(
+                            let gap = datagen_turn::compare_turn_values(
                                 &r.inputs.range,
                                 &m.values,
                                 &r.values,
                             );
-                            if mean > MAX_MEAN_TURN || max > MAX_DIFF_TURN {
-                                errors.push(format!("example {i}: re-solve differs (mean {mean:.4}, max {max:.4} pot)"));
+                            if gap.mean > MAX_MEAN_TURN || gap.far > MAX_FAR_TURN {
+                                errors.push(format!(
+                                    "example {i}: re-solve differs (mean {:.4} pot, {:.1}% of a range far off)",
+                                    gap.mean,
+                                    100.0 * gap.far
+                                ));
                             }
                             resolved.push(datagen::VerifyResult {
                                 index: i as u32,
-                                mean_abs_diff: mean,
-                                max_abs_diff: max,
+                                mean_abs_diff: gap.mean,
+                                max_abs_diff: gap.max,
                             });
                         }
                     }

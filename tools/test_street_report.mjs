@@ -280,6 +280,8 @@ assert.equal(SR.sameSolve(rep, { spot_request: null, iteration: 290 }), false);
   const pos = p => ['BB', 'BTN'][p], words = s => SR.settledTags(s, pos).map(t => t.word), tip = (s, i = 0) => SR.settledTags(s, pos)[i].tip;
   assert.deepEqual(words(null), []); assert.deepEqual(words(locked), ['locked play']);
   assert.deepEqual(SR.settledTags(null, pos, true).map(t => t.word), ['locks removed']);
+  // a lock undone at once leaves a right report, so the tip does not claim more than it knows
+  assert.match(SR.settledTags(null, pos, true)[0].tip, /can still be the answer to it, not GTO/);
   assert.notEqual(SR.reportName(board, path, 'turn', spot, null, true), name(spot, null));
   assert.deepEqual(SR.settledTags(locked, pos, true).map(t => t.word), ['locked play']);
   assert.equal(tip(locked), 'You locked play in this solve: BTN after Check (Check 10%, Bet 4.25 (65%) 90%). So the report shows the answer to that, not GTO.');

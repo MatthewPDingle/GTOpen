@@ -79,9 +79,9 @@ pub(crate) fn handler_lock(m: &Mutex<MwSolver>) -> std::sync::MutexGuard<'_, MwS
     g
 }
 
-/// Solve side: with the solver unlocked, let waiting handlers take it
+/// Solve side (and WHY's): with the solver unlocked, let waiting handlers take it
 /// (bounded, so a handler that never wakes cannot stall the solve).
-fn yield_to_waiters() {
+pub(crate) fn yield_to_waiters() {
     for _ in 0..200 {
         if WAITERS.load(Ordering::SeqCst) == 0 {
             return;
@@ -220,6 +220,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/save", post(save))
         .route("/api/mw/load", post(load))
         .route("/api/mw/saves", get(list_saves))
+        .route("/api/mw/why", post(crate::why_three::why_view))
+        .route("/api/mw/why/progress", get(crate::why_three::why_progress))
         .route("/api/mw/practice/deal", post(crate::practice_three::deal))
         .route("/api/mw/practice/act", post(crate::practice_three::act))
 }
@@ -647,6 +649,16 @@ fn default_target() -> f64 {
 /// True while a three-player solve runs.
 pub(crate) fn running() -> bool {
     lock_unpoisoned(&MW.status).state == "running"
+}
+
+/// Names the answer the loaded solver holds: another one once a solve starts
+/// or a round is run. None after a lock or a player model changed the play,
+/// until that is solved: only a solve takes `locks_moved` back. (The locks
+/// themselves are not looked at. A model has one at every decision of its
+/// player, a third of the solve's memory.)
+pub(crate) fn answer_id(s: &MwSolver) -> Option<(u32, u32)> {
+    let solves = lock_unpoisoned(&MW.status).solves;
+    (!s.locks_moved()).then_some((solves, s.iteration))
 }
 
 /// Names what the loaded spot holds apart from its rounds: other numbers once
@@ -1425,7 +1437,7 @@ pub(crate) fn time_left(
     run.left(round, None, checks)
 }
 
-fn session_solver() -> Result<Arc<Mutex<MwSolver>>, ApiError> {
+pub(crate) fn session_solver() -> Result<Arc<Mutex<MwSolver>>, ApiError> {
     lock_unpoisoned(&MW.session)
         .as_ref()
         .map(|s| s.solver.clone())
@@ -2294,8 +2306,8 @@ mod stop_on_the_processor_tests {
             if let Some(saved) = st.measured(&solver) {
                 assert!((saved - real.exploit_pct_pot).abs() < 1e-6, "{saved}");
             } else if last.iteration == solver.iteration {
-                assert_ne!(last.exploit_pct, real.exploit_pct_pot);
-                parts += 1;
+                // (equal where STOP came before the round had changed anything)
+                parts += (last.exploit_pct != real.exploit_pct_pot) as usize;
             }
             // measured after all
             drop(st);
