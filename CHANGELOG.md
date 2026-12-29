@@ -2,10 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.114.1 - 2026-12-29
+## 1.114.2 - 2026-12-29
 
 - Turn and river reports: take off your last lock or player model, make a report before solving again, and it now says "locks removed". Before, it looked like GTO play while it still showed the answer to the lock, and it took the place of your real GTO report in the library. The new one is kept beside it.
 - Refreshing the page is enough, no restart. Thanks to gag0712, who found it and built this (pull request 524).
+
+## 1.114.1 - 2026-12-29
+
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
 
 ## 1.114.0 - 2026-12-29
 
