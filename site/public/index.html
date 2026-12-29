@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GTOpen poker solver</title>
+<meta name="description" content="A free, open-source GTO solver for no-limit hold'em. Solve preflop and postflop on your own computer, see why every hand bets, and check the hands you played.">
+<link rel="canonical" href="https://gtopen.org/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://gtopen.org/">
+<meta property="og:title" content="GTOpen, the open-source GTO solver">
+<meta property="og:description" content="Solve preflop and postflop on your own computer, see why every hand bets, and check the hands you played. Free.">
+<meta property="og:image" content="https://gtopen.org/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#141414">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <a class="logo" href="#top" aria-label="GTOpen, top of the page"><b>GTO</b>pen</a>
+  <nav aria-label="Page">
+    <a href="#tour">What it does</a>
+    <a href="#accuracy">Accuracy</a>
+    <a href="#get">Get it</a>
+    <a href="https://github.com/MatthewPDingle/GTOpen">GitHub</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <div class="pitch">
+    <h1>The <span>open-source</span> GTO solver</h1>
+    <p>GTOpen solves no-limit hold’em before and after the flop, shows why every hand bets, and checks the hands you played.</p>
+    <p>It is free and runs on your own computer. No account, no subscription, no limit on how much you solve.</p>
+    <p class="go">
+      <a class="btn main" href="#get">Get GTOpen</a>
+      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen">See the code</a>
+    </p>
+    <p class="small">For Windows, Linux and Mac. An NVIDIA graphics card makes it much faster, but you don’t need one.</p>
+  </div>
+
+  <figure class="demo" id="demo">
+    <div class="spot">
+      <span class="cards" aria-label="Flop: queen of spades, ten of hearts, six of hearts"><i class="s">Q♠</i><i class="h">T♥</i><i class="h">6♥</i></span>
+      <span>Button against big blind, 100 bb, 5.5 bb in the pot</span>
+    </div>
+    <div class="pick">
+      <div class="seg" id="demo-spots" role="group" aria-label="Decision"></div>
+      <div class="seg" id="demo-views" role="group" aria-label="What the colors show"></div>
+    </div>
+    <div class="grid" id="demo-grid" tabindex="0" role="application" aria-label="Strategy for all 169 starting hands. Use the arrow keys to move from hand to hand." aria-describedby="demo-hand"></div>
+    <div class="total" id="demo-total"></div>
+    <div class="hand" id="demo-hand" aria-live="polite"></div>
+    <figcaption>A real solve from GTOpen. Point at a hand, or tap it.</figcaption>
+  </figure>
+</section>
+
+<section class="tour" id="tour">
+
+  <article>
+    <div>
+      <h2>Solve the game you play</h2>
+      <p>Two to nine players, each with their own stack. Set the rake and its cap, antes, straddles and your raise sizes, and GTOpen works out every seat’s ranges.</p>
+      <p>The cash tables of CoinPoker, GGPoker, PokerStars, WPT Global, iPoker and Winamax are built in, with each site’s own rake. For tournaments, add the payouts, and ICM and bounties count in every decision.</p>
+    </div>
+    <a href="img/preflop.webp"><img src="img/preflop.webp" width="1500" height="1796" loading="lazy" alt="The Preflop Lab: the big blind’s answer to a button raise, with each hand’s mix of 3-bet, call and fold."></a>
+  </article>
+
+  <article class="wide">
+    <div>
+      <h2>Go from the flop to the river</h2>
+      <p>Bring the ranges over from preflop, or paste your own from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab. GTOpen plays out every combo to the river with the bet sizes you choose, and tells you how far the result is from perfect.</p>
+      <p>On an RTX 3090 a big flop is within 0.3% of the pot in about ten seconds. Three and four players work too, in beta.</p>
+    </div>
+    <a href="img/browse.webp"><img src="img/browse.webp" width="2000" height="1486" loading="lazy" alt="Browse: the button’s strategy on a flop, with the equity of both ranges and each combo’s play beside it."></a>
+  </article>
+
+  <article>
+    <div>
+      <h2>See why a hand bets</h2>
+      <p>WHY splits what a bet wins over a check into its reasons: worse hands that call, better hands that fold, free cards denied, draws that get there. It also shows what the bet costs.</p>
+      <p>The numbers come from the solve itself, against the hands the other player really has there, so they always add up.</p>
+    </div>
+    <a href="img/why.webp"><img src="img/why.webp" width="1220" height="1387" loading="lazy" alt="WHY: one line per kind of hand, saying what it gains by betting and what that costs."></a>
+  </article>
+
+  <article>
+    <div>
+      <h2>Beat the player in front of you</h2>
+      <p>Lock what someone does at any point, for the whole range or a single combo, and solve again. GTOpen finds the best answer to it.</p>
+      <p>Or give a seat a player type, from a nit to a calling station, or build one from stats such as VPIP, PFR and 3-bet. A dial sets how far to trust the read.</p>
+    </div>
+    <a href="img/locking.webp"><img src="img/locking.webp" width="1500" height="1808" loading="lazy" alt="Node locking: the button is locked to a small bet with every hand, and the grid shows how the big blind answers after solving again."></a>
+  </article>
+
+  <article class="wide">
+    <div>
+      <h2>Study many flops at once</h2>
+      <p>Solve one spot on 47 flops, or on all 1,755, and read what they have in common: which flops get the big bet, which get a check, and which hands do it.</p>
+      <p>The main points stand in plain words on top. Turn and river reports do the same for every card that can come next.</p>
+    </div>
+    <a href="img/reports.webp"><img src="img/reports.webp" width="1800" height="1527" loading="lazy" alt="A report on 47 flops: the main points in words, and a chart with one bar per flop."></a>
+  </article>
+
+  <article class="wide">
+    <div>
+      <h2>Check the hands you played</h2>
+      <p>Drop in a hand history file. Every decision is compared with the solve, the ones that cost most come first, and your mistakes are added up into leaks.</p>
+      <p>It reads PokerStars, GGPoker, CoinPoker, Winamax, Betclic, Ignition, Bovada, Bodog, 888poker, partypoker, ACR and iPoker. Played live? Enter the hand by clicking a table. Your hands stay on your computer.</p>
+    </div>
+    <a href="img/leaks.webp"><img src="img/leaks.webp" width="1364" height="421" loading="lazy" alt="Leaks: habits such as calling river bets too often, how often the solve does it, and what each one cost in big blinds."></a>
+  </article>
+
+  <article class="wide">
+    <div>
+      <h2>Practice until it sticks</h2>
+      <p>Play your own leaks again, whole hands against the solve, or preflop spots by seat. You act first. Then you see what the solve does with your cards, what your choice gave up, and why.</p>
+    </div>
+    <a href="img/practice.webp"><img src="img/practice.webp" width="2000" height="1244" loading="lazy" alt="Practice: a dealt hand on a poker table, with the solve’s answer beside it after you act."></a>
+  </article>
+
+</section>
+
+<section class="accuracy" id="accuracy">
+  <h2>What is exact, and what is not</h2>
+  <dl>
+    <div>
+      <dt>Exact</dt>
+      <dd><b>Two players after the flop.</b> Every combo, every card, down to the river. Nothing is grouped or skipped: your list of bet sizes is the only simplification. How far a solve is from perfect is measured against the best possible answer and shown as a share of the pot.</dd>
+    </div>
+    <div>
+      <dt>A model</dt>
+      <dd><b>Preflop.</b> Flops are not played out. Neural nets that learned from hundreds of thousands of solved flops say what each hand is worth there. Calls of a raise come out a little tighter than in a full solve, and pots that four or more players see are the roughest.</dd>
+    </div>
+    <div>
+      <dt>Beta</dt>
+      <dd><b>Three and four players after the flop.</b> These are solved to the river as well, but with more than two players no solver can promise a perfect answer. GTOpen shows how much each player could still gain.</dd>
+    </div>
+  </dl>
+  <p><a href="https://github.com/MatthewPDingle/GTOpen/blob/master/docs/technical_reference.md">How the solver works and how it was tested</a></p>
+</section>
+
+<section class="get" id="get">
+  <h2>Get GTOpen</h2>
+  <p>Installers for Windows and Mac are on the way. Until then you build GTOpen from its code: install the tools it needs, paste one line, and give it a few minutes the first time.</p>
+  <div class="ways">
+    <div>
+      <h3>Windows</h3>
+      <p>First install <a href="https://git-scm.com/downloads">Git</a>, <a href="https://www.rust-lang.org/tools/install">Rust</a>, and the <a href="https://visualstudio.microsoft.com/visual-cpp-build-tools/">Visual Studio Build Tools</a> with “Desktop development with C++” ticked. Then paste this into PowerShell:</p>
+      <div class="cmd"><code>git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git; cd GTOpen; .\GTOpen.cmd</code><button type="button">Copy</button></div>
+      <p>GTOpen opens in your browser when it is ready.</p>
+    </div>
+    <div>
+      <h3>Linux and Mac</h3>
+      <p>First install <a href="https://git-scm.com/downloads">Git</a>, <a href="https://www.rust-lang.org/tools/install">Rust</a> and a C++ compiler. Then paste this into a terminal:</p>
+      <div class="cmd"><code>git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git &amp;&amp; cd GTOpen &amp;&amp; ./start.sh</code><button type="button">Copy</button></div>
+      <p>Then open <b>127.0.0.1:3737</b> in your browser. Macs need Apple silicon and are less tested.</p>
+    </div>
+  </div>
+  <p>With an NVIDIA card there is <a href="https://github.com/MatthewPDingle/GTOpen#get-started">one more step</a>. GTOpen also works <a href="https://github.com/MatthewPDingle/GTOpen#on-your-phone">on your phone</a>: your computer solves, and the phone is the screen.</p>
+</section>
+
+<section class="open">
+  <h2>Built in the open</h2>
+  <ul>
+    <li><b>The code is public</b> under the Apache 2.0 license. Read it, change it, build on it. <a href="https://github.com/MatthewPDingle/GTOpen">GTOpen on GitHub</a></li>
+    <li><b>It changes often.</b> The change log says what is new in plain words. <a href="https://github.com/MatthewPDingle/GTOpen/blob/master/CHANGELOG.md">What’s new</a></li>
+    <li><b>Something wrong or missing?</b> Tell us, in plain words or with a picture. <a href="https://github.com/MatthewPDingle/GTOpen/issues">Report a problem or ask for a feature</a></li>
+    <li><b>Have an idle computer?</b> It can solve spots that make GTOpen faster for everyone. <a href="https://github.com/MatthewPDingle/GTOpen/blob/master/docs/contribute-compute.md">Lend your computer</a></li>
+  </ul>
+</section>
+
+</main>
+
+<footer>
+  <a class="logo" href="#top" aria-label="GTOpen, top of the page"><b>GTO</b>pen</a>
+  <p>GTOpen is for study. Poker sites do not allow a solver while you play. GTOpen is not connected with any poker site or program named here, and those names belong to their owners. The hands in the pictures are made up.</p>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
