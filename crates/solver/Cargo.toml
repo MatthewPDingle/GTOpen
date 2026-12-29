@@ -19,6 +19,30 @@ cudarc = { version = "0.19", default-features = false, features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# the `metal` feature (Apple silicon); nothing of it is built without that
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSError",
+    "NSRange",
+    "NSString",
+] }
+objc2-metal = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "MTLAllocation",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLComputeCommandEncoder",
+    "MTLComputePipeline",
+    "MTLDevice",
+    "MTLGPUAddress",
+    "MTLLibrary",
+    "MTLResource",
+    "MTLTypes",
+] }
 
 [[bin]]
 name = "solve-cli"
@@ -26,6 +50,8 @@ path = "src/bin/solve_cli.rs"
 
 [features]
 gpu = ["dep:cudarc"]
+# Heads-up postflop solving on an Apple silicon GPU; does nothing on other systems.
+metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 preflop-research = ["gpu"]
 continuation-transfer-research = ["preflop-research", "serde_json/float_roundtrip"]
 

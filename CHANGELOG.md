@@ -2,9 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.112.1 - 2026-12-29
+## 1.114.1 - 2026-12-29
 
 - My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
+## 1.114.0 - 2026-12-29
+
+- Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
+- For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
+- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor.
+- This arrives the next time you start GTOpen on such a Mac (it rebuilds itself). Thanks to gag0712, who built it (pull request 507).
 
 ## 1.112.0 - 2026-12-29
 
