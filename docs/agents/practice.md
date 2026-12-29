@@ -36,7 +36,10 @@ by how often they get there. `/api/node` says where that works (`drill`,
 `can_deal_at`): solved, no lock changed since, something to decide, and no
 step on the way under `PLAYED`; and which solve it is (`solve`), so a click
 after another spot was opened elsewhere says so. The page shows the button by
-that alone. Rounds are kept in `saves/practice.json` (the last 200), saved
+that alone. A solve or game that is far from done has a tag "rough solve" before
+a hand is dealt from it: `roughSolve` (over `ROUGH_PCT`, 1% of the pot; a lock or
+a player model is held in that figure, so it does not count as rough) and My
+Hands' `roughTag`. Rounds are kept in `saves/practice.json` (the last 200), saved
 after every answer.
 
 ## Read the player

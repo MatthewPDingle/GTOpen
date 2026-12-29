@@ -22,7 +22,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::Algorithm,
-    check_plan::CheckPlan,
+    check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway::{
         query::{exploit_view, node_view, MwNodeView},
         tree::MwTreeConfig,
@@ -34,7 +34,7 @@ use solver::{
     LockHistoryView, LocksView,
 };
 
-use crate::{bad_request, lock_unpoisoned, panic_msg, ApiError, AppState};
+use crate::{bad_request, lock_unpoisoned, panic_msg, time_left, ApiError, AppState};
 
 /// Largest tree the builder will attempt (nodes).
 pub(crate) const MAX_NODES: usize = 150_000_000;
@@ -114,6 +114,9 @@ pub struct MwHistoryPoint {
     pub iteration: u32,
     pub exploit_pct: f64,
     pub elapsed_secs: f64,
+    /// When it was measured, for the time left.
+    #[serde(skip)]
+    pub at: Instant,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -154,6 +157,11 @@ pub struct MwStatus {
     pub evs: [f64; NP],
     pub elapsed_secs: f64,
     pub iters_per_sec: f64,
+    /// About how many seconds the running solve still takes (`time_left.rs`),
+    /// worked out when the status is read. None while nobody can say.
+    pub left_secs: Option<f64>,
+    #[serde(skip)]
+    run: time_left::Run,
     /// True while the current/last solve ran on the GPU, and the memory it
     /// took there (MB).
     pub gpu: bool,
@@ -541,6 +549,7 @@ fn install(
             iteration,
             exploit_pct: e,
             elapsed_secs: 0.0,
+            at: Instant::now(),
         });
     }
     st.clone()
@@ -705,6 +714,14 @@ async fn solve(
             let last = st.history.pop().filter(|_| goes_on);
             st.history.clear();
             st.history.extend(last);
+            let every = req.check_every.unwrap_or(POSTFLOP_EVERY);
+            let target = req.target_exploit_pct;
+            st.run = time_left::Run::new(target, req.max_iterations, every, &sess.stop);
+            if goes_on {
+                // (that one says nothing about the time this solve takes)
+                let round = st.iteration;
+                st.run.new_pace(round);
+            }
         }
         let solver = sess.solver.clone();
         let stop = sess.stop.clone();
@@ -810,6 +827,7 @@ fn record(
             iteration: pr.iteration,
             exploit_pct: pr.exploit_pct_pot,
             elapsed_secs: pr.elapsed_secs,
+            at: Instant::now(),
         });
     });
 }
@@ -1186,6 +1204,7 @@ fn run(
                 with_status_gen(&status, sess_gen, |st| {
                     st.gpu = false;
                     st.iteration = it;
+                    st.run.new_pace(it);
                     st.gpu_note = format!("on the CPU, the GPU could not take it ({e})");
                 });
             }
@@ -1353,7 +1372,20 @@ async fn status() -> Json<MwStatus> {
     if st.state.is_empty() {
         st.state = "idle".into();
     }
+    if st.state == "running" {
+        st.left_secs = time_left(&st.run, st.iteration, &st.history);
+    }
     Json(st)
+}
+
+/// About how many seconds a solve that has played `round` rounds still takes.
+pub(crate) fn time_left(
+    run: &time_left::Run,
+    round: u32,
+    history: &[MwHistoryPoint],
+) -> Option<f64> {
+    let checks = history.iter().map(|h| (h.iteration, h.exploit_pct, h.at));
+    run.left(round, None, checks)
 }
 
 fn session_solver() -> Result<Arc<Mutex<MwSolver>>, ApiError> {

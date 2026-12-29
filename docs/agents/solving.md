@@ -143,6 +143,57 @@ same round on every machine; keep it that way. `check_every` in `/api/solve`,
 fixed spacing. Reports, My Hands and size comparisons still check every 20
 rounds (the plan would save them 0.4%).
 
+## How long a running solve still takes
+
+`left_secs` in the four status replies (`/api/status`, `/api/mw/status`,
+`/api/mw4/status`, `/api/preflop/status`) is about how many seconds a running
+solve still takes, null while nobody can say. `crates/server/src/time_left.rs`
+works it out when a page asks, from the rounds, gaps and times of the solve's
+checks. It reads the clock, so nothing in a solve may go by it. The page says it
+in the strip, in the run line in Setup, and as a chip in the Preflop Lab
+(`solveLeft` in `web/js/time_left.js`).
+
+- THE ROUND IT ENDS AT. After the flop the gap falls with the round count to
+  about the power 2 until round 100, and to about 1.6 from there. That holds for
+  two, three and four players, with payouts, a lock, a player model or a save, and
+  it says more than the solve's own slope, which jumps from check to check. On 32
+  solves with a check at every tenth round the guess of the rounds left, at a
+  quarter, half and three quarters of the way, was off by this factor on average:
+  1.19 with this rule, 1.25 with a fixed power of 1.9, 1.63 with the slope since
+  half the rounds. Mixing the slope in was no better. Only a solve whose gap fell
+  much less than usual lately goes by its own slope, and one that gets no nearer
+  takes the rounds it may.
+- A FLOP OF TWO PLAYERS that is solved from nothing falls faster, as a game in the
+  Preflop Lab does, and takes its powers (`Run::flop`). On eight flops (solved to
+  0.3%, on the processor) the guess of the rounds left was off by 1.21 with them
+  and 1.35, always too long, with those of a turn; on four flops that did not help
+  to choose, 1.07 and 1.20. Not after a quick first pass or from an earlier answer.
+- IN THE PREFLOP LAB the powers are 2.2 and 1.8, with the turn at round 500. On
+  the nine games they were chosen on that is off by 1.17 (1.28 with the powers
+  from after the flop).
+  A game with six seats is hardly nearer at round 150 than at 100, so a new game
+  says nothing before its third check, at round 250: from the second one the
+  guesses were 2 to 4 times too long.
+- THE TIME. A round takes what it took over the second half of the rounds so far,
+  checks included. In the Lab rounds get quicker, because the solver skips the
+  lines nobody plays any more: a round of one game with six seats took 0.95 s of
+  processor time at round 250 and 0.43 s from round 300 on. So there it is the
+  last 50 rounds or more, up to the round the solve is at. What is left of
+  the error in big games comes from this, and makes the guess too long. Between
+  two checks the number counts down by rounds, so every solve loop has to publish
+  its round (`iteration`), not only its checks.
+- WHEN IT SAYS NOTHING. After the flop until 20 rounds after the first check.
+  After STOP. While a least-exploitable lock is being fitted and before the last
+  level of a trust sweep, which do not end at the target. After a lock that is set
+  while the solve runs it begins again, because the checks do.
+- ON A CARD. If the card gives up, only checks on the processor count
+  (`Run::new_pace`). In the Preflop Lab a round takes up to four times as long
+  once the gap is under `SWITCH_GAP`, so with pots of three players and more it
+  says nothing before that.
+
+To judge a change: solve with `check_every` 10 (50 in the Lab), which records the
+gap at every grid point, and play the rule on what came out.
+
 ## How often a running solve is copied off the card
 
 `CopyPace` (same file) says when a running solve is copied off the card so that
@@ -203,8 +254,8 @@ a busy machine where seconds do not.
 `mem_cap_mb` in the server (80% of what `solver::sysmem` finds, 48 GB at most)
 is for a solve that takes the place of the open one. The tables of the open spot
 are added (`credit_mb`), since they go first. `mem_cap_beside_mb` is for memory
-on top of all that is open: a report, a size comparison, the check of My Hands,
-WHY's private copy, PCFR+'s third arena, a four-player save (read before the open
+on top of all that is open: a report, a size comparison, Browse's other bet sizes,
+the check of My Hands, WHY's private copy, PCFR+'s third arena, a four-player save (read before the open
 spot goes). A new caller has to pick one of the two. `SOLVER_MEM_MB` stands in
 for both. The Preflop Lab takes 40% for its tables, and no more than 80% of what
 there is beside all that is open (`limit_arena_mb`, never under 2,000 MB for that):

@@ -17,7 +17,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use solver::{
     cfr::{Algorithm, Solver},
-    check_plan::CheckPlan,
+    check_plan::{CheckPlan, POSTFLOP_EVERY, PREFLOP_EVERY},
     game::{Spot, SpotConfig},
     query::PathStep,
     range::Range,
@@ -44,9 +44,11 @@ use preflop_locks::*;
 mod rangelab;
 mod report_card;
 mod report_queue;
+mod resize;
 mod river_sizes;
 mod share;
 mod sweep;
+mod time_left;
 mod version;
 mod why;
 
@@ -80,6 +82,8 @@ mod resolve_tests;
 mod save_resume_tests;
 #[cfg(test)]
 mod stop_tests;
+#[cfg(test)]
+mod time_left_tests;
 #[cfg(test)]
 mod trust_tests;
 
@@ -272,6 +276,8 @@ struct AppState {
     report_queue: report_queue::ReportQueue,
     /// Browse's WHY view: the request being worked on and finished ones.
     why: why::WhyState,
+    /// Browse's "other bet sizes": the newest request and its solved menus.
+    resize: resize::ResizeState,
     /// My Hands: the run that checks played hands against their flop solves.
     hands: hands::HandsState,
     /// SHARE SOLVES: the opt-in gift of studied flops to the public pool.
@@ -375,6 +381,17 @@ struct PreflopStatus {
     /// The gap belongs to this snapshot, not the live iteration counter.
     accuracy_iteration: Option<u32>,
     target_gap: Option<f64>,
+    /// About how many seconds the running solve still takes (`time_left.rs`),
+    /// worked out when the status is read from the accuracy checks so far.
+    /// None while nobody can say.
+    left_secs: Option<f64>,
+    #[serde(skip)]
+    run: time_left::Run,
+    #[serde(skip)]
+    checks: Vec<time_left::Check>,
+    /// When the round of `iteration` was over.
+    #[serde(skip)]
+    round_at: Option<std::time::Instant>,
     stop_reason: String,
     preview_note: String,
     /// Per-player best-response gaps (bb). For a frozen or fully-ruled seat
@@ -698,6 +715,11 @@ struct StatusInfo {
     #[serde(default)]
     shown_pct: Option<f64>,
     elapsed_secs: f64,
+    /// About how many seconds the running solve still takes (`time_left.rs`),
+    /// worked out when the status is read. None while nobody can say.
+    left_secs: Option<f64>,
+    #[serde(skip)]
+    run: time_left::Run,
     /// Rounds a second of the solve that runs or ran last, 0 before its first.
     /// (`iteration` also counts what a save or a warm start brought along.)
     #[serde(default)]
@@ -752,10 +774,38 @@ struct SweepPoint {
 /// Default sweep: full trust down to none (the hero's GTO play).
 const DEFAULT_SWEEP: [f32; 7] = [1.0, 0.9, 0.8, 0.7, 0.5, 0.25, 0.0];
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 struct HistoryPoint {
     iteration: u32,
     exploit_pct: f64,
+    /// When it was measured, for the time left.
+    #[serde(skip)]
+    at: std::time::Instant,
+}
+
+impl HistoryPoint {
+    fn now(iteration: u32, exploit_pct: f64) -> HistoryPoint {
+        HistoryPoint {
+            iteration,
+            exploit_pct,
+            at: std::time::Instant::now(),
+        }
+    }
+}
+
+impl StatusInfo {
+    /// About how many seconds the solve still takes. Nobody can say it for a
+    /// least-exploitable lock, which has an aim of its own beside the target,
+    /// and before the last level of a trust sweep.
+    fn time_left(&self) -> Option<f64> {
+        let more_levels = (self.trust_sweep.as_ref())
+            .is_some_and(|w| w.running && w.current + 1 < w.levels.len());
+        if self.state != "running" || !self.fits.is_empty() || more_levels {
+            return None;
+        }
+        let checks = (self.history.iter()).map(|h| (h.iteration, h.exploit_pct, h.at));
+        self.run.left(self.iteration, None, checks)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1171,15 +1221,16 @@ fn mem_cap_is_manual() -> bool {
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
 /// before the old session is dropped, so the dynamic memory cap gets this
 /// credited back (dropping the session frees it before the new arena is
-/// allocated). See `credit_mb`. Less what the open Preflop Lab game takes,
-/// where the cap does not say so by itself (`lab_game_mb`).
+/// allocated), and what Browse's other bet sizes hold, which goes with it. See
+/// `credit_mb`. Less what the open Preflop Lab game takes, where the cap does
+/// not say so by itself (`lab_game_mb`).
 fn old_arena_credit_mb(state: &AppState) -> f64 {
     let old = lock_unpoisoned(&state.status)
         .tree
         .as_ref()
         .map(|t| t.arena_mb)
         .unwrap_or(0.0);
-    credit_mb(old) - lab_game_mb(state)
+    credit_mb(old + state.resize.held_mb()) - lab_game_mb(state)
 }
 
 /// What an open Preflop Lab game takes from the memory cap: it stays when a
@@ -1278,6 +1329,7 @@ async fn replace_postflop<T: Send + 'static>(
         multiway_api::drop_session();
         multiway4_api::drop_session();
         app.why.forget_aside();
+        app.resize.forget();
         install(&app, old)
     })
     .await
@@ -1444,7 +1496,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     let first_trust = sweep_levels.as_ref().map(|l| l[0]).or(req.trust);
 
     // SOLVE once more goes on from the answer that is there
-    let goes_on = {
+    let (goes_on, flop) = {
         let mut solver = lock_unpoisoned(&session.solver);
         // A loaded save can already select PCFR+ without prediction arenas.
         // Gate the effective algorithm even when the request omits it.
@@ -1523,7 +1575,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         if let Some(t) = first_trust {
             solver.set_trust(Some(t)).map_err(bad_request)?;
         }
-        solver.iteration > 0 && !solver.locks_moved()
+        let goes_on = solver.iteration > 0 && !solver.locks_moved();
+        (goes_on, solver.spot.board.len() == 3)
     };
 
     session.stop.store(false, Ordering::Relaxed);
@@ -1532,9 +1585,13 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
     let stop = session.stop.clone();
     let lock_gen = session.lock_gen.clone();
     let app = state.clone();
+    let every = req.check_every.unwrap_or(POSTFLOP_EVERY);
+    let run =
+        time_left::Run::new(req.target_exploit_pct, req.max_iterations, every, &stop).flop(flop);
 
     // the solve wants the memory, and WHY's private copy is of the old strategies
     state.why.forget_aside();
+    state.resize.forget();
     {
         let mut status = lock_unpoisoned(&state.status);
         status.state = "running".to_string();
@@ -1546,6 +1603,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         // what Browse reads until there is something newer
         status.shown_pct = (goes_on && status.exploit_pct > 0.0).then_some(status.exploit_pct);
         status.history.clear();
+        status.run = run;
         status.fit_note = String::new();
         if let Some(t) = first_trust {
             status.trust = Some(t);
@@ -1596,6 +1654,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
                         // actually resume from
                         st.iteration = resume_it;
                         st.history.retain(|h| h.iteration <= resume_it);
+                        st.run.new_pace(base);
                     }
                 }
             }
@@ -1771,10 +1830,7 @@ fn record_last_measurement(
     st.exploit_chips = exploit;
     st.exploit_pct = pct;
     st.elapsed_secs = elapsed;
-    st.history.push(HistoryPoint {
-        iteration,
-        exploit_pct: pct,
-    });
+    st.history.push(HistoryPoint::now(iteration, pct));
 }
 
 /// A solve is about to go on after its locks changed (`Solver::locks_moved`):
@@ -1876,10 +1932,7 @@ fn cpu_solve_loop(
             st.shown_pct = Some(pct);
             st.elapsed_secs = start.elapsed().as_secs_f64();
             st.iters_per_sec = rate(run_it, level_start);
-            st.history.push(HistoryPoint {
-                iteration: it,
-                exploit_pct: pct,
-            });
+            st.history.push(HistoryPoint::now(it, pct));
             st.fits = fits;
             let on_target = fit_err <= solver::fit::FIT_TOLERANCE;
             if (pct <= req.target_exploit_pct && on_target) || run_it >= req.max_iterations {
@@ -2249,10 +2302,7 @@ fn gpu_solve_inner(
             if !advanced {
                 // (a new sweep level starts its clock and its chart afresh)
                 st.iters_per_sec = rate(run_it, level_start);
-                st.history.push(HistoryPoint {
-                    iteration: it,
-                    exploit_pct: pct,
-                });
+                st.history.push(HistoryPoint::now(it, pct));
             }
             st.fits = fits;
             end_fits_status(&mut st, note);
@@ -2315,8 +2365,9 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     *guard = Some(session);
     state.opened.fetch_add(1, Ordering::Relaxed);
     *lock_unpoisoned(&state.status) = status;
-    // WHY's private copy belonged to the solve that is gone
+    // WHY's private copy and other bet sizes belonged to the solve that is gone
     state.why.forget_aside();
+    state.resize.forget();
 }
 
 /// The session with no solve in it, for a caller that holds `ending` and puts
@@ -2364,7 +2415,9 @@ fn stop_current(state: &Arc<AppState>, drop_session: bool) -> Option<Session> {
 }
 
 async fn get_status(State(state): State<Arc<AppState>>) -> Json<StatusInfo> {
-    Json(lock_unpoisoned(&state.status).clone())
+    let mut st = lock_unpoisoned(&state.status).clone();
+    st.left_secs = st.time_left();
+    Json(st)
 }
 
 #[derive(Deserialize)]
@@ -2382,6 +2435,9 @@ struct NodeReply {
     drill: bool,
     /// The solve it was read from, for the drill.
     solve: String,
+    /// How that solve stood, for numbers worked out beside it
+    /// (`resize::standing`).
+    state: Option<String>,
 }
 
 async fn get_node(
@@ -2389,6 +2445,7 @@ async fn get_node(
     Json(req): Json<NodeRequest>,
 ) -> Result<Json<NodeReply>, ApiError> {
     let (solver, solve) = practice::named_solve(&state)?;
+    let stands = resize::standing(&state);
     let view = tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
         s.ensure_symmetric();
@@ -2396,6 +2453,7 @@ async fn get_node(
             view: s.node_view(&req.path)?,
             drill: s.can_deal_at(&req.path)?,
             solve,
+            state: stands,
         })
     })
     .await
@@ -2769,10 +2827,34 @@ impl PreflopStatus {
                 && self.accuracy_iteration == Some(self.published_iteration),
         }
     }
+
+    /// The last accuracy check, for a save of the game.
+    fn measured(&self) -> Option<solver::preflop::Measured> {
+        Some(solver::preflop::Measured {
+            iteration: self.accuracy_iteration?,
+            gaps: self.gaps.clone(),
+            gap_total: self.gap_total,
+            evs: self.evs.clone(),
+            target_gap: self.target_gap,
+            stop_reason: self.stop_reason.clone(),
+        })
+    }
+
+    /// The check that a loaded game was saved with.
+    fn set_measured(&mut self, m: solver::preflop::Measured) {
+        self.accuracy_iteration = Some(m.iteration);
+        self.gaps = m.gaps;
+        self.gap_total = m.gap_total;
+        self.evs = m.evs;
+        self.target_gap = m.target_gap;
+        self.stop_reason = m.stop_reason;
+    }
+
     fn invalidate_accuracy(&mut self, iteration: u32) {
         self.iteration = iteration;
         self.published_iteration = iteration;
         self.accuracy_iteration = None;
+        self.checks.clear();
         self.gaps.clear();
         self.evs.clear();
         self.gap_total = 0.0;
@@ -2872,6 +2954,10 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
         st.stop_reason.clear();
         st.preview_note.clear();
         st.target_gap = Some(req.target_gap);
+        let every = req.check_every.unwrap_or(PREFLOP_EVERY);
+        st.run = time_left::Run::new(req.target_gap, req.iterations, every, &stop).preflop();
+        st.checks.clear();
+        st.round_at = None;
         st.error = String::new();
     }
     // the previous worker (if any) has finished — its last act is setting a
@@ -3242,6 +3328,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                             {
                                 let mut st = lock_unpoisoned(&status);
                                 st.gpu = false;
+                                st.run.new_pace(start_round);
                                 st.gpu_note =
                                     format!("GPU failed mid-solve: {err} — continuing on CPU");
                             }
@@ -3312,6 +3399,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         let published = true;
                         let mut st = lock_unpoisoned(&status);
                         st.iteration = iteration;
+                        st.round_at = Some(std::time::Instant::now());
                         st.phase = "iterating".into();
                         if published {
                             st.published_iteration = iteration;
@@ -3336,6 +3424,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     {
                         let mut st = lock_unpoisoned(&status);
                         st.iteration = iteration;
+                        st.round_at = Some(std::time::Instant::now());
                         st.phase = if stopping { "final_check" } else { "measuring" }.into();
                     }
                     // STOP does not cut an accuracy check short: the check that is
@@ -3480,6 +3569,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                             }
                             let mut st = lock_unpoisoned(&status);
                             st.gpu = false;
+                            st.run.new_pace(start_round);
                             st.gpu_note = format!("GPU failed: {err} — continuing on CPU");
                             drop(st);
                             pf_measured_gaps(&mut s)
@@ -3536,7 +3626,12 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     // game whose gap rises again goes back to the share).
                     #[cfg(feature = "gpu")]
                     if let Some(g) = gpu.as_mut() {
-                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
+                        let switch = solver::preflop::gpu::ROTATE_ABOVE_GAP;
+                        if g.rotating() && req.target_gap < switch {
+                            // rounds on a share are much quicker than the last ones
+                            lock_unpoisoned(&status).run.new_pace(start_round);
+                        }
+                        let share = total >= switch;
                         if g.can_rotate() && g.rotating() != share {
                             match g.set_rotating(share) {
                                 Ok(()) => println!(
@@ -3578,6 +3673,8 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.iteration = iteration;
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
+                    st.checks
+                        .push((iteration, total, std::time::Instant::now()));
                     st.preview_note.clear();
                     st.gaps = gaps;
                     st.gap_total = total;
@@ -3649,6 +3746,9 @@ async fn pf_status(State(state): State<Arc<AppState>>) -> Json<PreflopStatus> {
         .map(|s| {
             let mut st = lock_unpoisoned(&s.status).clone();
             st.stopping = st.state == "running" && s.stop.load(Ordering::Relaxed);
+            if st.state == "running" {
+                st.left_secs = (st.run).left(st.iteration, st.round_at, st.checks.iter().copied());
+            }
             st
         })
         .unwrap_or_default();
@@ -4066,7 +4166,9 @@ async fn pf_save_game(
     let iteration = tokio::task::spawn_blocking(move || {
         let s = write.solver()?;
         std::fs::create_dir_all(state.pf_games_dir()).map_err(|e| bad_request(e.to_string()))?;
-        s.save_game(path.to_str().unwrap()).map_err(bad_request)?;
+        let measured = lock_unpoisoned(&write.status).measured();
+        s.save_measured(path.to_str().unwrap(), measured)
+            .map_err(bad_request)?;
         Ok::<u32, ApiError>(s.iteration)
     })
     .await
@@ -4088,16 +4190,18 @@ async fn pf_load_game(
     // stop AND join a running preflop solve before replacing the session
     pf_stop_and_join(&state, req.expected.as_deref()).await?;
     let loaded = tokio::task::spawn_blocking(move || {
-        let loaded =
-            solver::preflop::PreflopSolver::load_game(path.to_str().unwrap(), preflop_equity())?;
+        let (loaded, measured) = solver::preflop::PreflopSolver::load_measured(
+            path.to_str().unwrap(),
+            preflop_equity(),
+        )?;
         let size = PfSize::of(&loaded);
         let locks = loaded.point_locks_view();
-        Ok::<_, String>((loaded, size, locks))
+        Ok::<_, String>((loaded, measured, size, locks))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    let (loaded, size, locks) = loaded;
+    let (loaded, measured, size, locks) = loaded;
     let seats: Vec<serde_json::Value> = (0..loaded.cfg.positions.len())
         .map(|i| {
             serde_json::json!({
@@ -4132,6 +4236,9 @@ async fn pf_load_game(
         ..Default::default()
     };
     status.mirror_trust(&loaded);
+    if let Some(measured) = measured {
+        status.set_measured(measured);
+    }
     status.locks.lock_count = locks.len();
     out["lock_state"] = serde_json::json!(status.locks);
     pf_install_session(
@@ -7322,12 +7429,9 @@ async fn load_solve(
             iteration,
             exploit_pct: exploit_pct.unwrap_or(0.0),
             exploit_chips: exploit_pct.unwrap_or(0.0) / 100.0 * spot_pot,
-            history: (exploit_pct.map(|exploit_pct| HistoryPoint {
-                iteration,
-                exploit_pct,
-            }))
-            .into_iter()
-            .collect(),
+            history: (exploit_pct.map(|pct| HistoryPoint::now(iteration, pct)))
+                .into_iter()
+                .collect(),
             tree: Some(info.clone()),
             spot_request,
             trust,
@@ -7538,6 +7642,7 @@ async fn main() {
         report_cache: Mutex::new(Vec::new()),
         report_queue: Default::default(),
         why: Default::default(),
+        resize: Default::default(),
         hands: Default::default(),
         share: Default::default(),
     });
@@ -7557,6 +7662,9 @@ async fn main() {
         .route("/api/exploit", post(exploit_view))
         .route("/api/why", post(why::why_view))
         .route("/api/why/progress", get(why::why_progress))
+        .route("/api/resize", get(resize::status).post(resize::start))
+        .route("/api/resize/stop", post(resize::stop))
+        .route("/api/resize/node", post(resize::node))
         .route("/api/lock", post(lock_node))
         .route(
             "/api/profile_locks",

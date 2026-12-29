@@ -3,9 +3,10 @@
 //! strategy. The other hands at this decision keep their play on a re-solve.
 use std::collections::{BTreeMap, VecDeque};
 
+use rayon::prelude::*;
 use serde::Deserialize;
 
-use super::{PreflopSolver, KIND_ACTION, NUM_CLASSES};
+use super::{normalize_actions, PreflopSolver, KIND_ACTION, NUM_CLASSES};
 use crate::{
     fit::{fit_least_loss, QUICK_TAU_POT},
     query::{normalize_freqs, rake_to_target},
@@ -33,6 +34,13 @@ pub(super) struct PointEdits {
     undo: VecDeque<Vec<Change>>,
     redo: Vec<Vec<Change>>,
 }
+
+/// A hand with less than this share of the weight of the hand that came to a
+/// decision most hardly ever came there while the game was solved.
+const NEWCOMER: f32 = 0.05;
+/// The weight of a play nobody learned: enough to be one (`strategy_mass`),
+/// and going on with the solve outweighs it at once.
+const TRACE: f32 = 1e-6;
 
 pub(super) fn validate_point_sigma(idx: u32, na: usize, sigma: &[f32]) -> Result<(), String> {
     if sigma.len() != na * NUM_CLASSES {
@@ -150,6 +158,74 @@ impl PreflopSolver {
         true
     }
 
+    /// Make the sums of a decision fit to be played by every hand. One that
+    /// hardly ever came there has the play of the first rounds for an average,
+    /// which was still random, and a lock further up can bring it along. Its
+    /// regrets were learned all the same: it plays as the solve would play it
+    /// now. A decision that was locked all through the solve was not learned
+    /// at all. It keeps the lock's play, also when the lock is taken off.
+    fn settle_sums(&self, node: usize, sums: &mut [f32]) {
+        let weigh = |v: &[f32]| {
+            let mut w = [0f32; NUM_CLASSES];
+            for row in v.as_chunks::<NUM_CLASSES>().0 {
+                for (w, x) in w.iter_mut().zip(row) {
+                    *w += x.max(0.0);
+                }
+            }
+            w
+        };
+        let came = weigh(sums);
+        let most = came.iter().copied().fold(0.0, f32::max);
+        if most <= 1e-12 {
+            if let Some(lock) = self.point_locks.get(&(node as u32)) {
+                for (s, l) in sums.iter_mut().zip(lock) {
+                    *s = l * TRACE;
+                }
+            }
+            return;
+        }
+        // SAFETY: read-only; callers hold the solver, no traversal is running
+        let regrets = unsafe { &self.regrets.slice()[self.nodes[node].data_off..][..sums.len()] };
+        let learned = weigh(regrets);
+        for h in 0..NUM_CLASSES {
+            // (a seat the table froze has no regrets left, and was settled then)
+            if came[h] < NEWCOMER * most && learned[h] > 0.0 {
+                let weight = came[h].max(TRACE) / learned[h];
+                for i in (h..sums.len()).step_by(NUM_CLASSES) {
+                    sums[i] = regrets[i].max(0.0) * weight;
+                }
+            }
+        }
+    }
+
+    /// The seats in `who` learn nothing from here on, in hero mode or frozen
+    /// as solved, and play their averages whatever a lock brings them.
+    pub(super) fn settle_averages(&mut self, who: &[bool]) {
+        self.nodes.par_iter().enumerate().for_each(|(node, nd)| {
+            if nd.kind != KIND_ACTION || !who[nd.actor as usize] {
+                return;
+            }
+            let len = nd.actions.len() * NUM_CLASSES;
+            // SAFETY: &mut self, and every decision has a block of its own
+            let sums = unsafe { &mut self.strat_sum.slice_mut()[nd.data_off..][..len] };
+            self.settle_sums(node, sums);
+        });
+    }
+
+    /// `average_strategy` as a held seat plays it: what a lock is made from.
+    pub(super) fn settled_average(&self, node: usize) -> Vec<f32> {
+        if let Some(f) = self.forced_sigma(node) {
+            return f;
+        }
+        let nd = &self.nodes[node];
+        // SAFETY: read-only; callers hold the solver, no traversal is running
+        let sums = unsafe { &self.strat_sum.slice()[nd.data_off..] };
+        let mut play = sums[..nd.actions.len() * NUM_CLASSES].to_vec();
+        self.settle_sums(node, &mut play);
+        normalize_actions(&mut play);
+        play
+    }
+
     // Freeze and partial edits copy the current policy. An iteration count
     // alone says nothing about a node that used to be forced or unreachable.
     pub(super) fn check_lock_source(
@@ -221,7 +297,7 @@ impl PreflopSolver {
             None
         };
 
-        let mut sigma = self.average_strategy(node);
+        let mut sigma = self.settled_average(node);
         let idx = node as u32;
         if let Hands { hands, .. } = target {
             if hands.is_empty()

@@ -101,10 +101,10 @@
     <div class="setup-heading">
       <div><h1>Setup/Solve Postflop</h1></div>
       <span class="setup-format">
-        <span class="seg-cap" data-tip="How many players are in the hand. Find best size, Why and reports are available with two players.">PLAYERS</span>
+        <span class="seg-cap" data-tip="How many players are in the hand. Find best size, other bet sizes, Why and reports are available with two players.">PLAYERS</span>
         <span class="seg" id="seg-players" role="group" aria-label="Number of players">
-          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: find best size, Why, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
-          <button type="button" id="players-four" class="hidden" disabled data-v="4" aria-pressed="false" data-tip="Four players. In beta, for turns, rivers and flops with short stacks: a flop with deep stacks needs too much memory. Solved on the processor. Find best size, Why, the turn and river reports and Reports are for two players only for now.">4 <small>BETA</small></button>
+          <button type="button" data-v="2" class="active" aria-pressed="true" data-tip="Two players (heads-up).">2</button><button type="button" data-v="3" aria-pressed="false" data-tip="Three players. In beta: find best size, other bet sizes, Why, the turn and river reports and Reports are for two players only for now.">3 <small>BETA</small></button>
+          <button type="button" id="players-four" class="hidden" disabled data-v="4" aria-pressed="false" data-tip="Four players. In beta, for turns, rivers and flops with short stacks: a flop with deep stacks needs too much memory. Solved on the processor. Find best size, other bet sizes, Why, the turn and river reports and Reports are for two players only for now.">4 <small>BETA</small></button>
         </span>
         <span>FLOP / TURN / RIVER</span>
       </span>
@@ -261,6 +261,11 @@
   <!-- ============================== BROWSE ============================== -->
   <main id="view-browse" class="view">
     <h1 class="sr-only">Browse Postflop</h1>
+    <section id="browse-empty" class="panel tab-empty hidden">
+      <h2>No solve open</h2>
+      <p>Set up a spot and solve it, or load a saved solve. Then study every decision of it here.</p>
+      <button type="button" class="btn">GO TO SETUP</button>
+    </section>
     <div id="history-wrap">
       <button id="hist-left" class="hist-nav hidden" aria-label="scroll history left">‹</button>
       <div id="history-bar" tabindex="0" data-tip="Each box is one decision, and the name on it is the player who acts there. Click an action to go down that line, including ones not taken, or a turn or river card to change it. The keys ← and → go along the line, + and − change the last card in it. A padlock marks a locked decision. Scroll with the buttons at the ends, the wheel, or a drag."></div>
@@ -312,6 +317,7 @@
           <div id="action-list"></div>
           <div id="card-picker" class="deck-picker hidden"></div>
           <div id="bestsize-browse" class="bs-browse hidden"></div>
+          <div id="resize-browse" class="bs-browse rz-box hidden"></div>
         </section>
         <section class="panel" id="panel-hands">
           <div class="hands-tabs">
@@ -562,6 +568,7 @@
           <span id="pfl-evnote" class="dim" role="status"></span>
         </div>
         <div id="pfl-stale" class="stale-note hidden" role="status"></div>
+        <div id="pfl-empty" class="tab-empty hidden"><h2></h2><p></p></div>
         <div class="pfl-chart">
           <div class="pfl-grid-wrap"><div id="pfl-grid" class="matrix browse hidden"></div></div>
           <aside id="pfl-lock-panel" class="lock-panel hidden" aria-label="Node locking"></aside>
