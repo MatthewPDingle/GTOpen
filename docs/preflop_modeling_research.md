@@ -277,6 +277,23 @@ two-player hands in it was 60 and 36% against 56 and 38%.
 The table above for continuing against a raise uses the new count. The reports in
 section 3.1 are by table size, use different groups and have not been rerun.
 
+*The same for "fold to 3-bet".* The tables above count everybody who had money in
+when the 3-bet came, players who had only called or limped too, and those fold
+more: 39% of the raisers, 51% of the callers and 83% of the limpers in this pool.
+A tracker's number and the engine's are for the raiser. `analyze_phh.py` now tells
+them apart (`pre_came`), and the types hold the raiser's number, with every 3-bet
+their players faced added up. Folds in percent:
+
+| type | folds as the raiser | what the types held |
+|---|---|---|
+| Nit | 45 | 46 |
+| TAG | 55 | 56 |
+| Tight-passive | 39 | 50 |
+| LAG | 47 | 49 |
+| Loose-passive fish | 31 | 47 |
+| Whale | 18 | 40 |
+| Maniac | 37 | 38 |
+
 *Caveat that matters:* this is online play from July 2009. Live $2/2 in
 2026 is looser and stickier still (more limping, fewer 3-bets, less
 folding to small raises), so treat the fish/whale rows as a floor on

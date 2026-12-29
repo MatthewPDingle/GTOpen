@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BRUSH_ACTIONS, pureBrush, setShare, brushParts, handBrush, brushText, classCombos, rangeTotals, copyChart, pasteChart,
-  wheelActions, nudgeHand, isMixedBrush, rememberMix, mixBrush } from '../web/js/preflop_brush.js';
+  wheelActions, nudgeHand, isMixedBrush, rememberMix, mixBrush, holdHands, setHeldHands } from '../web/js/preflop_brush.js';
 
 const shares = brush => [brush.call, brush.raise, brush.jam];
 
@@ -206,6 +206,30 @@ assert.deepEqual(rangeTotals(null), { raise: 0, jam: 0, call: 0, fold: 0 });
   assert.deepEqual([back.call, back.raise, back.jam], [10, 90, 0]);
 }
 
+// A painted hand does the same against every size of raise: it is listed for
+// the engine, once, where the answer moves with the size.
+{
+  const response = { usual_prices: { reraise: 0.315, raise: 0.38 } };
+  holdHands(response, 'reraise', [20]);
+  holdHands(response, 'reraise', [3, 20]);
+  assert.deepEqual(response.painted_hands, { reraise: [3, 20] });
+  const before = response.painted_hands.reraise;
+  holdHands(response, 'raise', new Array(169).fill(0).keys()); // a pasted chart
+  assert.equal(response.painted_hands.raise.length, 169);
+  // undo: back to what it was, and nothing is left of the last one
+  holdHands(response, 'reraise', [100]);
+  setHeldHands(response, 'reraise', before);
+  assert.deepEqual(response.painted_hands.reraise, [3, 20]);
+  setHeldHands(response, 'raise', undefined);
+  setHeldHands(response, 'reraise', undefined);
+  assert.equal('painted_hands' in response, false);
+  // an answer that is the same for every size needs no list, nor does an old model
+  holdHands(response, 'squeeze', [5]);
+  holdHands(response, null, [5]);
+  holdHands(null, 'raise', [5]);
+  assert.equal('painted_hands' in response, false);
+}
+
 // The editor is wired to the brush: a tile per action, a number box for each
 // share, one undo step per stroke, and right-click to pick a hand up.
 const lab = readFileSync(new URL('../web/js/preflop_lab.js', import.meta.url), 'utf8');
@@ -226,5 +250,7 @@ assert.match(lab, /id="pfe-chart-copy"/);
 assert.match(lab, /id="pfe-chart-paste"/);
 assert.match(lab, /pasteChart\(chartClip\.chart, editorFreeCheck\(\)\)/);
 assert.match(lab, /if \(!chartClip \|\| !canPaint\(\)\) return;/);
+assert.match(lab, /holdHands\(pm\?\.profile\.response, raiseAnswer\(\), \[idx\]\)/);
+assert.match(lab, /setHeldHands\(m\?\.profile\?\.response, raiseAnswer\(\), snap\.held\)/);
 
 console.log('preflop brush tests passed');

@@ -369,18 +369,15 @@ in the memory file (SOLVER_THREADS).
   whole branch, looked at again every few rounds) is 0.5 to 1.3% of a round on
   flops, 1 to 10% on most turns and up to 25% on a few: some hand nearly always
   keeps an action. Skipping single hands would break the vector code.
-- **Size-sensitive fold-to-3bet+**: after the flop the folds of a player model
-  follow the size of the bet (`PostflopStats::fold_at`,
-  [docs/bet_sizes.md](docs/bet_sizes.md)). Before the flop they do not yet
-  (build it when a real opponent's reads demand it): the VS_3BET bucket target
-  is a flat `1 − fold-to-3bet%` continue mass (mod.rs `targets[VS_3BET]`)
-  regardless of re-raise SIZE (min-3-bet vs pot-sized) or DEPTH (3-bet /
-  4-bet / 5-bet / jam all share it; fold-vs-jam is really much higher for
-  most players), and unlike VS_RAISE/SQUEEZE it skips `gated_cont`'s
-  equilibrium/naiveté blending entirely. Known artifact: hero mode with
-  multiple re-raise sizes will spam the SMALLEST size since fold equity
-  is size-invariant. Fix = folds by size and depth here too, counted first in
-  the same hands (`tools/phh/bet_sizes.py` does it after the flop).
+- **What the folds before the flop still leave out**: a player model folds more
+  to a bigger raise (`preflop/price.rs`,
+  [docs/raise_sizes.md](docs/raise_sizes.md)). Still one rule for everyone:
+  all-ins, which are folded to less than another raise of their price (it only
+  shows with "Trust reads up to" above a quarter of the stack), and players
+  with no money in who face a 3-bet (94% fold). What the seats add is the same
+  for a whale and for a regular. A profile with its own numbers by size ("fold
+  vs big raise") still jumps from one to the other at the border.
+  The re-raise number also skips `gated_cont`'s equilibrium/naiveté blending.
 
 ## 9. Player-pool archetypes -> live read training -> per-type counters (Matthew's roadmap, 2026-09-06)
 
