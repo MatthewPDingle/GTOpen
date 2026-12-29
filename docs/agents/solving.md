@@ -344,7 +344,8 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   run time (`device_either.rs`). What the two share is behind feature `card`.
   The kernels are one text for both, with `hip/prelude.h` in front on AMD and,
   for three players, two kernels more behind (`hip/three.cu`, below).
-- One card has run them, a Radeon RX 9070 XT on Windows (December 2026), in the
+- An RX 6800 XT passed `hip-check` on Windows (switz, issue 483, December 2026).
+  All that follows is from a Radeon RX 9070 XT on Windows (December 2026), in the
   fork gag0712/GTOpen: every check and test, at the speeds in
   [amd-cards.md](../amd-cards.md). What this repository has on top (Preflop Lab
   games with different stacks, "Solve further" in Browse, `solve-cli upi`) has
