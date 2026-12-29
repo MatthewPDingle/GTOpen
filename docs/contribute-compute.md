@@ -410,8 +410,8 @@ picked, skipped or solved again. Examples go out a file at a time.
   "Set up" to keep these to yourself.
 
 Only a plain, finished solve is shared: none with a lock, a player model, a
-trust dial or tournament payouts in it, and none that stopped before it was
-accurate to 1% of the pot.
+trust dial, tournament payouts, the bet size `e` or an all-in size with a limit
+(`a300`) in it, and none that stopped before it was accurate to 1% of the pot.
 
 One option under "Set up", off unless you tick it, also solves each shared
 spot **once more on the pool's bet sizes** while nothing else is solving

@@ -87,6 +87,11 @@ pub struct IcmConfig {
     /// bubble charts' ICM shifts (BB folds vs a button open) in a sweep.
     #[serde(default = "default_stack_off")]
     pub stack_off: f64,
+    /// The same rate for a flop that three or more players see with chips
+    /// behind. All of them going all-in is rarer than two of them doing it.
+    /// Without it (every game from before it) they count at `stack_off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_off_3p: Option<f64>,
     /// Bounties of a knockout tournament, in the payouts' unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounties: Option<Bounties>,
@@ -173,8 +178,13 @@ impl IcmConfig {
                 groups.len()
             ));
         }
-        if !self.stack_off.is_finite() || self.stack_off < 0.0 {
-            return Err("ICM stack_off must be 0 or more".into());
+        for (name, rate) in [
+            ("stack_off", Some(self.stack_off)),
+            ("stack_off_3p", self.stack_off_3p),
+        ] {
+            if rate.is_some_and(|k| !k.is_finite() || k < 0.0) {
+                return Err(format!("ICM {name} must be 0 or more"));
+            }
         }
         if cfg.rake_pct != 0.0 {
             return Err("ICM games have no rake: set rake_pct to 0".into());
@@ -418,6 +428,12 @@ impl IcmTables {
                 .collect();
             behind.sort_by(|a, b| b.partial_cmp(a).unwrap());
             let cover = behind.get(1).copied().unwrap_or(0.0);
+            // Its own rate only where three can still go all in: when somebody
+            // is all in already and two called, those two play on as two do.
+            let rate = match icm.stack_off_3p {
+                Some(k) if behind.get(2).is_some_and(|&left| left > 1e-9) => k,
+                _ => icm.stack_off,
+            };
             let all_in =
                 maybe_splits && nd.kind == KIND_POT_SHARE && behind.len() == 2 && cover <= 1e-9;
             let split = all_in.then(|| {
@@ -426,7 +442,7 @@ impl IcmTables {
             });
             if nd.kind == KIND_POT_SHARE
                 && nd.side_pots.is_empty()
-                && icm.stack_off > 0.0
+                && rate > 0.0
                 && cover > 1e-9
                 && nd.pot > 0.0
             {
@@ -455,7 +471,7 @@ impl IcmTables {
                     .collect();
                 let (a_winners, a_ids) = endings.outcomes(&a_pots, &paid);
                 stack_off = Some(StackOff {
-                    weight: icm.stack_off / (icm.stack_off + cover / nd.pot),
+                    weight: rate / (rate + cover / nd.pot),
                     pot: nd.pot,
                     pots: a_pots,
                     outcomes: a_winners.into_iter().map(|w| (w, Vec::new())).collect(),

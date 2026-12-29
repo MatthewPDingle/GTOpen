@@ -18,9 +18,77 @@ pub enum BetSize {
     PrevMult(f64),
     /// All-in.
     AllIn,
+    /// The same share of the pot on each of this many streets, this one
+    /// counted (0: on every street that is left), so that a bet and a call on
+    /// each of them put the last chip in. The second number is the most it may
+    /// be, in % of the pot as in `PotPct`.
+    Geometric(u8, Option<f64>),
+    /// All-in, but only where it is no more than this percentage of the pot,
+    /// counted like `PotPct`: 300 leaves out a shove for four times the pot.
+    AllInUpTo(f64),
 }
 
-/// Parse a size list like "33 75" / "50, a" / "2.5x, 100".
+/// Whether an all-in that puts `amount` on top of the bet faced is within
+/// `most` percent of the pot (`BetSize::AllInUpTo`); for a raise that is the
+/// pot after the call. Exactly the limit is within it, in stacks of millions
+/// too: hence the margin for rounding.
+pub(crate) fn allin_within(amount: f64, most: f64, pot: f64) -> bool {
+    amount <= most / 100.0 * pot * (1.0 + 1e-9)
+}
+
+/// What a `BetSize::Geometric` bet or raise on `street` goes to. `high` is the
+/// bet it raises (0 for a bet), `pot` the pot once that is called, and
+/// `all_in` what everything the player can still bet goes to. It counts on one
+/// caller a street, so the pot grows by twice the bet each time.
+pub(crate) fn geometric_to(
+    streets: u8,
+    most: Option<f64>,
+    street: u8,
+    high: f64,
+    pot: f64,
+    all_in: f64,
+) -> f64 {
+    let streets = if streets == 0 { 3 - street } else { streets };
+    let to = if streets == 1 {
+        all_in // to the last chip, not a rounding error away from it
+    } else {
+        let growth = (1.0 + 2.0 * (all_in - high) / pot).powf(1.0 / f64::from(streets));
+        high + (growth - 1.0) / 2.0 * pot
+    };
+    most.map_or(to, |most| to.min(high + most / 100.0 * pot))
+}
+
+/// What is wrong with the two numbers of a geometric size, if anything.
+pub(crate) fn geometric_fault(streets: u8, most: Option<f64>) -> Option<String> {
+    if streets > 3 {
+        return Some(format!("a geometric size over {streets} streets"));
+    }
+    most.filter(|p| !p.is_finite() || *p <= 0.0)
+        .map(|p| format!("size {p} must be a positive finite number"))
+}
+
+/// "e", "2e" (over two streets), "e150" (at most 150% of the pot): the text
+/// before and after the letter.
+fn parse_geometric(streets: &str, most: &str) -> Option<BetSize> {
+    let streets = match streets {
+        "" => 0,
+        "1" | "2" | "3" => streets.parse().ok()?,
+        _ => return None,
+    };
+    // f64::from_str also takes "+5" and "1e2", which nobody means here
+    if !most.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let most = match most {
+        "" => None,
+        _ => Some(most.parse().ok()?),
+    };
+    geometric_fault(streets, most)
+        .is_none()
+        .then_some(BetSize::Geometric(streets, most))
+}
+
+/// Parse a size list like "33 75" / "50, a" / "2.5x, 100" / "e".
 pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
     let mut out = Vec::new();
     for tok in s.split([',', ' ', ';']) {
@@ -30,6 +98,18 @@ pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
         }
         if tok == "a" || tok == "allin" || tok == "all-in" {
             out.push(BetSize::AllIn);
+        } else if let Some(most) = tok.strip_prefix('a') {
+            // "a300": all-in up to 300% of the pot
+            let p: f64 = most
+                .parse()
+                .map_err(|_| format!("invalid size token {tok:?}"))?;
+            if !p.is_finite() || p <= 0.0 {
+                return Err(format!(
+                    "an all-in limit must be a positive number, as in a300 \
+                     (all-in up to 300% of the pot): {tok:?}"
+                ));
+            }
+            out.push(BetSize::AllInUpTo(p));
         } else if let Some(mult) = tok.strip_suffix('x') {
             let m: f64 = mult
                 .parse()
@@ -43,6 +123,13 @@ pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
                 ));
             }
             out.push(BetSize::PrevMult(m));
+        } else if let Some((streets, most)) = tok.split_once('e') {
+            out.push(parse_geometric(streets, most).ok_or_else(|| {
+                format!(
+                    "invalid size token {tok:?}: a geometric size is 'e', '2e' or '3e' \
+                     (over two or three streets) or 'e150' (at most 150% of the pot)"
+                )
+            })?);
         } else {
             let p: f64 = tok
                 .parse()
@@ -271,6 +358,32 @@ pub struct Tree {
     pub data_size: [u64; 2],
 }
 
+/// A decision of a finished tree as the builder sees it, to build only what
+/// comes after it ([`TreeBuilder::build_from`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Start {
+    state: BuildState,
+    /// The street the whole tree began on: a bet is a donk bet only after it.
+    first_street: u8,
+}
+
+impl Start {
+    /// What the player to act can do there with `sizes` in place of the
+    /// config's, as [`TreeBuilder::build_from`] would build it.
+    pub fn actions(&self, config: &TreeConfig, sizes: &[BetSize]) -> Vec<Action> {
+        TreeBuilder::new(
+            config,
+            self.state.street,
+            self.first_street,
+            &[],
+            [0; 2],
+            None,
+        )
+        .legal_actions(&self.state, Some(sizes))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 struct BuildState {
     street: u8,
     to_act: u8,
@@ -283,6 +396,97 @@ struct BuildState {
     last_aggressor: Option<u8>,
     /// Whether the first player already checked this street.
     checked: bool,
+}
+
+impl BuildState {
+    /// The first decision of the whole tree.
+    fn first(config: &TreeConfig, street: u8) -> BuildState {
+        let half = config.starting_pot / 2.0;
+        BuildState::of_street(street, [half, half], None)
+    }
+
+    /// The first decision of a street.
+    fn of_street(street: u8, put: [f64; 2], last_aggressor: Option<u8>) -> BuildState {
+        BuildState {
+            street,
+            to_act: OOP,
+            put,
+            street_bet: [0.0, 0.0],
+            last_increment: 0.0,
+            num_raises: 0,
+            last_aggressor,
+            checked: false,
+        }
+    }
+
+    /// The other player's decision after a first check, a bet or a raise.
+    fn after(&self, action: Action) -> BuildState {
+        let me = self.to_act as usize;
+        let mut st = BuildState {
+            to_act: self.to_act ^ 1,
+            ..*self
+        };
+        match action {
+            Action::Bet(to) | Action::Raise(to) => {
+                st.put[me] += to - self.street_bet[me];
+                st.street_bet[me] = to;
+                let increment = to - self.street_bet[1 - me].max(self.street_bet[me]);
+                st.last_increment = increment.max(self.last_increment);
+                st.num_raises += matches!(action, Action::Raise(_)) as u8;
+            }
+            _ => st.checked = true,
+        }
+        st
+    }
+
+    /// Who has the initiative on the next street when this one is checked
+    /// through (see `check_behind`).
+    fn initiative_after_checks(&self, config: &TreeConfig) -> Option<u8> {
+        self.last_aggressor
+            .filter(|_| config.carry_aggressor_through_checks.unwrap_or(false))
+    }
+}
+
+impl Tree {
+    /// The decision that `steps` lead to from the root: an action's index, or
+    /// `None` for a card (which card makes no difference to the betting).
+    /// `None` when the steps do not lead to a decision.
+    pub fn start_at(&self, steps: impl IntoIterator<Item = Option<usize>>) -> Option<Start> {
+        let mut st = BuildState::first(&self.config, self.root_street);
+        let mut node = &self.nodes[0];
+        let mut dealt_after = None; // the street that begins with the next card
+        for step in steps {
+            let from = node.children_start as usize;
+            let child = match (node.kind, step) {
+                (KIND_ACTION, Some(a)) if a < node.num_children as usize => {
+                    let action = self.actions[node.actions_start as usize + a];
+                    match action {
+                        Action::Call(_) => dealt_after = Some(Some(st.to_act ^ 1)),
+                        Action::Check if st.checked => {
+                            dealt_after = Some(st.initiative_after_checks(&self.config))
+                        }
+                        Action::Fold => return None,
+                        _ => st = st.after(action),
+                    }
+                    self.children[from + a]
+                }
+                (KIND_CHANCE, None) => {
+                    let child = *self.children[from..from + 52]
+                        .iter()
+                        .find(|&&c| c != SENTINEL)?;
+                    let next = &self.nodes[child as usize];
+                    st = BuildState::of_street(next.street, next.put, dealt_after.take()?);
+                    child
+                }
+                _ => return None,
+            };
+            node = &self.nodes[child as usize];
+        }
+        (node.kind == KIND_ACTION).then_some(Start {
+            state: st,
+            first_street: self.root_street,
+        })
+    }
 }
 
 /// How strictly the builder validates the sizing config.
@@ -314,6 +518,10 @@ pub struct TreeBuilder<'a> {
     nodes: Vec<Node>,
     children: Vec<u32>,
     actions: Vec<Action>,
+    /// See `Start::first_street`.
+    first_street: u8,
+    /// The sizes of the first decision, in place of the config's.
+    first_sizes: Option<Vec<BetSize>>,
     /// Number of hands per player; used to compute data offsets.
     num_hands: [u64; 2],
     data_size: [u64; 2],
@@ -378,9 +586,10 @@ impl<'a> TreeBuilder<'a> {
                 ] {
                     for size in list.iter() {
                         let v = match size {
-                            BetSize::PotPct(p) => *p,
+                            BetSize::PotPct(p) | BetSize::AllInUpTo(p) => *p,
                             BetSize::PrevMult(m) => *m,
-                            BetSize::AllIn => continue,
+                            BetSize::Geometric(_, Some(most)) => *most,
+                            BetSize::AllIn | BetSize::Geometric(_, None) => continue,
                         };
                         if !v.is_finite() {
                             let street_name = ["flop", "turn", "river"][street];
@@ -414,12 +623,13 @@ impl<'a> TreeBuilder<'a> {
                     ] {
                         for size in list {
                             let bad = match size {
-                                BetSize::PotPct(p) if *p <= 0.0 => {
+                                BetSize::PotPct(p) | BetSize::AllInUpTo(p) if *p <= 0.0 => {
                                     Some(format!("size {p} must be a positive finite number"))
                                 }
                                 BetSize::PrevMult(m) if *m <= 1.0 => {
                                     Some(format!("raise multiple '{m}x' must be > 1"))
                                 }
+                                BetSize::Geometric(n, most) => geometric_fault(*n, *most),
                                 _ => None,
                             };
                             if let Some(msg) = bad {
@@ -462,40 +672,89 @@ impl<'a> TreeBuilder<'a> {
                 }
             }
         }
-        let mut board_mask = 0u64;
-        for &c in board {
-            board_mask |= 1u64 << c;
-        }
-        let mut builder = TreeBuilder {
+        let first = BuildState::first(config, root_street);
+        TreeBuilder::new(
             config,
             root_street,
-            board_mask,
+            root_street,
+            board,
+            num_hands,
             max_nodes,
+        )
+        .run(first)
+    }
+
+    /// Build only what comes after a decision of a tree of this same config:
+    /// the same nodes in the same units (what each player has put in counts
+    /// from the whole tree's root). `board` is the board at the decision.
+    /// `sizes` takes the place of the config's sizes at that one decision, an
+    /// all-in only where it is listed.
+    pub fn build_from(
+        config: &'a TreeConfig,
+        start: &Start,
+        sizes: Option<&[BetSize]>,
+        board: &[u8],
+        num_hands: [usize; 2],
+        max_nodes: Option<usize>,
+    ) -> Result<Tree, String> {
+        let root_street = start.state.street;
+        if board.len() != root_street as usize + 3 {
+            return Err("the board does not match the street".to_string());
+        }
+        let bad = |s: &BetSize| match s {
+            BetSize::PotPct(x) | BetSize::AllInUpTo(x) => !(x.is_finite() && *x > 0.0),
+            BetSize::PrevMult(x) => !(x.is_finite() && *x > 1.0),
+            BetSize::Geometric(n, most) => geometric_fault(*n, *most).is_some(),
+            BetSize::AllIn => false,
+        };
+        if sizes.is_some_and(|l| l.iter().any(bad)) {
+            return Err("bet sizes must be positive numbers".to_string());
+        }
+        let mut builder = TreeBuilder::new(
+            config,
+            root_street,
+            start.first_street,
+            board,
+            num_hands,
+            max_nodes,
+        );
+        builder.first_sizes = sizes.map(<[BetSize]>::to_vec);
+        builder.run(start.state)
+    }
+
+    fn new(
+        config: &'a TreeConfig,
+        root_street: u8,
+        first_street: u8,
+        board: &[u8],
+        num_hands: [usize; 2],
+        max_nodes: Option<usize>,
+    ) -> TreeBuilder<'a> {
+        TreeBuilder {
+            config,
+            root_street,
+            board_mask: board.iter().fold(0u64, |m, &c| m | 1u64 << c),
+            max_nodes,
+            first_street,
+            first_sizes: None,
             nodes: Vec::new(),
             children: Vec::new(),
             actions: Vec::new(),
-            num_hands: [num_hands[0] as u64, num_hands[1] as u64],
+            num_hands: num_hands.map(|n| n as u64),
             data_size: [0, 0],
-        };
-        let half = config.starting_pot / 2.0;
-        let state = BuildState {
-            street: root_street,
-            to_act: OOP,
-            put: [half, half],
-            street_bet: [0.0, 0.0],
-            last_increment: 0.0,
-            num_raises: 0,
-            last_aggressor: None,
-            checked: false,
-        };
-        builder.action_node(state)?;
+        }
+    }
+
+    /// The tree of everything from `state` on.
+    fn run(mut self, state: BuildState) -> Result<Tree, String> {
+        self.action_node(state)?;
         Ok(Tree {
-            config: config.clone(),
-            root_street,
-            nodes: builder.nodes,
-            children: builder.children,
-            actions: builder.actions,
-            data_size: builder.data_size,
+            config: self.config.clone(),
+            root_street: self.root_street,
+            nodes: self.nodes,
+            children: self.children,
+            actions: self.actions,
+            data_size: self.data_size,
         })
     }
 
@@ -527,7 +786,8 @@ impl<'a> TreeBuilder<'a> {
     }
 
     /// Generate the list of legal actions for the given state.
-    fn legal_actions(&self, st: &BuildState) -> Vec<Action> {
+    /// `only`: these sizes in place of the config's (and of its all-in).
+    fn legal_actions(&self, st: &BuildState, only: Option<&[BetSize]>) -> Vec<Action> {
         let me = st.to_act as usize;
         let opp = 1 - me;
         let stack_me = self.config.effective_stack - (st.put[me] - self.config.starting_pot / 2.0);
@@ -546,15 +806,25 @@ impl<'a> TreeBuilder<'a> {
                 let max_to = st.street_bet[me] + stack_me; // all-in "to" amount
                 let mut candidates: Vec<f64> = Vec::new();
                 let sizing = self.sizing(st.to_act, st.street);
-                for size in &sizing.raise {
+                for size in only.unwrap_or(&sizing.raise) {
                     let to = match size {
                         BetSize::PotPct(p) => st.street_bet[opp] + p / 100.0 * pot_after_call,
                         BetSize::PrevMult(m) => st.street_bet[opp] * m,
                         BetSize::AllIn => max_to,
+                        BetSize::Geometric(n, most) => {
+                            let high = st.street_bet[opp];
+                            geometric_to(*n, *most, st.street, high, pot_after_call, max_to)
+                        }
+                        BetSize::AllInUpTo(p)
+                            if !allin_within(max_to - st.street_bet[opp], *p, pot_after_call) =>
+                        {
+                            continue
+                        }
+                        BetSize::AllInUpTo(_) => max_to,
                     };
                     candidates.push(to);
                 }
-                if self.config.add_allin {
+                if self.config.add_allin && only.is_none() {
                     candidates.push(max_to);
                 }
                 let min_to = st.street_bet[opp] + st.last_increment.max(1e-9);
@@ -582,9 +852,10 @@ impl<'a> TreeBuilder<'a> {
                 let sizing = self.sizing(st.to_act, st.street);
                 // Donk situation: OOP leading into the previous street's aggressor.
                 let donking = st.to_act == OOP
-                    && st.street > self.root_street
+                    && st.street > self.first_street
                     && st.last_aggressor == Some(IP);
-                let size_list = if donking { &sizing.donk } else { &sizing.bet };
+                let own = if donking { &sizing.donk } else { &sizing.bet };
+                let size_list = only.unwrap_or(own);
                 let pot = st.put[0] + st.put[1];
                 let max_to = stack_me;
                 let mut candidates: Vec<f64> = Vec::new();
@@ -596,10 +867,15 @@ impl<'a> TreeBuilder<'a> {
                         // arenas were sized against the dropped-size tree.
                         BetSize::PrevMult(_) => continue,
                         BetSize::AllIn => max_to,
+                        BetSize::Geometric(n, most) => {
+                            geometric_to(*n, *most, st.street, 0.0, pot, max_to)
+                        }
+                        BetSize::AllInUpTo(p) if !allin_within(max_to, *p, pot) => continue,
+                        BetSize::AllInUpTo(_) => max_to,
                     };
                     candidates.push(to);
                 }
-                if self.config.add_allin && (!size_list.is_empty() || !donking) {
+                if self.config.add_allin && only.is_none() && (!size_list.is_empty() || !donking) {
                     candidates.push(max_to);
                 }
                 let mut tos: Vec<f64> = Vec::new();
@@ -632,7 +908,8 @@ impl<'a> TreeBuilder<'a> {
 
     fn action_node(&mut self, st: BuildState) -> Result<u32, String> {
         self.check_budget()?;
-        let actions = self.legal_actions(&st);
+        let only = self.first_sizes.take();
+        let actions = self.legal_actions(&st, only.as_deref());
         let n = actions.len();
         if n == 0 || n > 250 {
             return Err(format!("invalid action count {n} during tree build"));
@@ -703,17 +980,7 @@ impl<'a> TreeBuilder<'a> {
                     self.check_behind(st)
                 } else {
                     // First check: pass action to the other player.
-                    let new_st = BuildState {
-                        to_act: st.to_act ^ 1,
-                        checked: true,
-                        put: st.put,
-                        street_bet: st.street_bet,
-                        last_increment: st.last_increment,
-                        num_raises: st.num_raises,
-                        last_aggressor: st.last_aggressor,
-                        street: st.street,
-                    };
-                    self.action_node(new_st)
+                    self.action_node(st.after(action))
                 }
             }
             Action::Call(to) => {
@@ -727,25 +994,7 @@ impl<'a> TreeBuilder<'a> {
                 let aggressor = Some(st.to_act ^ 1);
                 self.street_end(st.street, put, aggressor, allin)
             }
-            Action::Bet(to) | Action::Raise(to) => {
-                let mut put = st.put;
-                let add = to - st.street_bet[me];
-                put[me] += add;
-                let mut street_bet = st.street_bet;
-                street_bet[me] = to;
-                let increment = to - st.street_bet[opp].max(st.street_bet[me]);
-                let new_st = BuildState {
-                    street: st.street,
-                    to_act: st.to_act ^ 1,
-                    put,
-                    street_bet,
-                    last_increment: increment.max(st.last_increment),
-                    num_raises: st.num_raises + matches!(action, Action::Raise(_)) as u8,
-                    last_aggressor: st.last_aggressor,
-                    checked: st.checked,
-                };
-                self.action_node(new_st)
-            }
+            Action::Bet(_) | Action::Raise(_) => self.action_node(st.after(action)),
         }
     }
 
@@ -758,11 +1007,7 @@ impl<'a> TreeBuilder<'a> {
         // aggressor across and muted OOP's lead unless donk sizes existed —
         // after flop bet/call + turn check/check the default tree gave OOP a
         // lone Check on the river.
-        let aggressor = if self.config.carry_aggressor_through_checks.unwrap_or(false) {
-            st.last_aggressor
-        } else {
-            None
-        };
+        let aggressor = st.initiative_after_checks(self.config);
         self.street_end(st.street, st.put, aggressor, false)
     }
 
@@ -808,18 +1053,7 @@ impl<'a> TreeBuilder<'a> {
             if self.board_mask & (1 << card) != 0 {
                 continue;
             }
-            let child_state = BuildState {
-                street: next_street,
-                to_act: OOP,
-                put,
-                street_bet: [0.0, 0.0],
-                last_increment: 0.0,
-                num_raises: 0,
-                last_aggressor: aggressor,
-                checked: false,
-            };
-            let _ = card;
-            let child = self.action_node(child_state)?;
+            let child = self.action_node(BuildState::of_street(next_street, put, aggressor))?;
             child_indices[card as usize] = child;
         }
         let children_start = self.children.len() as u32;

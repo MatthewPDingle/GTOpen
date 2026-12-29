@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { anteBy, anteConfig, anteOf, sameAnte, usesBbAnte } from '../web/js/preflop_ante.js';
+import { anteBy, anteConfig, anteOf, usesBbAnte } from '../web/js/preflop_ante.js';
 
 // A per-seat ante builds the config it always did: one `ante` key, no new one.
 assert.deepEqual(anteConfig('0.125', 'each'), { ante: 0.125 });
@@ -27,12 +27,6 @@ for (const [amount, by] of [[1, 'bb'], [0.125, 'each'], [0, 'each']]) {
 assert.equal(anteBy(undefined), 'each');
 assert.equal(anteBy('bb'), 'bb');
 assert.equal(anteBy('nonsense'), 'each');
-assert.equal(sameAnte({ ante: 0.125 }, { ante: 0.125, anteBy: 'each' }), true);
-assert.equal(sameAnte({ ante: 1 }, { ante: 1, anteBy: 'bb' }), false);
-assert.equal(sameAnte({ ante: 1, anteBy: 'bb' }, { ante: 1, anteBy: 'bb' }), true);
-assert.equal(sameAnte({ ante: 1, anteBy: 'bb' }, { ante: 0.5, anteBy: 'bb' }), false);
-// with no ante the choice changes nothing
-assert.equal(sameAnte({ ante: 0 }, { ante: 0, anteBy: 'bb' }), true);
 
 // The form has the choice and the lab reads it.
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');

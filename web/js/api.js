@@ -2,14 +2,14 @@
 
 import { readSeatGame, readSeatLibrary, readSeatScenario, readSeatView } from './seat_names.js';
 
-/** Longest error detail the UI will show — the first line of an error body,
- *  clamped, never a whole HTML response. */
-const MAX_DETAIL = 180;
+/** Longest error detail the UI will show. GTOpen's own errors are a sentence
+ *  or two and end with what to do, so they are shown whole. Of an HTML error
+ *  page only the start of its first line is. */
+const MAX_DETAIL = 500;
+const MAX_PAGE_DETAIL = 180;
 
-/** Plain text out of a body that may be an HTML error page. */
+/** Plain text out of an HTML error page. */
 function stripMarkup(text) {
-  if (!text) return '';
-  if (!/<[a-z!/]/i.test(text)) return text;
   try {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     return doc.body ? (doc.body.textContent || '') : '';
@@ -20,13 +20,15 @@ function stripMarkup(text) {
 
 /** First non-empty line of an error body, whitespace collapsed and clamped. */
 function summarize(text) {
-  const first = stripMarkup(text)
+  const page = /<[a-z!/]/i.test(text || '');
+  const most = page ? MAX_PAGE_DETAIL : MAX_DETAIL;
+  const first = (page ? stripMarkup(text) : text || '')
     .split(/\r?\n/)
     .map(line => line.trim())
     .find(Boolean) || '';
   const clean = first.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  return clean.length > MAX_DETAIL ? `${clean.slice(0, MAX_DETAIL - 1).trimEnd()}…` : clean;
+  return clean.length > most ? `${clean.slice(0, most - 1).trimEnd()}…` : clean;
 }
 
 /** A failed API call: HTTP status (0 = no response) plus a clamped detail. */
@@ -122,6 +124,12 @@ function mwStatus(st) {
   };
 }
 
+/** A request whose reply stays the same: asked once, and again only after it failed. */
+function once(ask) {
+  let got = null;
+  return () => (got ||= ask().catch(e => { got = null; throw e; }));
+}
+
 export const api = {
   /** Which kind of spot the server holds right now (asked once, on page load). */
   async detectSpot(level = 48) {
@@ -158,6 +166,14 @@ export const api = {
    *  labels the other player's hands. Two-player spots only. */
   why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
   whyProgress: () => req('GET', '/api/why/progress'),
+  /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
+   *  { path, solve, menus, by_itself }. By itself only what takes a moment
+   *  starts. Two-player spots only. */
+  resize: ask => req('POST', '/api/resize', ask),
+  resizeStatus: () => req('GET', '/api/resize'),
+  resizeStop: id => req('POST', '/api/resize/stop', { id }),
+  /** A node of one of those solves, in the shape of `node`. */
+  resizeNode: (id, row, path) => req('POST', '/api/resize/node', { id, row, path }),
   pfBuild: (cfg, model, expected) => {
     const q = new URLSearchParams();
     if (model) q.set('multiway_model', model);
@@ -180,8 +196,8 @@ export const api = {
   pfLockRedo: expected => pfEdit('locks/redo', expected),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
-  // what each action is worth to each hand class (My Hands)
-  pfActionEvs: path => req('POST', '/api/preflop/action-evs', { path }),
+  // what each action is worth to each hand class (My Hands and Preflop Lab EV)
+  pfActionEvs: (path, opts) => req('POST', '/api/preflop/action-evs', opts ? { path, ...opts } : { path }),
   // My Hands: sessions of played hands and the worker that solves their flops
   handsList: () => req('GET', '/api/hands'),
   handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
@@ -206,7 +222,8 @@ export const api = {
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
-  pfArchetypes: () => req('GET', '/api/preflop/archetypes'),
+  // several MB and always the same: one load for the Preflop Lab and Practice
+  pfArchetypes: once(() => req('GET', '/api/preflop/archetypes')),
   rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
   rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
@@ -241,6 +258,8 @@ export const api = {
   reportsQueue: body => req('POST', '/api/reports/queue', body),
   reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
   reportsEstimate: body => req('POST', '/api/reports/estimate', body),
+  // what of a run does not fit on the graphics card (server level 57)
+  reportsCard: body => req('POST', '/api/reports/card', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   /** Stops the report of that name, and not one that has begun since. */
   reportsStop: name => req('POST', '/api/reports/stop', { name }),
@@ -275,10 +294,11 @@ export const api = {
 };
 
 let toastTimer = null;
+/** A short message at the bottom. It stays for as long as it takes to read. */
 export function toast(msg, isError = false) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.className = isError ? 'show error' : 'show';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, isError ? 5000 : 2500);
+  toastTimer = setTimeout(() => { el.className = ''; }, Math.max(isError ? 5000 : 2500, 60 * String(msg).length));
 }

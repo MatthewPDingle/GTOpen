@@ -19,13 +19,47 @@ locked player's own earlier decisions on the line as solved, `lock_path: true`
 keeps both players'), GET `/api/locks/list` (every lock with its path, player,
 actions and reach-weighted frequencies; the Browse tab's list of locks) and
 POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
+`/api/resize` (solve on from one decision with other bet sizes,
+[details](browse-and-page.md#the-other-bet-sizes-box)),
 `/api/reports/*` (batch flop reports; `/api/reports/lines {name, line}` reads a
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at. `/api/node` answers
+last `history` point belong to the iteration it stopped at. `iters_per_sec` is
+the speed of the solve that runs or ran last, without the rounds a save or a
+warm start brought along; SPEED shows it when the solve is over
+(`node tools/test_solve_speed.mjs`). `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
+
+## Bet sizes
+
+A size list (`parse_sizes`, `crates/solver/src/tree.rs`) reads the same with two,
+three and four players: `33` (% of the pot, a raise counted after the call),
+`2.5x` (raises only), `a` (all-in), `a300` (all-in where that is at most 300% of
+the pot, `BetSize::AllInUpTo`) and the geometric `e`, `2e`, `e150`
+(`BetSize::Geometric`: a number of streets, 0 for all that are left, and the most
+it may be in % of the pot). Its rule: a bet and one call on each of these streets
+are the same share of the pot every time and put the last chip in.
+`geometric_to` works it out for all three tree builders at each decision, from
+the pot and from what can still go in there (with different stacks, what the
+deepest opponent can call). It counts one caller a street with three and four
+players too, leaves the rake out, and with one street left gives the all-in
+amount itself, not a sum that comes close to it. `2e` stays two streets on the
+river.
+
+A save holds the size, not its chips, and builds its tree from it again. A change
+of what a size comes to therefore needs a switch, as under
+[Three players](#three-players). An older GTOpen that does not know a kind of
+size refuses the file (`unknown variant`) and keeps the open spot.
+
+The data pool knows no `e` and no `a300` (`tools/datagen/relay/space/check.py`), so
+`OwnTree::check` (`crates/solver/src/share.rs`) keeps such a solve here. The boxes
+that compare bet sizes take numbers only and refuse a word (`typedSizes` in
+`web/js/best_size.js`). The rest of the tree keeps its `e` there. Tests:
+`cargo test --release -p solver --test geometric_sizes`,
+`cargo test --release -p server --bins -- geometric` and
+`node tools/test_best_size_box.mjs`.
 
 ## Seven-deuce
 
@@ -54,7 +88,8 @@ side_gains?}`;
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. ONE postflop spot is
+preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
+it comes in ([solving.md](solving.md#stop-in-the-middle-of-a-round-and-the-solve-after-it)). ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
 both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-street nodes are cut back (`ev_skipped`:
@@ -120,6 +155,51 @@ Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests
 `node tools/test_four_players.mjs`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
+## Bet sizes and PioSOLVER trees
+
+A size list (`parse_sizes`, `crates/solver/src/tree.rs`) takes `33` (% of the
+pot; a raise is measured after the call), `2.5x` (raises only), `a` (all-in)
+and `a300` (`BetSize::AllInUpTo`: all-in where it is at most 300% of the pot,
+counted like a percentage). The builders for two, three and four players ask
+the same `allin_within`. With different stacks an all-in is what another
+player can still match. The data pool does not know `a300`, so a solve with
+one is never shared (`OwnTree::check` in `crates/solver/src/share.rs`). An
+older GTOpen does not open a save with one.
+
+Setup reads PioSOLVER's `#Key#Value` lines (`web/js/pio_tree.js`, no DOM; the
+window and the line under the ranges are `web/js/pio_import.js`). `isPioTree`
+tells them from a range, in which nothing is written with a `#`: the range box
+opens a tree and never parses it. The spot goes in through `applySpotToSetup`,
+so payouts, a side game and position names of the spot before are gone. The
+notes are in the tip of a link under the ranges (the owner's rule for notes);
+only `missing`, a row left without any size, is written out. They go with the
+next spot: every path that fills Setup calls `pio.hideNotes()`.
+
+This was made without PioSOLVER: how it builds a tree is known from its manual
+and from two public scripts that hold a tree's settings and all its lines (408
+and 3,824 bets and raises), compared on 2026-12-28 with the trees built here
+from the same settings. "Add all-in" goes in as `a300` (or `a` when the stacks
+never pass the limit), only where a row has a size. The two trees are the same
+but for these differences, each said in the notes where it applies:
+
+- The all-in threshold counts from the whole stack there, here from the stack
+  a street starts with.
+- Every bet is rounded to whole chips there. With 40 in the pot that came to 1
+  chip by the river, with 12 to 5, so the notes say it for a small pot only.
+- The cap on raises is not carried over (with a cap of 4 the fourth bet or
+  raise of a street is only an all-in there), nor are rules such as "no
+  3-bet", lines changed by hand and sizes GTOpen does not have (`20c`).
+- From the manual only: a re-raise of `3x` counts from what is left to call
+  there (a bet of 50, then raises of 2x and 3x in turn, are 100, 200, 300 and
+  500), here from the whole bet (100, 300, 600 and 1800).
+
+An all-in of exactly the limit is within it here; no tree seen so far says how
+PioSOLVER takes it. A setting that is not carried over needs a note of its own
+in `readPioTree`; one that is not in its `KNOWN` list is named in the notes by
+itself. There is no way back into PioSOLVER, for the same reason.
+Tests: `node tools/test_pio_tree.mjs`, `node tools/test_pio_import.mjs`,
+`cargo test -p solver --test build_validation`.
+
 ## Browse EV with payouts or a side game
 
 [Issue 346](https://github.com/MatthewPDingle/GTOpen/issues/346#issuecomment-8131983994)
@@ -127,7 +207,9 @@ uses Fold = 0.00. Heads-up, `Solver::given_up` reads the loss for that
 player's contribution in constant time, including on check-only lines.
 Show an EV only through `Solver::display_ev`, which also counts the
 [seven-deuce](#seven-deuce) prize a fold gives away. On the page
-`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows.
+`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows. `extraLabel`
+beside it names such a setting where the pot and the stacks of a spot are
+named: the SPOT line, the form of a report and the heading of one (`moneyText`).
 With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
@@ -229,6 +311,13 @@ raise cap of a two-player spot is kept the same way, since Setup has no field
 for it. The ranges of a spot go in together (`putRanges`): with one that cannot be
 read Setup has none, not the ones of the spot before. Tests:
 `node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
+
+After a page load Setup shows the spot the server holds, whoever built it: this
+browser, another one or a program (the last lines of app.js). So `spot_request`
+in the status names the settings a request left out (`MwSpotRequest::complete`
+with three players), and what a program may write in its own way is the same
+spot: a board with spaces or commas (`boardCards`), and sizes for a lead nobody
+can make. Test: `node tools/test_setup_follows.mjs`.
 
 ## Position names
 

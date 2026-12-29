@@ -666,6 +666,34 @@ fn a_shared_solve_ends_when_the_user_wants_the_solver() {
     assert!(rounds.get() <= 4, "it looked {} times", rounds.get());
 }
 
+/// A flop on the list waits while Browse compares bet sizes, also when nobody
+/// pressed for it.
+#[test]
+fn a_shared_solve_waits_for_bet_sizes_compared_by_themselves() {
+    let app = AppState {
+        share: ShareState::at(temp("sizes"), "http://127.0.0.1:9".into()),
+        ..Default::default()
+    };
+    let share = &app.share;
+    let s = situation();
+    share.keep(s.clone());
+    with_pool(share);
+    offer(
+        share,
+        &spot_of(&s, "AsKd7c"),
+        &["AsKd7c".to_string()],
+        "postflop",
+    );
+    let mut w = worker();
+    *lock_unpoisoned(&share.last_busy) = Instant::now() - QUIET;
+    app.resize.pretend_running();
+    assert!(!busy(&app), "it makes way itself");
+    assert!(!tick(&app, &mut w));
+    assert_eq!(w.queue.len(), 1);
+    assert!(lock_unpoisoned(&share.last_busy).elapsed() < QUIET);
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
 /// The whole way on the CPU (a minute or more, so not in the usual run):
 /// `cargo test --release -p server share -- --ignored --nocapture`. With
 /// `GTOPEN_SOLVE_CLI` naming a built solve-cli, the file is also put through
@@ -846,7 +874,40 @@ fn a_finished_solve_is_shared_as_it_is() {
         .lock_node(&[], solver::LockMode::Freeze, "kept".into())
         .unwrap();
     offer_solved(&share, finished(&locked, it4, pct4, "postflop", None));
+    // an all-in up to a share of the pot: the pool's check does not know that size
+    let mut limited = sized_spot(&s, "AsKd7c");
+    limited.oop[2].bet = "50 a300".into();
+    let (own, it5, pct5) = solved(&limited);
+    assert!(pct5 <= fmt::OWN_MAX_EXPLOIT, "accurate enough otherwise");
+    for source in ["postflop", "report"] {
+        offer_solved(&share, finished(&own, it5, pct5, source, None));
+    }
     assert!(inbox_solved(&share).is_empty(), "none of these is shared");
+    let _ = std::fs::remove_dir_all(&share.dir);
+}
+
+/// The pool's own check knows no geometric size: a solve with one stays on
+/// this computer, however good it is.
+#[test]
+fn a_solve_with_a_geometric_size_is_not_shared() {
+    let share = ShareState::at(temp("own-geometric"), "http://127.0.0.1:9".into());
+    let s = situation();
+    share.keep(s.clone());
+    switched_on(&share);
+    let shared = |spot: &SpotRequest| {
+        let (solver, iterations, pct) = solved(spot);
+        assert!(pct <= fmt::OWN_MAX_EXPLOIT, "solved to {pct}%");
+        for source in ["postflop", "report"] {
+            offer_solved(&share, finished(&solver, iterations, pct, source, None));
+        }
+        inbox_solved(&share).len()
+    };
+    let plain = sized_spot(&s, "AsKd7c");
+    let mut geometric = plain.clone();
+    geometric.ip[1].bet = "50 e".into();
+    assert_eq!(shared(&geometric), 0);
+    // the same spot without it is
+    assert_eq!(shared(&plain), 2);
     let _ = std::fs::remove_dir_all(&share.dir);
 }
 

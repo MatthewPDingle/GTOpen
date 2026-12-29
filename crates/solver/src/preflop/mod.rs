@@ -20,6 +20,8 @@ pub use icm::{Bounties, FieldGroup, IcmConfig, IcmSummary};
 pub mod contextual;
 pub mod dataset;
 pub mod deal;
+mod ev_view;
+pub use ev_view::PreflopNodeEvs;
 pub mod evidence;
 pub mod leaf3;
 pub mod leaf_fix;
@@ -58,6 +60,7 @@ pub use compare::StrategyDistance;
 mod save;
 #[cfg(feature = "preflop-research")]
 pub use convergence_refine_gpu::AncestorResearchState;
+pub use save::Measured;
 #[cfg(feature = "preflop-research")]
 mod convergence_fixed_units;
 use std::{
@@ -192,8 +195,9 @@ pub struct PreflopConfig {
     /// The three-player leaf net that prices a flop three players see
     /// (leaf3.rs), by its shipped name ("v1"): None is none, the check-down
     /// of every game built before that net shipped. Only under realization
-    /// "leafnet" and without tournament payouts. Kept in saves, so a loaded
-    /// game is priced as it was solved.
+    /// "leafnet". With tournament payouts its share of the pot is turned into
+    /// prize money as the check-down's is. Kept in saves, so a loaded game is
+    /// priced as it was solved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_net_3p: Option<String>,
     /// The payout net that corrects the leaf net's flops for tournament
@@ -2133,6 +2137,12 @@ impl PreflopSolver {
             || self.seat_profiles.iter().any(|p| p.is_some())
     }
 
+    /// Whether the strategies are the game's own: nobody's input shaped them,
+    /// not even a lock that was taken off and not solved without since.
+    pub fn is_plain_solve(&self) -> bool {
+        !self.has_overrides() && self.hero.is_none() && !self.locks_moved()
+    }
+
     /// Adaptive profiles converge within their fixed ordinary-action rules,
     /// and a seat with a point lock within its lock: what the lock costs it is
     /// not something the solve can win back, and counted as a gap it would keep
@@ -2270,6 +2280,8 @@ impl PreflopSolver {
                 self.set_hero(None)?;
             }
         }
+        let who: Vec<bool> = (0..self.n).map(|i| held.contains(&i)).collect();
+        self.settle_averages(&who);
         for &i in &held {
             if self.seat_profiles[i].is_some() {
                 self.pin_forced_nodes(i);
@@ -2449,6 +2461,7 @@ impl PreflopSolver {
                 }
                 self.hero_backup = Some(self.snapshot_seat(h, table_iter));
                 self.seat_frozen = (0..self.n).map(|i| i != h).collect();
+                self.settle_averages(&self.seat_frozen.clone());
                 self.hero = Some(h);
                 self.zero_seat_blocks(h);
                 self.iteration = 0;
@@ -2668,7 +2681,7 @@ impl PreflopSolver {
             None => {
                 let (_, reaches) = self.walk(path)?;
                 self.check_lock_source(node, &reaches)?;
-                self.average_strategy(node)
+                self.settled_average(node)
             }
         };
         self.set_point_lock(node as u32, sigma, Vec::new())
@@ -4864,11 +4877,6 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
                 "the three-player leaf net (leaf_net_3p) needs realization \"leafnet\"".into(),
             );
         }
-        if cfg.icm.is_some() {
-            return Err(
-                "the three-player leaf net (leaf_net_3p) does not price tournament payouts".into(),
-            );
-        }
     }
     if let Some(name) = cfg.leaf_net_icm.as_deref() {
         leaf_icm::shipped_icm(name)?;
@@ -5417,11 +5425,6 @@ fn settle_pots(cfg: &PreflopConfig, invested: &[f64], live: u32) -> Option<Settl
     Some((inv, pots))
 }
 
-/// Available RAM in MB (Linux MemAvailable / Windows avail_phys; None elsewhere).
-fn avail_mem_mb() -> Option<f64> {
-    crate::sysmem::avail_mem_mb()
-}
-
 /// Tree-size limits, derived from THIS machine: the regret/strategy arenas
 /// may take ~40% of currently available RAM (leaving room for the node
 /// structures, the equity table, the postflop solver and the OS), and the
@@ -5434,8 +5437,45 @@ pub fn limit_arena_mb() -> f64 {
     {
         return v;
     }
-    avail_mem_mb().map(|a| a * 0.40).unwrap_or(2000.0)
+    match (
+        crate::sysmem::avail_mem_mb(),
+        crate::sysmem::avail_mem_beside_mb(),
+    ) {
+        (Some(all), Some(beside)) => arena_share_mb(all, beside),
+        _ => ARENA_FLOOR_MB,
+    }
 }
+
+/// What a computer that cannot be asked may take, and a Mac with much open.
+const ARENA_FLOOR_MB: f64 = 2000.0;
+
+/// 40% of the memory, but no more than there is beside what is open: the open
+/// game stays until the new one is built, and a spot after the flop stays all
+/// the time. (The nodes come on top of the tables, a quarter of their size, so
+/// 80% of it.) The two numbers differ on a Mac only, see `sysmem`. A Mac took
+/// 2,000 MB whatever was open before it was asked, and still does.
+fn arena_share_mb(all_mb: f64, beside_mb: f64) -> f64 {
+    (all_mb * 0.40).min((beside_mb * 0.80).max(ARENA_FLOOR_MB))
+}
+
+#[cfg(test)]
+mod arena_share_tests {
+    use super::arena_share_mb;
+
+    #[test]
+    fn what_is_open_leaves_less_for_the_next_game() {
+        // Windows and Linux: one number, 40% of it
+        assert_eq!(arena_share_mb(10_000.0, 10_000.0), 4_000.0);
+        // a Mac of 16 GB with a game of 5 GB open: one more of that size
+        assert_eq!(arena_share_mb(10_000.0, 5_000.0), 4_000.0);
+        // of 64 GB with a spot of 32 GB after the flop open
+        assert_eq!(arena_share_mb(40_000.0, 8_000.0), 6_400.0);
+        // never less than before Macs were asked, if the Mac has it at all
+        assert_eq!(arena_share_mb(10_000.0, 0.0), 2_000.0);
+        assert_eq!(arena_share_mb(3_000.0, 0.0), 1_200.0);
+    }
+}
+
 pub fn limit_nodes() -> u64 {
     if let Some(v) = std::env::var("PREFLOP_MAX_NODES")
         .ok()

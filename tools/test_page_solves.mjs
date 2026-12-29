@@ -282,6 +282,10 @@ const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = n
   for (const line of [[0, 0], [1, 1], [0, 0]]) {
     const r = await report(line);
     await r.tab('sizes');
+    r.el.querySelector('#sr-sizes').value = '33 e';
+    await r.el.querySelector('#sr-sweep').click();
+    assert.match(r.said.splice(0).join(), /^“e” is not a percentage/);
+    r.el.querySelector('#sr-sizes').value = '33 75';
     await r.el.querySelector('#sr-sweep').click();
     await until('the sizes are solved', () => r.el.querySelector('#sr-sweep-open'));
   }

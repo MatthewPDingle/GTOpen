@@ -46,6 +46,30 @@ async fn solve_until(state: &Arc<AppState>, iterations: u32) {
     }
 }
 
+/// SPEED is for the rounds of this solve, not for those a save brought along.
+#[tokio::test]
+async fn the_speed_leaves_out_the_rounds_of_the_solve_before() {
+    let (state, solver) = session();
+    lock_unpoisoned(&solver).iteration = 1_000_000;
+    let req = SolveRequest {
+        max_iterations: 10,
+        target_exploit_pct: 0.0,
+        check_every: Some(10),
+        algorithm: None,
+        trust: None,
+        sweep: None,
+    };
+    let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+    while lock_unpoisoned(&state.status).state == "running" {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let st = lock_unpoisoned(&state.status).clone();
+    assert_eq!((&st.state[..], st.iteration), ("done", 1_000_010));
+    // (the clock of `elapsed_secs` starts a moment earlier)
+    let rounds = st.iters_per_sec * st.elapsed_secs;
+    assert!((9.9..100_000.0).contains(&rounds), "{rounds} rounds");
+}
+
 #[tokio::test]
 async fn stop_measures_what_the_solve_leaves() {
     let (state, solver) = session();
@@ -88,10 +112,9 @@ fn no_last_measurement_when_it_would_be_wasted() {
     assert!(!measure_at_stop(&state, 0), "nothing solved");
     assert!(measure_at_stop(&state, 37));
     // the number on show already belongs to this iteration
-    lock_unpoisoned(&state.status).history.push(HistoryPoint {
-        iteration: 37,
-        exploit_pct: 1.5,
-    });
+    lock_unpoisoned(&state.status)
+        .history
+        .push(HistoryPoint::now(37, 1.5));
     assert!(!measure_at_stop(&state, 37));
     assert!(measure_at_stop(&state, 41));
     // the session is being replaced: nobody will read it

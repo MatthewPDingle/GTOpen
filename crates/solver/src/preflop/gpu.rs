@@ -1630,10 +1630,6 @@ impl PreflopGpu {
         if large.is_some() && (cohorts || unrolled || _narrow) {
             return Err("large-game mode uses the normal plan's kernels".into());
         }
-        if s.leaf3.is_some() && s.cfg.icm.is_some() {
-            // leaf3.rs refuses this pair on install; a kernel must not find out
-            return Err("the three-player leaf net does not price tournament payouts".into());
-        }
         // Blockers reprice terminals around the other kernels on every plan
         // (the shared-evaluation variants only change how multiway CDFs are
         // built and read). The legacy pairwise product shares the heads-up

@@ -34,11 +34,13 @@ assert.equal(ask(run(0.2, 'done'), { busy: true }), 'never');
 // a new solve carries the last one's exploit_pct until its first check
 assert.equal(shownPct({ state: 'running', exploit_pct: 0.2, shown_pct: null, history: [] }), null);
 assert.equal(shownPct(null), null);
-// an older server does not say how accurate what it would hand out is, nor do four players: as before, nothing opens and no line stands there
+// an older server does not say how accurate what it would hand out is, nor do four players: as before, nothing opens
 const older = (pct, state = 'running') => ({ state, exploit_pct: pct, history: [{ iteration: 10, exploit_pct: pct }] });
 assert.equal(shownPct(older(1)), null);
 assert.deepEqual([ask(older(1)), ask(older(0.2, 'done'))], ['wait', 'never']);
-assert.equal(liveNote(older(1), 0.3, null) + liveNote(older(0.2, 'done'), 0.3, null, true), '');
+// four players: after REBUILD & SOLVE every hand still plays all its actions alike, and that stays up until the end
+assert.equal(liveNote(older(1), 0.3, null), 'The solve goes on. These numbers are from an earlier round and can still change; the final ones show when it is over.');
+assert.equal(liveNote(older(0.2, 'done'), 0.3, null, true), '');
 
 assert.equal(pctText(0.843), '0.84%');
 assert.equal(pctText(3.27), '3.3%');
@@ -92,7 +94,7 @@ const node = freq => ({
 });
 globalThis.document = {
   activeElement: null, scrollingElement: { scrollTop: 420, scrollLeft: 0 },
-  getElementById: () => ({ classList: { contains: () => true } }),
+  getElementById: () => ({ classList: { contains: () => true, add() {}, remove() {} } }),
 };
 const calls = [];
 const server = { node: () => node(0.7), status: { state: 'running', solves: 1 } };
@@ -109,7 +111,7 @@ const moment = (ms = 5) => new Promise(done => setTimeout(done, ms));
 const on = b => b.view.players[1].hands[0].strategy[1]; // the numbers on screen
 const browser = (over = {}) => {
   const b = Object.create(Browser.prototype);
-  const box = { style: {}, innerHTML: '' };
+  const box = { style: {}, innerHTML: '', classList: { toggle: (name, on) => { box[name] = on; } } };
   Object.assign(b, {
     els: { matrix: { style: {} }, pot: { textContent: 'pot 6' }, history: { scrollTop: 0, scrollLeft: 90 },
       actionList: { contains: el => el?.box === 'lock', querySelectorAll: () => { b.greyed = true; return []; } } },
@@ -172,6 +174,19 @@ const browser = (over = {}) => {
   b.live.last = Date.now();
   b.followSolve(status(25), 0.3);
   assert.match(b.said(), /from before the first accuracy check and can still change a lot\. The solve is at 25%/);
+  assert.equal(b.liveNoteEl.live, true, 'nothing is wrong while it runs: green');
+  // a tree that is built and not solved: an even mix. With another spot in SETUP the button would solve that one
+  const built = { state: 'ready', tree: { nodes: 9 }, iteration: 0, solves: 0, history: [] };
+  b.followSolve(built, null);
+  assert.equal(b.said(), 'NOT SOLVED This spot is not solved yet: every action is played equally often. Press SOLVE.');
+  assert.equal(b.liveNoteEl.live, false, 'yellow, as a warning');
+  b.solveInfo = () => ({ label: 'REBUILD & SOLVE', drift: true });
+  b.renderLiveNote();
+  assert.match(b.said(), /equally often\.$/);
+  b.view.locked = true; // it plays its lock
+  b.renderLiveNote();
+  assert.equal(b.said(), '');
+  b.view.locked = false;
   // the line about the locks stands there until the solve with them has ended; EXPLOIT goes without that one
   b.pendingLockEdits = 1;
   b.followSolve(status(9), 0.3);

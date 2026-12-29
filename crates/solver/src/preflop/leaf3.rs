@@ -14,12 +14,14 @@
 //!
 //! On for a game that names a shipped net (`PreflopConfig::leaf_net_3p`,
 //! [`SHIPPED_NETS_3P`]) or, for research, when the environment names a net
-//! file (`LEAF_NET_3P=path`); only under realization "leafnet", in a game
-//! without tournament payouts. A game that names none keeps the check-down,
-//! as every game built before the net shipped does. A flop with a side pot,
-//! or with nobody's chips behind, keeps the check-down value. The GPU engine
-//! runs the net on the card and adds its output there (gpu/leaf3.rs); the
-//! code here is its reference, and the way of a solve on the processor.
+//! file (`LEAF_NET_3P=path`); only under realization "leafnet". A game that
+//! names none keeps the check-down, as every game built before the net
+//! shipped does. A flop with a side pot, or with nobody's chips behind, keeps
+//! the check-down value. With tournament payouts the correction changes the
+//! share of the pot, and [`super::icm`] turns that into prize money as it
+//! does the check-down's; it learned from flops played for chips. The GPU
+//! engine runs the net on the card and adds its output there (gpu/leaf3.rs);
+//! the code here is its reference, and the way of a solve on the processor.
 //!
 //! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
 //! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the
@@ -439,9 +441,6 @@ impl PreflopSolver {
                 "the three-player leaf net needs this game's multiway equity model (an old save has none)"
                     .into(),
             );
-        }
-        if self.cfg.icm.is_some() {
-            return Err("the three-player leaf net does not price tournament payouts".into());
         }
         let order = self.postflop_order();
         let mut slot = vec![NO_SLOT; self.nodes.len()];
@@ -964,7 +963,7 @@ mod tests {
     }
 
     #[test]
-    fn the_net_needs_the_learned_realization_and_no_payouts() {
+    fn the_net_needs_the_learned_realization() {
         let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
             "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0],
             "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "realization": "balanced",
@@ -1040,11 +1039,64 @@ mod tests {
             serde_json::json!({"leaf_net_3p": "v1", "realization": "balanced"}),
             "leafnet",
         );
-        refused(
-            serde_json::json!({"leaf_net_3p": "v1", "rake_pct": 0.0, "rake_cap": 0.0,
-                "icm": {"payouts": [50.0, 30.0, 20.0], "field": [40.0], "stack_off": 0.0}}),
-            "tournament payouts",
-        );
+    }
+
+    #[test]
+    fn with_payouts_the_net_is_worth_what_its_chips_are_worth_in_prizes() {
+        let solve = |icm: Option<serde_json::Value>| {
+            let mut extra =
+                serde_json::json!({"leaf_net_3p": "v1", "rake_pct": 0.0, "rake_cap": 0.0});
+            if let Some(icm) = icm {
+                extra["icm"] = icm;
+            }
+            let mut s = PreflopSolver::new(settings(extra), table()).unwrap();
+            for _ in 0..60 {
+                s.iterate();
+            }
+            assert!(s
+                .leaf3
+                .as_ref()
+                .unwrap()
+                .corr
+                .iter()
+                .any(|c| c.abs() > 0.01));
+            s
+        };
+        // when the winner takes it all, prizes are chips
+        let chips = solve(None).gaps_and_evs();
+        for three in [0.0, 0.2] {
+            let icm = serde_json::json!(
+                {"payouts": [100.0], "field": [20.0, 35.0], "stack_off_3p": three}
+            );
+            let prizes = solve(Some(icm)).gaps_and_evs();
+            for (x, y) in (chips.0.iter().chain(&chips.1)).zip(prizes.0.iter().chain(&prizes.1)) {
+                assert!((x - y).abs() < 2e-3, "stack-off {three}: {x} vs {y}");
+            }
+        }
+        // with a pay ladder every class's correction is scaled alike, by less than the pot
+        let mut s = solve(Some(
+            serde_json::json!({"payouts": [50.0, 30.0, 20.0], "field": [20.0], "stack_off_3p": 0.2}),
+        ));
+        let st = s.leaf3.as_ref().unwrap();
+        let (node, seat) = (st.nodes[0] as usize, st.seats[0][2] as usize);
+        let corr = st.corr[2 * NUM_CLASSES..3 * NUM_CLASSES].to_vec();
+        let reaches: Vec<Vec<f32>> = (0..3)
+            .map(|_| (0..NUM_CLASSES).map(class_prob).collect())
+            .collect();
+        let (mut with, mut without) = (vec![0f32; NUM_CLASSES], vec![0f32; NUM_CLASSES]);
+        s.terminal_value(node, seat, &reaches, &mut with);
+        s.leaf3 = None;
+        s.terminal_value(node, seat, &reaches, &mut without);
+        let pot = s.nodes[node].pot;
+        let worth: Vec<f64> = (0..NUM_CLASSES)
+            .filter(|&h| corr[h].abs() > 0.02)
+            .map(|h| (with[h] - without[h]) as f64 / corr[h] as f64 / pot)
+            .collect();
+        assert!(worth.len() > 20, "{}", worth.len());
+        for x in &worth {
+            assert!((x - worth[0]).abs() < 1e-3, "{x} vs {}", worth[0]);
+            assert!((0.3..0.99).contains(x), "{x} of the pot");
+        }
     }
 
     #[test]

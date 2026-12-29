@@ -15,6 +15,7 @@ import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } 
 import { positionLabel } from './positions.js';
 import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, gainsKey, partLabel, storyGroup } from './why.js';
+import { typedSizes } from './best_size.js';
 import * as SR from './street_report.js';
 
 const STREET_UP = ['FLOP', 'TURN', 'RIVER'];
@@ -1240,8 +1241,8 @@ export function initStreetReports(el, ctx) {
 
   async function runSweep(player, sizesText) {
     const r = S.rep, card = S.sizeCard;
-    const sizes = [...new Set((sizesText.match(/[\d.]+/g) || []).map(Number).filter(x => x > 0).map(x => +x.toFixed(3)))].sort((a, b) => a - b);
-    if (!sizes.length) return ctx.toast?.('Give at least one size, in % of the pot.', true);
+    const { sizes, odd } = typedSizes(sizesText);
+    if (!sizes.length) return ctx.toast?.(odd || 'Give at least one size, in % of the pot.', true);
     const seq = S.seq;
     S.sweep = { running: true, status: 'starting…', sizesText, card };
     render();

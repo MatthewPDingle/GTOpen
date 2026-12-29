@@ -14,6 +14,8 @@ fn app(state: &Arc<AppState>) -> Router {
         .route("/api/preflop/solve", post(pf_solve))
         .route("/api/preflop/stop", post(pf_stop))
         .route("/api/preflop/status", get(pf_status))
+        .route("/api/preflop/save", post(pf_save_game))
+        .route("/api/preflop/load", post(pf_load_game))
         .with_state(state.clone())
 }
 
@@ -165,6 +167,62 @@ async fn stop_ends_with_the_gap_of_the_strategies_it_leaves() {
     // the run is over: nothing is "stopping" any more, though the flag stays up
     assert!(stop.load(Ordering::Relaxed));
     assert_eq!(http_status(&state).await["stopping"], false);
+}
+
+/// A game that was stopped early still says so after it was saved and opened
+/// again, and one that was changed since the check says nothing.
+#[tokio::test]
+async fn a_saved_game_says_how_far_its_solve_got() {
+    let state = session(serde_json::json!({"realization": "raw"}));
+    solve_until(&state, 1_000_000, 5).await;
+    post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
+    let before = join(&state).await;
+    assert!(before.gap_total > 0.0);
+    let again = || async {
+        for path in ["/api/preflop/save", "/api/preflop/load"] {
+            let (code, out) = post_json(&state, path, serde_json::json!({"name": "mine"})).await;
+            assert_eq!(code, StatusCode::OK, "{out}");
+        }
+        pf_session(&state).unwrap().2.lock().unwrap().clone()
+    };
+    let after = again().await;
+    assert_eq!(after.accuracy_iteration, Some(before.iteration));
+    assert_eq!(after.stop_reason, "stopped");
+    assert_close(&after.gaps, &before.gaps);
+    assert_close(&after.evs, &before.evs);
+    assert_close(&[after.gap_total], &[before.gap_total]);
+    assert!(!after.publication().converged);
+
+    let (_, _, status) = pf_session(&state).unwrap();
+    status.lock().unwrap().invalidate_accuracy(before.iteration);
+    let after = again().await;
+    assert_eq!(after.accuracy_iteration, None);
+    assert!(after.gaps.is_empty() && after.stop_reason.is_empty());
+}
+
+/// About how long the solve still takes (`time_left.rs`), from its checks: in
+/// the status while it runs, and only there.
+#[tokio::test]
+async fn a_running_solve_says_how_long_it_still_takes() {
+    let state = session(serde_json::json!({"realization": "raw"}));
+    assert!(http_status(&state).await["left_secs"].is_null());
+    solve_until(&state, 5, 40).await;
+    let st = http_status(&state).await;
+    // it cannot meet its target: the rounds it may take, at the pace so far
+    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
+    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    // its rounds get quicker between two checks, so the last one is timed too
+    let (_, _, status) = pf_session(&state).unwrap();
+    assert!(status.lock().unwrap().round_at.is_some());
+    post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
+    assert!(http_status(&state).await["left_secs"].is_null());
+    assert_eq!(join(&state).await.state, "stopped");
+    assert!(http_status(&state).await["left_secs"].is_null());
+    // SOLVE goes on: the checks of the solve before it do not count
+    solve_until(&state, 1_000_000, 45).await;
+    assert!(http_status(&state).await["left_secs"].is_null());
+    post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
+    join(&state).await;
 }
 
 #[tokio::test]

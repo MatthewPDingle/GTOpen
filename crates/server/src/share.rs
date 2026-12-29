@@ -363,15 +363,15 @@ impl ShareState {
         self.settings().on
     }
 
+    /// True while a shared solve has the solver.
+    pub(crate) fn on_solver(&self) -> bool {
+        self.on_solver.load(Ordering::SeqCst)
+    }
+
     #[cfg(test)]
     pub(crate) fn set_test_on_solver(&self, on: bool) {
         self.stop.store(false, Ordering::SeqCst);
         self.on_solver.store(on, Ordering::SeqCst);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_test_on_solver(&self) -> bool {
-        self.on_solver.load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -789,7 +789,7 @@ pub(crate) fn offer_hand(share: &ShareState, lab: &LabRef) {
 // --------------------------------------------------------------- worker --
 
 /// True while anything the user started wants the solver.
-fn busy(app: &AppState) -> bool {
+pub(crate) fn busy(app: &AppState) -> bool {
     if lock_unpoisoned(&app.status).state == "running" || lock_unpoisoned(&app.report).running {
         return true;
     }
@@ -801,8 +801,15 @@ fn busy(app: &AppState) -> bool {
     }
     hands::checking(app)
         || app.why.running()
+        || app.resize.wanted()
         || multiway_api::running()
         || crate::multiway4_api::running()
+}
+
+/// `busy`, or Browse compares bet sizes by itself: that makes way for all
+/// `busy` names, and the worker makes way for it.
+fn in_use(app: &AppState) -> bool {
+    busy(app) || app.resize.running()
 }
 
 enum Solved {
@@ -1390,7 +1397,7 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
     if w.queue.is_empty() {
         return false;
     }
-    if busy(app) {
+    if in_use(app) {
         *lock_unpoisoned(&share.last_busy) = Instant::now();
         return false;
     }
@@ -1413,7 +1420,7 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
     lock_unpoisoned(&share.live).solving = item.board.clone();
     // the user may have started something or turned sharing off between the look above and here
     let now = share.settings();
-    let result = if share.stop.load(Ordering::SeqCst) || busy(app) || !now.on || !now.pool {
+    let result = if share.stop.load(Ordering::SeqCst) || in_use(app) || !now.on || !now.pool {
         Solved::Stopped
     } else {
         // ends on a stand-down at once, and within a second of anything
@@ -1424,7 +1431,7 @@ fn tick(app: &AppState, w: &mut Worker) -> bool {
             share.stop.load(Ordering::SeqCst)
                 || (rounds.get().is_multiple_of(25) && {
                     let now = share.settings();
-                    busy(app) || !now.on || !now.pool
+                    in_use(app) || !now.on || !now.pool
                 })
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pool_solve(&inputs, &stop)))

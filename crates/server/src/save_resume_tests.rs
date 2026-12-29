@@ -253,10 +253,7 @@ async fn save_and_load_child() {
             state: "done".into(),
             iteration: 50,
             exploit_pct: pct,
-            history: vec![HistoryPoint {
-                iteration: 50,
-                exploit_pct: pct,
-            }],
+            history: vec![HistoryPoint::now(50, pct)],
             ..Default::default()
         },
     );

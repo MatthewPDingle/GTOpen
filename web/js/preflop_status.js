@@ -2,12 +2,14 @@
 // A running solve's iteration, time and gap are in the progress bar; a game's
 // size, memory and planned engine are in the size line above BUILD GAME; the
 // iteration on screen during a solve is in the preview banner. The chips add
-// only what none of those say: how a finished solve ended and its gap, and
-// the engine while a solve runs or when it is not the one the size line names.
+// only what none of those say: how a finished solve ended and its gap, the
+// engine while a solve runs or when it is not the one the size line names, and
+// about how long a running solve still takes.
 // The progress bar's own wording for a running, stopping and ended solve is
 // here too.
 import { publishedIteration, solveCompletionLabel } from './preflop_preview.js';
 import { planChip } from './preflop_memory.js';
+import { solveLeft, LEFT_TIP } from './time_left.js';
 
 const TARGET = '0.0050';
 
@@ -42,6 +44,32 @@ export function endedLabel(st, clock) {
   return `done · ${solveCompletionLabel(st)} · ${clock}`;
 }
 
+/** What stands in the chart's place while there is no chart: {title, text}, or
+ *  null when there is nothing to say. `charts`: how many pre-solved GTO charts
+ *  this computer has (undefined: not counted yet), when those are the source
+ *  (`canonical`). `doing`: the game that is being built or loaded, in words.
+ *  `empty`: the server said that it holds no game. `built`, `running` and
+ *  `iteration` are the game's (from the second round on it has a chart, which
+ *  is only on its way), `button` is what its solve button says. */
+export function noChart({ canonical, charts, doing, empty, built, running, iteration, button = 'SOLVE' }) {
+  if (canonical) {
+    return charts !== 0 ? null : {
+      title: 'No pre-solved GTO charts on this computer',
+      text: 'The note under \u201cRanges from\u201d says where the chart files go. Or pick GTOpen\u2019s solver there and solve a game of your own.',
+    };
+  }
+  if (doing) return { title: `${doing}\u2026`, text: '' };
+  if (!built) {
+    return !empty ? null : {
+      title: 'No game yet',
+      text: 'Pick a scenario or set up a game of your own, then press SOLVE. The chart of every decision shows here.',
+    };
+  }
+  if (iteration >= 2) return null;
+  if (running) return { title: 'Solving\u2026', text: 'The chart shows here after the first rounds.' };
+  return { title: 'Not solved yet', text: `Press ${button}. The chart shows here after the first rounds.` };
+}
+
 /** The engine chip {label, tip}, or null when it would repeat the size line
  *  (`formEngine`: the engine that line names, 'gpu' | 'cpu' | null). */
 export function engineChip(st, formEngine = null) {
@@ -59,8 +87,8 @@ export function engineChip(st, formEngine = null) {
 }
 
 /** The chips for a status reply: [{label, tip}]. `positions` names the seats
- *  for the gap chip's tip. */
-export function statusChips(st, { positions = [], formEngine = null } = {}) {
+ *  for the gap chip's tip; `stopping` as for the progress bar. */
+export function statusChips(st, { positions = [], formEngine = null, stopping = isStopping(st) } = {}) {
   const chips = [];
   if (st.state !== 'running') {
     const iteration = st.iteration || 0;
@@ -68,7 +96,7 @@ export function statusChips(st, { positions = [], formEngine = null } = {}) {
     const stoppedEarly = st.state === 'stopped' && st.stop_reason === 'stopped';
     if (iteration > 0) {
       chips.push({
-        label: `${st.locks_moved ? 'OLD SOLVE' : st.state} · iter ${iteration}`,
+        label: `${st.locks_moved ? 'OLD SOLVE' : st.opened ? 'opened' : st.state} · iter ${iteration}`,
         tip: st.locks_moved ? 'Node locks changed. Re-solve to update the other decisions.'
           : `${solveCompletionLabel(st)}. The iteration count carries over resumes and loads.`,
       });
@@ -92,5 +120,8 @@ export function statusChips(st, { positions = [], formEngine = null } = {}) {
   }
   const engine = engineChip(st, formEngine);
   if (engine) chips.push(engine);
+  // (not in the progress bar: on a phone that is full with the iteration, the time and the gap)
+  const left = solveLeft(st, stopping);
+  if (left) chips.push({ label: left, tip: LEFT_TIP });
   return chips;
 }
