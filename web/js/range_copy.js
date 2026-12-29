@@ -60,6 +60,14 @@ const WHAT = {
 };
 let what = 'range';
 
+/** Puts an open menu on the side of its button that has room: in a narrow
+ *  window that is one side only. */
+export function toRoom(menu) {
+  menu.classList.remove('flip');
+  const { left, right } = menu.getBoundingClientRect();
+  menu.classList.toggle('flip', left < 0 || right > document.documentElement.clientWidth);
+}
+
 /** The button in `wrap` and its menu. `ranges()` is read when the menu opens:
  *  [{ name, entries, strategy }], the first for every hand that gets here, the
  *  others for the actions. Only those have a `strategy`: how often each hand
@@ -70,10 +78,7 @@ export function initRangeCopy(wrap, ranges) {
   const [button, menu] = wrap.children;
   const open = on => {
     menu.classList.toggle('hidden', !on);
-    // in a narrow window there is room on one side of the button only
-    menu.classList.remove('flip');
-    const { left, right } = menu.getBoundingClientRect();
-    menu.classList.toggle('flip', left < 0 || right > document.documentElement.clientWidth);
+    toRoom(menu);
     button.classList.toggle('open', on);
     button.setAttribute('aria-expanded', on);
   };

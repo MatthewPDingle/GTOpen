@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.96.0 - 2026-12-29
+## 1.97.0 - 2026-12-29
 
 - Browse with nothing open now says so and has a button to Setup. It used to show an empty grid. A spot that is built or opened after that shows up by itself, also when another window built it.
 - Preflop Lab: where the chart will be, the page now says what to do first, and then that it is building, loading or solving. With pre-solved GTO charts it says so when this computer has no chart files. It used to be an empty box.
@@ -12,6 +12,28 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A saved preflop game now keeps how accurate its solve was, and says it when you open it. A game you saved before does not know it: press RE-SOLVE, then save it again.
 - My Hands: "GPU only" is gone from a GTOpen that cannot use a graphics card. With that tick no check could run there.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 449).
+
+## 1.96.0 - 2026-12-29
+
+- GTOpen fits on a phone and in a small window now. In Browse a phone showed the whole page small, because one row over the grid was much wider than the screen. That row now goes on in a second line, and the text in the grid is large enough to read.
+- On a phone more is in reach: all views of a report (Chart to Compare), the arrow that turns the sorting around, the "display" menu, the last numbers of a hand's combos, and the words of WHY, which stand under their bars.
+- In a window of about 1,000 to 1,400 px (a laptop, or half of a big screen) the right end of the top bar no longer sticks out: the solve button, a running check, SHARE SOLVES and the note to restart take two short lines there.
+- The list of My Hands fits in such a window too. Your sessions stand in a row above it, and the names of the columns may take two lines.
+- WHY's words in the grid are no longer cut off in a small window. Where a cell has no room for "eq. denial" it says "denial", and with less room nothing.
+- Tips open on a tap: the "?" buttons, and numbers, words and column names with a tip. The next touch closes them. Until now a phone could not open most of them.
+- Browse on a phone: tap a hand for its combos, and tap it again to close them. With the lock box open a tap only picks the hand.
+- Preflop Lab on a phone: where a tap picks a hand for a lock, no tip lies over the chart. The line under the chart shows the exact numbers of the hand you tapped. With EV pressed it shows the EVs.
+- Windows wider than 1,500 px look as before.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 448).
+
+## 1.95.1 - 2026-12-29
+
+- Preflop Lab, node locking: when you make a player play more hands and that player is held, because another seat is HERO or because you froze the seat, the extra hands no longer play at random later in the hand. They now play as the solve would play them. In an example with three players the button was made to open 80% while the big blind was HERO: facing a 3-bet, the button's extra hands used to 4-bet 62% of the time. Now 98% of them fold, and HERO's best answer changes with it.
+- The same goes for a decision you lock as solved, or where you lock some hands, before you widen an earlier one.
+- Taking a lock off a held player no longer makes that player play every hand alike, aces like 7-2 offsuit. This happened when the decision had been locked since the solve began.
+- If you have such a game with HERO on, turn HERO off and on again and solve once more. With a frozen seat, unfreeze it, solve, and freeze it again.
+- Share solves: after you take a lock off in the Preflop Lab, the game's ranges are shared again only once it was solved without the lock.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 452).
 
 ## 1.95.0 - 2026-12-29
 

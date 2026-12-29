@@ -2137,6 +2137,12 @@ impl PreflopSolver {
             || self.seat_profiles.iter().any(|p| p.is_some())
     }
 
+    /// Whether the strategies are the game's own: nobody's input shaped them,
+    /// not even a lock that was taken off and not solved without since.
+    pub fn is_plain_solve(&self) -> bool {
+        !self.has_overrides() && self.hero.is_none() && !self.locks_moved()
+    }
+
     /// Adaptive profiles converge within their fixed ordinary-action rules,
     /// and a seat with a point lock within its lock: what the lock costs it is
     /// not something the solve can win back, and counted as a gap it would keep
@@ -2274,6 +2280,8 @@ impl PreflopSolver {
                 self.set_hero(None)?;
             }
         }
+        let who: Vec<bool> = (0..self.n).map(|i| held.contains(&i)).collect();
+        self.settle_averages(&who);
         for &i in &held {
             if self.seat_profiles[i].is_some() {
                 self.pin_forced_nodes(i);
@@ -2453,6 +2461,7 @@ impl PreflopSolver {
                 }
                 self.hero_backup = Some(self.snapshot_seat(h, table_iter));
                 self.seat_frozen = (0..self.n).map(|i| i != h).collect();
+                self.settle_averages(&self.seat_frozen.clone());
                 self.hero = Some(h);
                 self.zero_seat_blocks(h);
                 self.iteration = 0;
@@ -2672,7 +2681,7 @@ impl PreflopSolver {
             None => {
                 let (_, reaches) = self.walk(path)?;
                 self.check_lock_source(node, &reaches)?;
-                self.average_strategy(node)
+                self.settled_average(node)
             }
         };
         self.set_point_lock(node as u32, sigma, Vec::new())

@@ -293,18 +293,20 @@ same number as the container rule in app.css). Narrower, it goes above the
 chart, so the chart never shrinks for it. Until the player folds or opens it,
 it is open beside the chart and folded above it. Their choice is kept in
 localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick.
+box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart but its numbers in the line under it
+([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
 In the solver tree, follow the strip to a decision. Leave the hands unpicked
 to set frequencies for the arriving range. Click cells or use arrows and
 Space/Enter to pick hand classes (← and → only while a cell has its ring, else
 they [go along the line](browse-and-page.md#the-keys-that-walk-a-line)). Esc
-drops the picks. Freeze keeps every hand's exact strategy. Click a lock to go
-there, × to remove it, or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or
-Ctrl+Y) and Clear all. RE-SOLVE in this box solves the game on screen, even if
-the setup form has been edited. HERO, frozen seats and player models still
-constrain who can adjust. The pre-solved GTO charts and decisions with no
-strategy have no lock editor.
+drops the picks. Freeze keeps every hand's exact strategy, but for the hands
+that hardly ever came there (below). Click a lock to go there, × to remove it,
+or use Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z or Ctrl+Y) and Clear all.
+RE-SOLVE in this box solves the game on screen, even if the setup form has been
+edited. HERO, frozen seats and player models still constrain who can adjust.
+The pre-solved GTO charts and decisions with no strategy have no lock editor.
 
 - Under `/api/preflop`, POST `lock` with `{"path":[0,0,0,1,0],"target":{"method":"least_loss","freqs":[0.7,0.2,0.1]}}`
   for BB facing a BTN raise when the menus are fold/open and fold/call/3-bet.
@@ -330,6 +332,20 @@ strategy have no lock editor.
   displayed percentages can move. `{"method":"hands","hands":[168,167],"freqs":[0,0,1]}`
   edits AA and AKs. Like Browse, the decision holds every other hand at its
   current play. Suits within a class share a strategy.
+- A seat that learns nothing more, with HERO on or frozen as solved, plays its
+  averages whatever a lock brings it, and a decision locked as solved plays the
+  lock. For a hand that hardly ever came to a decision the average is the play
+  of the first rounds, which was still random. So `settle_averages` (when a
+  seat is held) and `settled_average` (when a lock is made from the solve) in
+  `locks.rs` give such a hand the play the solve would make now, from its
+  regrets. "Hardly ever" is under 5% of the weight of the hand that came most
+  (`NEWCOMER`). It was measured with three seats, 100 bb and 500 rounds: the
+  button is made to open and faces a 3-bet, the others play as solved. What its
+  answer loses per hand: 1.68 bb before and 0.000 now for its usual 2.5 bb
+  open; for a 14 bb open the solve hardly uses 2.07 bb before, 1.92 at 0.1%,
+  0.17 at 1% and 0.035 at 5%. Without a lock no seat's EV moved by more than
+  0.00002 bb after 200 rounds. A held seat whose decision was locked all
+  through the solve keeps the lock's play there when the lock is taken off.
 - GET `locks` lists each path, line, actor, reachability, edited `hands` (when
   present) and whole-range action frequencies. `hand_freqs` is the mix of the
   edited hands if all of them play alike. POST `unlock` with a path, or
