@@ -36,7 +36,9 @@ How the engine works is in `docs/technical_reference.md`, the data pool in
 - GitHub checks that a pull request builds, lints and is formatted, and runs
   the page tests (`node --test tools/test_*.mjs`). It runs the Rust tests only
   before a weekly release, so run the ones the part's page names, and say which
-  you ran.
+  you ran. The one exception: code that only ARM processors run (Macs) is tested
+  on every pull request by the job "ARM code (Macs)" in `check.yml`. Name the
+  tests of any new such code there.
 - A file that ships with the app is opened through `solver::files::shipped`:
   the installed app does not run in a checkout.
 - What the pages mark with a name or as the user's wish ("Pan, 2026-12-17",
