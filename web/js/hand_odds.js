@@ -73,7 +73,8 @@ const signed = (x, digits = 1) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs
  *            is in none of the amounts above (`to` + `over` is what the
  *            other player really raised to)
  *   street   the street of the decision; `players` how many are still in,
- *            the user among them
+ *            the user among them; `stuck` one of three or more is all-in, so
+ *            no bet can win the whole pot at once
  * A bet bigger than the user can call counts as far as they can call it: the
  * rest goes back whatever they do (or, with a third player in who can call
  * it, is played for without the user).
@@ -109,6 +110,7 @@ export function moneyAt(hand, k) {
     street: f.street, players: f.live.filter(Boolean).length,
     others: f.live.map((on, i) => (on && i !== me ? i : -1)).filter(i => i >= 0),
     behind: call > 0 && f.live.some((on, i) => on && i !== me && f.stacks[i] > 0.005 && f.put[i] < top - 0.005),
+    stuck: f.live.filter(Boolean).length > 2 && f.live.some((on, i) => on && i !== me && !(f.stacks[i] > 0.005)),
   };
 }
 
@@ -202,7 +204,7 @@ const isBluff = kind => !!kind && [kind.main, kind.second].some(k => k === 'bluf
  *   semi       the hand can still win when called, so it needs less
  */
 export function bluffsOf(d, m, cards) {
-  if (!priced(d) || !m) return [];
+  if (!priced(d) || !m || m.stuck) return [];
   const splits = [...(Array.isArray(d.whys) ? d.whys : []), d.why].filter(w => Array.isArray(w?.parts) && LOUD(d.actions[w.target]));
   const kindOf = a => {
     const mine = splits.filter(w => w.target === a && !LOUD(d.actions[w.base]));

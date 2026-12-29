@@ -572,6 +572,90 @@ async function round(pick) {
   game = null; level = 40;
 }
 
+// ----- an open solve of three players: its own routes and its own board, no WHY; a line of the Preflop Lab stays for two -----
+{
+  const { setSpotPlayers } = await import('../web/js/api.js');
+  const THREE = { board: 'Ks9d4c7h2s', ranges: ['AA', 'QQ', 'JJ'], starting_pot: 30, stacks: [60, 60, 60], sizes: [], seats: ['SB', 'BB', 'BTN'] };
+  const all = THREE.board.match(/../g), held = ['AsAc', 'QsQc', 'JhJd'];
+  const step = player => ({ kind: 'action', street: 2, player, chosen: 0, actions: [CHECK, bet(15)] });
+  const sent = [];
+  Object.assign(routes, {
+    '/api/mw/status': () => ({ state: 'done', iteration: 300, exploit_pct: 0.3, elapsed_secs: 1, tree: {}, spot_request: THREE }),
+    // the SB has checked, the user is the BB
+    '/api/mw/practice/deal': b => {
+      sent.push(['deal', b]);
+      return {
+        solve: '3-a-1', hero: 1, cards: held, positions: THREE.seats, stacks: THREE.stacks, start: 30, path: [act(0)], history: [step(0)],
+        decision: { street: 2, board: all, pot: 30, path: [act(0)], actions: [CHECK, bet(15)], freqs: [0.5, 0.5], mine: [1, 0], held: 1, evs: [3, 2], unpriced: false, eq: 0.3, ends: [false, false], folds: [null, 0.2] },
+      };
+    },
+    '/api/mw/practice/act': b => {
+      sent.push(['act', b]);
+      return { path: [act(0), act(0), act(0)], history: [step(0), step(1), step(2)], board: all, end: { kind: 'showdown', won: [30, 0, 0], ranks: ['Pair', 'Pair', 'Pair'] } };
+    },
+  });
+  const deals = () => sent.filter(x => x[0] === 'deal').length;
+  setSpotPlayers(3);
+  level = 71;
+  const r = await round(async x => {
+    assert.match(x.says(), /The open spot, SB vs BB vs BTN/);
+    assert.match(x.says(), /the solve plays the other two\. With three players every hand is on the board of the open solve, and the answers have no WHY\./);
+    assert.doesNotMatch(x.says(), /ALWAYS NEW|EITHER/);
+    assert.deepEqual(x.el.querySelectorAll('[data-k="seat3"]').map(words), ['SB', 'BB', 'BTN', 'ANY']);
+    await x.el.querySelectorAll('[data-k="seat3"]')[1].click();
+  });
+  assert.deepEqual(sent, [['deal', { seat: 1, street: 2, close: false }]]);
+  assert.match(r.says(), /SB vs BB vs BTN.*You play BB · hand 1.*SB checks\. Your move\./);
+  await r.answer('CHECK');
+  await until('it says how the hand ended', () => /NEXT HAND/.test(r.says()));
+  assert.deepEqual(sent[1], ['act', { solve: '3-a-1', path: [act(0)], hero: 1, cards: held, chosen: 0 }]);
+  assert.match(r.says(), /BTN checks\. SB wins 30 bb\. SB had A♠ A♣.*; BTN had J♥ J♦/);
+  await until('the next hand is dealt ahead', () => deals() === 2);
+  await wait(60);
+  assert.deepEqual([asked, dealt], [[], []], 'no WHY with three players, and nothing is asked of a two-player solve');
+  await r.press('browse');
+  assert.deepEqual(r.shown, ['0']);
+
+  // a spot of two players is opened: the round takes no hand of it, and asks its own kind of solve for none
+  setSpotPlayers(2);
+  await wait(320);
+  await r.press('go');
+  await r.answer('CHECK');
+  await until('that hand ended too', () => /NEXT HAND/.test(r.says()));
+  await wait(320);
+  await r.press('go');
+  assert.match(r.says(), /SB vs BB vs BTN.*Another spot was opened since this round began/);
+  assert.deepEqual([deals(), dealt], [2, []]);
+  await r.press('end');
+
+  // a line of the Preflop Lab beside the solve of three: its flops are solved for two, and dealt by the routes for two
+  setSpotPlayers(3);
+  game = table(['CO', 'BTN', 'SB', 'BB'], 100);
+  flops.game = null;
+  flops.next = [{ flop: 'QhTh6h' }];
+  await r.press('pick');
+  await until('its lines are there', () => /BTN opens, BB calls/.test(r.says()));
+  const select = r.el.querySelector('[data-k="line"]');
+  select.value = 'BTN opens, BB calls';
+  await select.fire('change');
+  await wait(20);
+  assert.match(r.says(), /a new one every hand/);
+  assert.doesNotMatch(r.says(), /With three players/);
+  assert.deepEqual(r.el.querySelectorAll('[data-k="seat"]').map(words), ['BTN', 'BB', 'EITHER']);
+  const before = flops.rounds.length;
+  await r.press('deal');
+  await until('a hand of the line is dealt', () => r.button('act'));
+  assert.deepEqual([deals(), flops.rounds.length - before], [2, 1]);
+  assert.match(r.says(), /BTN opens, BB calls.*A new flop every hand/);
+
+  // a server from before: the box says what the solve of three needs, and there is nothing to press
+  game = null; level = 70;
+  await r.press('end');   // (no hand was answered: the picks are back, and read again)
+  await until('it says so', () => /The solve that is open has three players\. This needs the newer GTOpen program/.test(r.says()));
+  assert.ok(!r.button('deal'));
+  setSpotPlayers(2); level = 40;
+}
+
 assert.deepEqual(other, []);
 console.log('page solves: ok');
 process.exit(0);
