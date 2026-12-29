@@ -4,14 +4,15 @@
 // the arithmetic and the words. No DOM here; tools/test_street_report.mjs.
 //
 // A LEVEL is one decision of the new street on every card:
-//   { actor, actions: [{label, kind, amount}], pot,
-//     cards: { 'Kc': { p: [{w, ev, eq} x2], h: [[c1, c2, w, reach, ev, eq, s0, s1, ...]] } } }
+//   { actor, actions: [{label, kind, amount}], pot, (three players: next, able,)
+//     cards: { 'Kc': { p: [{w, ev, eq} per player], h: [[c1, c2, w, reach, ev, eq, s0, s1, ...]] } } }
 // `h` holds the acting player's hands. `w` = reach x valid (the weight every
 // range number of the app uses), `reach` alone sets how full a grid cell is.
 
 import { rank, suit, cardFromString, comboIndex, weightsToText, RANKS } from './cards.js';
 import { classify } from './classify.js';
 import { GAINS, PLAYED } from './why.js';
+import { SIDES, cleanName } from './positions.js';
 
 export const H = { C1: 0, C2: 1, W: 2, REACH: 3, EV: 4, EQ: 5, S: 6 };
 
@@ -211,8 +212,9 @@ const dec = (x, n) => x == null || Number.isNaN(+x) ? 0 : +(+x).toFixed(n);
 
 /** One /api/node reply as a level's card entry (see the top of the file). */
 export function packNode(view) {
-  const p = view.players.slice(0, 2).map(pl => {
+  const p = view.players.map((pl, k) => {
     let w = 0, ev = 0, eq = 0;
+    if (view.live && !view.live[k]) return { w, ev, eq, out: true };   // folded on the way here
     for (const h of pl.hands) {
       const x = h.reach * (h.valid != null ? h.valid : 1);
       if (!(x > 0)) continue;
@@ -258,9 +260,12 @@ export function pool(level, cards, pick = null) {
   return { w, f: w ? f.map(x => x / w) : f, ev: w ? ev / w : 0, eq: w ? eq / w : 0 };
 }
 
-/** Both players at the decision over `cards`: [{w, ev, eq}, {w, ev, eq}]. */
+/** The players at the decision over `cards`: [{w, ev, eq}, ...], `out` for
+ *  one who has folded. */
 export function poolPlayers(level, cards) {
-  return [0, 1].map(p => {
+  const some = Object.values(level.cards)[0]?.p || [0, 1];
+  return some.map((x, p) => {
+    if (x?.out) return { w: 0, ev: 0, eq: 0, out: true };
     let w = 0, ev = 0, eq = 0;
     for (const card of cards) {
       const x = level.cards[card]?.p?.[p];
@@ -279,6 +284,31 @@ export const eqr = (ev, eq, pot) => eq > 1e-9 && pot > 0 ? ev / (eq * pot) : nul
 export function evScale(values) {
   const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
   return x => hi > lo ? (x - lo) / (hi - lo) : 0;
+}
+
+/** With three players: who can still put money in at a node, that is who has
+ *  neither folded nor gone all-in. */
+export function ableOf(view, spot) {
+  const share = (spot?.starting_pot || 0) / view.players.length;
+  // (the server keeps the money in as short numbers: nearer to all of it is not told)
+  return view.players.map((_, p) => !!view.live?.[p] && view.put[p] < (share + spot.stacks[p]) * (1 - 1e-6));
+}
+
+/** With three players a bet can get to the next card in up to three ways:
+ *  one of the others calls, or both do. [{key, steps: [{p, kind}]}], `steps`
+ *  in the order they act. `able`: a level's (`ableOf`). */
+export function callLines(able, bettor) {
+  const others = able.map((_, k) => (bettor + 1 + k) % able.length).filter(p => p !== bettor && able[p]);
+  const ways = others.length === 2 ? [[1, 0], [0, 1], [1, 1]] : others.length === 1 ? [[1]] : [];
+  return ways.map(way => ({
+    key: others.filter((_, i) => way[i]).join('+'),
+    steps: others.map((p, i) => ({ p, kind: way[i] ? 'call' : 'fold' })),
+  }));
+}
+/** "CO calls, BTN folds", "CO and BTN call". */
+export function callWords(line, name) {
+  if (line.steps.length > 1 && line.steps.every(s => s.kind === 'call')) return `${line.steps.map(s => name(s.p)).join(' and ')} call`;
+  return line.steps.map(s => `${name(s.p)} ${s.kind}s`).join(', ');
 }
 
 /** Row and column of a hand on the 13 x 13 grid (pairs on the diagonal,
@@ -664,18 +694,26 @@ export const STREET_NAMES = ['flop', 'turn', 'river'];
 /** What the user settled in a solve instead of leaving it to be solved: the
  *  locked decisions, the players who play a player model, and how far that read
  *  is trusted. Null when there is nothing. `list`: the server's locks,
- *  `history`: its list of lock edits, which names the models. */
-export function settledOf(list, trust = null, history = null) {
+ *  `history`: its list of lock edits, which names the models. `seats`: with
+ *  three players, what that list calls them (`historySeats`). */
+export function settledOf(list, trust = null, history = null, seats = SIDES) {
   const locks = (list?.locks || []).map(l => ({ player: l.player, path: l.path, line: l.line || [], actions: l.actions || [], freqs: l.freqs }));
-  const models = (list?.profile || []).flatMap((n, p) => (n > 0 ? [{ player: p, name: modelName(history, p) }] : []));
+  const models = (list?.profile || []).flatMap((n, p) => (n > 0 ? [{ player: p, name: modelName(history, seats[p]) }] : []));
   // the dial is about the model only, and full trust is what an unset one means
   return locks.length || models.length ? { locks, models, trust: models.length && trust != null && trust < 1 ? trust : null } : null;
 }
 
+/** What the server's list of lock edits calls the players of a spot: OOP and
+ *  IP, and with three players their seats, or P1 to P3 where a spot names none
+ *  (`seat_name` in `multiway/profile.rs`). */
+export function historySeats(spot) {
+  if (!Array.isArray(spot?.ranges)) return SIDES;
+  return spot.ranges.map((_, p) => cleanName(spot.seats?.[p]) || `P${p + 1}`);
+}
+
 /** The model a player was given last ("Profile locks · IP = Whale", newest
  *  first), null when the edits do not reach back that far. */
-function modelName(history, player) {
-  const seat = ['OOP', 'IP'][player];
+function modelName(history, seat) {
   if (!seat) return null;
   const start = `Profile locks · ${seat}`;
   const last = (history?.undo || []).find(l => l === start || l.startsWith(`${start} = `));
@@ -712,7 +750,7 @@ export const settledKey = (settled, plays = [], rates = []) => settled
 export const playAt = view => numberOf(JSON.stringify(view.players[view.player].hands.map(h => [h.combo, h.strategy])));
 
 // a spot without the players' names, which are labels only
-const spotOnly = spot => { if (!spot) return null; const { positions, ...rest } = spot; void positions; return rest; };
+const spotOnly = spot => { if (!spot) return null; const { positions, seats, ...rest } = spot; void positions; void seats; return rest; };
 // a short number for a text (FNV-1a)
 const numberOf = text => {
   let h = 0x811c9dc5;

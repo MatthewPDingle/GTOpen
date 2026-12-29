@@ -193,6 +193,10 @@ for (const [pay, label] of [
   await press();
   await until('the rivers are read', () => !r.el.querySelector('#sr-rivers') && !r.el.querySelector('#sr-busy-here'));
   assert.deepEqual([...new Set(r.river().match(/again \d+%/g))], ['again 90%'], 'no rivers of the other solve are mixed in');
+  const follow = r.el.querySelector('#sr-follow');
+  follow.value = 'all';
+  await follow.fire('change');
+  assert.match(words(r.el.querySelector('#sr-body')), /keeps betting with the whole range, street by street/, 'Every hand stays picked');
   // why hands bet, card by card
   await r.tab('grids');
   whys.length = 0;
@@ -320,6 +324,81 @@ const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = n
     await until('the sizes are solved', () => r.el.querySelector('#sr-sweep-open'));
   }
   assert.deepEqual([...library].map(([name, x]) => [name, x.spot.starting_pot]), [['Best size 7h2c2dKs BB, pot 10', 10], ['Best size 7h2c2dKs BB, pot 20', 20]]);
+}
+
+// ----- three players: a number per seat, who has folded, and who calls the bet on the way to the river -----
+{
+  const { setSpotPlayers } = await import('../web/js/api.js');
+  const THREE = { board: '7h2c2d', starting_pot: 9, stacks: [95, 95, 95], ranges: ['AA', 'KK', 'QQ'], seats: ['BB', 'CO', 'BTN'] };
+  let spot = THREE, lock = null, full = [];
+  /** On each street all check, or one bets 5 and the others fold or call. BB bets the river nine times in ten after a call by BTN alone. */
+  const table = (path, light) => {
+    const live = [true, true, true], put = [3, 3, 3], board = [...FLOP], history = [], fold = [];
+    let street = 0, owed = false, who = 0, left = 3;
+    const count = () => live.filter(Boolean).length, pot = () => put.reduce((a, b) => a + b), menu = () => (owed ? [FOLD, CALL] : [CHECK, bet(5)]);
+    for (const s of path) {
+      if (s.type === 'card') { board.push(s.card); [street, owed, who, left] = [street + 1, false, live.indexOf(true), count()]; history.push({ kind: 'card', card: s.card, street, pot: pot() }); continue; }
+      const { kind } = menu()[s.index];
+      history.push({ kind: 'action', player: who, street, pot: pot(), actions: menu(), chosen: s.index });
+      if (kind === 'fold') { live[who] = false; fold.push(who); }
+      if (kind === 'call' || kind === 'bet') put[who] += 5;
+      if (kind === 'bet') { owed = true; left = count(); }
+      left -= 1;
+      do who = (who + 1) % 3; while (!live[who]);
+    }
+    if (!light) full.push(at(path));
+    const often = street === 2 && fold.join() === '1' ? 0.9 : 0.4, dead = board.map(cardFromString), over = left === 0;
+    const hands = p => HELD.filter(h => !h.some(c => dead.includes(c))).map(([c1, c2]) => ({ c1, c2, combo: '', reach: 1, valid: 1, weight: 1,
+      ev: light || !live[p] ? null : p + 1, eq: light || !live[p] ? null : 0.5, strategy: !over && p === who ? [1 - often, often] : null }));
+    return { node_type: over ? 'chance' : 'action', street: over ? street + 1 : street, board, pot: pot(), put, live, player: over ? null : who, actions: over ? [] : menu(),
+      next: over ? [] : menu().map(a => (a.kind !== 'bet' && left === 1 ? 'chance' : 'action')), available_cards: over ? TURN : null, players: [0, 1, 2].map(p => ({ hands: hands(p) })), history };
+  };
+  Object.assign(routes, {
+    '/api/mw/status': () => ({ state: 'done', iteration: 300, exploit_pct: 0.3, tree: {}, spot_request: spot }),
+    '/api/mw/node': b => table(b.path, b.strategy_only),
+    '/api/mw/locks/list': () => ({ locks: lock ? [lock] : [], profile: [0, 0] }),
+    '/api/mw/locks/history': () => ({ undo: [], redo: [] }),
+  });
+  setSpotPlayers(3);
+
+  const rows = r => r.el.querySelectorAll('.sr-table tr[data-card]').map(tr => tr.querySelectorAll('td').slice(5).map(words));
+  const r = await report([0, 1, 0, 1]);   // CO bets the flop, BTN folds, BB calls
+  assert.match(words(r.el), /BB · CO · BTN · pot 9/);
+  await r.tab('table');
+  assert.deepEqual(rows(r)[0], ['1.00', '50%', '11%', '2.00', '50%', '21%', 'folded'], 'EV, equity and EQR of a pot of 19');
+  spot = { ...THREE, icm: { payouts: [50, 30, 20] } };
+  const prizes = await report([0, 1, 0, 1]);
+  await prizes.tab('table');
+  assert.deepEqual(rows(prizes)[0], ['1.00', '50%', '2.00', '50%', 'folded']);
+  assert.match(words(prizes.el), /ICM EV.*EQR is unavailable/);
+  spot = THREE;
+
+  // all check the flop: the way to a river has to say who calls
+  const all = await report([0, 0, 0]);
+  await all.tab('paths');
+  assert.deepEqual(all.el.querySelectorAll('#sr-fway option').map(words), ['CO calls, BTN folds', 'CO folds, BTN calls', 'CO and BTN call']);
+  full = [];
+  const menu = all.el.querySelector('#sr-fway');
+  assert.match(menu.dataset.tip, /^Who of the others calls the bet/);
+  menu.value = '2';
+  await menu.fire('change');
+  await all.el.querySelector('#sr-rivers').click();
+  await until('the rivers are read', () => !all.el.querySelector('#sr-rivers') && !all.el.querySelector('#sr-busy-here'));
+  assert.deepEqual([...new Set(all.river().match(/again \d+%/g))], ['again 90%']);
+  assert.deepEqual(full, [], 'no EV is asked for where none is shown');
+  await all.tab('sizes');
+  assert.match(words(all.el), /Trying sizes that are not in the solve/);
+  assert.equal(all.el.querySelector('#sr-sweep'), null);
+
+  // the seats' names are labels; locked play is a report of its own, and says so
+  const again = async () => { await all.view.build({ path: [0, 0, 0].map(act) }); await wait(400); return all.view.list().map(m => m.positions.join(' ')); };
+  assert.deepEqual(await again(), ['BB CO BTN']);
+  spot = { ...THREE, seats: ['SB', 'BB', 'BTN'] };
+  assert.deepEqual(await again(), ['SB BB BTN'], 'other names replace the report');
+  lock = { path: [act(0)], line: ['Check'], player: 1, label: 'x', actions: ['Check', 'Bet 5'], freqs: [0.25, 0.75] };
+  assert.deepEqual(await again(), ['SB BB BTN', 'SB BB BTN'], 'a lock does not');
+  assert.match(all.el.querySelectorAll('[data-tip]').map(e => e.dataset.tip).join(), /You locked play in this solve: BB after Check \(Check 25%, Bet 5 75%\)/);
+  setSpotPlayers(2);
 }
 
 // ----- Practice, at the first hand of a round from the open solve -----

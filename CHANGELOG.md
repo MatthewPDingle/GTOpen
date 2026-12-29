@@ -2,9 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.109.7 - 2026-12-29
+## 1.110.3 - 2026-12-29
 
 - Building a tree for one table size keeps the warning about older ranges on the other table sizes.
+
+## 1.110.0 - 2026-12-29
+
+- Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
+- Barrel paths with three players asks who calls the bet: one of the other two, or both. The rivers that follow are read for that case.
+- A player who has folded shows as "folded".
+- The report is read from the solve that is open, once it has finished or you stopped it. That takes a few seconds, on a very big flop a little longer.
+- Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+- Barrel paths, with two players too: "Every hand" can be picked again. It jumped back to one kind of hand.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 506).
 
 ## 1.109.3 - 2026-12-29
 
