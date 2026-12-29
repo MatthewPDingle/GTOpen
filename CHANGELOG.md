@@ -11,6 +11,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
 - Thanks to gag0712, who built it (pull request 564).
 
+## 1.122.1 - 2026-12-30
+
+- My Hands and reports no longer end early, without saying why, on a flop where neither player can do any better: rounding could make GTOpen take such a solve for a stopped one. This holds on the graphics card and on the processor.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712 for the fix.
+
 ## 1.122.0 - 2026-12-29
 
 - Preflop Lab: choose who may cold call. The new **Cold calls** list under the scenario says everyone (as before), the big blind only, nobody, or the seats you pick. A seat that may not raises or folds against a raise it has not acted before, and the solve finds which hands raise.
