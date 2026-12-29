@@ -517,7 +517,7 @@ async function round(pick) {
   });
   const deals = () => sent.filter(x => x[0] === 'deal').length;
   setSpotPlayers(3);
-  level = 69;
+  level = 70;
   const r = await round(async x => {
     assert.match(x.says(), /The open spot, SB vs BB vs BTN/);
     assert.match(x.says(), /the solve plays the other two\. With three players every hand is on the board of the open solve, and the answers have no WHY\./);
@@ -570,7 +570,7 @@ async function round(pick) {
   assert.match(r.says(), /BTN opens, BB calls.*A new flop every hand/);
 
   // a server from before: the box says what the solve of three needs, and there is nothing to press
-  game = null; level = 68;
+  game = null; level = 69;
   await r.press('end');   // (no hand was answered: the picks are back, and read again)
   await until('it says so', () => /The solve that is open has three players\. This needs the newer GTOpen program/.test(r.says()));
   assert.ok(!r.button('deal'));
