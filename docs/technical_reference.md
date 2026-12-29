@@ -498,7 +498,13 @@ reuse reduce device allocation by different amounts on different trees.
 ./target/release/solve-cli spot.json [max_iterations] [target_exploit_pct] [--save out.gto]
 ./target/release/solve-cli resume base.gto [iteration_delta] [target_exploit_pct] [--save next.gto]
 ./target/release/solve-cli batch spot.json boards.txt [max_iterations] [target]
+./target/release/solve-cli upi
 ```
+
+`upi` takes one text command a line and answers each, so a script can build,
+solve, read, lock and save without a new process per spot. It solves for two
+players, on the graphics card where that is faster: [Driving the solver from a
+script](upi.md).
 
 `spot.json` matches the `SpotConfig` JSON schema (see `bench_spot.json`).
 Env: `SOLVER_STORAGE=f32|i16` (default i16), `SOLVER_ALGO=dcfr|cfr+|pcfr+`

@@ -22,7 +22,9 @@ cargo build --release -p solver --features gpu   # also uses an NVIDIA GPU autom
 - A command that fails answers one line, `ERROR: <reason>`, and changes nothing.
   The session goes on.
 - Blank lines and lines that start with `#` get no reply. Text is UTF-8.
-- Nothing is printed between replies, also not while a solve is running.
+- Nothing is printed between replies, also not while a solve is running. Notes,
+  for example that a solve waits for the graphics card or has no room there, go
+  to stderr.
 - When stdin ends, a running solve is stopped and the program exits with code 0.
 
 ## An example
@@ -93,7 +95,7 @@ its own.
 | `set_pot 60` or `set_pot 20 20 20` | The pot, or what OOP and IP have put in and the dead money. The three are added up, and the reply says `pot: 60`. A tree starts with nobody facing a bet, also if one of them put in more. |
 | `set_eff_stack 200` | What each player still has behind. |
 | `set_range OOP AA,KK:0.5,AKs` | A range as the app writes it, or 1326 weights from 0 to 1 in the order of `show_hand_order`. |
-| `set_bet_sizes OOP flop bet 33% 75 a` | For `OOP` or `IP`, on the `flop`, `turn` or `river`, sizes to `bet`, `raise` or `donk`: percent of the pot (the sign may be left out: `0.5` is half a percent), `a` for all-in, and `2.5x` for a raise to 2.5 times the bet. `none` takes them away. `donk` is OOP's bet into the player who bet or raised last on the street before; without it OOP only checks there. |
+| `set_bet_sizes OOP flop bet 33% 75 a` | For `OOP` or `IP`, on the `flop`, `turn` or `river`, sizes to `bet`, `raise` or `donk`: percent of the pot (the sign may be left out: `0.5` is half a percent), `a` for all-in, `a300` for all-in up to 300% of the pot, `e` for the same share of the pot on every street that is left (`2e`: over two streets, `e150`: at most 150% of the pot), and `2.5x` for a raise to 2.5 times the bet. `none` takes them away. `donk` is OOP's bet into the player who bet or raised last on the street before; without it OOP only checks there. |
 | `set_max_raises 3` | Raises on one street, 10 if not set. |
 | `set_allin_threshold 85%` | A bet or raise of this part of the player's remaining stack or more becomes all-in; 85% if not set. |
 | `set_rake 5% 3` | Rake in percent of the pot and its cap in chips, 0 for no cap. |
@@ -112,7 +114,7 @@ reply says how it was read.
 | `set_accuracy 0.3%` or `set_accuracy 0.2` | Where a solve ends: at an exploitability of 0.3% of the pot, or of 0.2 **chips**. 0.3% if not set; 0 to go on until a limit or `stop`. |
 | `set_algorithm dcfr` | `dcfr`, `cfr+` or `pcfr+`, from the next solve on. |
 | `set_threads 8` | Processor threads to use, 0 for the program's own choice. More than the processor has would only slow it down and are not taken; the reply says how many there are. |
-| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. |
+| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. Waiting for a graphics card that another GTOpen solve is using does not count as time. |
 | `stop` | Ends the solve after the iteration it is in. |
 | `wait_for_solver` | Waits until the solve has ended. No other command is read until then, also not `stop`: give `go` a limit if the accuracy may be out of reach. |
 | `solve_sync 200` | `go` and `wait_for_solver` in one. |

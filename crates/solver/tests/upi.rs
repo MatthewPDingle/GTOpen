@@ -628,6 +628,16 @@ fn show_metadata_can_be_played_back() {
     twin.all_but_comments(&shown);
     assert_eq!(twin.number("build_tree", "nodes"), nodes);
     assert_eq!(twin.ok("show_metadata"), shown);
+    // every kind of bet size comes back as it was typed
+    for (street, kind, sizes) in [
+        ("flop", "bet", "33 e a300"),
+        ("turn", "bet", "2e e150 a"),
+        ("river", "raise", "2.5x 3e87.5 60"),
+    ] {
+        let line = format!("set_bet_sizes OOP {street} {kind} {sizes}");
+        chat.ok(&line);
+        assert!(chat.ok("show_metadata").contains(&line), "{line}");
+    }
 }
 
 impl Chat {
@@ -1421,7 +1431,8 @@ fn replies_are_framed_and_flushed() {
     let mut session = UpiSession::new(UpiOptions::default());
     session.run(&b"show_version"[..], &mut paper).unwrap();
     let version = String::from_utf8(paper.text).unwrap();
-    let log = include_str!("../../../CHANGELOG.md");
+    let log = concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md");
+    let log = std::fs::read_to_string(log).unwrap();
     let newest = log.lines().find_map(|l| l.strip_prefix("## ")).unwrap();
     let newest = newest.split(' ').next().unwrap();
     assert_eq!(version, format!("GTOpen {newest}\nEND\n"));
@@ -2046,7 +2057,14 @@ fn stop_works_while_waiting_for_the_gpu_turn() {
             "stop while waiting must not start solving: {stopped:?}"
         );
 
+        // a time limit counts from when the card is there
+        assert_eq!(p.ask("go 0.5 seconds").last().unwrap(), "go ok!");
+        std::thread::sleep(Duration::from_millis(1500));
         drop(holder);
+        let timed = p.ask("wait_for_solver");
+        assert!(number(&timed, "iteration") > 0.0, "{timed:?}");
+
+        p.ask("build_tree");
         let done = p.ask("solve_sync 20");
         assert_eq!(done.last().unwrap(), "solve_sync ok!", "{done:?}");
         assert_eq!(number(&done, "iteration"), 20.0, "{done:?}");

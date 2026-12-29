@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.0 - 2026-12-29
+
+- For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
+- It is part of the command-line tool, solves spots for two players, and uses your NVIDIA card by itself where that is faster. A save made this way opens in the app, and the other way round. The manual, with an example in Python, is docs/upi.md. The tool is not in the installers: build it as the manual says.
+- Nothing in the app itself changes, so there is nothing to refresh or restart. Thanks to Atatapupu, who built it (pull request 455).
+
 ## 1.106.0 - 2026-12-29
 
 - GTOpen can be installed. There is one file to download for Windows and one for Mac, and nothing else is needed: no Rust, no Git, no waiting for a build. On Windows it solves on your NVIDIA card with nothing to set up.

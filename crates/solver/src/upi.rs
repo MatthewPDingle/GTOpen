@@ -16,6 +16,7 @@
 
 use std::{
     any::Any,
+    cell::Cell,
     io::{self, BufRead, Read, Write},
     num::NonZero,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -528,13 +529,13 @@ fn run_offload_or_fallback(
     checks: &mut CheckPlan,
     stopped: &impl Fn() -> bool,
 ) -> Offload {
-    if run_offload(
+    let solved = run_offload(
         device, solver, gap, pot, goal, last, deadline, checks, stopped,
-    )
-    .is_ok()
-    {
+    );
+    let Err(why) = solved else {
         return Offload::Done;
-    }
+    };
+    eprintln!("  the graphics card failed, going on with the processor: {why}");
     *gap = None;
     *checks = CheckPlan::postflop(solver.iteration, goal.percent);
     Offload::Fallback
@@ -558,29 +559,33 @@ impl Game {
             // the averages answer the game before the lock (`warm.rs`)
             self.solver.restart_after_locks(self.solver.iteration);
         }
-        let deadline = goal.time.and_then(|t| Instant::now().checked_add(t));
+        let deadline = Cell::new(goal.time.and_then(|t| Instant::now().checked_add(t)));
         let last = (goal.rounds).map_or(u32::MAX, |n| self.solver.iteration.saturating_add(n));
         let mut checks = CheckPlan::postflop(self.solver.iteration, goal.percent);
-        let stopped =
-            || stop.load(Ordering::Relaxed) || deadline.is_some_and(|end| Instant::now() >= end);
+        let asked = || stop.load(Ordering::Relaxed);
+        let stopped = || asked() || deadline.get().is_some_and(|end| Instant::now() >= end);
         if self.solver.iteration >= last || stopped() {
             return;
         }
         #[cfg(feature = "gpu")]
-        if self.try_gpu(goal, pot, last, deadline, &mut checks, &stopped) == Offload::Done {
+        if self.try_gpu(goal, pot, last, &deadline, &mut checks, &asked, &stopped) == Offload::Done
+        {
             return;
         }
         self.solve_cpu(goal, pot, last, &mut checks, &stopped);
     }
 
+    /// `asked`: `stop` was called; `stopped`: that, or the time is up.
     #[cfg(feature = "gpu")]
+    #[allow(clippy::too_many_arguments)]
     fn try_gpu(
         &mut self,
         goal: &Goal,
         pot: f64,
         last: u32,
-        deadline: Option<Instant>,
+        deadline: &Cell<Option<Instant>>,
         checks: &mut CheckPlan,
+        asked: &impl Fn() -> bool,
         stopped: &impl Fn() -> bool,
     ) -> Offload {
         if self.solver.algo == Algorithm::PcfrPlus {
@@ -596,9 +601,13 @@ impl Game {
             return Offload::Fallback;
         }
         // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
-        let Some(_turn) = crate::gpu_turn::take_until(stopped) else {
+        let waiting = Instant::now();
+        let Some(_turn) = crate::gpu_turn::take_until(asked) else {
             return Offload::Done;
         };
+        // a time limit is for solving: a solve that waited longer than that for
+        // the card would answer without a single round
+        deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
         if stopped() {
             return Offload::Done;
         }
@@ -606,8 +615,12 @@ impl Game {
             return Offload::Fallback;
         };
         let budget = gpu_budget_bytes(free_mb, total_mb);
-        let Ok(mut gpu) = crate::gpu::GpuSolver::new_auto(&self.solver, budget) else {
-            return Offload::Fallback;
+        let mut gpu = match crate::gpu::GpuSolver::new_auto(&self.solver, budget) {
+            Ok(gpu) => gpu,
+            Err(why) => {
+                eprintln!("  solving on the processor, not the graphics card: {why}");
+                return Offload::Fallback;
+            }
         };
         if stopped() {
             return Offload::Done;
@@ -619,7 +632,7 @@ impl Game {
             pot,
             goal,
             last,
-            deadline,
+            deadline.get(),
             checks,
             stopped,
         )
@@ -1806,11 +1819,10 @@ fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
 }
 
 /// The app's version: the newest entry of the change log, which alone holds it.
-/// Read when asked, so that a new entry does not mean a new build.
+/// Read when asked and never built in: a new entry must not rebuild the solver.
 fn version() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md");
-    let log = std::fs::read_to_string(path)
-        .unwrap_or_else(|_| include_str!("../../../CHANGELOG.md").to_string());
+    let log = std::fs::read_to_string(path).unwrap_or_default();
     let newest = log.lines().find_map(|line| {
         let (version, _date) = line.strip_prefix("## ")?.split_once(" - ")?;
         version
@@ -1884,6 +1896,15 @@ fn size_text(size: &BetSize) -> String {
         BetSize::PotPct(percent) => percent.to_string(),
         BetSize::PrevMult(times) => format!("{times}x"),
         BetSize::AllIn => "a".to_string(),
+        BetSize::AllInUpTo(percent) => format!("a{percent}"),
+        BetSize::Geometric(streets, most) => {
+            let streets = match streets {
+                0 => String::new(),
+                n => n.to_string(),
+            };
+            let most = most.map_or_else(String::new, |percent| percent.to_string());
+            format!("{streets}e{most}")
+        }
     }
 }
 
@@ -2145,5 +2166,104 @@ mod tests {
         game.solve_cpu(&goal, 20.0, 12, &mut checks, &stopped);
         assert_eq!(game.solver.iteration, 12);
         assert!((game.solver.exploitability() - ref_gap).abs() < 1e-9);
+    }
+
+    /// A card that is lost while it copies its answer back leaves some of the
+    /// four arrays new and the others as they were. The processor goes on from
+    /// that as from any start: it needs about as many rounds as from the last
+    /// whole copy, and what it reports is measured on what it holds.
+    #[test]
+    fn a_copy_that_breaks_off_does_no_harm() {
+        struct Lost {
+            inner: Solver,
+            arrays: usize,
+        }
+        impl OffloadDevice for Lost {
+            fn iteration(&self) -> u32 {
+                self.inner.iteration
+            }
+            fn iterate(&mut self) -> Result<(), String> {
+                self.inner.iterate();
+                Ok(())
+            }
+            fn exploitability(&mut self, _: &Solver) -> Result<f64, String> {
+                Ok(self.inner.exploitability())
+            }
+            fn synchronize(&self) -> Result<(), String> {
+                Ok(())
+            }
+            // in the order of `GpuSolver::sync_to_cpu`
+            fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+                for k in 0..self.arrays {
+                    let p = k / 2;
+                    match k % 2 {
+                        0 => solver.regrets[p] = self.inner.regrets[p].duplicate(),
+                        _ => solver.strat[p] = self.inner.strat[p].duplicate(),
+                    }
+                }
+                Err("lost".into())
+            }
+        }
+        let mut cfg = SpotConfig {
+            board: "Ks7s2d9h".to_string(),
+            range_oop: "99+,AJs+,KQs,QJs,AQo+".to_string(),
+            range_ip: "66-JJ,ATs+,KTs+,QJs,JTs,T9s,AJo+,KQo".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 200.0,
+                ..Default::default()
+            },
+        };
+        for street in 1..3 {
+            for side in [&mut cfg.tree.oop, &mut cfg.tree.ip] {
+                side[street].bet = parse_sizes("50 100").unwrap();
+                side[street].raise = parse_sizes("60").unwrap();
+            }
+        }
+        let spot = Arc::new(Spot::new(cfg).unwrap());
+        let fresh = || Solver::with_storage(spot.clone(), Storage::Compressed);
+        let goal = |percent, rounds| Goal {
+            percent,
+            rounds,
+            time: None,
+        };
+        // the last whole copy is of round 30, the card is lost at round 90
+        let rounds: Vec<u32> = (0..4)
+            .map(|arrays| {
+                let mut game = Game {
+                    solver: fresh(),
+                    gap: None,
+                };
+                let mut lost = Lost {
+                    inner: fresh(),
+                    arrays,
+                };
+                for _ in 0..30 {
+                    game.solver.iterate();
+                    lost.inner.iterate();
+                }
+                let mut checks = CheckPlan::postflop(30, 0.0);
+                let outcome = run_offload_or_fallback(
+                    &mut lost,
+                    &mut game.solver,
+                    &mut game.gap,
+                    60.0,
+                    &goal(0.0, Some(60)),
+                    90,
+                    None,
+                    &mut checks,
+                    &|| false,
+                );
+                assert_eq!(outcome, Offload::Fallback);
+                assert_eq!((game.solver.iteration, game.gap), (30, None));
+                let mut checks = CheckPlan::postflop(30, 0.3);
+                game.solve_cpu(&goal(0.3, None), 60.0, u32::MAX, &mut checks, &|| false);
+                let told = game.gap.unwrap();
+                assert!((told - game.solver.exploitability()).abs() < 1e-9);
+                assert!(told / 60.0 * 100.0 <= 0.3);
+                game.solver.iteration
+            })
+            .collect();
+        assert!(rounds.iter().all(|r| *r <= rounds[0] + 20), "{rounds:?}");
     }
 }
