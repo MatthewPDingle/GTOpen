@@ -1124,6 +1124,8 @@ impl Arena {
 /// Fan subtrees across threads down to this depth; below it recursion is
 /// sequential (tasks get too small to be worth scheduling).
 const PAR_DEPTH: u32 = 7;
+/// Why a question about values has no answer when a stop cut it short.
+const STOPPED: &str = "stopped before the values were worked out";
 /// Regret-based pruning (Brown & Sandholm lineage): zero-mass actions'
 /// subtrees are skipped. The traverser's own dead actions still get a full
 /// refresh pass every PRUNE_REFRESH iterations so they can revive (DCFR's
@@ -1203,6 +1205,8 @@ pub struct PreflopSolver {
     /// within a fraction of an iteration instead of after a whole one.
     /// Once observed, the rest of that pass writes nothing (see `traverse`).
     stop_flag: Option<Arc<AtomicBool>>,
+    /// While a chart's EVs are worked out (`chart_evs`): says when something else
+    /// waits for the game. True stops the work like the stop flag does.
     ev_waiter: Option<fn() -> bool>,
     /// Reuses inference across identical contexts without a 169-vector per node.
     /// Hard cap is 16,384 entries (33 MB vector payload); overflow stays correct
@@ -6590,7 +6594,7 @@ impl PreflopSolver {
                     },
                     0,
                 )
-                .ok_or("stopped before the values were worked out")?
+                .ok_or(STOPPED)?
                 .br
                 .expect("requested best-reply values");
             for h in 0..NUM_CLASSES {

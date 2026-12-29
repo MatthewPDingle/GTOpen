@@ -20,10 +20,15 @@ import { paintGridText } from './cell_text.js';
 
 /** The first server that sends the hands' EVs (SERVER_LEVEL in version.rs). */
 export const EV_SERVER_LEVEL = 56;
+/** The first one whose EVs give way to whatever else wants the game, and that
+ *  says what giving a hand up is worth (`zero`). */
+export const GIVES_WAY_LEVEL = 80;
 
 const HANDS = 169;
 /** Answers kept, so that going back along a line does not ask again. */
 const KEEP = 60;
+/** After giving way, the pause before the EVs are asked for again (ms). */
+const ASK_AGAIN = 250;
 /** The color scale never ends below this many bb: where every hand is worth
  *  next to nothing, next to nothing must not look like a lot. */
 const LEAST_BOUND = 0.5;
@@ -79,10 +84,10 @@ export function evColor(ev, bound) {
 // ----- words -----
 
 /** What folding here is worth to each hand, in the server's count from the deal:
- *  the grid's 0. A seat that can only check loses what it has in when it gives
- *  up, in a game for chips. With prizes or a side game that also depends on who
- *  wins the pot, which nobody has worked out where there is no fold: null, and
- *  the EVs stay counted from the deal. */
+ *  the grid's 0, for a server too old to send it (`zero`). A seat that can check
+ *  for free loses what it has in when it gives up, in a game for chips. With
+ *  prizes or a side game that also depends on who wins the pot, which only the
+ *  server can say: null, and the EVs stay counted from the deal. */
 export function foldEvs(view, evs, unit) {
   const k = view.actions.findIndex(a => a.kind === 'fold');
   if (k >= 0) return evs.slice(k * HANDS, (k + 1) * HANDS);
@@ -90,16 +95,23 @@ export function foldEvs(view, evs, unit) {
   return unit === 'bb' && Number.isFinite(put) ? Array(HANDS).fill(-put) : null;
 }
 
+/** What the scale's 0 is, for the eye and for a screen reader. */
+const ZEROS = {
+  fold: ['the hand\'s EV against folding: a fold is 0', 'Red is worse than folding, grey is a fold, green is better'],
+  'give up': ['the hand\'s EV against giving it up: here checking is free', 'Red is worse than giving the hand up, grey is the same, green is better'],
+  deal: ['the hand\'s EV counted from the deal, with the blinds and antes it paid', 'Red loses, grey is 0, green wins'],
+};
+
 /** The scale under the grid: its colors, its marks and what they count. */
-export function evLegend(bound, unit, fromFold = true) {
+export function evLegend(bound, unit, zero = 'fold') {
   const marks = [-1, -0.5, 0, 0.5, 1];
   const say = t => (t ? (bound < 1 ? evExact : evText)(evAt(t, bound)) : '0');
   const colors = Array.from({ length: 17 }, (_, i) => evColor(evAt(i / 8 - 1, bound), bound));
   return `<span class="key pfl-ev-key"><span class="pfl-ev-scale" role="img"
-      aria-label="${fromFold ? 'Red is worse than folding, grey is a fold, green is better' : 'Red loses, grey is 0, green wins'}. The ends are ${say(-1)} and ${say(1)} ${esc(unit)}.">
+      aria-label="${ZEROS[zero][1]}. The ends are ${say(-1)} and ${say(1)} ${esc(unit)}.">
       <i style="background:linear-gradient(90deg,${colors.join(',')})"></i>${
       marks.map(t => `<b style="left:${(t + 1) * 50}%">${say(t)}</b>`).join('')}</span>${esc(unit)}</span>` +
-    `<span class="key dim">\u00b7 number = ${fromFold ? 'the hand\'s EV against folding: a fold is 0' : 'the hand\'s EV counted from the deal, with the blinds and antes it paid'} \u00b7 bar height = how much of the hand is still in the range</span>`;
+    `<span class="key dim">\u00b7 number = ${ZEROS[zero][0]} \u00b7 bar height = how much of the hand is still in the range</span>`;
 }
 
 /** A hand's tip: its EV, then how often it takes each action and what that is
@@ -186,7 +198,8 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
     });
     paintGridText(grid);
     const priced = evs.some(Number.isFinite), stuck = failed?.key === key;
-    legend.innerHTML = priced ? evLegend(bound, unit, !!folds) : '';
+    const zero = !folds ? 'deal' : view.actions.some(a => a.kind === 'fold') ? 'fold' : 'give up';
+    legend.innerHTML = priced ? evLegend(bound, unit, zero) : '';
     note.textContent = priced ? '' : got ? got.note || 'No EVs here: the other players almost never take this line.'
       : running ? 'EVs come when the solve stops.'
         : stuck ? failed.text : 'Working out the EVs\u2026';
@@ -195,24 +208,29 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
 
   // One question at a time. Each holds the solver while it is worked out, and
   // the page's own reads would wait behind a queue of them. The answer is for
-  // the decision that was asked about; the one on screen by then is next.
+  // the decision that was asked about; the one on screen by then is next. No
+  // answer and no error: the server gave way to a click, a solve or another
+  // window. That is no failure, so the decision is asked about again, now or
+  // when the player comes back to it.
   async function ask() {
     if (asking) return;
     asking = true;
     const view = shown, key = keyOf(view);
     let out = null, error = null;
-    try { out = await api.pfActionEvs(pathOf(view), (view.server_level ?? context().level ?? 0) >= 79 ? { give_way: true } : undefined); } catch (e) { error = e; }
+    try { out = await api.pfActionEvs(pathOf(view), context().level >= GIVES_WAY_LEVEL ? { give_way: true } : undefined); } catch (e) { error = e; }
     asking = false;
+    const gaveWay = !out && !error;
     const same = !!out && strategyOf(out.publication) === strategyOf(view.publication);
     if (same && Array.isArray(out.hand)) {
       if (kept.size >= KEEP) kept.delete(kept.keys().next().value);
       kept.set(key, { hand: out.hand, evs: out.evs, zero: out.zero, note: out.note });
-    } else {
+    } else if (!gaveWay) {
       failed = { key, text: `Could not work out the EVs${error ? ` (${error.detail || error.message})` : ''}. Click EV to try again.` };
     }
     if (!shown || !on) return;
     // no answer, or one about another strategy: the page may be behind the game
     if (same || keyOf(shown) !== key) paint();
+    else if (gaveWay) setTimeout(() => { if (shown && on) paint(); }, ASK_AGAIN);
     else resync();
   }
 

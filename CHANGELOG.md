@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.122.1 - 2026-12-30
+
+- Preflop Lab: the EV view no longer holds up the rest of the Lab. A click on another decision, or SOLVE, used to wait until the EVs on screen were worked out, which takes seconds in a big game on a slower computer. Now the EVs stand back at once, and the chart works them out when you are done.
+- With tournament payouts, bounties or a side game, the EV view counts from giving up the hand also where a player can check for free. The big blind after a limp used to be mostly red there, although a free check costs nothing.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 565).
+
 ## 1.122.0 - 2026-12-29
 
 - Preflop Lab: choose who may cold call. The new **Cold calls** list under the scenario says everyone (as before), the big blind only, nobody, or the seats you pick. A seat that may not raises or folds against a raise it has not acted before, and the solve finds which hands raise.

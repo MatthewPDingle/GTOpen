@@ -213,6 +213,8 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// worker yields to registered waiters between iterations.
 static PF_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Those of them that wait for the EV chart. A chart being worked out gives
+/// way to every other handler, but not to a second chart (another window).
 static PF_ASIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn pf_solver_lock(
@@ -3893,11 +3895,13 @@ struct PfPathRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfActionEvsRequest {
-    #[serde(default)]
-    give_way: bool,
     path: Vec<usize>,
     #[serde(default = "default_true")]
     hands: bool,
+    /// Break off when another request or a solve waits for the game: the reply
+    /// is then null, and the chart asks again later.
+    #[serde(default)]
+    give_way: bool,
 }
 
 // ---- player profiles ----
@@ -6878,8 +6882,10 @@ async fn pf_node(
 /// prices a played action with it (passing `"hands": false` to skip the
 /// per-hand array). `hand` (169, null when `"hands": false`) is what each class
 /// makes as the chart plays it, null where there is none: the EV view of the
-/// lab's grid. `note` says why when no class has one, `publication` which
-/// strategy it is about.
+/// lab's grid. `zero` (169) is what giving the hand up leaves each class, which
+/// the grid counts from. `note` says why when no class has an EV, `publication`
+/// which strategy it is about. With `"give_way": true` the reply is null when
+/// something else wanted the game meanwhile.
 async fn pf_action_evs(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfActionEvsRequest>,
