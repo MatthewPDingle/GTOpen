@@ -2099,7 +2099,7 @@ syncViewMenu();
 // Preflop lab (multiway preflop solver) + its bridge into SETUP
 // ---------------------------------------------------------------------------
 
-initPreflopLab({
+const preflopLab = initPreflopLab({
   els: {
     preset: $('pfl-preset'), scnSave: $('pfl-scn-save'), scnDel: $('pfl-scn-del'),
     players: $('pfl-players'), stack: $('pfl-stack'),
@@ -2278,6 +2278,8 @@ const myHands = initMyHands({
   toast,
   // a hand's flop, solved again in Browse at one of its decisions
   openHand: openHandSpot,
+  // the opponents' numbers as a player model, in the Lab's editor
+  openModel: player => { showTab('preflop'); preflopLab.newModel(player); },
   // an older server refuses a job that names its Lab export
   namesLab: () => serverShares,
 });
