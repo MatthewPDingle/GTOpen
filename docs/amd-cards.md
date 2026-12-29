@@ -9,10 +9,10 @@ which is one command once Rust and Git are there: the launcher finds the card an
 builds for it. The app from the download page does not solve on AMD cards yet. In
 a computer with an NVIDIA card too, that one solves.
 
-**Two cards have been tried so far**, both with 16 GB, on Windows 11 and with the
-drivers of December 2026: a Radeon RX 9070 XT in the fork
+**Three cards have been tried so far**, all by their owners in December 2026, with
+16 GB and on Windows 11: a Radeon RX 9070 XT in the fork
 [gag0712/GTOpen](https://github.com/gag0712/GTOpen), where this was written, and a
-Radeon RX 6800 XT that passed [the check](#the-check)
+Radeon RX 6800 XT and an RX 6800 that passed [the check](#the-check)
 ([issue 483](https://github.com/MatthewPDingle/GTOpen/issues/483)). What they run
 also compiles for every other Radeon from the RX 5000 series on. So the other cards
 may work too, and GTOpen finds out by itself (see
