@@ -419,18 +419,10 @@ method from the machine), and nothing ships that makes a solve slower.
 
 ### Getting it running
 
-- **An installer.** Today a player installs Rust, Git and (on Windows) the
-  Visual Studio build tools, then waits for a build. Wanted: one setup file
-  for Windows and one app for Apple silicon that hold the built server and
-  the page, need nothing else, and offer the next version when the app
-  opens. First steps: build a release in CI from every green master; move
-  `saves/` and `cache/` out of the program folder into the user's own data
-  folder (an update must never touch them); check whether the CUDA runtime
-  compiler may be shipped inside the setup or must be fetched on first
-  run; decide what replaces `git pull` + restart and the header's "restart
-  GTOpen" note. Running from a checkout stays as it is, for contributors
-  and the compute pool. An unsigned setup file gets a Windows warning, so
-  say so in the README or buy a certificate.
+- **Signed installers.** The weekly Windows and Mac installers
+  (docs/agents/releases.md) are not signed, so both systems warn before the
+  first start. A Mac needs Apple's developer program, Windows a certificate or
+  a signing service. Signed, the app could also update itself.
 
 ### Hardware
 

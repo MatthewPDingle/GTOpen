@@ -48,3 +48,6 @@ __pycache__/
 /datagen_leafcheck_*/
 # Leaf-net harness data, price cache, snapshots and runs (tools/leafnet).
 /leafnet_work/
+
+# What installer/build.py makes.
+/installer/out/

@@ -1,0 +1,160 @@
+# The installers for Windows and macOS: every Monday morning in Australia, or
+# when started by hand. When everything here is fine it leaves a draft release
+# with both files. A draft is seen by nobody until someone publishes it, and
+# that comes after the checks GitHub has no graphics card for.
+# How it all fits together: docs/agents/releases.md.
+name: Release
+
+on:
+  schedule:
+    - cron: "17 21 * * 0"
+  workflow_dispatch:
+  # a change to how the installers are made builds and checks them, no release
+  pull_request:
+    branches: [master]
+    paths:
+      - "installer/**"
+      - "crates/desktop/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: What is new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      last: ${{ steps.look.outputs.last }}
+      build: ${{ steps.look.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compare the change log with the last release
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+) - .*/\1/p' CHANGELOG.md | head -1)
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          build=true
+          if [ "$last" = "v$version" ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "Nothing new since $last." >> "$GITHUB_STEP_SUMMARY"
+            build=false
+          fi
+          printf '%s\n' "version=$version" "last=${last#v}" "build=$build" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: Solver and server tests
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+      # a quicker build than the one that is given out
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - name: Test
+        run: cargo test --release --workspace --locked --no-fail-fast
+
+  installer:
+    name: Installer for ${{ matrix.name }}
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, machine: windows-2025, file: GTOpen-Setup.exe, targets: x86_64-pc-windows-msvc }
+          - { name: Mac, machine: macos-26, file: GTOpen.dmg, targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 90
+    env:
+      CHECK_PICTURE: ${{ github.workspace }}/installer/out/screen.png
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.targets }}
+      - name: Build it
+        run: python3 installer/build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.file }}
+          path: installer/out/${{ matrix.file }}
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Install it, solve with it, remove it
+        run: python3 installer/check.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: screen-${{ matrix.name }}
+          path: installer/out/screen.png
+          retention-days: 7
+
+  intel-mac:
+    name: The same app on an Intel Mac
+    needs: installer
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: GTOpen.dmg
+          path: installer/out
+      - name: Install it, solve with it, remove it
+        run: python3 installer/check.py
+
+  draft:
+    name: Draft release
+    needs: [version, tests, installer, intel-mac]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: GTOpen*
+          merge-multiple: true
+          path: files
+      - name: Leave a draft in place of any older one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          LAST: ${{ needs.version.outputs.last }}
+        run: |
+          gh release list --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' \
+            | xargs -r -n1 gh release delete --yes
+          python3 installer/notes.py "$LAST" > notes.md
+          gh release create "v$VERSION" files/* --draft --target "$GITHUB_SHA" --title "GTOpen $VERSION" --notes-file notes.md

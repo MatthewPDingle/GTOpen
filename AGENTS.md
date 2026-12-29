@@ -22,6 +22,7 @@ to run, which choices are the owner's and what went wrong before.
 | Practice | [practice.md](docs/agents/practice.md) |
 | Share solves, its relay and what may be sent | [share-solves.md](docs/agents/share-solves.md) |
 | Size comparisons, warm starts, the first pass, accuracy checks, re-solves | [solving.md](docs/agents/solving.md) |
+| The installed app, its folders, the installers, the weekly release | [releases.md](docs/agents/releases.md) |
 | Older notes on the owner's computers and research drives | [machines-and-storage.md](docs/agents/machines-and-storage.md) |
 
 How the engine works is in `docs/technical_reference.md`, the data pool in
@@ -32,8 +33,11 @@ How the engine works is in `docs/technical_reference.md`, the data pool in
 ## Rules that hold everywhere
 
 - GitHub checks that a pull request builds, lints and is formatted, and runs
-  the page tests (`node --test tools/test_*.mjs`). It runs no Rust tests, so run
-  the ones the part's page names, and say which you ran.
+  the page tests (`node --test tools/test_*.mjs`). It runs the Rust tests only
+  before a weekly release, so run the ones the part's page names, and say which
+  you ran.
+- A file that ships with the app is opened through `solver::files::shipped`:
+  the installed app does not run in a checkout.
 - What the pages mark with a name or as the user's wish ("Pan, 2026-12-17",
   "the user's choice") is what the owner asked for. Do not undo it without
   asking.
@@ -86,8 +90,8 @@ cargo test --release --features gpu -p solver --lib multiway -- --ignored --test
   card, and anything about Windows, is still measured on that computer.
 
 - Every build is for the processor of the machine that builds
-  (`.cargo/config.toml`: `-C target-cpu=native`). GTOpen is compiled where it
-  runs, so nothing is shipped that an older processor could not start. Results
+  (`.cargo/config.toml`: `-C target-cpu=native`), except the installers
+  ([releases.md](docs/agents/releases.md)). Results
   are the same to the last bit (the saved solve of a turn spot has the same
   SHA-256 with and without it, in the cloud and on the 5950X); the processor
   parts of a solve are faster (5950X: bench flop, 60 rounds on the CPU, 37.0 s

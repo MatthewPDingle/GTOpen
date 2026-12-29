@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.104.0 - 2026-12-29
+
+- GTOpen can be installed. There is one file to download for Windows and one for Mac, and nothing else is needed: no Rust, no Git, no waiting for a build. On Windows it solves on your NVIDIA card with nothing to set up.
+- There is a new version to download every week. The top bar says so when it is there. Your saves are in a folder of your own, which an update does not touch.
+- The installed app runs as an icon beside the clock (Windows) or in the Dock (Mac), with a menu to open GTOpen, to open the folder with your saves and to quit.
+- If you built GTOpen yourself, nothing changes: you go on getting every feature as soon as it is there.
+- With an NVIDIA driver that is too old GTOpen says so in plain words, and which one to get.
+
 ## 1.103.0 - 2026-12-29
 
 - Browse, two players: "Solve further", under the actions. Go to a turn, a river or any decision you want to study in depth and press SOLVE. Only what comes after that point is solved on, until it is very accurate. On a turn that is mostly a matter of a second, where the whole flop would take minutes.

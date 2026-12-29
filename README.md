@@ -22,6 +22,20 @@ It runs in your browser from a local server, on an NVIDIA GPU (CUDA) or on the C
 
 ## Get started
 
+**[Download for Windows](https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen-Setup.exe)** (Windows 10 or 11)  
+**[Download for Mac](https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen.dmg)** (macOS 13 or newer, Apple silicon or Intel)
+
+There is a new version every week. To have every feature as soon as it is built, or to run GTOpen on Linux, [build it yourself](#build-it-yourself).
+
+- **Windows.** Open the file. Windows may say that it does not know the publisher: click **More info**, then **Run anyway**. GTOpen solves on your NVIDIA card if it has a driver from 2025 or newer, and on the processor if you have none.
+- **Mac.** Open the file and drag GTOpen onto Applications, then open it there. The first time, macOS says it cannot check the app: click **Done**, go to **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Solves run on the processor.
+
+GTOpen opens in your browser and goes on running when you close the page, so a solve is not lost. To quit it, right-click its icon beside the clock (Windows) or in the Dock (Mac).
+
+### Build it yourself
+
+This gives you every change on the day it is made.
+
 Install [Rust](https://www.rust-lang.org/tools/install) (1.98 or newer; `rustup update` brings an older install up to date) and Git, then get the code:
 
 ```sh
@@ -31,7 +45,7 @@ cd GTOpen
 
 `--depth 1` leaves out the project's history, which the app does not need: the download is about 140 MB instead of more than 1 GB. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
 
-### Windows
+#### Windows
 
 Use the Rust MSVC toolchain and install the **Desktop development with C++** workload from Visual Studio Build Tools. Then run:
 
@@ -48,7 +62,7 @@ python -m pip install --target .cuda-nvrtc nvidia-cuda-nvrtc-cu12
 .\GTOpen.cmd
 ```
 
-### Linux / WSL
+#### Linux / WSL
 
 Install a C/C++ build toolchain, then run:
 
@@ -65,9 +79,9 @@ python3 -m pip install --target ~/.local/cuda-nvrtc nvidia-cuda-nvrtc-cu12
 
 For a manual CPU build, run `cargo build --release -p server`, then `./target/release/gto-server` from the repository root. The build is made for the processor of the computer that builds it, so build GTOpen on the computer that will run it.
 
-### macOS (Apple silicon)
+#### macOS
 
-GTOpen is reported to work on Apple silicon Macs, but it has not been thoroughly tested there. Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
+Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
 
 ### Memory
 
@@ -248,9 +262,11 @@ The engine, the preflop models and their validation are covered in the [technica
 
 ## Save and update
 
-Use the Save controls before closing GTOpen. Everything is kept in the `saves/` folder inside the repository: postflop solves, preflop games, scenarios, player models and reports.
+Use the Save controls before you quit GTOpen. Everything you save is in one folder: postflop solves, preflop games, scenarios, player models and reports. In the installed app, right-click its icon beside the clock (Windows) or use the GTOpen menu (Mac) and pick **Open the folder with your saves**. A copy you built yourself keeps them in `saves/` inside the repository. To move from one to the other, copy the files across.
 
-To update, stop any running solve, save, and run `git pull`. Then close GTOpen and start it again so it rebuilds. The header shows "restart GTOpen" while the running app is older than the files. Windows details are in [Updating on Windows](docs/windows_updates.md).
+To update the installed app, quit it, then download and open the new version. The top bar says when there is one. Your saves stay as they are.
+
+To update a copy you built, stop any running solve, save, and run `git pull`. Then close GTOpen and start it again so it rebuilds. The top bar shows "restart GTOpen" while the running app is older than the files. Windows details are in [Updating on Windows](docs/windows_updates.md).
 
 The version and its date show at the right end of the top bar. Click it for the [change log](CHANGELOG.md).
 
