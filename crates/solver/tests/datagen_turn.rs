@@ -10,7 +10,13 @@ use std::{
 use solver::{datagen, datagen_mix, datagen_turn};
 
 fn cli(dir: &Path, args: &[&str]) -> Output {
+    cli_at("dcfr", dir, args)
+}
+
+/// The same at the pace of an older version (`Algorithm::published`).
+fn cli_at(pace: &str, dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_solve-cli"))
+        .env("SOLVER_ALGO", pace)
         .current_dir(dir)
         .env("SOLVER_GPU", "0")
         .env("GTOPEN_MIX_URL", dir.join("published").join("mixes.json"))
@@ -77,7 +83,8 @@ fn a_mix_of_turn_spots_is_solved_and_checked() {
         "parts": [part()], "turn": {"reached": 0, "spots": 2, "rounds": [2, 4]}});
     let mixed = serde_json::json!({"id": 2, "needs_generator": datagen_turn::TURN_GENERATOR, "note": "Turn spots",
         "parts": [part()], "turn": {"reached": 0.5, "spots": 2, "rounds": [2, 4]}, "min_card_gb": 1});
-    publish(&[random, mixed]);
+    let mut mixes = vec![random, mixed];
+    publish(&mixes);
 
     let run = |who: &str, per_job: &str, cap: &str| {
         cli(
@@ -199,5 +206,43 @@ fn a_mix_of_turn_spots_is_solved_and_checked() {
         .join(format!("jobt-{}.jsonl", datagen::mix_job("bob", 1, 0)));
     assert!(rows(&file)[1..3].iter().all(|r| r["source"] == "random"));
     assert!(check(&file).status.success());
+
+    // A version that solves at the older pace stops at other answers. The check tries that pace too, so its
+    // job matches as closely as one of this version. Deeper stacks, so that the two paces part.
+    let mut deeper = part();
+    deeper["pot_types"][0]["pot_bb"] = serde_json::json!([20, 24]);
+    mixes.push(serde_json::json!({"id": 3, "needs_generator": datagen_turn::TURN_GENERATOR, "note": "Deeper turn spots",
+        "parts": [deeper], "turn": {"reached": 0, "spots": 2, "rounds": [2, 4]}}));
+    publish(&mixes);
+    let args = ["datagen", "run", "--contributor", "carol", "--jobs", "1"];
+    let args = [&args[..], &["--per-job", "8", "--max-vram", "2"]].concat();
+    let file = dir
+        .join("datagen_out")
+        .join("carol")
+        .join(format!("jobt-{}.jsonl", datagen::mix_job("carol", 3, 0)));
+    let job_at = |pace: &str| -> Vec<datagen_turn::TurnRecord> {
+        std::fs::remove_file(&file).ok();
+        let out = cli_at(pace, &dir, args.as_slice());
+        assert!(out.status.success(), "{}", text(&out));
+        rows(&file)[1..9]
+            .iter()
+            .map(|r| serde_json::from_value(r.clone()).unwrap())
+            .collect()
+    };
+    let (new, old) = (job_at("dcfr"), job_at("dcfr-published"));
+    let apart = |a: &datagen_turn::TurnRecord, b: &datagen_turn::TurnRecord| {
+        datagen_turn::compare_turn_values(&a.inputs.range, &a.values, &b.values).mean
+    };
+    let most = new
+        .iter()
+        .zip(&old)
+        .map(|(a, b)| apart(a, b))
+        .fold(0.0, f64::max);
+    assert!(most > 0.001, "the two paces give the same answers: {most}");
+    let out = check(&file);
+    assert!(out.status.success(), "{}", text(&out));
+    for r in answer(&out)["resolved"].as_array().unwrap() {
+        assert!(r["mean_abs_diff"].as_f64().unwrap() <= 0.001, "{r}");
+    }
     std::fs::remove_dir_all(&dir).ok();
 }

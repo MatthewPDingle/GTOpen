@@ -11,6 +11,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
+## 1.116.0 - 2026-12-29
+
+- DRILL HERE works with three players. At a decision of a solved three-player spot in Browse, press it and PRACTICE deals you that decision again and again, each time with other cards, and the solve plays the other two. All three hands come as often as the solve brings them there, so your locks count too. As with two players, the button is missing at a decision you locked, where the solve hardly ever gets, while a solve is running, and after a change of your locks until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 531).
+
 ## 1.115.3 - 2026-12-29
 
 - Preflop Lab: the two lines between the action strip and the chart are gone ("UTG to act, first to act" and the box for each seat), because the strip already shows who acts and what they face. Evidence and copy range now sit beside STRATEGY / EV, so the chart starts higher up. At the flop, and when everyone folds, that row still shows the players and the pot.

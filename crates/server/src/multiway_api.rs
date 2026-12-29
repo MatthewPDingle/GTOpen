@@ -1549,16 +1549,32 @@ struct NodeViewRequest {
     strategy_only: bool,
 }
 
-async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<MwNodeView>, ApiError> {
-    let solver = session_solver()?;
+/// A node as Browse shows it.
+#[derive(Serialize)]
+struct NodeReply {
+    #[serde(flatten)]
+    view: MwNodeView,
+    /// PRACTICE can deal hands at this decision (`MwSolver::can_deal_at`).
+    drill: bool,
+    /// The solve it was read from, for the drill.
+    solve: String,
+}
+
+async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
+    let (solver, solve) = crate::practice_three::named_solve()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
-        if req.strategy_only {
-            strategy_view(&s, &req.path)
+        let view = if req.strategy_only {
+            strategy_view(&s, &req.path)?
         } else {
-            node_view(&s, &req.path)
-        }
+            node_view(&s, &req.path)?
+        };
+        Ok::<_, String>(NodeReply {
+            view,
+            drill: s.can_deal_at(&req.path)?,
+            solve,
+        })
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -3210,14 +3226,17 @@ mod lock_api_tests {
         }))
         .await
         .unwrap();
-        assert!(nv.locked);
+        assert!(nv.view.locked);
         let light = serde_json::json!({"path": [], "strategy_only": true});
         let Json(bare) = node(Json(serde_json::from_value(light).unwrap()))
             .await
             .unwrap();
-        assert!(bare.locked);
+        assert!(bare.view.locked);
         let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
-        assert!(ev(&nv) && !ev(&bare), "the strategy alone has no EVs");
+        assert!(
+            ev(&nv.view) && !ev(&bare.view),
+            "the strategy alone has no EVs"
+        );
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();
