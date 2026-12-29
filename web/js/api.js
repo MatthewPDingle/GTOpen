@@ -164,7 +164,10 @@ export const api = {
   version: () => req('GET', '/api/version'),
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
-  node: path => (players === 4 ? fourNode(path) : req('POST', postflop('node'), { path })),
+  // `light`: only the strategy is wanted. A three-player node can then leave
+  // out its EVs, which take minutes at the flop of a big solve.
+  node: (path, light = false) => (players === 4 ? fourNode(path)
+    : req('POST', postflop('node'), players === 3 && light ? { path, strategy_only: true } : { path })),
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
    *  labels the other player's hands. Two-player spots only. */
@@ -215,8 +218,11 @@ export const api = {
   // Practice: hands dealt from the open solves, and the rounds played
   practiceRounds: () => req('GET', '/api/practice'),
   practiceKeep: round => req('POST', '/api/practice', { round }),
-  practiceDeal: body => req('POST', '/api/practice/deal', body),
-  practiceAct: body => req('POST', '/api/practice/act', body),
+  // `n`: how many players the solve has that the hand is dealt from (a round on
+  // new flops is of two, whatever spot is open)
+  practiceDeal: (body, n = 2) => req('POST', postflop('practice/deal', n), body),
+  // a hand goes on in the kind of solve it was dealt from
+  practiceAct: body => req('POST', postflop('practice/act', body.cards.length), body),
   practiceWhy: body => req('POST', '/api/practice/why', body),
   practicePreflop: body => req('POST', '/api/practice/preflop', body),
   /** The two-player flops of the Preflop Lab's game, and rounds with a new flop

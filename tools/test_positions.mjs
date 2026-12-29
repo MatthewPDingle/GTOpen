@@ -81,4 +81,14 @@ assert.deepEqual(withPositions(null, null), {});
   assert.equal(line.textContent, 'OOP SB · IP CO');
 }
 
+// the players of a spot request, by how many it has
+{
+  const { spotSeats } = await import('../web/js/positions.js');
+  assert.equal(spotSeats({ board: 'JsTh6d' }), null);
+  assert.deepEqual(spotSeats({ positions: ['BB', 'BTN'] }), ['BB', 'BTN']);
+  const ranges = ['AA', 'KK', 'QQ'];
+  assert.deepEqual(spotSeats({ ranges }), ['BB', 'CO', 'BTN']);
+  assert.deepEqual(spotSeats({ ranges, seats: ['SB', ' ', 'BTN'] }), ['SB', 'CO', 'BTN']);
+}
+
 console.log('positions: ok');

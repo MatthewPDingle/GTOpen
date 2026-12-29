@@ -84,8 +84,9 @@ export function answered(lead, d, i, step = null) {
 }
 
 /** An action nobody acts behind has its price however seldom the solve takes
- *  it: a fold, a call that ends the betting. */
-const closes = (d, i) => !!d.ends?.[i] || d.actions[i].kind === 'fold' || (d.street === 2 && d.actions[i].kind === 'call');
+ *  it: a fold, a call that ends the betting (`ends`, when the solve says so;
+ *  with three players a call on the river may have a player behind it). */
+const closes = (d, i) => (d.ends ? !!d.ends[i] : d.street === 2 && d.actions[i].kind === 'call') || d.actions[i].kind === 'fold';
 
 /**
  * The decision as if the user had taken action `i`: `chosen`, `loss`, and of
@@ -112,6 +113,8 @@ export function graded(d, i) {
  *  or 'bg'. */
 export function gradeOf(g) {
   if (g.off) return 'sm';
+  // a spot too big to price its first street: the solve's own play is right
+  if (g.unpriced) return inTheMix(g) ? 'ok' : 'sm';
   const loss = counted(g);
   return loss < NOISE_BB ? 'ok' : loss < 1 ? 'sm' : 'bg';
 }
@@ -149,6 +152,9 @@ export function buttonsOf(lead, d) {
   return out;
 }
 
+/** "BTN vs BB", three players in the order they act: "SB vs BB vs BTN". */
+export const versus = names => (names.length === 3 ? names : [names[1], names[0]]).join(' vs ');
+
 /** The name of a round dealt at one decision of the open solve: "BTN vs BB,
  *  facing a bet of 5 (50%)". `history`: Browse's steps up to that decision. */
 export function drillTitle(names, history) {
@@ -170,7 +176,7 @@ export function spotWords(hand) {
   const pot = raises >= 2 ? `${raises + 1}-bet pot, ` : '';
   // the pot the bet was made into, while nothing else was bet on the street
   const steps = hand[KEY[e.street]], bets = steps.slice(0, -1).filter(s => s.a === 'bet' || s.a === 'raise');
-  const into = e.facing > 0 && bets.length === 1 && !e.side ? ` into ${num(e.potNow - e.facing)}` : '';
+  const into = e.facing > 0 && bets.length === 1 && steps.at(-2) === bets[0] && !e.side ? ` into ${num(e.potNow - e.facing)}` : '';
   const said = e.plain ? `${e.plain}${into}` : e.first ? 'first to act' : 'your move';
   const text = `${pot}${said}`;
   return text[0].toUpperCase() + text.slice(1);
@@ -186,6 +192,11 @@ export const stepOf = (hand, k) => STREETS.flatMap(key => hand[key] || []).filte
 export function question(lead) {
   const f = replayFrames(lead).at(-1), s = f.step;
   const pos = p => lead.seats[p]?.pos || 'The other player';
+  // two players acted since the user did (or since the street began)
+  if (f.street !== 'pre') {
+    const steps = lead[KEY[f.street]], since = steps.slice(steps.findLastIndex(x => x.p === lead.hero) + 1);
+    if (since.length > 1) return `${told(since, lead)}. Your move.`;
+  }
   if (s && s.a !== 'fold') {
     const did = { check: 'checks', call: 'calls', bet: `bets ${num(s.to)}`, raise: `raises to ${num(s.to)}` }[s.a];
     return `${pos(s.p)} ${did}${s.allin ? ', all-in' : ''}. Your move.`;
@@ -220,17 +231,19 @@ export function plainOdds(lead, d) {
   const call = Math.min(top, cap) - f.put[me];
   const pot = f.pot + f.put.reduce((a, b) => a + Math.min(b, cap), 0);
   const pct = x => `${Math.round(x * 100)}%`;
+  const asked = answered(lead, d, 0), m = moneyAt(asked, timeline(asked).length - 1);
   if (call > 0.005) {
     const out = [`Pot odds ${pct(call / (pot + call))}: ${num(call)} to call ÷ ${num(pot + call)}, the pot after your call.`];
     // as ODDS has it after the answer: a raise counts whole, and a bet into two players has none
-    const asked = answered(lead, d, 0), m = mdfOf(d, moneyAt(asked, timeline(asked).length - 1));
-    if (m) out.push(`MDF ${pct(m.mdf)}: how much of your range has to go on.`);
+    const range = mdfOf(d, m);
+    if (range) out.push(`MDF ${pct(range.mdf)}: how much of your range has to go on.`);
     return out;
   }
-  if (d.street === 'pre') return [];
+  if (d.street === 'pre' || m.stuck) return [];
+  const folds = m.players > 2 ? 'needs both players to fold' : 'has to get a fold';
   return buttonsOf(lead, d).filter(b => b.kind === 'raise' || b.kind === 'jam').map(b => {
     const risk = Math.min(b.kind === 'jam' ? cap : d.actions[b.i].amount, cap);
-    return `${b.kind === 'jam' ? 'All-in' : 'Bet'} ${num(risk)}: a bluff has to get a fold ${pct(risk / (risk + pot))} of the time.`;
+    return `${b.kind === 'jam' ? 'All-in' : 'Bet'} ${num(risk)}: a bluff ${folds} ${pct(risk / (risk + pot))} of the time.`;
   });
 }
 
@@ -238,23 +251,32 @@ export function plainOdds(lead, d) {
 
 const CARDS = text => text.match(/../g) || [];
 
+/** What the players of a solve are called, first to act after the flop first. */
+export const solveNames = (positions, n) => {
+  const usual = n === 3 ? ['P1', 'P2', 'P3'] : ['OOP', 'IP'];
+  return seatNames(usual.map((x, p) => String(positions?.[p] || '').trim() || x));
+};
+
 /**
  * A hand dealt from the postflop solve (`/api/practice/deal`, and `/act` with
- * what it added): two seats, the pot of the spot paid half and half. Seat 1
- * acts first after the flop, as in a hand between two players.
- * `deal`: `{ hero, cards, positions, stack, start }`; `steps`: the solver's
- * history of the line; `board`: all the cards on the table.
+ * what it added): two or three seats, the pot of the spot paid in equal parts.
+ * The seat that acts last after the flop is seat 0, then the others as they
+ * act: round the table, and as in a hand between two players.
+ * `deal`: `{ hero, cards, positions, stack (three players: stacks), start }`;
+ * `steps`: the solver's history of the line; `board`: all the cards on the table.
  */
 export function solveHand(deal, steps, board) {
-  const seat = p => (p === 1 ? 0 : 1), half = deal.start / 2;
-  const names = seatNames(deal.positions || ['OOP', 'IP']);
+  const n = deal.cards.length, seat = p => (p + 1) % n, part = deal.start / n;
+  const names = solveNames(deal.positions, n), order = names.map((_, i) => (i + n - 1) % n);
+  const stacks = deal.stacks || names.map(() => deal.stack);
+  const btn = names.indexOf('BTN');
   const hand = {
-    id: '', n: 2, hero: seat(deal.hero), cards: CARDS(deal.cards[deal.hero]), bb: 1,
-    seats: [1, 0].map(p => ({ pos: names[p], stack: deal.stack + half })),
-    button: names[1] === 'BTN' ? 0 : names[0] === 'BTN' ? 1 : -1,
-    ante: half, posts: [0, 0], board: [...board], pre: [], flop: [], turn: [], river: [], end: null,
+    id: '', n, hero: seat(deal.hero), cards: CARDS(deal.cards[deal.hero]), bb: 1,
+    seats: order.map(p => ({ pos: names[p], stack: stacks[p] + part })),
+    button: btn < 0 ? -1 : seat(btn),
+    ante: part, posts: names.map(() => 0), board: [...board], pre: [], flop: [], turn: [], river: [], end: null,
   };
-  const left = [deal.stack, deal.stack], put = [0, 0];
+  const left = [...stacks], put = names.map(() => 0);
   let street = null;
   for (const h of steps) {
     if (h.kind !== 'action' || h.chosen == null) continue;
@@ -275,6 +297,19 @@ export function solveHand(deal, steps, board) {
   return hand;
 }
 
+/**
+ * What the user is dealt to decide, `{ lead, d }`: the hand so far and the
+ * decision. A three-player solve gives a call as the chips it adds, a
+ * two-player one as what the player then has in on the street; the page's
+ * sums go by the second, so a call is turned into that here.
+ */
+export function solveTurn(deal, steps, d) {
+  const lead = solveHand(deal, steps, d.board);
+  if (lead.n !== 3) return { lead, d };
+  const put = replayFrames(lead).at(-1).put[lead.hero];
+  return { lead, d: { ...d, actions: d.actions.map(a => (a.kind === 'call' ? { ...a, amount: a.amount + put } : a)) } };
+}
+
 /** A decision before the flop dealt from the game in the Preflop Lab
  *  (`/api/practice/preflop`), as a hand cut off at it. */
 export function preflopHand(deal) {
@@ -293,6 +328,7 @@ export function preflopHand(deal) {
  */
 export function endingOf(hand, deal, answer, reply) {
   const { end } = reply;
+  if (deal.cards.length === 3) return endingOfThree(hand, deal, answer, end);
   if (end.kind === 'off') return { text: 'Nothing is solved behind a play the solve hardly ever makes, so this hand ends here.', cards: [], rank: '', hand: null };
   const them = 1 - hand.hero, who = hand.seats[them].pos, seat = p => (p === deal.hero ? hand.hero : them);
   const last = replayFrames(hand).at(-1);
@@ -311,6 +347,34 @@ export function endingOf(hand, deal, answer, reply) {
   const more = said.length ? `${told(said, hand)}. ` : '';
   const result = end.winner == null ? `You share the pot of ${num(pot)} bb` : end.winner === deal.hero ? `You win ${num(pot)} bb` : `${who} wins ${num(pot)} bb`;
   return { text: `${more}${result}. ${who} had`, cards, rank: rankWords(end.ranks?.[1 - deal.hero]), hand: ended };
+}
+
+// The same with three players: `more` is the other opponent's cards, `{ who,
+// cards, rank }`. Who takes what comes from the solve (`won`, by the order
+// they act), as there can be side pots.
+function endingOfThree(hand, deal, answer, end) {
+  const none = text => ({ text, cards: [], rank: '', hand: null });
+  if (end.kind === 'off') return none('Nothing is solved behind a play the solve hardly ever makes, so this hand ends here.');
+  if (end.kind === 'blind') return none('The solve never gets here with your cards, and this spot is too big to work out what each play is worth while you wait. So there is nothing to judge your next play by, and this hand ends here.');
+  const seat = p => (p + 1) % 3, others = [0, 1, 2].filter(p => p !== deal.hero);
+  const name = p => (p === deal.hero ? 'You' : hand.seats[seat(p)].pos);
+  const hold = others.map(p => ({ who: name(p), cards: CARDS(deal.cards[p]), rank: rankWords(end.ranks?.[p]) }));
+  const won = [0, 0, 0], shown = [null, null, null];
+  (end.won || []).forEach((x, p) => { won[seat(p)] = x; });
+  others.forEach(p => { shown[seat(p)] = CARDS(deal.cards[p]); });
+  // what the two others did after the answer: "BB calls, BTN folds."
+  const said = STREETS.flatMap(key => hand[key].slice((answer[key] || []).length)).filter(s => s.p !== hand.hero);
+  const takes = [deal.hero, ...others].filter(p => end.won?.[p] > 0.005);
+  const what = p => `${name(p)} ${p === deal.hero ? 'win' : 'wins'} ${num(end.won[p])} bb`;
+  const even = takes.length > 1 && takes.every(p => Math.abs(end.won[p] - end.won[takes[0]]) < 0.005);
+  const result = end.kind === 'out' ? `You are out, and ${others.map(name).join(' and ')} play on`
+    : even ? `${takes.map(name).join(' and ')} share the pot of ${num(takes.reduce((a, p) => a + end.won[p], 0))} bb`
+      : takes.map(what).join(', ');
+  return {
+    text: `${said.length ? `${told(said, hand)}. ` : ''}${result}. ${hold[0].who} had`,
+    cards: hold[0].cards, rank: hold[0].rank, more: hold[1],
+    hand: { ...hand, end: { shown, won, runs: [] } },
+  };
 }
 
 // --------------------------------------------------------------- the round --
@@ -383,25 +447,26 @@ const DID = { fold: ['fold', 'folds'], check: ['check', 'checks'], call: ['call'
  * A round in numbers: `items` with their answers, each `{ grade, answers:
  * [{ g, hand, k }] , was }` (`g` the graded decision, `was` what the same
  * hand cost at the table, null for a dealt one).
- * `{ done, right, small, big, lost, was, off, misses, pattern }` (`off`: answers
- * the solve has no price for); `pattern` is a
+ * `{ done, right, small, big, lost, was, off, bare, misses, pattern }` (`off`:
+ * answers the solve has no price for, `bare`: ones in a spot too big to price); `pattern` is a
  * sentence about what most misses have in common, or ''.
  */
 export function roundSum(items) {
   const done = items.filter(x => x.answers?.length);
   const misses = [];
-  let lost = 0, was = null, off = 0;
+  let lost = 0, was = null, off = 0, bare = 0;
   for (const x of done) {
     if (Number.isFinite(x.was)) was = (was || 0) + x.was;
     for (const a of x.answers) {
       lost += counted(a.g);
       if (a.g.off) off++;
+      else if (a.g.unpriced) bare++;
       if (gradeOf(a.g) !== 'ok') misses.push({ item: x, ...a, loss: counted(a.g) });
     }
   }
   misses.sort((a, b) => b.loss - a.loss);
   const count = g => done.filter(x => x.grade === g).length;
-  return { done: done.length, off, right: count('ok'), small: count('sm'), big: count('bg'), lost, was, misses, pattern: patternOf(misses) };
+  return { done: done.length, off, bare, right: count('ok'), small: count('sm'), big: count('bg'), lost, was, misses, pattern: patternOf(misses) };
 }
 
 function patternOf(misses) {

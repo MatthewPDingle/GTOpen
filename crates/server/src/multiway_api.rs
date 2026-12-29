@@ -26,7 +26,7 @@ use solver::{
     check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway::{
         profile::MwLocksView,
-        query::{exploit_view, node_view, MwNodeView},
+        query::{exploit_view, node_view, strategy_view, MwNodeView},
         tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
     },
@@ -72,7 +72,7 @@ static MW: LazyLock<MwState> = LazyLock::new(MwState::default);
 /// iterations.
 static WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn handler_lock(m: &Mutex<MwSolver>) -> std::sync::MutexGuard<'_, MwSolver> {
+pub(crate) fn handler_lock(m: &Mutex<MwSolver>) -> std::sync::MutexGuard<'_, MwSolver> {
     WAITERS.fetch_add(1, Ordering::SeqCst);
     let g = lock_unpoisoned(m);
     WAITERS.fetch_sub(1, Ordering::SeqCst);
@@ -154,6 +154,11 @@ pub struct MwStatus {
     /// that part of it changed.
     #[serde(skip)]
     part_of_round: bool,
+    /// Counts the changes of the locks and player models of this spot, so what
+    /// was worked out from the solve can be kept until one of them changes
+    /// (`answer_state`). Not serialized.
+    #[serde(skip)]
+    lock_edits: u64,
     pub exploit_pct: f64,
     /// How accurate the strategies Browse reads are while a solve runs (as in
     /// the two-player status): None until this solve has some to show, and
@@ -215,6 +220,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/save", post(save))
         .route("/api/mw/load", post(load))
         .route("/api/mw/saves", get(list_saves))
+        .route("/api/mw/practice/deal", post(crate::practice_three::deal))
+        .route("/api/mw/practice/act", post(crate::practice_three::act))
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -685,6 +692,13 @@ fn default_target() -> f64 {
 /// True while a three-player solve runs.
 pub(crate) fn running() -> bool {
     lock_unpoisoned(&MW.status).state == "running"
+}
+
+/// Names what the loaded spot holds apart from its rounds: other numbers once
+/// a solve has started or a lock or a player model has changed.
+pub(crate) fn answer_state() -> (u32, u64) {
+    let st = lock_unpoisoned(&MW.status);
+    (st.solves, st.lock_edits)
 }
 
 /// Apply `f` to `status` only if it still belongs to `sess_gen`.
@@ -1463,7 +1477,8 @@ fn session_solver() -> Result<Arc<Mutex<MwSolver>>, ApiError> {
         .ok_or_else(|| bad_request("no 3-way spot built yet"))
 }
 
-fn session_solver_with_gen() -> Result<(Arc<Mutex<MwSolver>>, u64), ApiError> {
+/// The open solve and its number, which no other one ever has.
+pub(crate) fn session_solver_with_gen() -> Result<(Arc<Mutex<MwSolver>>, u64), ApiError> {
     lock_unpoisoned(&MW.session)
         .as_ref()
         .map(|s| (s.solver.clone(), s.gen))
@@ -1476,12 +1491,25 @@ struct NodeRequest {
     path: Vec<PathStep>,
 }
 
-async fn node(Json(req): Json<NodeRequest>) -> Result<Json<MwNodeView>, ApiError> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeViewRequest {
+    path: Vec<PathStep>,
+    /// Leave out the equities and EVs, which take nearly all of the time.
+    #[serde(default)]
+    strategy_only: bool,
+}
+
+async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<MwNodeView>, ApiError> {
     let solver = session_solver()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
-        node_view(&s, &req.path)
+        if req.strategy_only {
+            strategy_view(&s, &req.path)
+        } else {
+            node_view(&s, &req.path)
+        }
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -1590,6 +1618,7 @@ fn sync_status_after_lock_edit(
     if !changed {
         return Ok(());
     }
+    st.lock_edits += 1;
     st.locks_moved = s.locks_moved();
     if moved_changed || s.locks_moved() {
         st.history.clear();
@@ -3126,8 +3155,20 @@ mod lock_api_tests {
         assert_eq!(list.locks.len(), 2);
         assert_eq!(list.locks[1].player, 2);
 
-        let Json(nv) = node(Json(NodeRequest { path: vec![] })).await.unwrap();
+        let Json(nv) = node(Json(NodeViewRequest {
+            path: vec![],
+            strategy_only: false,
+        }))
+        .await
+        .unwrap();
         assert!(nv.locked);
+        let light = serde_json::json!({"path": [], "strategy_only": true});
+        let Json(bare) = node(Json(serde_json::from_value(light).unwrap()))
+            .await
+            .unwrap();
+        assert!(bare.locked);
+        let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
+        assert!(ev(&nv) && !ev(&bare), "the strategy alone has no EVs");
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();

@@ -241,10 +241,41 @@ types take the right one. How often each type goes on, in percent:
 | Nit | 7 | 9 | 59 |
 | TAG | 13 | 16 | 53 |
 | Tight-passive | 13 | 17 | 57 |
-| LAG | 24 | 24 | 64 |
-| Loose-passive fish | 26 | 29 | 61 |
-| Whale | 48 | 51 | 68 |
-| Maniac | 52 | 45 | 60 |
+| LAG | 22 | 25 | 64 |
+| Loose-passive fish | 25 | 29 | 61 |
+| Whale | 47 | 51 | 68 |
+| Maniac | 49 | 52 | 60 |
+
+*Correction (2026-12-29).* About one hand in ten (821,900 of 8,090,204) was dealt
+to two players, and there each player posts the other entry of the blinds list.
+`analyze_phh.py` took the two for each other: a big blind who checked was a
+limper, and a button who limped had done nothing. (Who acts first shows which way
+round it is, in every one of these hands. In 3,968 of them the big blind is listed
+first.)
+
+With the blinds right, 417 of the 579 maniacs still had most of their hands at
+two-player tables, 72% of all the maniac's hands; the LAG had 18% there and the
+whale 15%, the others 2% or less. Such a player raises far more first in than
+anybody does at a full table. So a player's numbers now come from hands dealt to
+three or more; hands of two are in the pool tables only. First in, in percent,
+raises / limps:
+
+| type | before | blinds right | three or more players (now) | players before | blinds right | now |
+|---|---|---|---|---|---|---|
+| Nit | 10 / 2 | 10 / 2 | 10 / 2 | 3,287 | 3,299 | 3,352 |
+| Tight-passive | 10 / 10 | 10 / 10 | 10 / 10 | 4,115 | 4,101 | 4,147 |
+| TAG | 20 / 1 | 20 / 1 | 20 / 1 | 4,408 | 4,436 | 4,475 |
+| Loose-passive fish | 14 / 25 | 14 / 24 | 14 / 24 | 9,861 | 9,661 | 9,440 |
+| LAG | 29 / 6 | 35 / 2 | 30 / 2 | 1,566 | 1,673 | 1,245 |
+| Whale | 16 / 52 | 17 / 51 | 15 / 50 | 2,284 | 2,515 | 2,140 |
+| Maniac | 33 / 55 | 60 / 13 | 47 / 17 | 743 | 579 | 141 |
+
+The maniac 3-bets 10%, not 14%. At the eight-seat table of READ THE PLAYER the new
+maniac plays 58% of the hands and raises 31%, close to the 57 and 33% counted; with
+two-player hands in it was 60 and 36% against 56 and 38%.
+
+The table above for continuing against a raise uses the new count. The reports in
+section 3.1 are by table size, use different groups and have not been rerun.
 
 *Caveat that matters:* this is online play from July 2009. Live $2/2 in
 2026 is looser and stickier still (more limping, fewer 3-bets, less

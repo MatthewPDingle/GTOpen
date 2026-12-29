@@ -20,9 +20,9 @@ use crate::reasons::PLAYED;
 use crate::tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, SENTINEL};
 
 /// Deals tried for one that reaches the user's decision on the street asked for.
-const TRIES: usize = 4_000;
+pub(crate) const TRIES: usize = 4_000;
 /// Two actions are close when their values are within this share of the pot.
-const CLOSE: f64 = 0.05;
+pub(crate) const CLOSE: f64 = 0.05;
 
 /// Where a dealt hand stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub(crate) fn draw(weights: impl Iterator<Item = f64> + Clone, rng: &mut Rng) ->
 
 // When these cards only play rare actions, fall back to the range, keeping
 // the same cutoff for both draws.
-fn draw_played(
+pub(crate) fn draw_played(
     share: &[f64],
     all: f64,
     hand: impl Fn(usize) -> f64 + Copy,
