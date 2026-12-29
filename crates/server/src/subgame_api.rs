@@ -464,6 +464,10 @@ mod tests {
             .route("/api/practice/deal", post(crate::practice::deal))
             .route("/api/save", post(crate::save_solve))
             .route("/api/load", post(crate::load_solve))
+            .route(
+                "/api/resize",
+                get(crate::resize::status).post(crate::resize::start),
+            )
             .merge(crate::multiway_api::routes())
             .merge(crate::multiway4_api::routes())
             .with_state(state.clone())
@@ -798,6 +802,27 @@ mod tests {
         assert_eq!(stopped["undo_label"], done["label"]);
         send(&app, UNDO, json!({})).await;
         assert_eq!(before, send(&app, "/api/why", why).await);
+    }
+
+    /// Browse's other bet sizes read the play that a refinement changes: what
+    /// was compared goes, and nothing new is compared before it is over.
+    #[tokio::test]
+    async fn subgame_ends_a_comparison_of_bet_sizes_and_refuses_one_meanwhile() {
+        let state = Arc::new(AppState::default());
+        let app = router(&state);
+        send(&app, "/api/spot", spot()).await;
+        send(&app, "/api/solve", json!({"max_iterations":3})).await;
+        wait(&app, "/api/status", |s| s["state"] == "done").await;
+        let ask = json!({"path":[],"menus":["33","50","75","125"]});
+        assert!(send(&app, "/api/resize", ask.clone()).await["id"].as_u64() > Some(0));
+        send(&app, START, long_run()).await;
+        assert_eq!(read(&app, "/api/resize").await["id"], 0);
+        assert_eq!(state.resize.held_mb(), 0.0);
+        let refused = call(&app, "/api/resize", Some(ask.clone()), StatusCode::CONFLICT).await;
+        assert!(refused.as_str().unwrap().contains("A solve is running"));
+        send(&app, STOP, json!({})).await;
+        assert!(send(&app, "/api/resize", ask).await["id"].as_u64() > Some(0));
+        state.resize.forget();
     }
 
     #[tokio::test]
