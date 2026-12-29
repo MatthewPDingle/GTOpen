@@ -122,6 +122,12 @@ function mwStatus(st) {
   };
 }
 
+/** A request whose reply stays the same: asked once, and again only after it failed. */
+function once(ask) {
+  let got = null;
+  return () => (got ||= ask().catch(e => { got = null; throw e; }));
+}
+
 export const api = {
   /** Which kind of spot the server holds right now (asked once, on page load). */
   async detectSpot(level = 48) {
@@ -180,8 +186,8 @@ export const api = {
   pfLockRedo: expected => pfEdit('locks/redo', expected),
   pfExport: path => req('POST', '/api/preflop/export', { path }),
   pfExport3: path => req('POST', '/api/preflop/export3', { path }),
-  // what each action is worth to each hand class (My Hands)
-  pfActionEvs: path => req('POST', '/api/preflop/action-evs', { path }),
+  // what each action is worth to each hand class (My Hands and Preflop Lab EV)
+  pfActionEvs: (path, opts) => req('POST', '/api/preflop/action-evs', opts ? { path, ...opts } : { path }),
   // My Hands: sessions of played hands and the worker that solves their flops
   handsList: () => req('GET', '/api/hands'),
   handsGet: (name, resultsOnly = false) => req('POST', '/api/hands/get', resultsOnly ? { name, results_only: true } : { name }),
@@ -206,7 +212,8 @@ export const api = {
   pfGenerate: (seat, stats, name, adaptive_from = 0.25) => req('POST', '/api/preflop/generate', { seat, stats, name, adaptive_from }),
   pfContextualPreview: (version, cfg, seat, context) => req('POST', '/api/preflop/contextual-preview', { version, cfg, seat, context }),
   pfModelEvidence: body => req('POST', '/api/preflop/model-evidence', body),
-  pfArchetypes: () => req('GET', '/api/preflop/archetypes'),
+  // several MB and always the same: one load for the Preflop Lab and Practice
+  pfArchetypes: once(() => req('GET', '/api/preflop/archetypes')),
   rangeLab: () => req('GET', '/api/preflop/rangelab').then(readSeatLibrary),
   rangeLabNode: request => req('POST', '/api/preflop/rangelab/node', request).then(readSeatView),
   rangeLabExport: request => req('POST', '/api/preflop/rangelab/export', request),
@@ -241,6 +248,8 @@ export const api = {
   reportsQueue: body => req('POST', '/api/reports/queue', body),
   reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
   reportsEstimate: body => req('POST', '/api/reports/estimate', body),
+  // what of a run does not fit on the graphics card (server level 57)
+  reportsCard: body => req('POST', '/api/reports/card', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   /** Stops the report of that name, and not one that has begun since. */
   reportsStop: name => req('POST', '/api/reports/stop', { name }),

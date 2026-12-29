@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     cfr::{regret_match, regret_match_inplace, regret_match_q, Algorithm, Discounts, RunOptions},
+    exit::Exit,
     scratch::Buf,
     store::{Storage, Store},
     tree::SENTINEL,
@@ -176,11 +177,21 @@ impl MwSolver {
     }
 
     pub fn iterate(&mut self) {
+        self.iterate_until(&|| false);
+    }
+
+    /// One round that is left as soon as `quit` says so. Returns whether it
+    /// was completed. The decisions it had finished keep what they learned
+    /// and the others stay as they were, which a later round evens out, so it
+    /// does not count as a round. A first round that is left goes back to the
+    /// untouched spot: it has nothing worth showing yet.
+    pub fn iterate_until(&mut self, quit: &(dyn Fn() -> bool + Sync)) -> bool {
+        let exit = Exit::when(quit);
         if self.algo == Algorithm::PcfrPlus {
             self.ensure_preds();
         }
         self.sym_dirty = true;
-        self.locks_moved = false;
+        let moved = std::mem::take(&mut self.locks_moved);
         self.iteration += 1;
         let ahead = self.regrets_ahead;
         let disc = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
@@ -193,9 +204,19 @@ impl MwSolver {
                 [&w[0], &w[1], &w[2]],
                 Dealt::default(),
                 &disc,
+                &exit,
                 &mut out,
             );
+            if exit.left() {
+                self.iteration -= 1;
+                self.locks_moved = moved;
+                if self.iteration == 0 {
+                    self.reset_arenas();
+                }
+                return false;
+            }
         }
+        true
     }
 
     pub fn current_strategy(&self, node_idx: u32, node: &MwNode, sigma: &mut [f32]) {
@@ -373,7 +394,9 @@ impl MwSolver {
         }
     }
 
-    /// Vector CFR traversal for traverser `p`; `out` must be zeroed.
+    /// Vector CFR traversal for traverser `p`; `out` must be zeroed. Once
+    /// `exit` was taken `out` is not whole: nothing is learned from it and the
+    /// caller throws it away.
     #[allow(clippy::too_many_arguments)]
     fn cfr(
         &self,
@@ -382,6 +405,7 @@ impl MwSolver {
         reach: [&[f32]; NP],
         dealt: Dealt,
         disc: &Discounts,
+        exit: &Exit<'_>,
         out: &mut [f32],
     ) {
         let node = self.node(node_idx);
@@ -409,8 +433,8 @@ impl MwSolver {
                 mirror(out);
             }
             KIND_CHANCE => {
-                self.chance_node(node, p, reach, dealt, out, &|s, c, r, d, o| {
-                    s.cfr(c, p, r, d, disc, o)
+                self.chance_node(node, p, reach, dealt, exit, out, &|s, c, r, d, o| {
+                    s.cfr(c, p, r, d, disc, exit, o)
                 });
                 mirror(out);
             }
@@ -455,7 +479,10 @@ impl MwSolver {
                         }
                         let mut r = reach;
                         r[p] = &rbuf;
-                        self.cfr(child_idx, p, r, dealt, disc, vals);
+                        self.cfr(child_idx, p, r, dealt, disc, exit, vals);
+                        if exit.left() {
+                            return;
+                        }
                     }
                     for a in 0..na {
                         let sig = &sigma[a * nh..(a + 1) * nh];
@@ -478,7 +505,11 @@ impl MwSolver {
                         let mut r = reach;
                         r[actor] = &rbuf;
                         child_out.fill(0.0);
-                        self.cfr(spot.tree.child(node, a), p, r, dealt, disc, &mut child_out);
+                        let child = spot.tree.child(node, a);
+                        self.cfr(child, p, r, dealt, disc, exit, &mut child_out);
+                        if exit.left() {
+                            return;
+                        }
                         for i in 0..nh {
                             out[i] += child_out[i];
                         }
@@ -492,14 +523,15 @@ impl MwSolver {
     /// Chance node shared by all traversals: zero hands holding the dealt
     /// card, recurse once per suit orbit, synthesize the rest by permuting
     /// hand indices, then divide by the number of possible cards. `out` may
-    /// hold several rows of values.
-    #[allow(clippy::type_complexity)]
+    /// hold several rows of values, and stays as it is once `exit` was taken.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn chance_node(
         &self,
         node: &MwNode,
         p: usize,
         reach: [&[f32]; NP],
         dealt: Dealt,
+        exit: &Exit<'_>,
         out: &mut [f32],
         recurse: &(dyn Fn(&Self, u32, [&[f32]; NP], Dealt, &mut [f32]) + Sync),
     ) {
@@ -550,9 +582,15 @@ impl MwSolver {
             );
             (c, co)
         };
-        let results: Vec<(u8, Buf)> = reps.par_iter().map(|&c| run(c)).collect();
+        let results: Vec<Option<(u8, Buf)>> = reps
+            .par_iter()
+            .map(|&c| (!exit.now()).then(|| run(c)))
+            .collect();
+        if exit.left() {
+            return;
+        }
         let mut by_card: [Option<&[f32]>; 52] = [None; 52];
-        for (c, v) in &results {
+        for (c, v) in results.iter().flatten() {
             by_card[*c as usize] = Some(&v[..]);
         }
         for &c in &cards {
@@ -630,7 +668,9 @@ impl MwSolver {
 
     /// Read-only traversal: player `p` plays as `mode` says, the others play
     /// their average strategies. `out` holds a row of values per
-    /// `EvalMode::rows` and must be zeroed.
+    /// `EvalMode::rows` and must be zeroed; once `exit` was taken they are not
+    /// whole.
+    #[allow(clippy::too_many_arguments)]
     fn eval_into<R: Precision>(
         &self,
         node_idx: u32,
@@ -638,6 +678,7 @@ impl MwSolver {
         reach: [&[f32]; NP],
         dealt: Dealt,
         mode: EvalMode,
+        exit: &Exit<'_>,
         out: &mut [f32],
     ) {
         if opponents_dead(p, &reach) {
@@ -659,8 +700,8 @@ impl MwSolver {
             return;
         }
         match node.kind {
-            KIND_CHANCE => self.chance_node(node, p, reach, dealt, out, &|s, c, r, d, o| {
-                s.eval_into::<R>(c, p, r, d, mode, o)
+            KIND_CHANCE => self.chance_node(node, p, reach, dealt, exit, out, &|s, c, r, d, o| {
+                s.eval_into::<R>(c, p, r, d, mode, exit, o)
             }),
             KIND_ACTION => {
                 let na = node.num_children as usize;
@@ -679,8 +720,12 @@ impl MwSolver {
                             reach,
                             dealt,
                             mode,
+                            exit,
                             &mut vals,
                         );
+                        if exit.left() {
+                            return;
+                        }
                         let sig = &sigma[a * nh..(a + 1) * nh];
                         let rows = out.chunks_exact_mut(nh).zip(vals.chunks_exact(nh));
                         for (k, (out, vals)) in rows.enumerate() {
@@ -709,7 +754,11 @@ impl MwSolver {
                         let mut r = reach;
                         r[actor] = &rbuf;
                         vals.fill(0.0);
-                        self.eval_into::<R>(spot.tree.child(node, a), p, r, dealt, mode, &mut vals);
+                        let child = spot.tree.child(node, a);
+                        self.eval_into::<R>(child, p, r, dealt, mode, exit, &mut vals);
+                        if exit.left() {
+                            return;
+                        }
                         for (o, v) in out.iter_mut().zip(&*vals) {
                             *o += v;
                         }
@@ -735,12 +784,21 @@ impl MwSolver {
         } else {
             EvalMode::Average
         };
-        self.eval_into::<f64>(node_idx, p, reach, dealt, mode, &mut out);
+        let exit = Exit::when(&|| false);
+        self.eval_into::<f64>(node_idx, p, reach, dealt, mode, &exit, &mut out);
         out
     }
 
     /// Root EVs and best-response gaps for all three players, in chips.
     pub fn exploitability(&self) -> ([f64; NP], [f64; NP]) {
+        self.exploitability_until(&|| false).unwrap()
+    }
+
+    fn exploitability_until(
+        &self,
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Option<([f64; NP], [f64; NP])> {
+        let exit = Exit::when(quit);
         let w = &self.spot.weights;
         let reach = [&w[0][..], &w[1][..], &w[2][..]];
         let denom = self.spot.root_triple_mass();
@@ -756,25 +814,38 @@ impl MwSolver {
             };
             let nh = w[p].len();
             let mut vals = vec![0f32; EvalMode::Both.rows() * nh];
-            self.eval_into::<f32>(0, p, reach, Dealt::default(), EvalMode::Both, &mut vals);
+            let (dealt, mode) = (Dealt::default(), EvalMode::Both);
+            self.eval_into::<f32>(0, p, reach, dealt, mode, &exit, &mut vals);
+            if exit.left() {
+                return None;
+            }
             let (br, ev) = (dot(&vals[..nh]), dot(&vals[nh..]));
             evs[p] = ev;
             gaps[p] = (br - ev).max(0.0);
         }
-        (evs, gaps)
+        Some((evs, gaps))
     }
 
     pub fn progress(&self, elapsed: f64) -> MwProgress {
-        let (evs, gaps) = self.exploitability();
+        self.progress_until(elapsed, &|| false).unwrap()
+    }
+
+    /// `progress`, or None when `quit` said so before it was done.
+    pub fn progress_until(
+        &self,
+        elapsed: f64,
+        quit: &(dyn Fn() -> bool + Sync),
+    ) -> Option<MwProgress> {
+        let (evs, gaps) = self.exploitability_until(quit)?;
         let mean = gaps.iter().sum::<f64>() / NP as f64;
-        MwProgress {
+        Some(MwProgress {
             iteration: self.iteration,
             gaps,
             evs,
             exploit_chips: mean,
             exploit_pct_pot: mean / self.spot.tree.config.starting_pot * 100.0,
             elapsed_secs: elapsed,
-        }
+        })
     }
 
     pub fn run(
