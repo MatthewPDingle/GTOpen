@@ -22,7 +22,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
 export const SIZES_LEVEL = 61;
 export const THREE_SIZES_LEVEL = 76;
 /** With three players and a player model on. */
-export const THREE_MODELS_LEVEL = 79;
+export const THREE_MODELS_LEVEL = 81;
 export const canResize = (players, level) =>
   (players === 2 && level >= SIZES_LEVEL) || (players === 3 && level >= THREE_SIZES_LEVEL);
 /** What the box compares until something else is typed, % of the pot. */

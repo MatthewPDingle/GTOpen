@@ -283,11 +283,8 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
     return lo;
 }
 
-// One opponent's reach on hands that hold card c, for the sets L (positions
-// below lb), Q (below ub) and A (all): out[0], out[1], out[2]. n0 and n1 say
-// whether L and Q are asked for. The hands from lb to ub tie with the hero's,
-// usually a few, so Q's end is walked to from L's (a second search is no
-// faster, not even on boards where almost everyone ties).
+// The reach on hands holding c, strictly below the hero (L), below
+// or tied (Q), and total (A). Read the same prefix sums in both layouts.
 __device__ __forceinline__ void card_sums(
     int c, const u32* off, const u32* pos, const float* cpre, const float* tot,
     bool n0, bool n1, int lb, int ub, float out[3])
@@ -295,6 +292,9 @@ __device__ __forceinline__ void card_sums(
     float t = tot[c];
     out[2] = t;
     if (t == 0.f) { out[0] = 0.f; out[1] = 0.f; return; }
+#ifdef SMALL_NUMBERS
+    // Keep the compact layout on its original path. n0 and n1 select
+    // the required bounds. Walk from the first to the second across ties.
     u32 o0 = off[c], o1 = off[c + 1];
     int len = (int)(o1 - o0);
     const u32* ps = pos + o0;
@@ -319,6 +319,24 @@ __device__ __forceinline__ void card_sums(
             out[1] = 0.f;
         }
     }
+#else
+    // Most look-ups after a fold need the total alone.
+    if (!n0 && !n1) { out[0] = 0.f; out[1] = 0.f; return; }
+    u32 start = off[c];
+    u32 lo = start, hi = start;
+    // Nonzero reach implies a nonempty sorted list. Move the two bounds
+    // together. For a shared blocker every lane now takes the same number
+    // of steps, even when many hands tie. Unused sums have zero coefficients.
+    for (u32 n = off[c + 1] - start; n > 1; n -= n >> 1) {
+        u32 step = n >> 1;
+        if (pos[lo + step - 1] < (u32)lb) lo += step;
+        if (pos[hi + step - 1] < (u32)ub) hi += step;
+    }
+    lo += pos[lo] < (u32)lb;
+    hi += pos[hi] < (u32)ub;
+    out[0] = lo > start ? cpre[lo - 1] : 0.f;
+    out[1] = hi > start ? cpre[hi - 1] : 0.f;
+#endif
 }
 
 // River showdowns. One block per terminal.
@@ -437,6 +455,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         else sr_tot[c] = acc;
     }
     __syncthreads();
+#if defined(SMALL_NUMBERS) || defined(GTO_HERE)
     if (threadIdx.x == 0) {
         int na_c = 0;
         for (int c = 0; c < 52; c++) {
@@ -444,6 +463,20 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         }
         n_act = na_c;
     }
+#else
+    // Compact the shared blockers in ascending card order. Only the first
+    // warp writes the list. The scan's next barrier publishes it to everyone.
+    if (threadIdx.x < 32) {
+        int i = threadIdx.x, j = 32 + i;
+        unsigned a = __ballot_sync(0xffffffffu, sq_tot[i] != 0.f && sr_tot[i] != 0.f);
+        unsigned b = __ballot_sync(0xffffffffu, j < 52 && sq_tot[j] != 0.f && sr_tot[j] != 0.f);
+        unsigned low = (1u << i) - 1u;
+        int n = __popc(a);
+        if (a & (1u << i)) act_c[__popc(a & low)] = (unsigned char)i;
+        if (b & (1u << i)) act_c[n + __popc(b & low)] = (unsigned char)j;
+        if (i == 0) n_act = n + __popc(b);
+    }
+#endif
     block_scan(preq, mq, chunk_sum);
     block_scan(kpre, mq, chunk_sum);
     block_scan(prer, mr, chunk_sum);

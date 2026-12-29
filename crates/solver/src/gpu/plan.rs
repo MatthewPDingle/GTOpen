@@ -647,14 +647,31 @@ impl GpuPlan {
             }
         }
 
+        // In the resident layout every terminal has its own output slot
+        // and all its reaches are ready before the up sweep. Evaluate the
+        // two contiguous lists once, before the deepest parent reads them.
+        // Keep level order for scratch slots, small numbers and flop trees.
+        let batch = !opts.terminal_scratch && opts.small.is_none() && spot.tree.root_street != 0;
+        let terminal = |l: usize, span: LevelSpan, count: usize| {
+            if !batch {
+                span
+            } else if l + 1 == num_levels {
+                LevelSpan {
+                    start: 0,
+                    count: count as u32,
+                }
+            } else {
+                LevelSpan::default()
+            }
+        };
         let sweeps = vec![SweepSpans {
             levels: (0..num_levels)
                 .map(|l| LevelSpans {
                     action: action_spans[l],
                     edge: chance_spans[l],
                     chance: chance_node_spans[l],
-                    fold: fold_spans[l],
-                    show: show_spans[l],
+                    fold: terminal(l, fold_spans[l], fold_nodes.len()),
+                    show: terminal(l, show_spans[l], show_nodes.len()),
                 })
                 .collect(),
             entry: LevelSpan::default(),

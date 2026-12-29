@@ -1,6 +1,7 @@
 //! Preflop Lab STOP over HTTP: the solve ends with one last accuracy check,
 //! so the gap it reports belongs to the strategies it leaves; a session that
-//! is being replaced ends without one.
+//! is being replaced ends without one. The last tests: the EVs a game has once
+//! HERO is off again, and SOLVE while EVs are being worked out.
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -211,16 +212,29 @@ async fn a_running_solve_says_how_long_it_still_takes() {
     let state = session(serde_json::json!({"realization": "raw"}));
     assert!(http_status(&state).await["left_secs"].is_null());
     solve_until(&state, 5, 40).await;
-    let st = http_status(&state).await;
-    // it cannot meet its target: the rounds it may take, at the pace so far
-    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
-    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    // Switching to all 1024 samples resets the clock. Allow enough checks
+    // at the new pace, but fail if no estimate comes within 200 rounds.
+    let mut st = http_status(&state).await;
+    let start = std::time::Instant::now();
+    while st["left_secs"].is_null()
+        && st["state"] == "running"
+        && st["iteration"].as_u64().unwrap_or_default() < 200
+        && start.elapsed() < std::time::Duration::from_secs(30)
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        st = http_status(&state).await;
+    }
     // its rounds get quicker between two checks, so the last one is timed too
     let (_, _, status) = pf_session(&state).unwrap();
-    assert!(status.lock().unwrap().round_at.is_some());
+    let timed = status.lock().unwrap().round_at.is_some();
     post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
-    assert!(http_status(&state).await["left_secs"].is_null());
+    let stopping = http_status(&state).await;
     assert_eq!(join(&state).await.state, "stopped");
+    // Assert after joining so a failed estimate cannot leave the card busy.
+    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
+    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    assert!(timed);
+    assert!(stopping["left_secs"].is_null());
     assert!(http_status(&state).await["left_secs"].is_null());
     // SOLVE goes on: the checks of the solve before it do not count
     solve_until(&state, 1_000_000, 45).await;
@@ -343,4 +357,39 @@ async fn action_values_are_the_tables_again_once_hero_is_off() {
     let _ = hero(None).await.unwrap();
     let after = apart(&evs().await, &table);
     assert!(after < 1e-4, "{after} bb from what the table had");
+}
+
+/// The EVs of a big game take seconds. SOLVE must not wait for them: they are
+/// worked out on the side and stop for whoever waits for the game.
+#[tokio::test]
+async fn action_values_on_the_side_stop_for_a_solve() {
+    let state = session(serde_json::json!({"realization": "raw"}));
+    let (solver, _, _) = pf_session(&state).unwrap();
+    // holds the game as such a request does
+    let (busy, is_busy) = std::sync::mpsc::channel();
+    let (enough, until) = std::sync::mpsc::channel::<()>();
+    let aside = std::thread::spawn(move || {
+        let _game = solver.lock().unwrap();
+        busy.send(()).unwrap();
+        until.recv().unwrap();
+    });
+    is_busy.recv().unwrap();
+    let body = serde_json::json!({"iterations": 1, "target_gap": 0.0});
+    let (code, out) = post_json(&state, "/api/preflop/solve", body).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    // what the request looks at. The other tests share it and may have it move
+    // for a moment, so it has to stay.
+    let mut wanted = 0;
+    for _ in 0..1000 {
+        let waits = PF_WAITERS.load(Ordering::SeqCst) > PF_ASIDE.load(Ordering::SeqCst);
+        wanted = if waits { wanted + 1 } else { 0 };
+        if wanted == 50 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    enough.send(()).unwrap();
+    aside.join().unwrap();
+    assert_eq!(join(&state).await.state, "done");
+    assert_eq!(wanted, 50, "nobody told the request that a solve waits");
 }

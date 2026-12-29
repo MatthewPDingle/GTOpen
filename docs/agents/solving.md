@@ -219,9 +219,19 @@ Nearly all of a three-player solve goes into folds and showdowns
 hands are added, so each hand of the player is read in constant time. Do not go
 back to sums over 52 cards per hand: that was ten times the work.
 
+Those sums exist twice. `Pairs` is for every processor; `wide::Table` in
+`eval.rs` is the same for processors with AVX2 and FMA (nearly all PCs, picked
+while the program runs, so the plain build of the installers has it too) and
+reads four hands at a time. The walks are written once, for the trait `Sums`.
+Whoever changes the arithmetic of one changes the other: both have to add the
+same numbers in the same order, and `both_tables_give_the_same_bits` fails when
+they do not. That test needs a processor with AVX2, and Macs use `Pairs`.
+`cargo test --release -p solver --test mw3_eval_perf` counts every kind of end
+by hand; with `--ignored` it times spots instead, for two versions in turn.
+
 With tournament prizes, or a side game, it also matters which of the two
 opponents is ahead. That takes one or two more walks (`side_in_order`,
-`all_in_order`), and a player who has folded walks the rest of the hand too, so
+`Order`), and a player who has folded walks the rest of the hand too, so
 a round with prizes takes 1.3 to 1.5 times as long as for chips. To check a
 change there, `icm_terminals_count_the_opponents_order` counts every three
 hands by hand.
@@ -248,6 +258,11 @@ cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
 `flop_srp_lean.json` with stacks of 160 (904M entries), 1 round, 3,450 and 258.
 Each with the check at its end. `/usr/bin/time -l` counts cycles, which hold on
 a busy machine where seconds do not.
+
+On an NVIDIA card the same work is in `multiway/kernels.cu`. Time a change to it
+on wide ranges too, a turn and a flop: a look-up (`card_sums`) that looked fine
+on narrow ranges made wide turns 15 to 20% slower, until it skipped the sums
+nobody asks for.
 
 ## How much memory a solve may take
 
@@ -366,13 +381,14 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   run time (`device_either.rs`). What the two share is behind feature `card`.
   The kernels are one text for both, with `hip/prelude.h` in front on AMD and,
   for three players, two kernels more behind (`hip/three.cu`, below).
-- An RX 6800 XT (switz) and an RX 6800 (FakeGodMTT, HIP 6.4.50101) passed
-  `hip-check` on Windows (issue 483, December 2026, as their owners report).
-  All that follows is from a Radeon RX 9070 XT on Windows (December 2026), in the
-  fork gag0712/GTOpen: every check and test, at the speeds in
-  [amd-cards.md](../amd-cards.md). What this repository has on top (Preflop Lab
-  games with different stacks, "Solve further" in Browse, `solve-cli upi`) has
-  only run on the stand-in below.
+- Four cards passed `hip-check` on Windows, as their owners report (issue 483,
+  December 2026): an RX 6800 XT (switz, the first commit of PR 498), an RX 6800
+  (FakeGodMTT, v1.121.0), an RX 5700 XT with 8 GB (sietseromijn, v1.121.1, and
+  the first of the test commands in amd-cards.md) and an RX 9070 XT (gag0712,
+  v1.121.0 with PR 562, and the server's tests too). All that follows is from
+  that RX 9070 XT with an earlier version, in the fork gag0712/GTOpen: every check
+  and test, at the speeds in [amd-cards.md](../amd-cards.md). "Solve further" in Browse and
+  `solve-cli upi` came later: nobody has reported them from a real card yet.
 - `hip::check::passed` makes a card prove itself before its first solve, once for
   every set of kernels; one that computes something else is not used and the CPU
   solves, with the reason. Do not take that out: the other cards are untried. A
@@ -478,8 +494,10 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 - The longest piece on an RX 9070 XT was 0.08 seconds on a three-player flop of
   8.3 GB and 0.05 in the Lab (the two speed lines of `hip-check` say it), and 0.5
   and 0.15 while another program kept the card busy. No launch is cut in two, so
-  a card many times slower can still get near the limit. The limit itself has not
-  been tried: that PC allows its driver 20 seconds (`TdrDelay` in the registry).
+  a card many times slower can still get near the limit. That PC allows its
+  driver 20 seconds (`TdrDelay` in the registry). The usual two held in
+  `hip-check` on the RX 6800 XT (longest piece 0.09 seconds), the RX 6800 (0.12)
+  and the RX 5700 XT (0.16); a long solve with them has not been reported.
 - AMD's runtime asks Windows not to watch the time, and Windows can interrupt a
   launch when hardware scheduling is on. Nobody has seen either hold here, so
   do not count on them.

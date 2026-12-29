@@ -58,6 +58,14 @@ same({}, { rakeType: 'noflop' });
 differ({}, { rakeType: 'full' });
 same({ rakePct: 0, rakeType: 'full' }, { rakePct: 0, rakeCap: 0 }); // no rake, no rule
 
+// ----- cold calls: the seats that may not, however they were picked -----
+const notCold = { coldCalls: 'pick', noColdCall: ['HJ', 'CO', 'BTN', 'SB'] };
+same({}, { coldCalls: '', noColdCall: [] });
+same({}, { coldCalls: 'pick', noColdCall: ['UTG'] }); // the first to act faces no raise
+same({ coldCalls: 'bb' }, notCold);
+differ({ coldCalls: 'bb' }, {});
+differ({ coldCalls: 'bb' }, { coldCalls: 'none' });
+
 // ----- side games -----
 const standUp = { kind: 'stand_up', amount: 2, seated: ['HJ', 'BB'] }, sevenDeuce = { kind: 'seven_deuce', amount: '5' };
 same({}, { sideGame: null });

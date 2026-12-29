@@ -10,7 +10,7 @@
 //! payouts or a side game a folded seat still gains or pays by who wins the
 //! pot, so there a fold is worth that much more or less.
 
-use super::{leaf3::Leaf3State, CheckpointNeeds, PreflopSolver, KIND_ACTION, NUM_CLASSES};
+use super::{leaf3::Leaf3State, CheckpointNeeds, PreflopSolver, KIND_ACTION, NUM_CLASSES, STOPPED};
 
 /// Why a decision has no EVs to show, for the page to say.
 const TRUST_NOTE: &str =
@@ -36,6 +36,32 @@ pub struct PreflopNodeEvs {
 }
 
 impl PreflopSolver {
+    /// [`Self::measured_node_evs_for`] for a chart: `None` as soon as `wanted`
+    /// says that something else waits for the game. The game is then as it was.
+    pub fn chart_evs(
+        &mut self,
+        path: &[usize],
+        hands: bool,
+        wanted: fn() -> bool,
+    ) -> Result<Option<PreflopNodeEvs>, String> {
+        /// Takes `wanted` off again, after a panic too: left on, it would cut
+        /// the rounds of the next solve short at every click.
+        struct Asked<'a>(&'a mut PreflopSolver);
+        impl Drop for Asked<'_> {
+            fn drop(&mut self) {
+                self.0.ev_waiter = None;
+            }
+        }
+        if wanted() {
+            return Ok(None);
+        }
+        self.ev_waiter = Some(wanted);
+        match Asked(self).0.measured_node_evs_for(path, hands) {
+            Err(e) if e == STOPPED => Ok(None),
+            evs => evs.map(Some),
+        }
+    }
+
     /// [`Self::node_evs`] with the flops priced for the ranges as they are
     /// now: a lock or a player's rules set since the last solve have moved the
     /// ranges that the learned values were worked out for. The next solve goes
@@ -166,7 +192,7 @@ impl PreflopSolver {
                         },
                         0,
                     )
-                    .ok_or("stopped before the values were worked out")?;
+                    .ok_or(STOPPED)?;
                 let br = values.br.expect("requested best-reply values");
                 for h in 0..NUM_CLASSES {
                     actions.push(
@@ -196,7 +222,7 @@ impl PreflopSolver {
                     0,
                 )
                 .and_then(|values| values.avg)
-                .ok_or("stopped before the values were worked out")?
+                .ok_or(STOPPED)?
             } else {
                 vec![0f32; NUM_CLASSES]
             };
@@ -719,6 +745,43 @@ mod tests {
                 .map(|h| class_prob(h) as f64 * v.hands[h].unwrap() as f64)
                 .sum();
             assert!((ev - s.evs()[0]).abs() < 1e-6, "trust {trust:?}");
+        }
+    }
+
+    /// A chart stands back for whatever wants the game, half way too, and
+    /// leaves it as it was: with the answer it would have had, and with
+    /// nothing that could stop a later solve.
+    #[test]
+    fn a_chart_gives_way_and_leaves_the_game_alone() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        fn soon() -> bool {
+            ASKED.fetch_add(1, Ordering::SeqCst) >= 3
+        }
+        fn broken() -> bool {
+            assert!(ASKED.fetch_add(1, Ordering::SeqCst) < 3, "on purpose");
+            false
+        }
+        for ((name, mut s), (_, mut undisturbed)) in games().into_iter().zip(games()) {
+            let want = s.measured_node_evs(&[]).unwrap();
+            assert_eq!(s.chart_evs(&[], true, || true).unwrap(), None);
+            ASKED.store(0, Ordering::SeqCst);
+            assert_eq!(s.chart_evs(&[], true, soon).unwrap(), None, "{name}");
+            assert!(ASKED.load(Ordering::SeqCst) > 3, "{name}: not half way");
+            ASKED.store(0, Ordering::SeqCst);
+            let crash = std::panic::AssertUnwindSafe(|| s.chart_evs(&[], true, broken));
+            assert!(std::panic::catch_unwind(crash).is_err());
+            assert!(!s.stop_requested(), "{name}: the crash stayed behind");
+            let got = s.chart_evs(&[], true, || false).unwrap().unwrap();
+            assert_eq!(bits(&got.actions), bits(&want.actions), "{name}");
+            assert_eq!(bits(&got.hands), bits(&want.hands), "{name}");
+            assert!(s.chart_evs(&[99], true, || false).is_err());
+            for game in [&mut s, &mut undisturbed] {
+                game.iterate();
+            }
+            let [after, same] = [&s, &undisturbed].map(|g| g.node_evs(&[]).unwrap());
+            assert_eq!(bits(&after.actions), bits(&same.actions), "{name}");
+            assert_eq!(bits(&after.hands), bits(&same.hands), "{name}");
         }
     }
 }
