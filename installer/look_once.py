@@ -1,39 +1,45 @@
-import base64, subprocess, sys, time
+import base64, json, subprocess, time, urllib.request
 from pathlib import Path
 OUT = Path(__file__).resolve().parent / "out"
 
 def show(name):
     to = OUT / f"{name}.png"
-    if sys.platform == "win32":
-        ps(f"""Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $a = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $p = New-Object System.Drawing.Bitmap $a.Width, $a.Height
-            [System.Drawing.Graphics]::FromImage($p).CopyFromScreen($a.Location, [System.Drawing.Point]::Empty, $a.Size)
-            $p.Save('{to}')""")
-    else:
-        subprocess.run(["screencapture", "-x", to])
-        subprocess.run(["sips", "-Z", "1400", to], stdout=subprocess.DEVNULL)
+    subprocess.run(["screencapture", "-x", to])
+    subprocess.run(["sips", "-Z", "1200", to], stdout=subprocess.DEVNULL)
     print(f"PICTURE {name} {base64.b64encode(to.read_bytes()).decode()}", flush=True)
 
-def ps(text):
-    subprocess.run(["powershell", "-NoProfile", "-Command", text])
+def sh(*a):
+    r = subprocess.run(a, capture_output=True, text=True, timeout=60)
+    print("$", *a[:3], "->", r.returncode, r.stdout.strip()[:600], r.stderr.strip()[:600], flush=True)
 
-def keys(what):
-    ps(f"""$s = New-Object -ComObject WScript.Shell; $s.AppActivate('Setup - GTOpen'); Start-Sleep 1; $s.SendKeys('{what}')""")
+def wd(method, path, body=None):
+    q = urllib.request.Request("http://127.0.0.1:4444" + path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"}, method=method)
+    try:
+        return json.loads(urllib.request.urlopen(q, timeout=90).read())["value"]
+    except urllib.error.HTTPError as e:
+        print("wd", path, e.read().decode()[:600]); return None
 
-if sys.platform == "win32":
-    subprocess.run(["reg", "add", r"HKLM\SOFTWARE\Policies\Microsoft\Edge", "/v", "HideFirstRunExperience", "/t", "REG_DWORD", "/d", "1", "/f"])
-    subprocess.run(["taskkill", "/im", "msedge.exe", "/f"])
-    ps("(New-Object -ComObject Shell.Application).MinimizeAll()")
-    subprocess.Popen([OUT / "GTOpen-Setup.exe"])
-    time.sleep(8); show("setup1")
-    keys("%i"); time.sleep(3); show("setup2")
-    time.sleep(15); show("setup3")
-    keys("%f"); time.sleep(20); show("app")
-    ps("(New-Object -ComObject Shell.Application).MinimizeAll()"); time.sleep(2); show("desktop")
-else:
-    disk = OUT / "disk"
-    subprocess.run(["open", OUT / "GTOpen.dmg"]); time.sleep(8); show("dmg")
-    subprocess.run(["ditto", "/Volumes/GTOpen/GTOpen.app", "/Applications/GTOpen.app"])
-    subprocess.run(["open", "/Applications/GTOpen.app"]); time.sleep(25); show("app")
-    subprocess.run(["open", "/Applications/GTOpen.app"]); time.sleep(5); show("again")
+tabs = 'tell application "Safari" to get {URL, name} of every tab of every window'
+sh("hdiutil", "attach", OUT / "GTOpen.dmg", "-nobrowse")
+sh("ditto", "/Volumes/GTOpen/GTOpen.app", "/Applications/GTOpen.app")
+sh("open", "/Applications/GTOpen.app"); time.sleep(20)
+sh("curl", "-sI", "http://127.0.0.1:3737/")
+sh("osascript", "-e", tabs); show("first")
+sh("open", "/Applications/GTOpen.app"); time.sleep(8)
+sh("osascript", "-e", tabs); show("second")
+sh("osascript", "-e", 'tell application "GTOpen" to activate'); time.sleep(3); show("front")
+sh("sudo", "safaridriver", "--enable")
+d = subprocess.Popen(["safaridriver", "-p", "4444"]); time.sleep(3)
+s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
+if s:
+    p = "/session/" + s["sessionId"]
+    wd("POST", p + "/window/rect", {"width": 1300, "height": 850})
+    wd("POST", p + "/url", {"url": "http://127.0.0.1:3737/"}); time.sleep(6)
+    print("TEXT", wd("POST", p + "/execute/sync", {"script": "return JSON.stringify({t:document.title,b:document.body.innerText.slice(0,500),v:navigator.userAgent,ver:document.getElementById('app-version').innerText})", "args": []}))
+    pic = wd("GET", p + "/screenshot")
+    if pic: print("PICTURE driver", pic)
+    wd("DELETE", p)
+d.terminate()
+sh("tail", "-5", str(Path.home() / "Library/Application Support/GTOpen/logs/gtopen.log"))
+sh("osascript", "-e", 'tell application "GTOpen" to quit'); time.sleep(3); show("quit")
+sh("pgrep", "-fl", "gto-server")
