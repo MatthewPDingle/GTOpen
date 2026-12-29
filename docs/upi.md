@@ -3,11 +3,15 @@
 `solve-cli upi` takes one command a line on stdin and answers on stdout, so any
 language that can start a program can build a tree, solve it and read it. The
 commands follow PioSOLVER's text interface (UPI). It solves spots for two
-players from the flop, turn or river on, on the processor.
+players from the flop, turn or river on. In a build with `--features gpu` it
+uses the graphics card by itself when there is one, the tree fits and the card
+is faster than the processor; small spots, `pcfr+` and trees that do not fit
+stay on the processor.
 
 ```bash
-cargo build --release -p solver          # makes target/release/solve-cli
-./target/release/solve-cli upi           # --f32 for full precision, up to twice the memory
+cargo build --release -p solver                  # CPU only: target/release/solve-cli
+cargo build --release -p solver --features gpu   # also uses an NVIDIA GPU automatically
+./target/release/solve-cli upi                   # --f32 for full precision, up to twice the memory
 ```
 
 ## Replies
@@ -189,7 +193,9 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 | `exit` or `quit` | Stops a running solve and ends the program. |
 
 `SOLVER_STORAGE`, `SOLVER_ALGO`, `SOLVER_ISO` and `SOLVER_THREADS` set what a
-session starts with, as for the rest of `solve-cli`.
+session starts with, as for the rest of `solve-cli`. In `--features gpu` builds,
+`SOLVER_GPU=0` forces the processor, `SOLVER_GPU=1` tries the card even on small
+spots, and `GTOPEN_GPU_TURN` controls sharing the card with other GTOpen solves.
 
 ## Other than in PioSOLVER
 

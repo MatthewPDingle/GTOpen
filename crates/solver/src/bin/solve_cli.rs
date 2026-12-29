@@ -5,7 +5,9 @@
 //!        solve-cli upi [--compressed|--f32]
 //!
 //! `upi` takes commands from stdin and answers on stdout, for scripts: see
-//! docs/upi.md. It solves on the CPU.
+//! docs/upi.md. In `--features gpu` builds it uses the graphics card
+//! automatically when the spot is large enough and fits (`SOLVER_GPU=0` forces
+//! CPU, `SOLVER_GPU=1` tries the card even on small spots).
 //!
 //! `--save` writes a GTOpen save after the run (magic `GTOSOLVE2`, or
 //! `GTOSOLVE3` for an ICM tree and `GTOSOLVE4` for one with a side game,
@@ -749,8 +751,9 @@ fn run_upi(rest: &[String], env: &EnvOpts) {
             }
         };
     }
+    #[cfg(not(feature = "gpu"))]
     if std::env::var("SOLVER_GPU").is_ok_and(|v| v == "1") {
-        eprintln!("warning: upi solves on the CPU, SOLVER_GPU=1 changes nothing");
+        eprintln!("warning: SOLVER_GPU=1 requires a build with --features gpu; solving on the CPU");
     }
     let mut session = UpiSession::new(UpiOptions {
         storage,

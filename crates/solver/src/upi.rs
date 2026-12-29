@@ -284,6 +284,262 @@ impl Goal {
     }
 }
 
+/// Rounds the graphics card may queue between accuracy checks or syncs: more
+/// would make `stop` slower to answer.
+const QUEUED_ROUNDS: u32 = 10;
+
+/// How often a GPU solve copies a full coherent checkpoint (regrets + strategy)
+/// back to the CPU solver so a mid-solve card error can carry on from there.
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
+
+/// When a time limit has no more than this left, synchronize every round so
+/// queued kernels do not run past the deadline.
+const TIGHT_DEADLINE: Duration = Duration::from_millis(250);
+
+/// Smallest walked strategy-entry count per iteration for auto GPU selection.
+/// Below ~500k walked entries (~2 MB compressed), cold CUDA setup and kernel
+/// launch overhead make the CPU finish sooner (measured on RTX 5060 vs CPU:
+/// river 4.8 ms CPU vs 25.6 ms warm / 216 ms cold GPU; ~800k-entry turn
+/// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_ROUND_WORK: u64 = 500_000;
+
+/// Smallest expected total walked entries for a solve to pay GPU upload/sync
+/// setup cost in auto mode.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_TOTAL_WORK: u64 = 20_000_000;
+
+/// Shortest time limit worth initializing the GPU for in auto mode.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_TIME: Duration = Duration::from_millis(250);
+
+/// Explicit or automatic choice of whether a solve tries the GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum GpuMode {
+    Off,
+    Auto,
+    Force,
+}
+
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn gpu_mode_from(val: Option<&str>) -> GpuMode {
+    match val {
+        Some("0") => GpuMode::Off,
+        Some("1") => GpuMode::Force,
+        _ => GpuMode::Auto,
+    }
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_mode() -> GpuMode {
+    gpu_mode_from(std::env::var("SOLVER_GPU").ok().as_deref())
+}
+
+/// Strategy entries visited in one iteration, discounting suit-twin runouts
+/// skipped by isomorphism.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn work_per_round(solver: &Solver) -> u64 {
+    let spot = &solver.spot;
+    let total = spot.tree.data_size[0] + spot.tree.data_size[1];
+    if !solver.use_isomorphism || spot.suit_perms.len() < 2 || spot.tree.root_street >= 2 {
+        return total;
+    }
+    let board_mask = spot.board_mask;
+    let cards: Vec<Card> = (0..NUM_CARDS as Card)
+        .filter(|&c| board_mask & (1u64 << c) == 0)
+        .collect();
+    let is_canon = |dealt: &Dealt, card: Card| {
+        spot.perms_fixing(dealt)
+            .into_iter()
+            .all(|k| permute_card(card, &spot.suit_perms[k]) >= card)
+    };
+    let root = Dealt::default();
+    let (walked, all) = match spot.tree.root_street {
+        1 => {
+            let walked = cards.iter().filter(|&&r| is_canon(&root, r)).count() as u64;
+            (walked, cards.len() as u64)
+        }
+        _ => {
+            let mut walked = 0u64;
+            for &t in cards.iter().filter(|&&t| is_canon(&root, t)) {
+                let after = root.push(t);
+                walked += cards
+                    .iter()
+                    .filter(|&&r| r != t && is_canon(&after, r))
+                    .count() as u64;
+            }
+            (walked, (cards.len() * (cards.len() - 1)) as u64)
+        }
+    };
+    if all == 0 {
+        total
+    } else {
+        (total as u128 * walked as u128 / all as u128) as u64
+    }
+}
+
+/// Whether the graphics card is expected to beat the processor on this solve.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn worth_gpu(solver: &Solver, goal: &Goal) -> bool {
+    if goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
+        return false;
+    }
+    // Isomorphism only reduces walked entries, so an O(1) total check skips
+    // small spots with zero allocations.
+    let total = solver.spot.tree.data_size[0] + solver.spot.tree.data_size[1];
+    if total < GPU_MIN_ROUND_WORK {
+        return false;
+    }
+    let work = work_per_round(solver);
+    if work < GPU_MIN_ROUND_WORK {
+        return false;
+    }
+    let expected_rounds = goal.rounds.map_or(100u64, u64::from);
+    work.saturating_mul(expected_rounds) >= GPU_MIN_TOTAL_WORK
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
+    let manual = std::env::var("SOLVER_GPU_BUDGET_MB")
+        .ok()
+        .or_else(|| std::env::var("SOLVER_GPU_MEM_MB").ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&mb| mb > 0)
+        .and_then(|mb| mb.checked_mul(1_000_000));
+    manual.unwrap_or_else(|| free_mb.saturating_sub(1024).min(total_mb * 88 / 100) * 1_000_000)
+}
+
+/// Result of attempting to offload a solve to the graphics card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum Offload {
+    /// Finished, stopped, or reached deadline; do not run the CPU loop.
+    Done,
+    /// Unavailable, did not fit, or failed mid-solve; CPU carries on from
+    /// `solver`'s last coherent checkpoint.
+    Fallback,
+}
+
+/// Minimal interface of a GPU solve loop, factored so failure recovery is
+/// testable without a card.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+trait OffloadDevice {
+    fn iteration(&self) -> u32;
+    fn iterate(&mut self) -> Result<(), String>;
+    fn exploitability(&mut self, solver: &Solver) -> Result<f64, String>;
+    fn synchronize(&self) -> Result<(), String>;
+    fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String>;
+}
+
+#[cfg(feature = "gpu")]
+impl OffloadDevice for crate::gpu::GpuSolver {
+    fn iteration(&self) -> u32 {
+        self.iteration
+    }
+    fn iterate(&mut self) -> Result<(), String> {
+        crate::gpu::GpuSolver::iterate(self)
+    }
+    fn exploitability(&mut self, solver: &Solver) -> Result<f64, String> {
+        crate::gpu::GpuSolver::exploitability(self, solver)
+    }
+    fn synchronize(&self) -> Result<(), String> {
+        crate::gpu::GpuSolver::synchronize(self)
+    }
+    fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+        crate::gpu::GpuSolver::sync_to_cpu(self, solver)
+    }
+}
+
+/// Drive an offloaded solve loop until `last`, `goal.percent`, `deadline` or
+/// `stop`, periodically copying a full coherent checkpoint back to `solver`.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn run_offload(
+    device: &mut impl OffloadDevice,
+    solver: &mut Solver,
+    gap: &mut Option<f64>,
+    pot: f64,
+    goal: &Goal,
+    last: u32,
+    deadline: Option<Instant>,
+    checks: &mut CheckPlan,
+    stopped: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let start_it = device.iteration();
+    let mut synced_at = start_it;
+    let mut last_sync = Instant::now();
+    let mut queued = 0u32;
+    while device.iteration() < last && !stopped() {
+        device.iterate()?;
+        *gap = None;
+        queued += 1;
+        let it = device.iteration();
+        let at_last = it >= last;
+        if goal.percent > 0.0 && checks.due(it) {
+            let e = device.exploitability(solver)?;
+            *gap = Some(e);
+            queued = 0;
+            let percent = e / pot * 100.0;
+            if percent <= goal.percent {
+                break;
+            }
+            checks.measured(it, percent);
+        } else if queued >= QUEUED_ROUNDS
+            || (!at_last
+                && deadline.is_some_and(|end| {
+                    end.saturating_duration_since(Instant::now()) <= TIGHT_DEADLINE
+                }))
+        {
+            device.synchronize()?;
+            queued = 0;
+        }
+        if !at_last && last_sync.elapsed() >= CHECKPOINT_EVERY {
+            device.sync_to_cpu(solver)?;
+            synced_at = it;
+            last_sync = Instant::now();
+            queued = 0;
+        }
+    }
+    if device.iteration() > start_it {
+        if gap.is_none() {
+            *gap = Some(device.exploitability(solver)?);
+        }
+        if device.iteration() > synced_at {
+            device.sync_to_cpu(solver)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run `device` and, on any mid-solve error, reset `gap` and `checks` to the
+/// host solver's last coherent checkpoint so CPU carries on without ever
+/// downloading half-iterated or torn device state.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn run_offload_or_fallback(
+    device: &mut impl OffloadDevice,
+    solver: &mut Solver,
+    gap: &mut Option<f64>,
+    pot: f64,
+    goal: &Goal,
+    last: u32,
+    deadline: Option<Instant>,
+    checks: &mut CheckPlan,
+    stopped: &impl Fn() -> bool,
+) -> Offload {
+    if run_offload(
+        device, solver, gap, pot, goal, last, deadline, checks, stopped,
+    )
+    .is_ok()
+    {
+        return Offload::Done;
+    }
+    *gap = None;
+    *checks = CheckPlan::postflop(solver.iteration, goal.percent);
+    Offload::Fallback
+}
+
 /// The tree in hand.
 struct Game {
     solver: Solver,
@@ -298,18 +554,87 @@ impl Game {
 
     fn solve(&mut self, goal: &Goal, stop: &AtomicBool) {
         let pot = self.pot();
-        let solver = &mut self.solver;
-        if solver.locks_moved() {
+        if self.solver.locks_moved() {
             // the averages answer the game before the lock (`warm.rs`)
-            solver.restart_after_locks(solver.iteration);
+            self.solver.restart_after_locks(self.solver.iteration);
         }
         let deadline = goal.time.and_then(|t| Instant::now().checked_add(t));
-        let last = (goal.rounds).map_or(u32::MAX, |n| solver.iteration.saturating_add(n));
-        let mut checks = CheckPlan::postflop(solver.iteration, goal.percent);
-        while solver.iteration < last
-            && !stop.load(Ordering::Relaxed)
-            && deadline.is_none_or(|end| Instant::now() < end)
-        {
+        let last = (goal.rounds).map_or(u32::MAX, |n| self.solver.iteration.saturating_add(n));
+        let mut checks = CheckPlan::postflop(self.solver.iteration, goal.percent);
+        let stopped =
+            || stop.load(Ordering::Relaxed) || deadline.is_some_and(|end| Instant::now() >= end);
+        if self.solver.iteration >= last || stopped() {
+            return;
+        }
+        #[cfg(feature = "gpu")]
+        if self.try_gpu(goal, pot, last, deadline, &mut checks, &stopped) == Offload::Done {
+            return;
+        }
+        self.solve_cpu(goal, pot, last, &mut checks, &stopped);
+    }
+
+    #[cfg(feature = "gpu")]
+    fn try_gpu(
+        &mut self,
+        goal: &Goal,
+        pot: f64,
+        last: u32,
+        deadline: Option<Instant>,
+        checks: &mut CheckPlan,
+        stopped: &impl Fn() -> bool,
+    ) -> Offload {
+        if self.solver.algo == Algorithm::PcfrPlus {
+            return Offload::Fallback;
+        }
+        match gpu_mode() {
+            GpuMode::Off => return Offload::Fallback,
+            GpuMode::Auto if !worth_gpu(&self.solver, goal) => return Offload::Fallback,
+            GpuMode::Auto | GpuMode::Force => {}
+        }
+        // Check for a usable card before waiting on another process's turn.
+        if crate::gpu::vram_info_mb().is_none() {
+            return Offload::Fallback;
+        }
+        // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
+        let Some(_turn) = crate::gpu_turn::take_until(stopped) else {
+            return Offload::Done;
+        };
+        if stopped() {
+            return Offload::Done;
+        }
+        let Some((free_mb, total_mb)) = crate::gpu::vram_info_mb() else {
+            return Offload::Fallback;
+        };
+        let budget = gpu_budget_bytes(free_mb, total_mb);
+        let Ok(mut gpu) = crate::gpu::GpuSolver::new_auto(&self.solver, budget) else {
+            return Offload::Fallback;
+        };
+        if stopped() {
+            return Offload::Done;
+        }
+        run_offload_or_fallback(
+            &mut gpu,
+            &mut self.solver,
+            &mut self.gap,
+            pot,
+            goal,
+            last,
+            deadline,
+            checks,
+            stopped,
+        )
+    }
+
+    fn solve_cpu(
+        &mut self,
+        goal: &Goal,
+        pot: f64,
+        last: u32,
+        checks: &mut CheckPlan,
+        stopped: &impl Fn() -> bool,
+    ) {
+        let solver = &mut self.solver;
+        while solver.iteration < last && !stopped() {
             solver.iterate();
             self.gap = None;
             if goal.percent > 0.0 && checks.due(solver.iteration) {
@@ -1678,5 +2003,147 @@ mod tests {
         }
         assert_eq!(answer("free_tree"), "free_tree ok!\nEND\n");
         assert_eq!(answer("go"), format!("ERROR: {NO_TREE}\nEND\n"));
+    }
+
+    #[test]
+    fn gpu_mode_and_small_spot_cutoff() {
+        assert_eq!(gpu_mode_from(Some("0")), GpuMode::Off);
+        assert_eq!(gpu_mode_from(Some("1")), GpuMode::Force);
+        assert_eq!(gpu_mode_from(None), GpuMode::Auto);
+        assert_eq!(gpu_mode_from(Some("auto")), GpuMode::Auto);
+
+        let mut cfg = SpotConfig {
+            board: "Th9h2c4c5d".to_string(),
+            range_oop: "AA,KK".to_string(),
+            range_ip: "QQ,JJ".to_string(),
+            tree: TreeConfig {
+                starting_pot: 20.0,
+                effective_stack: 40.0,
+                ..Default::default()
+            },
+        };
+        cfg.tree.oop[2].bet = parse_sizes("50").unwrap();
+        let solver = Solver::with_storage(Arc::new(Spot::new(cfg).unwrap()), Storage::Compressed);
+        let goal = Goal {
+            percent: 0.3,
+            rounds: Some(200),
+            time: None,
+        };
+        assert!(work_per_round(&solver) < GPU_MIN_ROUND_WORK);
+        assert!(!worth_gpu(&solver, &goal));
+    }
+
+    #[test]
+    fn mid_solve_offload_failure_falls_back_cleanly_to_cpu() {
+        struct FailingDevice {
+            inner: Solver,
+            fail_at: u32,
+            checkpoint_at: u32,
+            sync_after_fail: bool,
+            failed: bool,
+        }
+        impl OffloadDevice for FailingDevice {
+            fn iteration(&self) -> u32 {
+                self.inner.iteration
+            }
+            fn iterate(&mut self) -> Result<(), String> {
+                if self.inner.iteration >= self.fail_at {
+                    // Model `GpuSolver::iterate`, which bumps `iteration` before
+                    // completing both sweeps so a failed round leaves torn state.
+                    self.inner.iteration += 1;
+                    self.failed = true;
+                    return Err("simulated device loss".into());
+                }
+                self.inner.iterate();
+                Ok(())
+            }
+            fn exploitability(&mut self, _solver: &Solver) -> Result<f64, String> {
+                Ok(self.inner.exploitability())
+            }
+            fn synchronize(&self) -> Result<(), String> {
+                Ok(())
+            }
+            fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+                if self.failed {
+                    self.sync_after_fail = true;
+                    return Err("must not sync torn device state".into());
+                }
+                let src = &self.inner;
+                solver.regrets = [src.regrets[0].duplicate(), src.regrets[1].duplicate()];
+                solver.strat = [src.strat[0].duplicate(), src.strat[1].duplicate()];
+                solver.iteration = src.iteration;
+                solver.average_epoch = src.average_epoch;
+                Ok(())
+            }
+        }
+
+        let mut cfg = SpotConfig {
+            board: "Th9h2c4c".to_string(),
+            range_oop: "AA,KK,QJs".to_string(),
+            range_ip: "JJ,TT,AQs".to_string(),
+            tree: TreeConfig {
+                starting_pot: 20.0,
+                effective_stack: 60.0,
+                ..Default::default()
+            },
+        };
+        cfg.tree.oop[1].bet = parse_sizes("50").unwrap();
+        cfg.tree.ip[1].bet = parse_sizes("50").unwrap();
+        cfg.tree.oop[2].bet = parse_sizes("75").unwrap();
+        let spot = Arc::new(Spot::new(cfg).unwrap());
+
+        let mut reference = Solver::with_storage(spot.clone(), Storage::F32);
+        for _ in 0..12 {
+            reference.iterate();
+        }
+        let ref_gap = reference.exploitability();
+
+        let mut game = Game {
+            solver: Solver::with_storage(spot.clone(), Storage::F32),
+            gap: None,
+        };
+        let mut dev = FailingDevice {
+            inner: Solver::with_storage(spot.clone(), Storage::F32),
+            fail_at: 8,
+            checkpoint_at: 5,
+            sync_after_fail: false,
+            failed: false,
+        };
+        // Pre-seed a coherent checkpoint at round 5 to model periodic sync.
+        for _ in 0..dev.checkpoint_at {
+            dev.inner.iterate();
+        }
+        dev.sync_to_cpu(&mut game.solver).unwrap();
+        assert_eq!(game.solver.iteration, 5);
+
+        let goal = Goal {
+            percent: 0.0,
+            rounds: Some(12),
+            time: None,
+        };
+        let mut checks = CheckPlan::postflop(0, 0.0);
+        let stopped = || false;
+        let outcome = run_offload_or_fallback(
+            &mut dev,
+            &mut game.solver,
+            &mut game.gap,
+            20.0,
+            &goal,
+            12,
+            None,
+            &mut checks,
+            &stopped,
+        );
+        assert_eq!(outcome, Offload::Fallback);
+        assert!(
+            !dev.sync_after_fail,
+            "fallback must not download torn device arenas after a mid-solve error"
+        );
+        assert_eq!(game.solver.iteration, 5);
+        assert!(game.gap.is_none());
+
+        game.solve_cpu(&goal, 20.0, 12, &mut checks, &stopped);
+        assert_eq!(game.solver.iteration, 12);
+        assert!((game.solver.exploitability() - ref_gap).abs() < 1e-9);
     }
 }

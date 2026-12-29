@@ -722,6 +722,7 @@ fn nothing_touches_a_tree_that_is_being_solved() {
         assert!(chat.ok("show_metadata").contains(&"# solving".to_string()));
         // no accuracy and no limit: waiting would take for ever
         assert!(chat.error("wait_for_solver").ends_with("call stop"));
+        std::thread::sleep(Duration::from_millis(25));
         assert!(chat.number("stop", "iteration") > 0.0);
         assert!(chat
             .error("solve_sync")
@@ -1795,4 +1796,380 @@ fn audit_regressions_mirrors_bet_sizes_pot_overflow_and_zero_reach() {
         "{meta_rebuilt:?}"
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn gpu_matches_cpu_with_and_without_a_lock() {
+    if solver::gpu::vram_info_mb().is_none() {
+        eprintln!("skipping gpu_matches_cpu_with_and_without_a_lock: no CUDA device/NVRTC");
+        return;
+    }
+    watched(|| {
+        let dir = folder("gpu_parity");
+        let run = |args: &[&str], gpu: &str, save_name: &str| {
+            let mut p = Program::start(args, &[("SOLVER_GPU", gpu)]);
+            for line in SPOT.lines() {
+                let r = p.ask(line);
+                assert!(!r[0].starts_with("ERROR"), "gpu={gpu} {line}: {r:?}");
+            }
+            let r1 = p.ask("solve_sync 200");
+            assert_eq!(r1.last().unwrap(), "solve_sync ok!", "gpu={gpu}: {r1:?}");
+            let res1 = p.ask("calc_results");
+            let range_root1 = p.ask("show_range OOP r:0");
+            let strat_root1 = p.ask("show_strategy r:0");
+            let range_river1 = p.ask("show_range OOP r:0:b10:c:9d");
+            let strat_river1 = p.ask("show_strategy r:0:b10:c:9d");
+            // Suit-mirror river card (9s mirrors 9d on Th 9h 2c 4c) exercises
+            // `sync_to_cpu` -> `mark_sym_dirty` -> `ensure_symmetric`.
+            let range_mirror1 = p.ask("show_range OOP r:0:b10:c:9s");
+            let strat_mirror1 = p.ask("show_strategy r:0:b10:c:9s");
+
+            let lock_reply = p.ask("lock_node r:0 0.25 0.75");
+            assert_eq!(
+                lock_reply.last().unwrap(),
+                "lock_node ok!",
+                "gpu={gpu}: {lock_reply:?}"
+            );
+            let r2 = p.ask("solve_sync 200");
+            assert_eq!(r2.last().unwrap(), "solve_sync ok!", "gpu={gpu}: {r2:?}");
+            let res2 = p.ask("calc_results");
+            let strat_locked = p.ask("show_strategy r:0");
+            let range_resp = p.ask("show_range IP r:0:b10");
+            let strat_resp = p.ask("show_strategy r:0:b10");
+
+            let save_path = dir.join(save_name);
+            let save_str = save_path.to_str().unwrap();
+            let d = p.ask(&format!("dump_tree \"{save_str}\""));
+            assert_eq!(d.last().unwrap(), "dump_tree ok!", "gpu={gpu}: {d:?}");
+            let l = p.ask(&format!("load_tree \"{save_str}\""));
+            assert_eq!(l.last().unwrap(), "load_tree ok!", "gpu={gpu}: {l:?}");
+            let res_loaded = p.ask("calc_results");
+
+            // pcfr+ stays on CPU even with SOLVER_GPU=1: fresh tree must match bit-for-bit
+            assert_eq!(
+                p.ask("set_algorithm pcfr+").last().unwrap(),
+                "set_algorithm ok!"
+            );
+            assert_eq!(p.ask("build_tree").last().unwrap(), "build_tree ok!");
+            let r3 = p.ask("solve_sync 15");
+            assert_eq!(r3.last().unwrap(), "solve_sync ok!", "gpu={gpu}: {r3:?}");
+            let res_pcfr = p.ask("calc_results");
+
+            assert!(p.end().success());
+            (
+                res1,
+                range_root1,
+                strat_root1,
+                range_river1,
+                strat_river1,
+                range_mirror1,
+                strat_mirror1,
+                lock_reply,
+                res2,
+                strat_locked,
+                range_resp,
+                strat_resp,
+                res_loaded,
+                res_pcfr,
+            )
+        };
+
+        let close_results = |a: &[String], b: &[String], tol: f64, label: &str| {
+            assert_eq!(number(a, "iteration"), number(b, "iteration"), "{label}");
+            for key in ["OOP EV", "IP EV", "exploit_chips"] {
+                let va = number(a, key);
+                let vb = number(b, key);
+                assert!(
+                    (va - vb).abs() < tol,
+                    "{label} {key}: cpu={va} gpu={vb} (diff={:.6})",
+                    (va - vb).abs()
+                );
+            }
+        };
+        let parse_line = |lines: &[String], label: &str| -> Vec<f64> {
+            assert_eq!(lines.len(), 1, "{label} range lines");
+            lines[0]
+                .split_whitespace()
+                .map(|s| s.parse().unwrap())
+                .collect()
+        };
+        // Unreached combos (reach <= 1e-3, e.g. a pure turn check whose river
+        // strategy sum quantizes to 0 in i16 and falls back to uniform) do not
+        // affect play; verify every live combo plus the reach-weighted mix.
+        let close_rows =
+            |a: &[String], b: &[String], ra: &[String], rb: &[String], tol: f64, label: &str| {
+                assert_eq!(a.len(), b.len(), "{label}");
+                let reach_a = parse_line(ra, label);
+                let reach_b = parse_line(rb, label);
+                assert_eq!(reach_a.len(), reach_b.len(), "{label} reach len");
+                let tot_a: f64 = reach_a.iter().sum();
+                let tot_b: f64 = reach_b.iter().sum();
+                assert!(tot_a > 0.0 && tot_b > 0.0, "{label} empty reach");
+                for (r, (sa, sb)) in a.iter().zip(b).enumerate() {
+                    let xa: Vec<f64> = sa.split_whitespace().map(|s| s.parse().unwrap()).collect();
+                    let xb: Vec<f64> = sb.split_whitespace().map(|s| s.parse().unwrap()).collect();
+                    assert_eq!(xa.len(), xb.len(), "{label} row {r}");
+                    assert_eq!(xa.len(), reach_a.len(), "{label} row {r} vs reach");
+                    let mut max_live = 0.0f64;
+                    let mut wa = 0.0f64;
+                    let mut wb = 0.0f64;
+                    for i in 0..xa.len() {
+                        wa += reach_a[i] * xa[i];
+                        wb += reach_b[i] * xb[i];
+                        if reach_a[i].max(reach_b[i]) > 1e-3 {
+                            max_live = max_live.max((xa[i] - xb[i]).abs());
+                        }
+                    }
+                    assert!(
+                        max_live < tol,
+                        "{label} row {r}: live combo max_diff={max_live}"
+                    );
+                    let agg_diff = (wa / tot_a - wb / tot_b).abs();
+                    assert!(
+                        agg_diff < 0.01,
+                        "{label} row {r}: reach-weighted diff={agg_diff}"
+                    );
+                }
+            };
+
+        for (tag, args) in [("f32", &["--f32"][..]), ("i16", &[][..])] {
+            let cpu = run(args, "0", &format!("cpu_{tag}.gto"));
+            let gpu = run(args, "1", &format!("gpu_{tag}.gto"));
+
+            close_results(&cpu.0, &gpu.0, 0.01, &format!("{tag} unlocked"));
+            close_rows(
+                &cpu.2,
+                &gpu.2,
+                &cpu.1,
+                &gpu.1,
+                0.05,
+                &format!("{tag} unlocked root strat"),
+            );
+            close_rows(
+                &cpu.4,
+                &gpu.4,
+                &cpu.3,
+                &gpu.3,
+                0.08,
+                &format!("{tag} unlocked river strat"),
+            );
+            close_rows(
+                &cpu.6,
+                &gpu.6,
+                &cpu.5,
+                &gpu.5,
+                0.08,
+                &format!("{tag} unlocked suit-mirror river strat"),
+            );
+            let freqs = |reply: &[String]| -> Vec<f64> {
+                reply[0]
+                    .strip_prefix("frequencies: ")
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|s| s.parse().unwrap())
+                    .collect()
+            };
+            let (fc, fg) = (freqs(&cpu.7), freqs(&gpu.7));
+            assert_eq!(fc.len(), fg.len(), "{tag} lock_node len");
+            for (u, v) in fc.iter().zip(&fg) {
+                assert!((u - v).abs() < 1e-3, "{tag} lock_node freqs: {u} vs {v}");
+            }
+            close_results(&cpu.8, &gpu.8, 0.01, &format!("{tag} locked"));
+            close_rows(
+                &cpu.9,
+                &gpu.9,
+                &cpu.1,
+                &gpu.1,
+                0.05,
+                &format!("{tag} locked root strat"),
+            );
+            close_rows(
+                &cpu.11,
+                &gpu.11,
+                &cpu.10,
+                &gpu.10,
+                0.08,
+                &format!("{tag} locked responder strat"),
+            );
+            close_results(
+                &cpu.12,
+                &gpu.12,
+                0.01,
+                &format!("{tag} loaded after dump_tree"),
+            );
+            assert_eq!(cpu.13, gpu.13, "{tag} pcfr+ bit-exact CPU fallback");
+        }
+
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn stop_works_while_waiting_for_the_gpu_turn() {
+    if solver::gpu::vram_info_mb().is_none() {
+        eprintln!("skipping stop_works_while_waiting_for_the_gpu_turn: no CUDA device/NVRTC");
+        return;
+    }
+    watched(|| {
+        let dir = folder("gpu_turn_stop");
+        let lock_path = dir.join("test.lock");
+        let holder = solver::gpu_turn::take_at(&lock_path, |_| panic!("lock should be free"));
+        assert!(holder.held());
+
+        let mut p = Program::start(
+            &[],
+            &[
+                ("SOLVER_GPU", "1"),
+                ("GTOPEN_GPU_TURN", lock_path.to_str().unwrap()),
+            ],
+        );
+        for line in SPOT.lines() {
+            let r = p.ask(line);
+            assert!(!r[0].starts_with("ERROR"), "{line}: {r:?}");
+        }
+        assert_eq!(p.ask("go 50").last().unwrap(), "go ok!");
+        std::thread::sleep(Duration::from_millis(150));
+
+        let t0 = Instant::now();
+        let stopped = p.ask("stop");
+        assert!(
+            t0.elapsed() < Duration::from_secs(5),
+            "stop hung while waiting for GPU turn: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(stopped.last().unwrap(), "stop ok!", "{stopped:?}");
+        assert_eq!(
+            number(&stopped, "iteration"),
+            0.0,
+            "stop while waiting must not start solving: {stopped:?}"
+        );
+
+        drop(holder);
+        let done = p.ask("solve_sync 20");
+        assert_eq!(done.last().unwrap(), "solve_sync ok!", "{done:?}");
+        assert_eq!(number(&done, "iteration"), 20.0, "{done:?}");
+        assert!(p.end().success());
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+/// A real flop tree (`>= 20_000` nodes) in automatic GPU mode (`SOLVER_GPU`
+/// unset) must run on the card and keep UPI stdout framing completely clean
+/// under both `solve_sync` and asynchronous `go` + `is_ready` + `wait_for_solver`.
+#[cfg(feature = "gpu")]
+#[test]
+fn auto_gpu_flop_keeps_stdout_framing_clean() {
+    if solver::gpu::vram_info_mb().is_none() {
+        eprintln!("skipping auto_gpu_flop_keeps_stdout_framing_clean: no CUDA device/NVRTC");
+        return;
+    }
+    watched(|| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_solve-cli"));
+        for name in [
+            "SOLVER_ALGO",
+            "SOLVER_GPU",
+            "SOLVER_GPU_BUDGET_MB",
+            "SOLVER_GPU_MEM_MB",
+            "SOLVER_ISO",
+            "SOLVER_MEM_MB",
+            "SOLVER_STORAGE",
+        ] {
+            command.env_remove(name);
+        }
+        let mut child = command
+            .arg("upi")
+            .env("SOLVER_THREADS", "2")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut stderr_pipe = child.stderr.take().unwrap();
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let stderr_reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut stderr_pipe, &mut s).unwrap();
+            s
+        });
+        let mut ask = |line: &str| -> Vec<String> {
+            writeln!(stdin, "{line}").unwrap();
+            let mut reply = Vec::new();
+            loop {
+                match lines.recv_timeout(PATIENCE) {
+                    Ok(end) if end == "END" => return reply,
+                    Ok(more) => reply.push(more),
+                    Err(e) => panic!("{line}: {e} after {reply:?}"),
+                }
+            }
+        };
+
+        let flop_spot = "\
+set_board Ks 7s 2d
+set_pot 0 0 20
+set_eff_stack 60
+set_range OOP AA,KK,QQ,JJ,TT,AKs,AQs,KQs
+set_range IP AA,KK,QQ,JJ,TT,AKs,AQs,KQs
+set_bet_sizes OOP flop bet 50%
+set_bet_sizes IP flop bet 50%
+set_bet_sizes OOP turn bet 75%
+set_bet_sizes IP turn bet 75%
+set_bet_sizes OOP river bet 75%
+set_bet_sizes IP river bet 75%
+set_accuracy 0
+build_tree";
+        for line in flop_spot.lines() {
+            let r = ask(line);
+            assert!(!r[0].starts_with("ERROR"), "{line}: {r:?}");
+        }
+
+        // 1. Synchronous solve_sync in auto GPU mode: exact 4-line reply, no stray "gpu:" lines.
+        let r1 = ask("solve_sync 25");
+        assert_eq!(r1.len(), 4, "stray lines in solve_sync stdout: {r1:?}");
+        assert_eq!(r1[0], "iteration: 25", "{r1:?}");
+        assert!(r1[1].starts_with("exploit_chips: "), "{r1:?}");
+        assert!(r1[2].starts_with("exploit_pct: "), "{r1:?}");
+        assert_eq!(r1[3], "solve_sync ok!", "{r1:?}");
+
+        // 2. Async `go` + `is_ready` + `wait_for_solver`: background GPU construction
+        //    must never inject diagnostic text into stdout between or inside replies.
+        let r_go = ask("go 25");
+        assert_eq!(r_go, vec!["go ok!"], "{r_go:?}");
+        let r_ready = ask("is_ready");
+        assert_eq!(r_ready, vec!["is_ready ok!"], "{r_ready:?}");
+        let r_wait = ask("wait_for_solver");
+        assert_eq!(
+            r_wait.len(),
+            4,
+            "stray lines in wait_for_solver stdout: {r_wait:?}"
+        );
+        assert_eq!(r_wait[0], "iteration: 50", "{r_wait:?}");
+        assert_eq!(r_wait[3], "wait_for_solver ok!", "{r_wait:?}");
+
+        let res = ask("calc_results");
+        assert_eq!(number(&res, "iteration"), 50.0, "{res:?}");
+        let sum_ev = number(&res, "OOP EV") + number(&res, "IP EV");
+        assert!(
+            (sum_ev - 20.0).abs() < 0.05,
+            "EVs must sum to starting pot 20: {res:?}"
+        );
+
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        let stderr = stderr_reader.join().unwrap();
+        assert!(
+            stderr.contains("gpu: ") && stderr.contains("staging+arenas"),
+            "expected auto GPU mode to run the >=20k-node flop on GPU (stderr={stderr:?})"
+        );
+    });
 }

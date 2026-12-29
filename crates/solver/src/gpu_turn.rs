@@ -156,6 +156,25 @@ pub fn take() -> GpuTurn {
     }
 }
 
+/// Like [`take`], but stops waiting and returns `None` once `stop()` turns true.
+pub fn take_until(mut stop: impl FnMut() -> bool) -> Option<GpuTurn> {
+    if stop() {
+        return None;
+    }
+    if KEPT.load(Ordering::SeqCst) {
+        return Some(GpuTurn::none());
+    }
+    match default_path() {
+        Some(path) => take_at_until(&path, stop, |p| {
+            eprintln!(
+                "  waiting for the GPU: another GTOpen solve has it ({})",
+                p.display()
+            )
+        }),
+        None => Some(GpuTurn::none()),
+    }
+}
+
 /// `take` on a given lock file; `waiting` is called once if the lock is
 /// taken by someone else and this call has to wait.
 pub fn take_at(path: &Path, waiting: impl FnOnce(&Path)) -> GpuTurn {
@@ -179,6 +198,47 @@ pub fn take_at(path: &Path, waiting: impl FnOnce(&Path)) -> GpuTurn {
     match file.lock() {
         Ok(()) => GpuTurn { file: Some(file) },
         Err(_) => GpuTurn::none(),
+    }
+}
+
+/// Like [`take_at`], polling while the lock is held so `stop()` can cancel the
+/// wait and return `None`.
+pub fn take_at_until(
+    path: &Path,
+    mut stop: impl FnMut() -> bool,
+    waiting: impl FnOnce(&Path),
+) -> Option<GpuTurn> {
+    if stop() {
+        return None;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .or_else(|_| File::open(path));
+    let Ok(file) = file else {
+        return Some(GpuTurn::none());
+    };
+    let mut waiting = Some(waiting);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(GpuTurn { file: Some(file) }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if stop() {
+                    return None;
+                }
+                if let Some(waiting) = waiting.take() {
+                    waiting(path);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                if stop() {
+                    return None;
+                }
+            }
+            Err(std::fs::TryLockError::Error(_)) => return Some(GpuTurn::none()),
+        }
     }
 }
 
@@ -310,5 +370,39 @@ mod tests {
         begin(&mut kept);
         drop(kept);
         assert!(free() && !KEPT.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stop_ends_a_wait_for_the_turn() {
+        let path = lock_file("stop-wait.lock");
+        let first = take_at(&path, |_| panic!("nobody else holds it yet"));
+        assert!(first.held());
+
+        // Already stopped: returns None without calling `waiting`.
+        assert!(take_at_until(&path, || true, |_| panic!("must not wait")).is_none());
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let told = Arc::new(AtomicBool::new(false));
+        let (s, t, p) = (stop.clone(), told.clone(), path.clone());
+        let waiter = std::thread::spawn(move || {
+            take_at_until(
+                &p,
+                || s.load(Ordering::Relaxed),
+                |_| t.store(true, Ordering::SeqCst),
+            )
+        });
+        let started = Instant::now();
+        while !told.load(Ordering::SeqCst) {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Relaxed);
+        let cancel_start = Instant::now();
+        assert!(waiter.join().unwrap().is_none());
+        assert!(cancel_start.elapsed() < Duration::from_secs(2));
+
+        drop(first);
+        let second = take_at_until(&path, || false, |_| panic!("the card is free")).unwrap();
+        assert!(second.held());
     }
 }
