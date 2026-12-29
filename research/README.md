@@ -21,8 +21,9 @@ commit that had them:
 A report may name such a file without linking to it: look for the same path there.
 
 To put them back in a copy of your own, run these in its folder. The first brings
-the whole history, more than 1 GB; leave it out in a copy that has it. In a copy
-made with `--depth 1` it is `git fetch --unshallow` instead:
+the whole history, more than 1 GB; leave it out in a copy that has it. A copy
+made with `--depth 1` first needs the command in
+[Save and update](../README.md#save-and-update):
 
 ```sh
 git fetch --refetch --no-filter
