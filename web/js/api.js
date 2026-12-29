@@ -164,7 +164,10 @@ export const api = {
   version: () => req('GET', '/api/version'),
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
-  node: path => (players === 4 ? fourNode(path) : req('POST', postflop('node'), { path })),
+  // `light`: only the strategy is wanted. A three-player node can then leave
+  // out its EVs, which take minutes at the flop of a big solve.
+  node: (path, light = false) => (players === 4 ? fourNode(path)
+    : req('POST', postflop('node'), players === 3 && light ? { path, strategy_only: true } : { path })),
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
    *  labels the other player's hands, with three players every player's. Not for four. */

@@ -38,6 +38,7 @@ assert.equal(last(), 'POST /api/mw/spot');
 assert.equal(spotPlayers(), 3);
 for (const [fn, url] of [
   [() => api.node([]), 'POST /api/mw/node'],
+  [() => api.node([], true), 'POST /api/mw/node'],
   [() => api.exploit([], 1), 'POST /api/mw/exploit'],
   [() => api.why([], 1, [[], [], []]), 'POST /api/mw/why'],
   [() => api.whyProgress(), 'GET /api/mw/why/progress'],

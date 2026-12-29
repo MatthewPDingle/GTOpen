@@ -1,0 +1,15 @@
+# Solves a spot with postflop-solver, for tools/compare_solver/compare.mjs. Not a part of GTOpen: nothing is built from
+# it unless you do. postflop-solver is under the AGPL; cargo gets it from its own repository.
+[package]
+name = "other-solver"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+postflop-solver = { git = "https://github.com/b-inary/postflop-solver", rev = "9d1509fe5077d019825f833eed04b16d342dfda1", default-features = false, features = ["rayon"] }
+
+[profile.release]
+lto = true
+
+[workspace]

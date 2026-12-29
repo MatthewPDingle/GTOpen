@@ -12,7 +12,7 @@
 import { api } from './api.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
-import { positionLabel } from './positions.js';
+import { positionLabel, spotSeats } from './positions.js';
 import { classify } from './classify.js';
 import { GAINS, WHY_COLORS, WHY_REST, gainsKey, partLabel, storyGroup } from './why.js';
 import { typedSizes } from './best_size.js';
@@ -89,7 +89,7 @@ export function initStreetReports(el, ctx) {
   const S = fresh();
   function fresh() {
     return { rep: null, line: [], tab: 'chart', show: 'strategy', by: 'kind', gridView: 'all', gridKey: null, listSort: null, chartCols: 'card', mode: 'strategy', hands: [], handsMode: 'include', handAt: 'before',
-      target: null, follow: null, handPop: false, followKind: null, followBet: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
+      target: null, follow: null, handPop: false, followKind: null, followBet: null, followWay: null, cmpA: null, cmpB: null, cmpHand: null, sizeGroup: null, sizeCard: null,
       sort: { key: 'card', dir: 1 }, pathSort: { turn: { col: 'nat', dir: 1 }, river: { col: 'nat', dir: 1 } }, busy: '', error: '', seq: 0, sweep: null };
   }
   // the hand picker of Barrel paths closes on a click outside it or on Escape
@@ -112,6 +112,14 @@ export function initStreetReports(el, ctx) {
 
   const rep = () => S.rep;
   const pos = p => positionLabel(S.rep?.positions, p);
+  /** A report of a three-player solve. What needs the two-player solver (WHY
+   *  in a report, other bet sizes) is left out of it, and `twoOnly` says so,
+   *  with `more` where there is another way to it. */
+  const three = () => S.rep?.positions?.length === 3;
+  const everyone = () => three() ? [0, 1, 2] : [0, 1];
+  const inBrowse = ' For one hand on one card, open the spot in Browse and press WHY.';
+  const twoOnly = (names, more = '') => `<div class="two-only"><span>${esc(names)}</span><button type="button" class="info-dot" data-tip-click aria-label="Why this is greyed" ` +
+    `data-tip="${esc(names)} is for two players only for now. Everything else in this report works with three.${more}">?</button></div>`;
   const lineKey = (line = S.line) => line.join(',');
   const level = (line = S.line) => {
     const l = S.rep?.levels[lineKey(line)] || null;
@@ -194,7 +202,9 @@ export function initStreetReports(el, ctx) {
   // A read is tried again when the connection drops or cuts a reply (a phone
   // on a tunnel does that now and then), so one bad reply in a thousand does
   // not throw the whole read away.
-  const readNode = path => SR.retry(() => api.node(path));
+  // `light`: the strategy is all that is wanted (three players: no EVs then,
+  // which can take minutes at the flop of a big solve)
+  const readNode = (path, light = false) => SR.retry(() => api.node(path, light));
   const readWhy = (...args) => SR.retry(() => api.why(...args), { tries: 2 });
   /** Keep an error to show, beside the control at `at` when the tab has one. */
   const fail = (e, at = null) => {
@@ -219,13 +229,13 @@ export function initStreetReports(el, ctx) {
   async function openSolve() {
     const old = e => { if (e?.status === 404) return null; throw e; };   // an older server has no list
     const [st, locks, edits] = await Promise.all([api.status(), api.locksList().catch(old), api.lockHistory().catch(old)]);
-    return [st, SR.settledOf(locks, st.trust, edits)];
+    return [st, SR.settledOf(locks, st.trust, edits, SR.historySeats(st.spot_request))];
   }
   /** What of it goes into a report's key: read once, when the report is made. */
   async function keyOf(settled) {
     if (!settled) return null;
     const plays = [];
-    await inParallel(settled.locks.map((l, i) => [l, i]), async ([l, i]) => { if (l.path) plays[i] = SR.playAt(await readNode(l.path)); });
+    await inParallel(settled.locks.map((l, i) => [l, i]), async ([l, i]) => { if (l.path) plays[i] = SR.playAt(await readNode(l.path, true)); });
     const labels = settled.models.length ? await SR.retry(() => api.locks()) : [];
     return SR.settledKey(settled, plays, labels.filter(l => l.startsWith('profile:')));
   }
@@ -252,7 +262,7 @@ export function initStreetReports(el, ctx) {
     await inParallel(r.cards, async card => {
       const v = await readNode(pathOf(card, line));
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
-      meta = meta || { actor: v.player, actions: v.actions, pot: v.pot };
+      meta = meta || { actor: v.player, actions: v.actions, pot: v.pot, ...(r.positions?.length === 3 ? { next: v.next, able: SR.ableOf(v, r.spot) } : {}) };
       out[card] = SR.packNode(v);
       done += 1;
       if (seq === S.seq) setBusy(`${what} ${done} of ${r.cards.length}`, done / r.cards.length);   // else the user went on
@@ -273,7 +283,8 @@ export function initStreetReports(el, ctx) {
   }
 
   /** Go to a decision of the street; `auto` walks past a step with no choice
-   *  in it (one action only, or a first check the range nearly always makes). */
+   *  in it (one action only, or a first check the range nearly always makes;
+   *  with three players the second one's check too). */
   async function setLine(line, auto = false) {
     const seq = ++S.seq;
     S.error = '';
@@ -285,7 +296,7 @@ export function initStreetReports(el, ctx) {
         const f = SR.pool(lvl, S.rep.cards).f;
         const k = f.indexOf(Math.max(...f));
         const forced = lvl.actions.length === 1 || (lvl.actions[k].kind === 'check' && f[k] >= 0.95);
-        if (!forced || line.length > 0 || lvl.actions[k].kind !== 'check') break;
+        if (!forced || line.length > (three() ? 1 : 0) || lvl.actions[k].kind !== 'check' || !goesOn(lvl, k, line.length)) break;
         try { await ensureLevel([...line, k]); } catch { break; }
         line = [...line, k];
       }
@@ -305,12 +316,14 @@ export function initStreetReports(el, ctx) {
     S.busy = 'Reading the solve…';
     render();
     try {
-      const [[st, settled], view] = await Promise.all([SR.retry(openSolve), readNode(path)]);
+      const [[st, settled], view] = await Promise.all([SR.retry(openSolve), readNode(path, true)]);
       if (view.node_type !== 'chance') throw new Error('Pick the report where the next card is dealt.');
       const street = view.street === 1 ? 'turn' : 'river', key = await keyOf(settled);
-      const r = { kind: 'street', v: 1, street, board: view.board, path, name: SR.reportName(view.board, path, street, st.spot_request, key), settled: settled && unsolved ? { ...settled, unsolved } : settled,
+      const seats = spotSeats(st.spot_request);
+      // v 2: three players (a page from before that would show two of them)
+      const r = { kind: 'street', v: seats?.length === 3 ? 2 : 1, street, board: view.board, path, name: SR.reportName(view.board, path, street, st.spot_request, key), settled: settled && unsolved ? { ...settled, unsolved } : settled,
         history: (view.history || []).slice(0, path.length), cards: SR.sortCards(view.available_cards),
-        positions: st.spot_request?.positions || null, spot: st.spot_request || null, iteration: st.iteration ?? 0,
+        positions: seats, spot: st.spot_request || null, iteration: st.iteration ?? 0,
         created: Date.now(), levels: {}, why: {}, rivers: {}, prior: {} };
       if (seq !== S.seq) return;
       S.rep = r;
@@ -329,7 +342,7 @@ export function initStreetReports(el, ctx) {
     const r = await store.get(name);
     if (seq !== S.seq) return false;
     if (!r) { ctx.toast?.('That report is no longer in this browser.', true); return false; }
-    if (r.v !== 1) { ctx.toast?.('That report was made by another version of GTOpen. Build it again from Browse.', true); return false; }
+    if (r.v !== 1 && r.v !== 2) { ctx.toast?.('That report was made by another version of GTOpen. Build it again from Browse.', true); return false; }
     Object.assign(S, fresh(), { seq, rep: r });
     groupMemo.clear();
     S.line = Array.isArray(r.line) && r.levels[r.line.join(',')] ? r.line : [];
@@ -378,7 +391,7 @@ export function initStreetReports(el, ctx) {
     const out = [];
     if (last.size && !await stillOpen()) throw new Error(GONE);
     for (const [street, i] of [...last].sort((a, b) => a[0] - b[0])) {
-      const v = await readNode(r.path.slice(0, i));
+      const v = await readNode(r.path.slice(0, i), true);
       const k = r.history[i].chosen;
       const hands = [];
       for (const h of v.players[actor].hands) {
@@ -397,33 +410,43 @@ export function initStreetReports(el, ctx) {
   // report, so they live for the visit and are read again when asked for.
   const comboRivers = new Map();
   const comboKey = (c1, c2) => Math.min(c1, c2) + '-' + Math.max(c1, c2);
+  const riverKey = (group, bet, way) => [lineKey(), group.key, bet, ...(way ? [way.key] : [])].join('|');
   // A river read that stopped part way (the connection went): what it had
   // read is kept for the visit, so pressing READ THE RIVERS again reads only
   // the rest.
   const riverWork = new Map();
 
   /** The rivers after bet `bet` and a call on the turn cards of one group,
-   *  kept by kind of hand and kind of river card. */
-  async function ensureRivers(group, bet, withCombos = false) {
-    const key = [lineKey(), group.key, bet].join('|');
+   *  kept by kind of hand and kind of river card. `way`: with three players,
+   *  who calls (one of SR.callLines). */
+  async function ensureRivers(group, bet, withCombos = false, way = null) {
+    const key = riverKey(group, bet, way);
     if (S.rep.rivers[key]?.v === 4 && (!withCombos || comboRivers.has(S.rep.name + '|' + key))) return S.rep.rivers[key];
     if (!await stillOpen()) throw new Error(GONE);
     const seq = S.seq, r = S.rep, lvl = level(), actor = lvl.actor;
     const ours = async () => { if (!await stillOpen(r)) throw new Error(GONE); };
-    const reply = await readNode([...pathOf(group.cards[0]), act(bet)]);
-    const call = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === 'call') : -1;
+    // the answers to the bet: a call, or what each of two players does
+    const calls = [];
+    let label = way ? SR.callWords(way, pos) : '';
+    for (const { kind } of way ? way.steps : [{ kind: 'call' }]) {
+      const reply = await readNode([...pathOf(group.cards[0]), act(bet), ...calls], true);
+      const k = reply.node_type === 'action' ? reply.actions.findIndex(a => a.kind === kind) : -1;
+      if (k < 0) { calls.length = 0; break; }
+      calls.push(act(k));
+      label = label || reply.actions[k].label;
+    }
     // v 4 (v 3 before the kinds of hand were split finer): one sum per river card and its kind ("over|Ks"), grouped when drawn,
     // for every kind of hand (`groups`) and for every hand of the grid (`hands`)
     const workKey = r.name + '|' + key;
     const work = riverWork.get(workKey) || { out: { v: 4, none: true }, acc: {}, hacc: {}, cacc: {}, read: new Set(), via: null, first: null };
     riverWork.set(workKey, work);
     const out = work.out;
-    if (call >= 0) {
+    if (calls.length) {
       const deck = [];
       for (let r = 12; r >= 0; r--) for (const s of 'shdc') deck.push(RANKS[r] + s);
       const jobs = [];
       for (const card of group.cards) for (const rv of deck) if (rv !== card && !r.board.includes(rv)) jobs.push([card, rv]);
-      // who acts first on the river, and the check that brings the bettor up
+      // who acts first on the river, and the checks that bring the bettor up
       let { via, first } = work;
       const { acc, hacc, cacc, read } = work;
       const all = jobs.length;
@@ -431,14 +454,18 @@ export function initStreetReports(el, ctx) {
       const left = jobs.filter(([card, rv]) => !read.has(card + rv));
       const readOne = async ([card, rv]) => {
         if (seq !== S.seq) throw new Error('The user went on: `pathOf` is another decision\'s now.');   // `loadThen` says nothing of it
-        const p = [...pathOf(card), act(bet), act(call), { type: 'card', card: rv }];
-        let v = via == null ? await readNode(p) : await readNode([...p, act(via)]);
+        const p = [...pathOf(card), act(bet), ...calls, { type: 'card', card: rv }];
+        let v = await readNode([...p, ...(via || [])], true);
         if (first == null) {
           first = v;
-          if (v.node_type === 'action' && v.player !== actor) {
-            via = v.actions.findIndex(a => a.kind === 'check');
-            if (via >= 0) v = await readNode([...p, act(via)]);
+          const checks = [];
+          while (v.node_type === 'action' && v.player !== actor) {
+            const k = v.actions.findIndex(a => a.kind === 'check');
+            if (k < 0) break;
+            checks.push(act(k));
+            v = await readNode([...p, ...checks], true);
           }
+          if (checks.length) via = checks;
           work.via = via; work.first = first;
         }
         if (read.has(card + rv)) return;
@@ -468,7 +495,7 @@ export function initStreetReports(el, ctx) {
         throw e;
       }
       for (const sums of [acc, hacc, cacc]) for (const g in sums) for (const rk in sums[g]) { const a = sums[g][rk]; a.f = a.f.map(x => +(x / a.w).toFixed(4)); a.w = +a.w.toPrecision(5); }
-      out.groups = acc; out.hands = hacc; out.via = via != null && via >= 0; out.call = reply.actions[call].label;
+      out.groups = acc; out.hands = hacc; out.via = !!via; out.checks = via?.length || 0; out.call = label;
       comboRivers.set(r.name + '|' + key, cacc);
     } else {
       await ours();
@@ -495,11 +522,11 @@ export function initStreetReports(el, ctx) {
     `<button type="button" data-k="${esc(k)}" class="${k === on ? 'active' : ''}"${tip ? ` data-tip="${esc(tip)}"` : ''}>${esc(label)}</button>`).join('') + `</div>`;
   // An option may carry a colour as its third part (a card in its suit's
   // colour); the closed menu then shows the picked option's colour too.
-  const select = (id, options, on) => {
+  const select = (id, options, on, tip = '') => {
     const flat = options.flatMap(o => o.group ? o.options : [o]);
     const tinted = flat.some(o => o[2]), picked = flat.find(o => o[0] === on);
     const opt = ([k, l, color]) => `<option value="${esc(k)}"${k === on ? ' selected' : ''}${tinted ? ` style="color:${color || 'var(--ink)'}"` : ''}>${esc(l)}</option>`;
-    return `<select id="${id}"${tinted ? ` class="sr-tinted" style="color:${picked?.[2] || 'var(--ink)'}"` : ''}>` + options.map(o => o.group
+    return `<select id="${id}"${tip ? ` data-tip="${esc(tip)}"` : ''}${tinted ? ` class="sr-tinted" style="color:${picked?.[2] || 'var(--ink)'}"` : ''}>` + options.map(o => o.group
       ? `<optgroup label="${esc(o.group)}" style="color:var(--ink-dim)">${o.options.map(opt).join('')}</optgroup>` : opt(o)).join('') + `</select>`;
   };
   const bind = (id, fn, ev = 'click') => {
@@ -527,27 +554,27 @@ export function initStreetReports(el, ctx) {
    *  with its colour, a few plain numbers, a small table with a column per
    *  seat, and a closing note. `text` is the plain version (data-tip), `html`
    *  the markup (data-tip-html). rows: [label, value, colour], facts: [label,
-   *  value], seats: [label, first seat, second seat]. */
+   *  value], seats: [label, a value per seat]. */
   function richTip({ title, titleHtml = '', sub = '', rows = [], facts = [], seats = null, note = '' }) {
     const text = [title + (sub ? ` · ${sub}` : ''), ...rows.map(([l, v]) => `${l} ${v}`), ...facts.map(([l, v]) => `${l} ${v}`),
-      ...(seats || []).map(([l, x, y]) => `${l}: ${pos(0)} ${x} · ${pos(1)} ${y}`), ...(note ? [note] : [])].join('\n');
+      ...(seats || []).map(([l, ...xs]) => `${l}: ${xs.map((x, p) => `${pos(p)} ${x}`).join(' · ')}`), ...(note ? [note] : [])].join('\n');
     const html = `<div class="rep-tip-heading"><b>${titleHtml || esc(title)}</b>${sub ? `<span class="dim">${esc(sub)}</span>` : ''}</div>` +
       (rows.length ? `<div class="tip-rows">` + rows.map(([l, v, c]) =>
         `<span>${c ? `<i class="rep-tip-swatch" style="background:${c}"></i>` : ''}${esc(l)}</span><span>${esc(v)}</span>`).join('') + `</div>` : '') +
       (facts.length ? `<div class="tip-rows sr-tipfacts">` + facts.map(([l, v]) => `<span class="dim">${esc(l)}</span><span>${esc(v)}</span>`).join('') + `</div>` : '') +
-      (seats ? `<div class="rep-tip-metrics"><span></span><b>${esc(pos(0))}</b><b>${esc(pos(1))}</b>` +
-        seats.map(([l, x, y]) => `<span class="dim">${esc(l)}</span><span>${esc(x)}</span><span>${esc(y)}</span>`).join('') + `</div>` : '') +
+      (seats ? `<div class="rep-tip-metrics${three() ? ' three' : ''}"><span></span>${everyone().map(p => `<b>${esc(pos(p))}</b>`).join('')}` +
+        seats.map(([l, ...xs]) => `<span class="dim">${esc(l)}</span>${xs.map(x => `<span>${esc(x)}</span>`).join('')}`).join('') + `</div>` : '') +
       (note ? `<div class="dim sr-tipnote">${esc(note)}</div>` : '');
     return { text, html };
   }
   /** The attributes of a formatted tooltip that opens at the pointer. */
   const tipAttrs = tip => `data-tip="${esc(tip.text)}" data-tip-html="${esc(tip.html)}" data-tip-follow-pointer`;
-  /** EV, equity and EQR of both seats as rows of a tooltip's table. */
+  /** EV, equity and EQR of every seat as rows of a tooltip's table. */
   const eqr = (p, pot) => evMode(S.rep.spot) ? null : SR.eqr(p.ev, p.eq, pot);
   const seatRows = (pp, pot) => {
     const mode = evMode(S.rep.spot);
-    const rows = [[mode ? mode.label + ' (bb)' : 'EV', ...pp.map(p => p.ev.toFixed(2))],
-      ['Equity', ...pp.map(p => pc(p.eq))]];
+    const rows = [[mode ? mode.label + ' (bb)' : 'EV', ...pp.map(p => p.out ? 'folded' : p.ev.toFixed(2))],
+      ['Equity', ...pp.map(p => p.out ? '—' : pc(p.eq))]];
     if (!mode) rows.push(['EQR', ...pp.map(p => { const x = eqr(p, pot); return x == null ? '—' : pc(x); })]);
     return rows;
   };
@@ -581,7 +608,7 @@ export function initStreetReports(el, ctx) {
     const lvl = level();
     const when = reportTimestamp(r.created / 1000); // as the library writes it beside the report
     el.innerHTML = `<div class="pfl-nodehead"><h1 class="sr-title">${boardHtml(r.board)} · ${r.street} cards <span class="sr-badge">${r.street.toUpperCase()}</span></h1></div>` +
-      `<div class="sr-context">${esc(pos(1))} vs ${esc(pos(0))}${r.spot?.starting_pot ? ` · pot ${esc(r.spot.starting_pot)}` : ''}${tagsHtml(tagsOf(r))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
+      `<div class="sr-context">${esc(three() ? r.positions.join(' · ') : `${pos(1)} vs ${pos(0)}`)}${r.spot?.starting_pot ? ` · pot ${esc(r.spot.starting_pot)}` : ''}${tagsHtml(tagsOf(r))} · ${r.cards.length} ${r.street} cards · read from the solve open in Browse, ${esc(when)}</div>` +
       `<div class="sr-ribbon" id="sr-ribbon"></div>` +
       `<div class="sr-busy${S.busy ? '' : ' hidden'}" id="sr-busy">${esc(S.busy)}</div>` +
       (S.error ? `<div class="sr-busy sr-error" id="sr-error-top">${esc(S.error)}</div>` : '') +
@@ -595,6 +622,15 @@ export function initStreetReports(el, ctx) {
     // an error with a place beside its control shows there, not under the ribbon
     el.querySelector('#sr-error-top')?.classList.toggle('hidden', !!el.querySelector('#sr-error-here'));
     paintBusy();
+  }
+
+  /** Action `k` of the street's decision number `d` leads to another decision
+   *  of the street. (With three players the server says so: a fold or a call
+   *  does too while someone is still to act.) */
+  function goesOn(lvl, k, d) {
+    if (lvl.next) return lvl.next[k] === 'action';
+    const kind = lvl.actions[k].kind;
+    return kind === 'bet' || kind === 'raise' || (kind === 'check' && d === 0 && lvl.actor === 0);
   }
 
   function renderRibbon() {
@@ -619,7 +655,7 @@ export function initStreetReports(el, ctx) {
       else if (h.card) chip(segEl(`${STREET_UP[h.street]} CARD`, h.pot), cardHtml(h.card), { taken: true });
     }
     chip(segEl(`${r.street.toUpperCase()} CARD · ${r.cards.length}`, null), `any ${r.street} ▸`, { taken: true,
-      tip: `Every ${r.street} card that can come, each counted as often as it comes with these two ranges.` });
+      tip: `Every ${r.street} card that can come, each counted as often as it comes with these ${three() ? 'three' : 'two'} ranges.` });
     for (let d = 0; d <= S.line.length; d++) {
       const lvl = level(S.line.slice(0, d));
       if (!lvl) break;
@@ -628,7 +664,7 @@ export function initStreetReports(el, ctx) {
       const f = SR.pool(lvl, r.cards).f;
       lvl.actions.forEach((a, k) => {
         // a step leads to another decision of this street unless it ends the betting
-        const on = a.kind === 'bet' || a.kind === 'raise' || (a.kind === 'check' && d === 0 && lvl.actor === 0);
+        const on = goesOn(lvl, k, d);
         const taken = !cur && S.line[d] === k;
         chip(s, esc(a.label), { taken, freq: f[k],
           tip: `${(100 * f[k]).toFixed(1)}% of the time over all ${r.street} cards.` + (on ? ' Click to read the report after this action.' : ''),
@@ -692,7 +728,7 @@ export function initStreetReports(el, ctx) {
     const what = S.show === 'strategy' ? lead.verb : S.show === 'ev' ? 'EV' : S.show === 'eq' ? 'equity' : 'EQR';
     const ctl = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       seg('sr-cols', [['card', 'EVERY CARD', 'One column per card, side by side in its group.'], ['group', 'TOTALS', 'One bar per group: all its cards added up.']], S.chartCols) + `<span>Show</span>` +
-      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', mode ? mode.label + ' (bb)' : 'EV', evTip(mode)], ['eq', 'EQUITY'],
+      seg('sr-show', [['strategy', 'STRATEGY'], ['ev', mode ? mode.label + ' (bb)' : 'EV', evTip(mode, everyone().length)], ['eq', 'EQUITY'],
         ...(mode ? [] : [['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']])], S.show);
     const bindCtl = () => {
       bind('sr-by', k => { S.by = k; render(); });
@@ -788,7 +824,7 @@ export function initStreetReports(el, ctx) {
   function renderGrids(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), lead = SR.leadOf(lvl.actions), board = boardInts();
     const bets = betActions(lvl);
-    if (S.mode === 'why' && !bets.length) S.mode = 'strategy';
+    if (S.mode === 'why' && (!bets.length || three())) S.mode = 'strategy';
     if (S.target == null || !bets.includes(S.target)) S.target = mostUsedBet(lvl);
     const groups = groupsBy(S.by);
     const heldAll = heldGroups(S.handAt, 0.0005);   // the filters list the rare kinds too (a straight flush)
@@ -917,14 +953,14 @@ export function initStreetReports(el, ctx) {
       : S.mode === 'why' ? `<div class="sr-key">` + gainsKey({ told, river: board.length === 4 }).map(k => `<span><i style="background:${WHY_COLORS[k.part]}"></i>${esc(k.label)}: ${esc(k.note)}</span>`).join('') +
         `<span><i style="background:${WHY_REST}"></i>does not make this bet</span>` +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
-      : evMode(r.spot) ? `<div class="sr-key"><span>${evTip(evMode(r.spot))} Greener hands have higher EV in this grid.</span></div>`
+      : evMode(r.spot) ? `<div class="sr-key"><span>${evTip(evMode(r.spot), everyone().length)} Greener hands have higher EV in this grid.</span></div>`
       : `<div class="sr-key"><span>${esc(pos(lvl.actor))}'s EV of each hand in bb, pooled over the cards of the grid; greener is more of the pot</span></div>`;
     body.innerHTML = `<div class="sr-ctl"><span>One grid per</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       seg('sr-gview', [['all', 'ALL GRIDS', 'Every grid at once, four to a row.'], ['one', 'ONE AT A TIME', 'A list with one row per group. Point at a row to see its grid beside the list; click to keep it.']], S.gridView) + `<span>Show</span>` +
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
-        ...(bets.length ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
+        ...(bets.length && !three() ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
       (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) + busyHere('kind') : '') + `</div>` +
-      `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key;
+      `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key + (three() && bets.length ? twoOnly('Kind of bet', inBrowse) : '');
     bind('sr-by', k => { S.by = k; render(); });
     bind('sr-gview', k => { S.gridView = k; render(); });
     const gmain = body.querySelector('#sr-gmain');
@@ -1007,7 +1043,7 @@ export function initStreetReports(el, ctx) {
     const glyphs = c => { const t = cardToString(c); return t[0] + SUIT_GLYPH[t[1]]; };
     const oneText = one ? SR.handText(one) : cc ? cc.map(glyphs).join('') : '';
     const oneHtml = cc ? cc.map(c => cardHtml(cardToString(c))).join('') : esc(oneText);
-    if (!one && !cc && (!S.follow || !held.some(g => g.key === S.follow))) {
+    if (!one && !cc && S.follow !== 'all' && !held.some(g => g.key === S.follow)) {
       // start on the kind of hand whose play turns most on the card
       const short = SR.streetShort({ level: lvl, board: r.board, cards: r.cards, who: '', street: r.street,
         groupOf: (c1, c2) => groupOf(c1, c2, null, 'before'), groupNow: (c1, c2, card) => groupOf(c1, c2, card, 'now'), held });
@@ -1055,10 +1091,12 @@ export function initStreetReports(el, ctx) {
       (tight ? `<span class="nm">${esc(g.label)} <small>${subHtml(g)}</small></span>${barHtml(a.f, colors, { h: 10 })}<b class="num">${pc(tshow.val(a.f))}</b>`
         : `<div class="sr-pt"><span>${esc(g.label)} <small>${subHtml(g)}</small></span><small>${esc(midWords)} ${pc(tshow.val(a.f))}</small></div>${barHtml(a.f, colors)}`) + `</button>`).join('');
     // the next street
-    let last = '';
+    let last = '', way = null;
     if (r.street === 'turn' && bets.length && cur) {
       if (S.followBet == null || !bets.includes(S.followBet)) S.followBet = mostUsedBet(lvl, cur.g.cards, pick);
-      const rkey = [lineKey(), cur.g.key, S.followBet].join('|'), read = r.rivers[rkey];
+      const ways = three() ? SR.callLines(lvl.able || [], actor) : [];
+      way = ways.find(w => w.key === S.followWay) || ways[0] || null;
+      const rkey = riverKey(cur.g, S.followBet, way), read = r.rivers[rkey];
       // an exact combo needs the sums per combo, which are kept for the visit only
       const perCombo = cc ? comboRivers.get(r.name + '|' + rkey) : null;
       const rv = read?.v === 4 && (!cc || perCombo) ? read : null;
@@ -1071,13 +1109,19 @@ export function initStreetReports(el, ctx) {
           o.w += a.w;
         }
       }
-      const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet));
-      if (!rv) {
-        last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div>` +
+      const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet), `The bet to follow to the river.`);
+      // "and a call", or with three players who of the others calls
+      const whoCalls = !way ? '' : ways.length > 1 ? select('sr-fway', ways.map(w => [w.key, SR.callWords(w, pos)]), way.key,
+        `Who of the others calls the bet and sees the river. Each choice is a pot of its own, and its rivers are read separately.`) : esc(SR.callWords(way, pos));
+      const andCall = three() ? way && ` and ${whoCalls}` : ' and a call';
+      if (three() && !way) {
+        last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pn">The others are all-in, so nobody bets on the river.</div></div>`;
+      } else if (!rv) {
+        last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel}${andCall}</span></div>` +
           `<div class="sr-pn">Reads every river after each of these ${cur.g.cards.length} turn cards (${cur.g.cards.length * 48} spots, well under a minute on most solves).</div>` +
           busyHere('rivers', `<button type="button" class="btn xs" id="sr-rivers" style="margin-top:8px">READ THE RIVERS</button>`) + `</div>`;
       } else if (rv.none || !rsums) {
-        last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel} and a call</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
+        last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pt"><span>After ${betSel}${andCall}</span></div><div class="sr-pn">${rv.none ? 'No river decision follows this bet (it is all-in, or never called).' : 'These hands do not get to the river this way.'}</div></div>`;
       } else {
         SR.nameAllIn(rv.actions, rv.pot);
         const rcol = SR.actionColors(rv.actions), rlead = SR.leadOf(rv.actions);
@@ -1087,7 +1131,7 @@ export function initStreetReports(el, ctx) {
         const boxes = rgs.map(a => slim
           ? `<div class="sr-pbox sr-prow bare"><span class="nm">${esc(a.label)}</span>${barHtml(a.f, rcol, { h: 10 })}<b class="num">${pc(rshow.val(a.f))}</b></div>`
           : `<div class="sr-pbox"><div class="sr-pt"><span>${esc(a.label)}</span><small>${esc(rwords)} ${pc(rshow.val(a.f))}</small></div>${barHtml(a.f, rcol)}</div>`).join('');
-        last = `<div class="sr-ph">RIVER · AFTER ${betSel}, ${esc(rv.call.toUpperCase())}${rv.via ? ` AND A CHECK` : ''}</div>` +
+        last = `<div class="sr-ph">RIVER · AFTER ${betSel}${ways.length > 1 ? ' ' + whoCalls : ', ' + esc(rv.call.toUpperCase())}${rv.checks > 1 ? ' AND TWO CHECKS' : rv.via ? ` AND A CHECK` : ''}</div>` +
           sortBar('river', rs, rv.actions, rcol, rlead.verb === 'bets' ? 'fires again' : rlead.verb, rv.pot) + boxes +
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
@@ -1136,6 +1180,7 @@ export function initStreetReports(el, ctx) {
     }));
     bind('sr-by', k => { S.by = k; S.followKind = null; S.followBet = null; render(); });
     bind('sr-fbet', v => { S.followBet = +v; render(); });
+    bind('sr-fway', v => { S.followWay = v; render(); });
     body.querySelectorAll('[data-kind]').forEach(b => b.addEventListener('click', () => { S.followKind = b.dataset.kind; S.followBet = null; render(); }));
     body.querySelectorAll('.sr-psort .sr-sort').forEach(b => b.addEventListener('click', () => {
       const id = b.parentElement.dataset.sortfor, col = b.dataset.col, was = S.pathSort[id];
@@ -1143,7 +1188,7 @@ export function initStreetReports(el, ctx) {
       S.pathSort[id] = was.col === col ? { col, dir: -was.dir } : { col, dir: col === 'nat' ? 1 : -1 };
       render();
     }));
-    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet, !!cc), 'rivers'));
+    body.querySelector('#sr-rivers')?.addEventListener('click', () => loadThen(() => ensureRivers(cur.g, S.followBet, !!cc, way), 'rivers'));
   }
 
   // ---- Best size: which size on which card, and other sizes to try ----
@@ -1209,7 +1254,7 @@ export function initStreetReports(el, ctx) {
     tryBox += `</div>`;
     body.innerHTML = `<div class="sr-ctl"><span>Sizes in this solve</span>` + bets.map(k => `<span class="sr-sizechip"><i style="background:${colors[k]}"></i>${esc(SR.sizeLabel(lvl.actions[k], lvl.pot))}</span>`).join('') +
       `<span class="dim">Which size ${esc(who)} picks on each card, and which hands pick it.</span></div>` +
-      `<div class="sr-two"><div>${left}</div><div>${right}${tryBox}</div></div>`;
+      `<div class="sr-two"><div>${left}</div><div>${right}${three() ? twoOnly('Trying sizes that are not in the solve') : tryBox}</div></div>`;
     bind('sr-sizegroup', v => { S.sizeGroup = v; S.sizeCard = null; render(); });
     // The card picker opens and picks without drawing the tab again, so sizes
     // being typed beside it are not lost. One row per suit, ace to two.
@@ -1276,7 +1321,7 @@ export function initStreetReports(el, ctx) {
     if (seq === S.seq && S.tab === 'sizes') render();
   }
 
-  // ---- Table: every card, both players ----
+  // ---- Table: every card, every player ----
   function renderTable(body, lvl) {
     const r = S.rep, a = lvl.actor;
     const mode = evMode(r.spot);
@@ -1287,8 +1332,8 @@ export function initStreetReports(el, ctx) {
     });
     const keyFn = {
       card: x => -(RANKS.indexOf(x.card[0]) * 4 + 'cdhs'.indexOf(x.card[1])), kind: x => SR.CARD_KINDS.findIndex(k => k[0] === x.kind),
-      ev0: x => x.p[0].ev, eq0: x => x.p[0].eq, eqr0: x => x.eqr[0] ?? 0, ev1: x => x.p[1].ev, eq1: x => x.p[1].eq, eqr1: x => x.eqr[1] ?? 0,
     };
+    for (const i of everyone()) Object.assign(keyFn, { ['ev' + i]: x => x.p[i].ev, ['eq' + i]: x => x.p[i].eq, ['eqr' + i]: x => x.eqr[i] ?? 0 });
     lvl.actions.forEach((x, k) => { keyFn['a' + k] = y => y.f[k]; });
     // the decision before may have had an action more, and the table was sorted by it
     if (!keyFn[S.sort.key]) S.sort = { key: 'card', dir: 1 };
@@ -1297,11 +1342,12 @@ export function initStreetReports(el, ctx) {
     const colors = colorsOf(lvl);
     body.innerHTML = `<div class="sr-tablewrap"><table class="sr-table"><tr>${th('card', 'CARD', '', 'l')}${th('kind', 'KIND', '', 'l')}<th class="l">${esc(pos(a))}'S PLAY</th>` +
       lvl.actions.map((x, k) => th('a' + k, x.label.toUpperCase())).join('') +
-      [0, 1].map(i => th('ev' + i, `${pos(i)} ${mode?.label || 'EV'}`, evTip(mode)) + th('eq' + i, 'EQUITY') +
+      everyone().map(i => th('ev' + i, `${pos(i)} ${mode?.label || 'EV'}`, evTip(mode, everyone().length)) + th('eq' + i, 'EQUITY') +
         (mode ? '' : th('eqr' + i, 'EQR', 'Equity realization: EV over (pot × equity).'))).join('') + `</tr>` +
       rows.map(x => `<tr data-card="${x.card}"><td class="card">${cardHtml(x.card)}</td><td class="l dim">${esc(SR.kindTitle(x.kind))}</td><td class="bar">${barHtml(x.f, colors, { h: 10 })}</td>` +
         x.f.map(v => `<td>${pc(v)}</td>`).join('') +
-        [0, 1].map(i => `<td class="${i === a ? '' : 'dim'}">${x.p[i].ev.toFixed(2)}</td><td class="${i === a ? '' : 'dim'}">${pc(x.p[i].eq)}</td>` +
+        everyone().map(i => x.p[i].out ? `<td class="dim" colspan="${mode ? 2 : 3}" style="text-align:center">folded</td>`
+          : `<td class="${i === a ? '' : 'dim'}">${x.p[i].ev.toFixed(2)}</td><td class="${i === a ? '' : 'dim'}">${pc(x.p[i].eq)}</td>` +
           (mode ? '' : `<td class="${i === a ? '' : 'dim'}">${x.eqr[i] == null ? '—' : pc(x.eqr[i])}</td>`)).join('') + `</tr>`).join('') +
       `</table></div><div class="sr-key"><span>Click a column to sort, a row to open that card in Browse.${mode ? ' ' + NO_EQR : ''}</span></div>`;
     body.querySelectorAll('th[data-sort]').forEach(h => h.addEventListener('click', () => {
@@ -1333,7 +1379,8 @@ export function initStreetReports(el, ctx) {
         (w && w.cards ? `<div class="sr-pn" data-tip="What the bet earns over a check, averaged over all of these hands, the ones that check here too. Below zero means betting them all would lose, which is why only some bet.">${esc(SR.sizeLabel(lvl.actions[S.target], lvl.pot))} bet with every one of them, against checking: <b>${bb(w.gain)} bb</b> a hand</div>` : '') + `</div>`;
     };
     let why = '';
-    const kept = bets.length ? r.why[lineKey() + '|' + S.target] : null;
+    const explain = bets.length > 0 && !three();
+    const kept = explain ? r.why[lineKey() + '|' + S.target] : null;
     const need = [...new Set([...A.cards, ...B.cards])];
     const ready = kept && need.every(c => c in kept);
     let wa = null, wb = null;
@@ -1352,14 +1399,16 @@ export function initStreetReports(el, ctx) {
           `<table class="sr-map">${moved.rows.map(x => drow(x.label, x.d)).join('')}${drow('All together', moved.total, true)}</table>` +
           `<div class="sr-note">${esc(SR.movedText(moved, { hand, a: A.words, b: B.words, bet: SR.sizeLabel(lvl.actions[S.target], lvl.pot) + ' bet' }))}</div>`;
       }
-    } else if (bets.length) {
+    } else if (three() && bets.length) {
+      why = twoOnly('Why here and not there', inBrowse);
+    } else if (explain) {
       why = `<div class="sr-pbox sr-try" style="margin-top:14px"><div class="sr-pt"><span>Why here and not there</span></div>` +
         `<div class="sr-pn">Works out the WHY of this bet on the ${need.length} cards of the two sides and shows only the reasons that change between them.</div>` +
         busyHere('why', `<button type="button" class="btn xs" id="sr-why" style="margin-top:8px">WORK OUT WHY</button>`) + `</div>`;
     }
     body.innerHTML = `<div class="sr-ctl"><span>Compare</span>${select('sr-a', groupOptions(), S.cmpA)}<span>with</span>${select('sr-b', groupOptions(), S.cmpB)}<span>for</span>` +
       select('sr-chand', [['all', 'every hand'], ...held.map(g => [g.key, g.label])], S.cmpHand) +
-      (bets.length ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` +
+      (explain ? select('sr-target', targetOptions(lvl), String(S.target)) : '') + `</div>` +
       `<div class="sr-sides">${side(A, wa)}${side(B, wb)}</div>${why}` + keyHtml(lvl);
     bind('sr-a', v => { S.cmpA = v; render(); });
     bind('sr-b', v => { S.cmpB = v; render(); });
