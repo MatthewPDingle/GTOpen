@@ -142,7 +142,7 @@ fn on_card(
     full: bool,
 ) -> Result<Option<(MwSolver, f64)>, String> {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
-    solver::gpu::ensure_nvrtc()?;
+    solver::gpu::ensure_cuda()?;
     let options = MwGpuOptions {
         // the answer comes back in the card's numbers
         storage: (!full).then_some(Storage::Compressed),
