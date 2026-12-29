@@ -7338,6 +7338,7 @@ fn sizes_to_string(sizes: &[solver::tree::BetSize]) -> String {
             solver::tree::BetSize::PotPct(p) => format!("{p}"),
             solver::tree::BetSize::PrevMult(m) => format!("{m}x"),
             solver::tree::BetSize::AllIn => "a".to_string(),
+            solver::tree::BetSize::AllInUpTo(p) => format!("a{p}"),
         })
         .collect::<Vec<_>>()
         .join(" ")

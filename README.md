@@ -94,7 +94,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 
 ### 1 · Setup/Solve Postflop
 
-Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab), or load them from a Preflop Lab spot. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
+Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab), or load them from a Preflop Lab spot. A whole PioSOLVER tree opens too, bet sizes included. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
 
 ![Setup/Solve Postflop: ranges, board, pot, bet sizes and the solve on one page](docs/screenshots/setup-solve.png)
 
@@ -114,7 +114,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
 - **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
-- **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it.
+- **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it. On a phone, tap the hand or the number.
 
 ![Browse Postflop, COMPARE tab: both ranges side by side with combos, EV, equity, EQR and equity buckets. The pointer is on the 0 to 25% bucket, so the grid shows the button's hands in it](docs/screenshots/compare.png)
 

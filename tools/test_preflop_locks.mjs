@@ -10,6 +10,16 @@ import {
 } from '../web/js/preflop_locks.js';
 import { statusChips } from '../web/js/preflop_status.js';
 
+// The page asks for the status once a second until the answer is "done". When a
+// test ends before that answer, nobody answers any more: do not let the wait
+// for the next question keep this file from finishing.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...rest) => {
+  const timer = later(f, ms, ...rest);
+  if (ms >= 1000) timer.unref();
+  return timer;
+};
+
 const stamp = { session_id: 'game', revision: 3, locks_moved: false };
 const path = [0, 0, 0, 1, 0];
 const acts = [

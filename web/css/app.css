@@ -162,6 +162,38 @@ b { font-weight: inherit; }
 #solve-controls.hidden { display: none; }
 #btn-solve-top.hidden, #btn-stop-top.hidden { display: none; }
 .btn.sm { padding: 4px 12px; font-size: 11px; letter-spacing: .08em; }
+/* The right end holds the most when a solve button or STOP, a My Hands check,
+   SHARE SOLVES and the note to restart come together. Up to 1,270 px it takes
+   two short lines inside the bar's height, and the name leaves its tagline out
+   for them. A wider window does so only for the note to restart and for a check
+   beside a solve button; above 1,500 px it is one line. How much was shared goes
+   first: a third line would cut STOP off (tools/test_widths.mjs). */
+@media (min-width: 981px) and (max-width: 1500px) {
+  #hdr-right:has(.app-restart:not(.hidden)) #share-note,
+  #hdr-right:has(#solve-controls:not(.hidden)):has(#status-pill.hands) #share-note { display: none; }
+  #status-pill.hands .dot { flex: none; }
+  #status-pill.hands #status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (min-width: 981px) and (max-width: 1270px) {
+  .wordmark em { display: none; }
+  #hdr-right { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 332px; }
+  #status-pill { padding: 2px 11px; }
+  #solve-controls .btn { padding: 2px 8px; letter-spacing: .04em; }
+  /* the words of a check get a line of their own; beside the note to restart
+     there is none, and they are cut short (a click on them opens the check) */
+  #hdr-right:has(#solve-controls:not(.hidden)) #status-pill.hands { order: 1; }
+  #hdr-right:has(#solve-controls:not(.hidden)):has(.app-restart:not(.hidden)) #status-pill.hands { order: 0; max-width: 158px; }
+}
+@media (min-width: 1271px) and (max-width: 1410px) {
+  #hdr-right:has(.app-restart:not(.hidden)) { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 440px; }
+  #hdr-right:has(.app-restart:not(.hidden)) #status-pill { padding: 2px 11px; }
+  #hdr-right:has(.app-restart:not(.hidden)) .btn { padding: 2px 8px; letter-spacing: .04em; }
+}
+@media (min-width: 1271px) and (max-width: 1500px) {
+  #hdr-right:has(#solve-controls:not(.hidden)):has(#status-pill.hands) { flex-wrap: wrap; justify-content: flex-end; gap: 2px 8px; max-width: 440px; }
+  #hdr-right:has(#solve-controls:not(.hidden)) #status-pill.hands { max-width: 282px; padding: 2px 11px; }
+  #hdr-right:has(#status-pill.hands) .btn { padding: 2px 8px; letter-spacing: .04em; }
+}
 
 /* --------------------------- spot / session strip --------------------------- */
 /* One place for what is loaded, on every heads-up postflop screen. Values come
@@ -411,6 +443,8 @@ textarea {
   opacity: .8;
 }
 .cell .bars { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; display: flex; }
+/* a press on a hand of Browse draws its bars anew: under a finger that would end the tap half way */
+.cell .bars, .cell .fill { pointer-events: none; }
 .cell .bars div { height: 100%; }
 
 /* The hand name and the number under it are plain black or plain white, no
@@ -509,7 +543,7 @@ textarea {
 .deck-picker .pick.on.cbg-c { background: #36953f; }
 .deck-picker .pick.on.cbg-s { background: #45494f; }
 
-.deck-picker { display: grid; grid-template-columns: repeat(13, 1fr); gap: 2px; margin-top: 7px; }
+.deck-picker { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 2px; margin-top: 7px; }
 .deck-picker .pick {
   font-family: var(--font-data); font-size: 14px; font-weight: 700;
   color: var(--ink); /* buttons don't inherit text color */
@@ -609,7 +643,8 @@ textarea {
 .hist-chip.taken { background: #3c3c3c; color: #fff; }
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
 
-.browse-modes { display: flex; gap: 10px; align-items: center; }
+/* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
+.browse-modes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .seg-cap {
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
   letter-spacing: .14em; color: var(--ink-dim); margin-right: -4px;
@@ -647,7 +682,7 @@ textarea {
 .vm-item:disabled { background: none; color: var(--ink-dim); cursor: default; }
 /* the menu of "copy range": a range and its combos on each line */
 .copy-menu { white-space: nowrap; }
-.copy-menu.flip { right: auto; left: 0; }
+.view-menu.flip { right: auto; left: 0; }   /* where there is no room to the left */
 /* on the title's line in the Preflop Lab, no higher than the title */
 .pfl-nodehead .view-menu-btn { padding: 2px 9px; font-size: 10px; }
 .copy-menu .seg { margin: 4px 6px 2px; }
@@ -779,6 +814,10 @@ textarea {
 .why-pop .pr-net { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 5px; }
 .why-pop .pr-net .l { grid-column: 1; white-space: nowrap; color: var(--ink-dim); }
 .why-pop .pr-net .v { grid-column: 2; }
+@media (max-width: 480px) {   /* a phone: no room for the words beside the bar */
+  .why-row { grid-template-columns: 1fr 44px 92px; row-gap: 5px; }
+  .why-row .t { grid-column: 1 / -1; }
+}
 /* one line per combo: name, how often, gains bar, gains, costs, what is left */
 .why-pop .pc-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .why-pop .pc { display: grid; grid-template-columns: 62px 38px 1fr 44px 44px 76px; gap: 8px; align-items: center; padding: 2px 0; font: 11.5px var(--font-data); }
@@ -856,6 +895,14 @@ textarea {
 .htb-h.short .hand-line { font-size: 11px; line-height: 1.35; gap: 6px; }
 .hand-line.off { opacity: .6; }
 .hand-line .hl-lab { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lab-short { display: none; }
+/* three tiles in a row in a narrow panel (a window of 1,280 px) take the
+   compact names: "Bet 7.92 (33%)" needs a panel of 570 px */
+@media (max-width: 1500px) { #hands-content { container: hands / inline-size; } }
+@container hands (max-width: 569px) {
+  .hand-tiles.cols3 .lab-full { display: none; }
+  .hand-tiles.cols3 .lab-short { display: inline; }
+}
 .hand-line .hl-f { flex: none; min-width: 46px; text-align: right; font-weight: 600; }
 .hand-line .hl-ev { flex: none; min-width: 40px; text-align: right; font-weight: 400; opacity: .92; }
 .htb-h.short .hl-f { min-width: 36px; }
@@ -927,12 +974,11 @@ textarea {
 .rep-settings-line { position: relative; }
 #rep-csv { position: absolute; top: -2px; right: 0; }
 #rep-subtitle { padding: 8px 0; line-height: 1.6; }
-.rep-display { margin: 8px 0; width: max-content; max-width: 100%; }
+.rep-display { flex-wrap: wrap; margin: 8px 0; width: max-content; max-width: 100%; }
 .rep-display button { padding: 7px 14px; }
 #rep-controls { padding: 8px 0 10px; border-top: 1px solid var(--line); gap: 8px 16px; align-items: center; }
 .rep-order-controls, .rep-filter-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
-@media (max-width: 480px) {
-  /* a phone: Group by on a line of its own, Sort and its arrow below it */
+@media (max-width: 480px) {   /* a phone: Group by on a line of its own, Sort and its arrow below it */
   .rep-order-controls { flex-wrap: wrap; }
   .rep-order-controls > .rep-sort-label:has(#rep-group) { flex-basis: 100%; }
 }
@@ -1114,16 +1160,15 @@ textarea {
 }
 @media (max-width: 1100px) {
   .reports-layout, .reports-layout.side-hidden { grid-template-columns: 1fr; }
-  .rep-sidebar { position: static; max-height: 350px; }
-  /* with the form open its buttons, the running report and the queue would end up under the report below */
-  .rep-sidebar:has(> .rep-create[open]) { max-height: none; }
-  .rep-sidebar:has(> .rep-create[open]) #rep-library { max-height: 200px; }
+  .rep-sidebar { position: relative; top: auto; max-height: none; }   /* not static: its ◂ is placed in it */
   .rep-rail { position: static; width: auto; flex-direction: row; justify-content: center; padding: 6px 0; }
   .rep-rail span { writing-mode: horizontal-tb; }
-  #rep-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  /* the list scrolls, not the panel: New report needs its whole height */
+  #rep-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: 230px; }
   #rep-viewer .combo-row { min-width: 630px; }
   .rep-section { overflow-x: auto; }
 }
+@media (max-width: 640px) { #rep-features .rep-feat-grid { grid-template-columns: minmax(0, 1fr); } }
 
 
 /* report controls row (Postflop Reports) */
@@ -1196,6 +1241,7 @@ textarea {
   background: var(--panel); border: 1px solid var(--line2); border-radius: 6px;
   padding: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.55);
 }
+#hand-pop.tapped { pointer-events: auto; }   /* a finger closes it there too */
 /* the popup is as wide as its widest tile needs: no action name is cut */
 #hand-pop .hand-line .hl-lab { flex: 1 0 auto; overflow: visible; }
 #hand-pop .hand-tiles { gap: 3px; }
@@ -1215,6 +1261,27 @@ textarea {
 #hand-pop .hth .hl-head .hl-ev { min-width: 26px; }
 #hand-pop .htb.flat { height: 30px; font-size: 10px; padding: 0 7px; }
 #hand-pop .hand-line.hv-main, #hand-pop .htb-h.short .hand-line.hv-main { font-size: 11px; gap: 10px; }
+@media (max-width: 480px) {
+  /* a phone: the tiles under the grid go two in a row, with the compact names */
+  .hand-tiles.cols3 { grid-template-columns: 1fr 1fr; }
+  .lab-full { display: none; }
+  .lab-short { display: inline; }
+  #hands-content .hand-line:not(.hv-main, .hl-head) { font-size: 11px; column-gap: 4px; }
+  #hands-content .hl-f { min-width: 36px; }
+  #hands-content .hl-ev { min-width: 30px; }
+  /* the popup has room for three in a row when they waste none (`fitTiles` in
+     tip_place.js puts two in a row when that is not enough) */
+  #hand-pop .hand-tiles.cols3 { grid-template-columns: 1fr 1fr 1fr; }
+  #hand-pop .hand-tiles.cols3 .hand-tile .hth { padding: 2px 3px; }
+  #hand-pop .hand-tiles.cols3 .hand-lines { padding: 1px 3px 2px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hand-line:not(.hv-main), #hand-pop .hand-tiles.cols3 .hth .hl-head { gap: 3px; }
+  #hand-pop .hand-tiles.cols3 .hth .hl-head { margin-left: 4px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-f { min-width: 30px; }
+  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-ev, #hand-pop .hand-tiles.cols3 .hth .hl-head .hl-ev { min-width: 24px; }
+  /* WHY: the words of a reason under its number, not in a narrow column beside it */
+  #hand-pop .why-pop .pr { grid-template-columns: 96px 44px 1fr; row-gap: 1px; }
+  #hand-pop .why-pop .pr .w { grid-column: 1 / -1; }
+}
 
 .summary-row {
   display: flex; align-items: center; gap: 10px;
@@ -1249,7 +1316,7 @@ textarea {
 /* Filters tab */
 .filter-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .filter-suits {
-  display: flex; align-items: center; gap: 4px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
   margin-bottom: 6px;
 }
@@ -1346,21 +1413,23 @@ textarea {
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }
-#view-browse.players-4 .browse-modes, #view-browse.players-4 .lock-head { flex-wrap: wrap; }
+#view-browse.players-4 .lock-head { flex-wrap: wrap; }
 #view-browse.players-4 .lb-chip { max-width: 100%; }
 #view-browse.players-4 .lb-go { overflow-wrap: anywhere; }
 @media (max-width: 1100px) {
-  #view-browse.players-4 .browse-grid { grid-template-columns: minmax(0, 1fr); }
-  #view-browse.players-4 .matrix-panel { min-width: 0; }
-  #view-browse.players-4 .matrix { grid-template-columns: repeat(13, minmax(0, 1fr)); }
+  /* 0, not auto: a hand grid fitted to a wide window would hold it open */
+  #view-browse .browse-grid { grid-template-columns: minmax(0, 1fr); }
+  #view-browse .matrix-panel { min-width: 0; }
+  #view-browse .matrix { grid-template-columns: repeat(13, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  #view-browse.players-4 .browse-top { gap: 7px; }
-  #view-browse.players-4 .browse-top.has-locks { position: relative; top: auto; }
-  #view-browse.players-4 .browse-modes { gap: 6px 10px; }
-  #view-browse.players-4 #seg-mode button { padding-inline: 10px; }
-  #view-browse.players-4 .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
-  #view-browse.players-4 .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
+  #view-browse .browse-top { gap: 7px; }
+  #view-browse .browse-top.has-locks { position: relative; top: auto; }
+  #view-browse #seg-mode button { padding-inline: 10px; }
+  /* a cell is under 30 px on a phone: sizes that leave the name and the number each its own line */
+  :is(#view-browse, #range-matrix) .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
+  :is(#view-browse, #range-matrix) .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
+  #view-browse .filter-cols { grid-template-columns: minmax(0, 1fr); }
   #view-browse.players-4 .eqchart-wrap { flex-direction: column; }
   #view-browse.players-4 #equity-chart { width: 100%; flex: none; height: 190px; }
   #view-browse.players-4 .eqchart-stats { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1385,6 +1454,19 @@ textarea {
 .bk-head:hover { background: var(--panel2); color: var(--ink); }
 .bk-head.sorted { color: var(--accent); }
 .bk-head i { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+/* a long name takes two lines, so it stays whole and the sorted column keeps its arrow */
+@media (max-width: 1500px) { .bk-head { white-space: normal; } }
+@media (max-width: 480px) {
+  .bk-head { padding: 3px 2px; gap: 3px; }
+  .cmp.multi:not(.four) .cmp-head, .cmp.multi:not(.four) .cmp-row { gap: 0 6px; }
+}
+/* the narrowest phones: the bars stand under their numbers, as with four players,
+   and WHY's line for each combo has narrower columns */
+@media (max-width: 374px) {
+  .why-pop .pc { grid-template-columns: 50px 34px 1fr 42px 42px 66px; gap: 5px; }
+  .cmp.multi:not(.four) .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .cmp.multi:not(.four) .cmp-row .cb { height: 4px; order: 2; }
+}
 .bk-card {
   display: flex; align-items: center; gap: 3px;
   font-family: var(--font-data); font-size: 12px; font-weight: 400;
@@ -1472,6 +1554,11 @@ button.lb-go:hover { background: var(--panel2); }
   background: #fff; color: #111; font: 9px/1 var(--font-disp); letter-spacing: .08em;
 }
 @media (hover: none) { .at-go kbd, .with-keyboard { display: none; } } /* a phone */
+/* a narrow tile: "84.0%" leaves room for the combos */
+@media (max-width: 1500px) {
+  .at-foot { gap: 2px; margin-right: -4px; }
+  .at-pct { letter-spacing: -.03em; }
+}
 
 /* node-lock panel */
 .lock-panel { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -1547,6 +1634,7 @@ button.lb-go:hover { background: var(--panel2); }
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 #tip.show { opacity: 1; }
+#tip.show.tapped { pointer-events: auto; }   /* a finger closes it there too */
 /* aligned label / value rows inside a tip (hand-grid action tables) */
 #tip .tip-rows { display: grid; grid-template-columns: auto auto; column-gap: 14px; margin-top: 3px; }
 #tip .tip-rows span:nth-child(2n) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
@@ -1625,6 +1713,7 @@ button.lb-go:hover { background: var(--panel2); }
 @media (max-width: 980px) {
   #topbar { flex-wrap: wrap; height: auto; min-height: 46px; padding: 4px 12px; row-gap: 0; }
   #tabs { flex-wrap: wrap; }
+  #hdr-right { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
   .tab { white-space: nowrap; }
 }
 @media (max-width: 700px) {
@@ -1860,6 +1949,8 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-ribbon .hist-seg.forced .hist-head span, #pfl-ribbon .hist-seg.forced .hist-chip { opacity: .55; }
 #pfl-ribbon .hist-head .no-chart { color: #c9a45c; text-transform: none; }
 .pfl-source select { font-weight: 600; }
+/* the narrowest phones: a line of its own, so its words are whole */
+@media (max-width: 374px) { .pfl-source { flex-wrap: wrap; gap: 4px 14px; } .pfl-source select { min-width: 100%; } }
 #pfl-source-hint { font-size: 11px; line-height: 1.4; margin: -4px 0 6px; }
 @media (max-width: 1100px) { .pfl-layout { grid-template-columns: 1fr; } }
 
@@ -1879,6 +1970,7 @@ button.lb-go:hover { background: var(--panel2); }
 .pfe-contextual-inputs input, .pfe-contextual-inputs select { width: 100%; min-width: 0; box-sizing: border-box; }
 #pfe-contextual-status { font-variant-numeric: tabular-nums; }
 .pfl-context-note { margin-top: 5px; color: #aaa; line-height: 1.4; }
+.pfl-hand.numbers { font-size: 12px; color: var(--ink); }   /* of a hand that a finger picked */
 .model-evidence { margin: 6px 0; border: 1px solid var(--line2); border-radius: 4px; background: var(--panel2); font-size: 11px; color: var(--ink-dim); }
 .model-evidence summary { cursor: pointer; padding: 6px 8px; line-height: 1.5; overflow-wrap: anywhere; }
 .model-evidence summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -2003,7 +2095,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pfl-position-sizes th { text-align:left; padding:4px 3px; letter-spacing:0; }
 .pfl-position-sizes th:first-child { width:40px; }
 .pfl-position-sizes td { padding:2px 3px; }
-.pfl-position-sizes input { width:100%; min-width:0; box-sizing:border-box; padding:4px; font-size:11px; }
+.pfl-position-sizes input { width:100%; min-width:0; max-width:100%; box-sizing:border-box; padding:4px; font-size:11px; }
 /* Tournament payouts in the Preflop Lab (web/js/preflop_icm.js): an on/off box in the form itself,
    the stage when it is on, and the numbers behind a stage under an "Advanced" opener. */
 .pfl-icm { margin:8px 0; }
@@ -2090,6 +2182,10 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
   .setup-format { flex-wrap: wrap; }
   #view-setup.players-4 #panel-money .field-group:first-of-type { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #view-setup.players-4 #panel-money .field-group:first-of-type > label:first-of-type { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  #view-setup #preset-select { flex: 1 1 150px; }   /* room for its words, else a line of its own */
+  #view-setup .sizes-table :is(th, td) { padding-inline: 3px; }
 }
 .solve-adv { margin-top: 8px; }
 .solve-adv > summary { cursor: pointer; font-size: 11px; color: var(--ink-faint); letter-spacing: .08em; text-transform: uppercase; }
@@ -2183,6 +2279,24 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .bs-browse-points .bs-best, .bs-browse-points b { color: var(--ink); }
 .bs-note { font-size: 10px; }
 .bs-error { color: #ef7878; margin-top: 6px; overflow-wrap: anywhere; }
+/* Setup: a PioSOLVER tree pasted or opened (pio_import.js) */
+.pio-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; overflow-y: auto;
+  border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--font-body); box-shadow: 0 16px 60px #0009; }
+.pio-dialog::backdrop { background: #0009; }
+.pio-dialog h2 { margin-bottom: 8px; font-size: 14px; }
+.pio-dialog p { color: var(--ink-dim); }
+.pio-dialog .bs-error { color: #ef7878; }
+.pio-dialog textarea { display: block; width: 100%; height: 190px; margin-top: 10px; font-size: 11px; }
+.pio-dialog .btn-row { margin-top: 12px; flex-wrap: wrap; }
+.pio-dialog [data-pio="file"] { margin-right: auto; }
+@media (max-width: 480px) {
+  .pio-dialog .btn-row { display: grid; grid-template-columns: 1fr 1fr; }
+  .pio-dialog [data-pio="file"] { grid-column: 1 / -1; margin: 0; }
+}
+.pio-notes { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-dim); font-size: 12px; line-height: 1.5; }
+.pio-notes .model-evidence-link:not(:hover) { color: var(--ink-dim); }
+.pio-missing { margin-top: 4px; color: #e0a43a; }
+.pio-notes[hidden] { display: none; }
 @media (max-width: 900px) { .bs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .report-entry.report-variant { margin-left: 14px; }
 .report-entry.report-variant .report-item { padding: 7px 10px; }
@@ -2261,7 +2375,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 }
 /* Grids: every grid is the same size whatever it shows. Four to a row; a
    narrower window gets fewer on a row instead of smaller grids. */
-.sr-grids { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(max(330px, (100% - 54px) / 4), 1fr)); }
+.sr-grids { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(330px, (100% - 54px) / 4)), 1fr)); }
 .sr-gcard { min-width: 0; container-type: inline-size; }
 .sr-gt { display: flex; align-items: baseline; gap: 10px; margin-bottom: 3px; white-space: nowrap; overflow: hidden; }
 .sr-gt span { font: 600 11px var(--font-disp); letter-spacing: .12em; color: #fff; }
@@ -2441,7 +2555,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-tiles b { font: 500 17px var(--font-data); color: var(--ink); }
 .mh-tiles b em { font: 400 11px var(--font-body); color: var(--ink-dim); font-style: normal; margin-left: 5px; }
 
-.mh-opts { display: inline-flex; align-items: center; gap: 12px; }
+.mh-opts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .mh-opts .seg button { padding: 4px 9px; font-size: 10px; letter-spacing: .08em; }
 .mh-opts .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-dim); cursor: pointer; white-space: nowrap; }
 .mh-opts .chk input { width: auto; margin: 0; accent-color: var(--accent); }
@@ -2511,6 +2625,19 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
   .mh-list th, .mh-list td { padding-left: 5px; padding-right: 5px; }
   .mh-list th { letter-spacing: .1em; }
   .mh-list td.net, .mh-list th.net { padding-right: 9px; }
+}
+/* narrower still: a column's name takes a second line before the list sticks out */
+@media (max-width: 1360px) {
+  .mh-list:not(.mh-leaks) th { white-space: normal; vertical-align: bottom; }
+  .mh-list th button[data-sort] { text-align: inherit; }
+  .mh-list .mh-solve .mh-bar { width: 90px; }
+}
+/* an upright tablet: no date, as on a phone, and long words go on in a second line */
+@media (min-width: 761px) and (max-width: 980px) {
+  .mh-list:not(.mh-leaks) > thead th:nth-child(2), .mh-list:not(.mh-leaks) > tbody > tr.mh-row > td:nth-child(2) { display: none; }
+  .mh-list:not(.mh-leaks) > tbody > tr.mh-row > td:nth-child(8) { white-space: normal; min-width: 71px; }
+  .mh-list:not(.mh-leaks) .mh-solve { flex-wrap: wrap; gap: 3px 7px; }
+  .mh-list:not(.mh-leaks) .mh-solve .mh-bar-t { margin-left: 0; }
 }
 .mh-list .nw, .mh-open .nw { white-space: nowrap; }
 .mh-list .ok, .mh-open .ok { color: #5ca75f; }
@@ -3188,9 +3315,22 @@ button.lh-step:hover { border-color: var(--accent); }
 #tip .mh-tip > span:not(:nth-child(4n + 1)) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .mh-tip > span { white-space: nowrap; }
 #tip .mh-tip > span.me { font-weight: 600; }
-@media (max-width: 1100px) {
+/* the list of hands needs up to 960 px, so the sessions stand above it here,
+   in one row: many of them would push it far down */
+@media (max-width: 1260px) {
   .mh { grid-template-columns: minmax(0, 1fr); }
   .mh-side { position: static; max-height: none; }
+}
+@media (min-width: 761px) and (max-width: 1260px) {
+  .mh-side { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 0 10px; }
+  .mh-side > * { grid-column: 1 / -1; }
+  .mh-side > .mh-drop { grid-area: 2 / 1; padding: 8px; }
+  .mh-side > #mh-live-open { grid-area: 2 / 2; margin: 0; }
+  .mh-drop br { display: none; }
+  #mh-sessions { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .mh-lib { flex: 0 0 auto; min-width: 190px; max-width: 300px; margin: 0; }
+}
+@media (max-width: 1100px) {
   .mh-main { overflow-x: auto; }
   .mh-open .hd, .mh-open .st { grid-template-columns: 66px minmax(0, 1fr) 100px 200px 72px; }
   .mh-table { max-width: 560px; }
@@ -3310,9 +3450,13 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-drop br { display: none; }
   #mh-sessions { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 2px 12px; }
   #mh-sessions::-webkit-scrollbar { display: none; }
-  .mh-lib { flex: 0 0 auto; min-width: 156px; max-width: 78%; margin: 0; padding: 9px 26px 9px 11px; border-radius: 10px; }
+  .mh-lib { flex: 0 0 auto; min-width: 156px; max-width: 78%; margin: 0; padding: 9px 32px 9px 11px; border-radius: 10px; }
   .mh-del { opacity: .7; width: 26px; height: 26px; }
   .mh-main { padding: 12px 12px 14px; overflow-x: visible; }
+  /* the progress of a check: the bar takes what STOP leaves, the words go under them */
+  .mh-prog.on { display: flex; flex-wrap: wrap; gap: 6px 9px; }
+  .mh-prog.on .mh-progbar { flex: 1 1 60px; width: auto; }
+  .mh-prog.on > span:last-child { flex: 1 0 100%; }
   .mh-short, .mh-tiles { border-radius: 10px; }
   .mh-tiles div { padding: 8px 9px; }
   .mh-tiles b { font-size: 16px; }
@@ -3412,6 +3556,8 @@ button.lh-step:hover { border-color: var(--accent); }
 .pr-box .lk .btn { width: 100%; padding: 4px 6px; }
 .pr-box .lks.all { max-height: 420px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
 .pr-list td.dim { color: var(--ink-dim); }
+/* the long column names take a second line before the table sticks out of the window */
+@media (max-width: 900px) { .pr-list th { white-space: normal; vertical-align: bottom; } }
 
 .pr-head { display: flex; align-items: flex-start; gap: 18px; padding-bottom: 10px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
 .pr-head .t { min-width: 0; }
@@ -3560,6 +3706,7 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-say .acts .n { font-size: 11.5px; }
   .mh-say .acts > b { font-size: 9px; letter-spacing: 0; }
   .pr-go .btn.sm { letter-spacing: .03em; font-size: 10px; white-space: nowrap; }
+  .pr-box .f .seg button { letter-spacing: 0; padding: 0 2px; }
 }
 
 /* READ THE PLAYER (reads.js): the stranger's hands on the left; beside them the

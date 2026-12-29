@@ -29,11 +29,13 @@ a finished solver from three hooks: a postflop solve that ends "done" on a
 flop, each flop a plain report solved (`solve_board`, never a sweep or one
 with a villain), and each flop My Hands solved (`run_job`, before the walk).
 `own_example` keeps it only when it is a plain solve (no locks, profile
-locks, trust dial, fits or ICM), accurate to 1% of the pot
+locks, trust dial, fits or ICM), with bet sizes the pool's check knows
+(`OwnTree::check`: `a300` is not one), accurate to 1% of the pot
 (`OWN_MAX_EXPLOIT`), and its ranges are a kept Lab situation's: the server
 keeps what `/api/preflop/export` handed out while the switch is on
 (`note_export`, `PreflopSolver::share_situation`: a plain Lab solve only, 50
-rounds or more) and matches class weights, pot and stack
+rounds or more; `is_plain_solve`: no lock, and none taken off since it was last
+solved) and matches class weights, pot and stack
 (`Situation::matches`), so typed, pasted or edited ranges and the charts
 never match, which is how the dataset's promise (no outside ranges) holds.
 My Hands names its Lab export in `job.lab` (set by CHECK; `nameLab` in

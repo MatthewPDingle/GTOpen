@@ -3,7 +3,7 @@
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
 import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
-import { initRangeCopy } from './range_copy.js';
+import { initRangeCopy, toRoom } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
@@ -27,6 +27,8 @@ import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
+import { isPioTree } from './pio_tree.js';
+import { pioImport } from './pio_import.js';
 import { layoutConvergence, nearestCheckPoint, formatCheckExploit, placeCallout } from './convergence_chart.js';
 
 const $ = id => document.getElementById(id);
@@ -288,8 +290,22 @@ $('seg-players').addEventListener('click', async e => {
 $('range-clear').addEventListener('click', () => editor.clear());
 $('range-all').addEventListener('click', () => editor.fillAll());
 $('range-apply-text').addEventListener('click', async () => {
+  const text = $('range-text').value;
+  if (isPioTree(text)) return void pio.take(text);
   await editor.applyText();
   refreshSession();
+});
+// a whole PioSOLVER tree pasted into the range box is opened as one
+$('range-text').addEventListener('paste', e => {
+  const text = e.clipboardData?.getData('text/plain') || '';
+  if (!isPioTree(text)) return;
+  e.preventDefault();
+  pio.take(text);
+});
+const pio = pioImport({
+  // the ranges this page starts with may still be on their way
+  apply: async spot => { await rangesReady.catch(() => {}); await applySpotToSetup(spot, { from: 'the PioSOLVER tree' }); },
+  parseRange: text => api.parseRange(text), panel: $('panel-ranges'), toast,
 });
 
 // Range presets are Preflop Lab exports: each one restores both ranges,
@@ -312,19 +328,20 @@ function refreshPresetDropdown() {
     o.disabled = true;
     o.textContent = 'SEND TO POSTFLOP in the Preflop Lab saves spots here';
     sel.appendChild(o);
-    return;
   }
   labs.forEach((sp, i) => {
     const o = document.createElement('option');
     o.value = `pfl:${i}`; o.textContent = sp.name;
     sel.appendChild(o);
   });
+  sel.append(document.createElement('hr'), new Option('PioSOLVER tree\u2026', 'pio'));
 }
 refreshPresetDropdown();
 $('preset-select').addEventListener('change', async () => {
   const sel = $('preset-select');
   const v = sel.value;
   sel.value = '';
+  if (v === 'pio') pio.show();
   if (!v.startsWith('pfl:')) return;
   const sp = pflSpots()[+v.slice(4)];
   if (!sp) return;
@@ -385,6 +402,7 @@ async function restoreLabContext() {
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
  *  Also remembered so BUILD TREE hands the preflop line to Browse's ribbon. */
 async function applyExportedSpot(ex) {
+  pio.hideNotes();
   setSetupPlayers(2);
   $('cfg-pot').value = ex.pot_bb;
   $('cfg-stack').value = ex.eff_stack_bb;
@@ -415,6 +433,7 @@ async function applyExportedSpot(ex) {
 /** Load a three-player Preflop Lab export into SETUP: the three ranges, seat
  *  names, stacks, pot and rake, with Players on 3. The board stays as it is. */
 async function applyExportedThreeWay(ex) {
+  pio.hideNotes();
   setSetupPlayers(3);
   const num = x => +(+x).toFixed(2);
   $('cfg-pot').value = num(ex.pot_bb);
@@ -493,6 +512,7 @@ function rangeFor(i) {
 
 /** `ranges` and `from` as in applySpotToSetup. */
 async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
+  pio.hideNotes();
   const n = spotPlayerCount(spot);
   fillSeatFields(spot);
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
@@ -521,6 +541,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
  *  restore at the bottom of this file. */
 async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
+  pio.hideNotes();
   if (isMultiway(spot)) {
     setSetupPlayers(spotPlayerCount(spot));
     await fillMultiwayForm(spot, { ranges, from });
@@ -1412,6 +1433,7 @@ for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'input
 }
 function busyOnSetup() {
   return pointerDown || Date.now() - lastTouch < HANDS_OFF || state.drift || state.building ||
+    !!document.querySelector('dialog[open]') || // the window for a PioSOLVER tree
     /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 }
 function maybeOpenBrowse(st) {
@@ -1967,7 +1989,7 @@ function syncViewMenu() {
 viewMenuBtn.addEventListener('click', () => {
   const open = viewMenu.classList.toggle('hidden') === false;
   viewMenuBtn.classList.toggle('open', open);
-  if (open) syncViewMenu();
+  if (open) { syncViewMenu(); toRoom(viewMenu); }
 });
 viewMenu.querySelectorAll('.vm-item').forEach(b =>
   b.addEventListener('click', (e) => {
@@ -2048,6 +2070,7 @@ initPreflopLab({
 // `ranges: false` leaves the range editor alone (the same spot again with
 // other sizes); `from` is what undo calls the spot (putRanges).
 async function applySpot(spot, board, { ranges = true, from } = {}) {
+  pio.hideNotes();
   setSetupPlayers(2); // reports and hands are two-player spots
   setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
