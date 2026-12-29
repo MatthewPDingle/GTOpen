@@ -166,6 +166,14 @@ export const api = {
    *  labels the other player's hands. Two-player spots only. */
   why: (path, target, groups) => req('POST', '/api/why', { path, target, groups }),
   whyProgress: () => req('GET', '/api/why/progress'),
+  /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
+   *  { path, solve, menus, by_itself }. By itself only what takes a moment
+   *  starts. Two-player spots only. */
+  resize: ask => req('POST', '/api/resize', ask),
+  resizeStatus: () => req('GET', '/api/resize'),
+  resizeStop: id => req('POST', '/api/resize/stop', { id }),
+  /** A node of one of those solves, in the shape of `node`. */
+  resizeNode: (id, row, path) => req('POST', '/api/resize/node', { id, row, path }),
   pfBuild: (cfg, model, expected) => {
     const q = new URLSearchParams();
     if (model) q.set('multiway_model', model);

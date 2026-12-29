@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.99.0 - 2026-12-29
+## 1.100.0 - 2026-12-29
 
 - Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.
 - It says "unsaved" as soon as the game is solved on, locked or changed, in whatever window that happens, and when its file was deleted or replaced. A page you come back to looks by itself. If its game was closed meanwhile, it says so then and not at your next click.

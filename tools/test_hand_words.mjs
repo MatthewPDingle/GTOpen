@@ -216,7 +216,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, timeLeft, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace, noEnd } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace, noEnd } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -258,10 +258,6 @@ assert.equal(timeline(byId('9003')).length, 1);
 
   assert.equal(cleanName('NL100 6 Dec 2026'), 'NL100 6 Dec 2026');
   assert.equal(cleanName('  a/b\\c: "d"  '), 'a b c d');
-  assert.equal(timeLeft(0), '');
-  assert.equal(timeLeft(50), 'about a minute left');
-  assert.equal(timeLeft(1000), 'about 17 min left');
-  assert.equal(timeLeft(3 * 3600), 'about 3.0 hours left');
   // a running check in words: the pace, how long it has run, and the top bar's line
   assert.equal(paceText(0), '');
   assert.equal(paceText(0.2), '0.2 s a flop');

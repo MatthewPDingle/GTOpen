@@ -382,7 +382,7 @@ The pre-solved GTO charts and decisions with no strategy have no lock editor.
   each belong to their own revision, even when a model reset leaves zero
   iterations.
 - SAVED OR NOT is the server's word (`crates/server/src/preflop_saved.rs`, server
-  level 62): `status` and `session` have `saved`, the name of the save that holds
+  level 63): `status` and `session` have `saved`, the name of the save that holds
   the game exactly as it is now, or null. It goes by the revision, which every
   solve, lock and change of the table moves on, not by the number of iterations: a
   solve after a lock can end at the round the save was made at. And it goes by the
