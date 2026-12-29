@@ -366,13 +366,13 @@ the bettor's name ("Find best size JsTh6d BB").
 
 Under it, "Other bet sizes" (`web/js/resize.js`) solves on from the decision on
 screen with other sizes for the player to act: one solve per word typed, a plus
-puts sizes in one menu ("33+75"). Two players only. Engine:
-`solver/src/resize.rs`; server: `server/src/resize.rs` (`GET` / `POST
-/api/resize`, `/stop`, `/node`).
+puts sizes in one menu ("33+75"). Two players since server level 61, three
+since level 75. See `solver/src/resize.rs`, `solver/src/multiway/resize.rs`
+and `server/src/resize.rs` (`GET` / `POST /api/resize`, `/stop`, `/node`).
 
 It is not "find best size", which solves the whole game once per size with the
 report runner (`sweep.rs`), so both players get to every decision as they would
-with that size. Here both ranges stay as they get there in the solve. That is
+with that size. Here all ranges stay as they get there in the solve. That is
 quick on a turn or river, works at any decision and shows the result in place,
 but it compares sizes at this decision only. The tip on the box's "?" says so (the
 owner wants such notes in a tip, not on the page) and must keep saying it: never
@@ -385,17 +385,34 @@ call the box's number the exploitability of the game.
   its EVs can be put next to those of `/api/node`. Only the first decision gets
   the typed sizes, exactly as typed (no added all-in). With the solve's own
   sizes it gives the solve's own answer (`tests/resize.rs`).
-- It refuses, with a sentence, what it would get wrong: a lock at or below the
-  decision (on the card of its suit group too), locks that changed since the
-  last solve, an unfinished "Least exploitable" lock, any player model (it
-  plays at the decisions of this solve only), a line behind a step that is
-  hardly ever taken (`rare_step`), a size that is no bet there and too little
-  memory. A lock above the decision is in the ranges.
+- `MwSolver::branch_at` replays how much each player has put in and faced.
+  Short all-ins, the right to raise again and side pots carry over. A folded
+  player's cards still count in the mass of compatible deals. The root
+  board, history and hand weights in SHOW belong to the line being browsed.
+- Manual locks keep each hand's exact frequencies, including on equivalent
+  cards. Keep every hand with positive reach for a player with a lock here
+  or below. A lock above the decision is in the arriving ranges. One on another
+  line has no effect here. A lock at the decision requires the same actions.
+  A lock below follows the action by amount. Every requested menu must keep
+  that action, even if its slot changes. Reject the whole request up front
+  if a lock would be lost. Locks moved since solving, unfinished "Least
+  exploitable" locks, hardly played steps, impossible bets and too little
+  memory still give a reason to the caller.
+- Heads-up, solve each menu with manual locks first. Then apply the model to
+  that play, including the price and initiative on entry, and learn the
+  response at the same trust setting. Manual locks take precedence. As in
+  Browse, EV is against the read; at partial trust both the stopping check and
+  the local gap are for the game with the trust setting. A hand that stops
+  mixing stops moving with the model, so build the read in full precision
+  on both devices when it fits. If RAM or `SOLVER_COMPRESS=1` calls for
+  16-bit storage, learn the baseline on the processor on both builds. The
+  card can still solve the response to those locks.
 - Accuracy is 0.15% of the pot at the decision. Two rows, or a row and the
   loaded solve, are level when their EVs are closer than the two gaps together.
   The loaded solve's gap is measured at the decision, not taken from its
   accuracy over the whole game: it can be far larger on a rare line.
-- `state` in a node's reply names the solve as it stands (`resize::standing`):
+- `solve` and `state` in `/api/node` and `/api/mw/node` name the open spot
+  and how it stands (`resize::standing` and `multiway_api::standing`):
   a new spot, a solve that ended and every lock edit give a new one. The page
   uses numbers only while it is the same as in the view on screen, and the
   server lets go of its solves when it changes.
@@ -416,10 +433,16 @@ call the box's number the exploitability of the game.
   decision, a lock edit and a line opened from a report or Practice go back by
   themselves (`leaveSizes`). The server holds the solves of its newest request
   only; SHOW has another one solved again and the table stays.
-- It solves on the processor. The card's solver was never tried on a tree that
-  starts in the middle of a street or with IP to act.
+- A GPU build tries the card for large flops and turns. Rivers, small trees,
+  PCFR+ and `SOLVER_GPU=0` stay on the processor. Both devices use the same
+  stopping plan. A failed card run can finish on the processor. STOP also
+  leaves the queue for the card. The row's `gpu` is true when the card
+  finished every pass.
 - Tests: `cargo test --release -p solver --test resize` (some minutes),
   `cargo test --release -p server resize::`, `node tools/test_resize.mjs`.
+  With the card free, run `cargo test --release --features gpu -p server
+  --bin gto-server resize::solve::tests:: -- --ignored --test-threads=1
+  --nocapture` for parity, cancellation and timings.
 
 ## Files of the page, site data and messages
 

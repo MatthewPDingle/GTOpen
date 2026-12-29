@@ -671,6 +671,9 @@ impl Solver {
         let bounty: Vec<f64> = lam.iter().map(|&l| l * scale).collect();
         let idx = walk.node_idx;
         self.take_lock(idx);
+        if self.model.is_some() && self.read_villain().is_none() {
+            self.model = None;
+        }
         self.locks_moved = true;
         self.fits.insert(
             idx,

@@ -178,7 +178,7 @@ export const api = {
   whyProgress: () => req('GET', players === 3 ? '/api/mw/why/progress' : '/api/why/progress'),
   /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
    *  { path, solve, menus, by_itself }. By itself only what takes a moment
-   *  starts. Two-player spots only. */
+   *  starts. The solve name identifies the two- or three-player session. */
   resize: ask => req('POST', '/api/resize', ask),
   resizeStatus: () => req('GET', '/api/resize'),
   resizeStop: id => req('POST', '/api/resize/stop', { id }),

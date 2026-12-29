@@ -7,31 +7,40 @@
 //! request is worked on. STOP ends it, and the menus that are done stay. A
 //! solve that starts, a changed lock or another spot ends it too, and all its
 //! answers go.
-//!
-//! The solves run on the processor: a branch starts in the middle of a street
-//! with either player to act, which the card's solver was never tried on.
+
+#[cfg(test)]
+mod http;
+mod solve;
 
 use std::{
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
 };
 
-use axum::{extract::State, Json};
+use axum::{
+    extract::State,
+    routing::{get, post},
+    Json, Router,
+};
 use serde::{Deserialize, Serialize};
 use solver::{
-    check_plan::CheckPlan,
+    multiway::{
+        query::MwNodeView,
+        resize::{MwBranch, MwResized},
+        MwSolver,
+    },
     query::{ActionView, PathStep},
     resize::{Branch, Resized},
     tree::{parse_sizes, BetSize},
     warm::WARM_CLOCK,
-    NodeView, Solver,
+    NodeView, Solver, Storage,
 };
 
 use crate::{
-    bad_request, browse_lock, lock_unpoisoned,
+    bad_request, browse_lock, lock_unpoisoned, multiway_api as mw,
     practice::named_solve,
     share,
     sweep::{warm_enabled, WARM_REACH},
@@ -52,6 +61,13 @@ const SIZES: usize = 5;
 /// is just below it, a flop above.
 const BY_ITSELF: u64 = 4_000_000;
 
+pub(crate) fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/api/resize", get(status).post(start))
+        .route("/api/resize/stop", post(stop))
+        .route("/api/resize/node", post(node))
+}
+
 #[derive(Default)]
 pub(crate) struct ResizeState {
     /// Id of the request that is worked on, 0 when none is any more.
@@ -64,8 +80,10 @@ impl ResizeState {
     /// End the work and drop the answers (the spot is going, or a solve
     /// starts and wants the machine).
     pub(crate) fn forget(&self) {
+        let mut job = lock_unpoisoned(&self.job);
         self.newest.store(0, Ordering::SeqCst);
-        *lock_unpoisoned(&self.job) = Job::default();
+        job.stop.store(true, Ordering::Relaxed);
+        *job = Job::default();
     }
 
     /// True while sizes are being compared.
@@ -88,22 +106,28 @@ impl ResizeState {
     /// MB of the menus that are held to be shown.
     pub(crate) fn held_mb(&self) -> f64 {
         let job = lock_unpoisoned(&self.job);
-        job.kept.iter().flatten().map(|r| mb_of(&r.solver)).sum()
+        job.kept.iter().flatten().map(|r| r.mb()).sum()
     }
 
-    /// End the work, or only that of request `id`. The menus that are done
-    /// stay.
-    fn end(&self, id: Option<u64>) {
+    /// Cancel the previous worker and reserve the next id under one lock.
+    /// In particular a late STOP cannot strand a worker in the card queue.
+    fn replace(&self) -> u64 {
         let mut job = lock_unpoisoned(&self.job);
-        if id.is_some_and(|id| !job.status.running || job.status.id != id) {
-            return;
+        if job.status.running {
+            job.status.error = TAKEN_OVER.into();
         }
-        self.newest.store(0, Ordering::SeqCst);
-        if job.status.running && id.is_none() {
-            job.status.error = TAKEN_OVER.into(); // read by that window only
+        job.end();
+        let id = self.ids.fetch_add(1, Ordering::SeqCst) + 1;
+        self.newest.store(id, Ordering::SeqCst);
+        id
+    }
+
+    fn end(&self, id: u64) {
+        let mut job = lock_unpoisoned(&self.job);
+        if job.status.running && job.status.id == id {
+            self.newest.store(0, Ordering::SeqCst);
+            job.end();
         }
-        job.status.running = false;
-        job.status.exploit_pct = None;
     }
 
     fn is_newest(&self, id: u64) -> bool {
@@ -127,11 +151,19 @@ struct Job {
     /// Somebody pressed for it (see `ResizeRequest::by_itself`).
     wanted: bool,
     /// The solved menus, in the order of `ResizeStatus::rows`.
-    kept: Vec<Option<Arc<Resized>>>,
+    kept: Vec<Option<Arc<Game>>>,
+    stop: Arc<AtomicBool>,
     from: Option<From>,
 }
 
 impl Job {
+    /// End the work. The menus that are done stay.
+    fn end(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.status.running = false;
+        self.status.exploit_pct = None;
+    }
+
     /// Let go of the solves; what they came to stays.
     fn make_room(&mut self) {
         self.kept.clear();
@@ -159,6 +191,7 @@ pub(crate) fn standing(app: &AppState) -> Option<String> {
 /// The decision a job is about, and how the solve stood it was read from.
 #[derive(Clone)]
 struct From {
+    three: bool,
     state: String,
     path: Vec<PathStep>,
 }
@@ -167,6 +200,9 @@ impl From {
     /// The open solve still stands like that. Never call this with the job
     /// locked: a solve that starts locks the session first and the job second.
     fn holds(&self, app: &AppState) -> bool {
+        if self.three {
+            return mw::still_open(&self.state);
+        }
         !lock_unpoisoned(&app.status).busy() && standing(app).as_ref() == Some(&self.state)
     }
 }
@@ -177,17 +213,22 @@ impl From {
 struct Bets {
     actions: Vec<String>,
     freqs: Vec<f64>,
+    /// Two different amounts can round to the same Browse label.
+    #[serde(skip)]
+    amounts: Vec<f64>,
 }
 
 impl Bets {
     fn of((actions, freqs): (Vec<ActionView>, Vec<f64>)) -> Bets {
-        let (actions, freqs) = actions
-            .into_iter()
-            .zip(freqs)
-            .filter(|(a, _)| a.kind == "bet" || a.kind == "raise")
-            .map(|(a, f)| (a.label, f))
-            .unzip();
-        Bets { actions, freqs }
+        let mut bets = Bets::default();
+        for (a, f) in actions.into_iter().zip(freqs) {
+            if a.kind == "bet" || a.kind == "raise" {
+                bets.amounts.push(a.amount);
+                bets.actions.push(a.label);
+                bets.freqs.push(f);
+            }
+        }
+        bets
     }
 }
 
@@ -212,6 +253,9 @@ pub(crate) struct ResizeStatus {
     ev: f64,
     gap: f64,
     own: Bets,
+    /// Rebuild the model from the play with each menu, then answer it.
+    model: bool,
+    answering: bool,
     rows: Vec<Row>,
     /// Index of the row with the highest EV.
     best: Option<usize>,
@@ -233,6 +277,8 @@ struct Row {
     tie: bool,
     /// Still held, so it can be shown.
     kept: bool,
+    /// Both stages, when there is a model, finished on the card.
+    gpu: bool,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +300,8 @@ pub(crate) struct ResizeRequest {
 /// A name and the sizes it stands for.
 type Menu = (String, Vec<BetSize>);
 
+pub(crate) const RUNNING: &str =
+    "A solve is running. Other bet sizes can be compared when it stops or finishes.";
 const TAKEN_OVER: &str = "Another window asked for something else, so this ended.";
 const REPLACED: &str = "Something else was asked for, or the solve has changed.";
 const GONE: &str = "These sizes are gone: the solve has changed, or others were compared since.";
@@ -269,33 +317,153 @@ pub(crate) fn room_mb(in_use_mb: f64) -> f64 {
 }
 
 fn mb_of(solver: &Solver) -> f64 {
-    (solver.arena_bytes() + solver.spot.tree_bytes()) as f64 / 1e6
+    let locks: usize = solver.locks.values().map(Vec::len).sum();
+    (solver.arena_bytes() + solver.spot.tree_bytes() + locks as u64 * 4) as f64 / 1e6
 }
 
-/// Build one menu's tree if it fits in memory; it comes with the MB its solve
-/// will take.
-fn build(branch: &Branch, sizes: &[BetSize], room: f64) -> Result<(solver::Spot, f64), String> {
+fn mw_mb(solver: &MwSolver) -> f64 {
+    let locks: usize = solver.locks.values().map(Vec::len).sum();
+    (solver.arena_bytes() + solver.spot.tree.bytes() + locks as u64 * 4) as f64 / 1e6
+}
+
+/// The worker keeps only the decision. Nothing holds the session's solver
+/// once its value at that decision has been read.
+enum Parent {
+    Two(Arc<Mutex<Solver>>),
+    Three(Arc<Mutex<MwSolver>>),
+}
+
+enum Decision {
+    Two(Arc<Branch>),
+    Three(Arc<MwBranch>),
+}
+
+enum Game {
+    Two(Box<Resized>),
+    Three(Box<MwResized>),
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Shown {
+    Two(NodeView),
+    Three(MwNodeView),
+}
+
+impl Game {
+    fn mb(&self) -> f64 {
+        match self {
+            Self::Two(r) => mb_of(&r.solver),
+            Self::Three(r) => mw_mb(&r.solver),
+        }
+    }
+
+    fn bets(&self) -> Result<Bets, String> {
+        match self {
+            Self::Two(r) => r.plays(),
+            Self::Three(r) => r.plays(),
+        }
+        .map(Bets::of)
+    }
+
+    fn view(&self, path: &[PathStep]) -> Result<Shown, String> {
+        match self {
+            Self::Two(r) => r.view(path).map(Shown::Two),
+            Self::Three(r) => r.view(path).map(Shown::Three),
+        }
+    }
+
+    fn value(&mut self, player: usize) -> Result<(f64, f64), String> {
+        match self {
+            Self::Two(r) => {
+                r.solver.ensure_symmetric();
+                let w = r.worth()?;
+                Ok((w.ev[player], w.gap))
+            }
+            Self::Three(r) => {
+                r.solver.ensure_symmetric();
+                let w = r.worth()?;
+                Ok((w.ev[player], w.gap))
+            }
+        }
+    }
+}
+
+impl Decision {
+    fn about(&self) -> (u8, f64, bool) {
+        match self {
+            Self::Two(b) => (b.player, b.pot, b.has_model()),
+            Self::Three(b) => (b.player, b.pot, false),
+        }
+    }
+
+    fn takes(&self, sizes: &[BetSize]) -> Result<(), String> {
+        match self {
+            Self::Two(b) => b.takes(sizes),
+            Self::Three(b) => b.takes(sizes),
+        }
+    }
+}
+
+/// A tree before its solver arenas are allocated. The first menu also
+/// serves as a probe for memory and work when the page asks by itself.
+struct Built {
+    mb: f64,
+    work: u64,
+    start: Box<dyn FnOnce() -> Game + Send>,
+}
+
+fn build(branch: &Decision, sizes: &[BetSize], room: f64) -> Result<Built, String> {
     let too_big = || {
         format!(
-            "This needs more memory than is free now ({room:.0} MB). Try it on a later street, or with fewer sizes in Setup."
-        )
+        "This needs more memory than is free now ({room:.0} MB). Try it on a later street, or with fewer sizes in Setup."
+    )
+    };
+    let error = |e: String| {
+        if e.contains("max_nodes") || e.contains("over the budget") {
+            too_big()
+        } else {
+            e
+        }
     };
     let nodes = (room * 1e6 / crate::TREE_BYTES_PER_NODE) as usize;
-    let spot = branch
-        .spot(Some(sizes), Some(nodes.max(1000)))
-        .map_err(|e| {
-            if e.contains("max_nodes") {
-                too_big()
-            } else {
-                e
+    let limit = Some(nodes.clamp(1000, mw::MAX_NODES));
+    let policy = crate::batch_storage_policy();
+    let built = match branch {
+        Decision::Two(b) => {
+            let spot = b.spot(Some(sizes), limit).map_err(error)?;
+            let b = b.clone();
+            let need = |storage| (b.solve_bytes(&spot, storage) + spot.tree_bytes()) as f64 / 1e6;
+            // A model moves only mixed hands. Rounding a small share to
+            // zero can change the read even when the baseline EV agrees.
+            let storage = match policy {
+                crate::StoragePolicy::Auto if b.has_model() && need(Storage::F32) <= room => {
+                    Storage::F32
+                }
+                _ => policy.budget_storage(),
+            };
+            Built {
+                mb: need(storage),
+                work: spot.tree.data_size.iter().sum::<u64>() * if b.has_model() { 2 } else { 1 },
+                start: Box::new(move || Game::Two(Box::new(b.solver(spot, storage)))),
             }
-        })?;
-    let storage = crate::storage_from_env();
-    let mb = (spot.arena_bytes_for(storage) + spot.tree_bytes()) as f64 / 1e6;
-    if mb > room {
+        }
+        Decision::Three(b) => {
+            let spot = b.spot(Some(sizes), limit).map_err(error)?;
+            let b = b.clone();
+            let storage = policy.budget_storage();
+            Built {
+                mb: (b.solve_bytes(&spot, storage) + spot.tree.bytes()) as f64 / 1e6,
+                // pricing two opponents is dearer than one
+                work: spot.tree.data_size.iter().sum::<u64>() * 3,
+                start: Box::new(move || Game::Three(Box::new(b.solver(spot, storage)))),
+            }
+        }
+    };
+    if built.mb > room {
         return Err(too_big());
     }
-    Ok((spot, mb))
+    Ok(built)
 }
 
 /// The menus of a request, read.
@@ -319,24 +487,30 @@ pub(crate) async fn start(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ResizeRequest>,
 ) -> Result<Json<ResizeStatus>, ApiError> {
-    let (solver, name) = named_solve(&state)?;
-    let stands = standing(&state).filter(|_| req.solve.as_ref().is_none_or(|s| *s == name));
-    let Some(stands) = stands else {
+    let (solver, name, stands) = match named_solve(&state) {
+        Ok((solver, name)) => {
+            if lock_unpoisoned(&state.status).busy() {
+                return Err(conflict(RUNNING));
+            }
+            (Parent::Two(solver), name, standing(&state))
+        }
+        Err(_) => {
+            let (s, name, stands) = mw::resize_source(&state)?;
+            (Parent::Three(s), name, Some(stands))
+        }
+    };
+    let Some(stands) = stands.filter(|state| {
+        state.starts_with(&format!("{name}/")) && req.solve.as_ref().is_none_or(|s| *s == name)
+    }) else {
         return Err(conflict("Another spot was opened since then."));
     };
-    if lock_unpoisoned(&state.status).busy() {
-        return Err(conflict(
-            "A solve is running. Other bet sizes can be compared when it stops or finishes.",
-        ));
-    }
     let menus = menus_of(&req.menus).map_err(bad_request)?;
     if req.by_itself && share::busy(&state) {
         return Ok(Json(ResizeStatus::default()));
     }
-    state.resize.end(None);
-    let id = state.resize.ids.fetch_add(1, Ordering::SeqCst) + 1;
-    state.resize.newest.store(id, Ordering::SeqCst);
+    let id = state.resize.replace();
     let from = From {
+        three: matches!(solver, Parent::Three(_)),
         state: stands,
         path: req.path,
     };
@@ -352,62 +526,120 @@ pub(crate) async fn start(
 fn begin(
     app: &Arc<AppState>,
     id: u64,
-    solver: &Mutex<Solver>,
+    solver: &Parent,
     from: From,
     menus: Vec<Menu>,
     wanted: bool,
 ) -> Result<ResizeStatus, ApiError> {
-    let (branch, own, held) = {
-        let mut s = browse_lock(solver);
-        if s.iteration == 0 {
-            return Err(bad_request("Solve this spot first."));
+    let (branch, own, held) = match solver {
+        Parent::Two(s) => {
+            let mut s = browse_lock(s);
+            if s.iteration == 0 {
+                return Err(bad_request("Solve this spot first."));
+            }
+            s.ensure_symmetric();
+            if let Some(rare) = s.rare_step(&from.path).map_err(bad_request)? {
+                return Err(bad_request(never_solved(&s, &rare)));
+            }
+            let branch = s.branch_at(&from.path).map_err(bad_request)?;
+            let own = Bets::of(s.action_shares(&from.path, &[]).map_err(bad_request)?);
+            (Decision::Two(Arc::new(branch)), own, mb_of(&s))
         }
-        s.ensure_symmetric();
-        if let Some(rare) = s.rare_step(&from.path).map_err(bad_request)? {
-            return Err(bad_request(never_solved(&s, &rare)));
+        Parent::Three(s) => {
+            let mut s = mw::handler_lock(s);
+            if s.iteration == 0 {
+                return Err(bad_request("Solve this spot first."));
+            }
+            s.ensure_symmetric();
+            if let Some(rare) = s.rare_step(&from.path).map_err(bad_request)? {
+                let street = ["flop", "turn", "river"][(rare.street as usize).min(2)];
+                return Err(bad_request(format!(
+                    "Nothing after \"{}\" on the {street} is solved: {} takes it only {:.1}% of the time. \
+                     To study this line, give that action some weight in NODE LOCKING on the {street} and solve again.",
+                    rare.action,
+                    s.seat_name(rare.player as usize),
+                    rare.share * 100.0
+                )));
+            }
+            let branch = s.branch_at(&from.path).map_err(bad_request)?;
+            let own = Bets::of(branch.plays(&s));
+            (Decision::Three(Arc::new(branch)), own, mw_mb(&s))
         }
-        let branch = s.branch_at(&from.path).map_err(bad_request)?;
-        let own = Bets::of(s.action_shares(&from.path, &[]).map_err(bad_request)?);
-        (Arc::new(branch), own, mb_of(&s))
     };
+    let (player, pot, model) = branch.about();
     // a size that is no bet here is said before anything starts: the ones
     // after it would never be solved
     for (_, sizes) in &menus {
         branch.takes(sizes).map_err(bad_request)?;
     }
-    if wanted && app.resize.is_newest(id) {
+    if wanted {
         // the answers before this make room for it
-        lock_unpoisoned(&app.resize.job).make_room();
+        let mut job = lock_unpoisoned(&app.resize.job);
+        if !app.resize.is_newest(id) {
+            return Err(conflict(REPLACED));
+        }
+        job.make_room();
     }
     // the first menu's tree says at once whether this can be done
-    let (spot, _) = build(&branch, &menus[0].1, room_mb(held)).map_err(bad_request)?;
-    let work = spot.tree.data_size.iter().sum::<u64>();
-    drop(spot);
-    if !wanted && work > BY_ITSELF {
+    let first = build(&branch, &menus[0].1, room_mb(held)).map_err(bad_request)?;
+    if !wanted && first.work > BY_ITSELF {
         return Ok(ResizeStatus::default());
     }
-    let before = branch.worth(|p, best| {
+    let before = || {
         // a std mutex is not fair: step aside so a waiting Browse request gets it
         std::thread::sleep(Duration::from_millis(2));
-        if !(app.resize.is_newest(id) && from.holds(app)) {
-            return Err(REPLACED.into());
+        if app.resize.is_newest(id) && from.holds(app) {
+            Ok(())
+        } else {
+            Err(REPLACED.to_string())
         }
-        branch.value(&browse_lock(solver), p, best)
-    });
-    let before = before.map_err(|e| match e == REPLACED {
-        true => conflict(REPLACED),
-        false => bad_request(e),
+    };
+    let p = player as usize;
+    let (ev, gap) = match (&branch, solver) {
+        (Decision::Two(b), Parent::Two(s)) => (|| -> Result<(f64, f64), String> {
+            before()?;
+            let rnr = browse_lock(s).rnr_active();
+            if let Some(r) = rnr {
+                before()?;
+                let ev = b.value(&browse_lock(s), p, false)?;
+                before()?;
+                let gap = b.rnr_gap(&browse_lock(s), &r)?;
+                Ok((ev, gap))
+            } else {
+                b.worth(|q, best| {
+                    before()?;
+                    b.value(&browse_lock(s), q, best)
+                })
+                .map(|w| (w.ev[p], w.gap))
+            }
+        })(),
+        (Decision::Three(b), Parent::Three(s)) => b
+            .worth(|q, best| {
+                before()?;
+                b.value(&mw::handler_lock(s), q, best)
+            })
+            .map(|w| (w.ev[p], w.gap)),
+        _ => unreachable!(),
+    }
+    .map_err(|e| {
+        if e == REPLACED {
+            conflict(REPLACED)
+        } else {
+            bad_request(e)
+        }
     })?;
+    let stop = Arc::new(AtomicBool::new(false));
     let status = ResizeStatus {
         id,
         running: true,
         state: from.state.clone(),
         menus: menus.iter().map(|m| m.0.clone()).collect(),
         target_pct: TARGET,
-        player: branch.player,
-        pot: branch.pot,
-        ev: before.ev[branch.player as usize],
-        gap: before.gap,
+        player,
+        pot,
+        model,
+        ev,
+        gap,
         own,
         ..Default::default()
     };
@@ -419,6 +651,7 @@ fn begin(
         *job = Job {
             status: status.clone(),
             wanted,
+            stop: stop.clone(),
             kept: Vec::new(),
             from: Some(from.clone()),
         };
@@ -438,7 +671,15 @@ fn begin(
             if wanted {
                 share::make_way(&app);
             }
-            run(&app.resize, id, &going, &branch, &menus, held)
+            let job = Request {
+                state: &app.resize,
+                id,
+                #[cfg(feature = "gpu")]
+                wanted,
+                going: &going,
+                stop: &stop,
+            };
+            run(&job, &branch, &menus, held, first)
         });
         let end = std::panic::catch_unwind(work)
             .unwrap_or_else(|p| Err(format!("This went wrong: {}", crate::panic_msg(p.as_ref()))));
@@ -453,34 +694,52 @@ fn begin(
     Ok(status)
 }
 
-/// Solve the menus one after the other, as long as `going` says so. `Ok` also
-/// when it was told to end.
-fn run(
-    state: &ResizeState,
+struct Request<'a> {
+    state: &'a ResizeState,
     id: u64,
-    going: &dyn Fn() -> bool,
-    branch: &Arc<Branch>,
+    #[cfg(feature = "gpu")]
+    wanted: bool,
+    going: &'a dyn Fn() -> bool,
+    stop: &'a Arc<AtomicBool>,
+}
+
+/// Solve the menus one after the other, as long as `going` says so.
+fn run(
+    request: &Request<'_>,
+    branch: &Decision,
     menus: &[Menu],
     held: f64,
+    first: Built,
 ) -> Result<(), String> {
+    let (state, id, going) = (request.state, request.id, request.going);
+    let (player, pot, model) = branch.about();
     let began = Instant::now();
-    let mut last: Option<(f64, Arc<Resized>)> = None;
+    let mut last: Option<(f64, Arc<Game>)> = None;
     let mut kept_mb = 0.0;
+    let mut first = Some(first);
     for (at, (menu, sizes)) in menus.iter().enumerate() {
+        if !going() {
+            break;
+        }
         let room = room_mb(held + kept_mb);
-        let (spot, mb) = build(branch, sizes, room)?;
-        let mut sub = branch.solver(spot, crate::storage_from_env());
+        let built = match first.take() {
+            Some(tree) => tree,
+            None => build(branch, sizes, room)?,
+        };
+        let mb = built.mb;
+        let mut sub = (built.start)();
         // two menus that come to the same bets (both all-in) are one row
-        let actions = Bets::of(sub.plays()?).actions;
+        let amounts = sub.bets()?.amounts;
         let mut known = false;
         let mine = state.update(id, |job| {
             job.status.at = at;
+            job.status.answering = false;
             job.status.exploit_pct = None;
             if let Some(row) = job
                 .status
                 .rows
                 .iter_mut()
-                .find(|r| r.bets.actions == actions)
+                .find(|r| r.bets.amounts == amounts)
             {
                 row.same.push(menu.clone());
                 known = true;
@@ -496,13 +755,22 @@ fn run(
             [BetSize::PotPct(x)] => Some(x),
             _ => None,
         };
-        if let (Some(x), Some((y, near))) = (size, &last) {
-            let fits = mb + near.solver.regret_bytes() as f64 / 1e6 <= room;
-            if warm_enabled() && fits && (x / y).max(y / x) <= WARM_REACH {
-                // a head start only: without it the solve starts from nothing
-                let _ = sub
-                    .solver
-                    .warm_start(&near.solver.warm_source(), WARM_CLOCK);
+        if let (Game::Two(sub), Some(x), Some((y, near))) = (&mut sub, size, &last) {
+            if let Game::Two(near) = &**near {
+                let fits = mb + near.solver.regret_bytes() as f64 / 1e6 <= room;
+                // A model's answer cannot seed the baseline. Avoid copying
+                // regrets for a locked or predictive solve that rejects them.
+                if !model
+                    && sub.solver.locks.is_empty()
+                    && sub.solver.algo == solver::cfr::Algorithm::Dcfr
+                    && warm_enabled()
+                    && fits
+                    && (x / y).max(y / x) <= WARM_REACH
+                {
+                    let _ = sub
+                        .solver
+                        .warm_start(&near.solver.warm_source(), WARM_CLOCK);
+                }
             }
         }
         let watch = |pct: f64| {
@@ -511,15 +779,40 @@ fn run(
                 job.status.seconds = began.elapsed().as_secs_f64();
             });
         };
-        if !solve(&mut sub.solver, branch.pot, going, &watch) {
-            if state.is_newest(id) {
-                state.forget(); // a lock changed, or a solve or a spot is new
-            }
-            return Ok(());
+        let solve = solve::Run {
+            pot,
+            #[cfg(feature = "gpu")]
+            spare_mb: room - mb,
+            #[cfg(feature = "gpu")]
+            wanted: request.wanted,
+            going,
+            stop: request.stop,
+            watch: &watch,
+        };
+        let Some(mut gpu) = solve.menu(&mut sub)? else {
+            break;
+        };
+        if !going() {
+            break;
         }
-        sub.solver.ensure_symmetric();
-        let worth = sub.worth()?;
-        let bets = Bets::of(sub.plays()?);
+        if let Game::Two(r) = &mut sub {
+            if r.apply_model()? {
+                state.update(id, |job| {
+                    job.status.answering = true;
+                    job.status.exploit_pct = None;
+                });
+                let Some(on_card) = solve.menu(&mut sub)? else {
+                    break;
+                };
+                gpu &= on_card;
+            }
+        }
+        if !going() {
+            break;
+        }
+        let (ev, gap) = sub.value(player as usize)?;
+        let bets = sub.bets()?;
+        let mb = sub.mb();
         let sub = Arc::new(sub);
         // held to be shown, as long as that leaves plenty; one can be solved
         // again by itself at a click
@@ -532,8 +825,9 @@ fn run(
             menu: menu.clone(),
             same: Vec::new(),
             bets,
-            ev: worth.ev[branch.player as usize],
-            gap: worth.gap,
+            ev,
+            gap,
+            gpu,
             tie: false,
             kept: keep,
         };
@@ -562,27 +856,6 @@ fn rank(status: &mut ResizeStatus) {
     }
 }
 
-/// Solve to `TARGET` of `pot`; false when `going` said to end.
-fn solve(solver: &mut Solver, pot: f64, going: &dyn Fn() -> bool, watch: &dyn Fn(f64)) -> bool {
-    let base = solver.iteration;
-    let mut plan = CheckPlan::postflop(base, TARGET);
-    loop {
-        if !going() {
-            return false;
-        }
-        solver.iterate();
-        let it = solver.iteration;
-        if plan.due(it) || it - base >= ROUNDS {
-            let pct = solver.exploitability() / pot * 100.0;
-            plan.measured(it, pct);
-            watch(pct);
-            if pct <= TARGET || it - base >= ROUNDS {
-                return true;
-            }
-        }
-    }
-}
-
 /// How the newest request is doing, with the menus solved so far. Nothing (id
 /// 0) once they are about another solve than the open one.
 pub(crate) async fn status(State(state): State<Arc<AppState>>) -> Json<ResizeStatus> {
@@ -606,7 +879,7 @@ pub(crate) async fn stop(
     State(state): State<Arc<AppState>>,
     Json(req): Json<StopRequest>,
 ) -> Json<ResizeStatus> {
-    state.resize.end(Some(req.id));
+    state.resize.end(req.id);
     status(State(state)).await
 }
 
@@ -624,7 +897,7 @@ pub(crate) struct ShowRequest {
 pub(crate) async fn node(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ShowRequest>,
-) -> Result<Json<NodeView>, ApiError> {
+) -> Result<Json<Shown>, ApiError> {
     let (sub, from) = {
         let job = lock_unpoisoned(&state.resize.job);
         let asked = job.status.id == req.id && req.id != 0;
@@ -634,17 +907,19 @@ pub(crate) async fn node(
     let (Some(sub), Some(from)) = (sub, from.filter(|f| f.holds(&state))) else {
         return Err(conflict(GONE));
     };
-    let from = from.path;
-    let text = |p: &[PathStep]| serde_json::to_string(p).unwrap_or_default();
-    if req.path.len() < from.len() || text(&req.path[..from.len()]) != text(&from) {
+    if !req.path.starts_with(&from.path) {
         return Err(bad_request(
             "That is not after the decision these sizes are for.",
         ));
     }
-    let view = tokio::task::spawn_blocking(move || sub.view(&req.path[from.len()..]))
+    let n = from.path.len();
+    let view = tokio::task::spawn_blocking(move || sub.view(&req.path[n..]))
         .await
         .map_err(|e| bad_request(e.to_string()))?
         .map_err(bad_request)?;
+    if !from.holds(&state) || lock_unpoisoned(&state.resize.job).status.id != req.id {
+        return Err(conflict(GONE));
+    }
     Ok(Json(view))
 }
 
@@ -661,7 +936,7 @@ mod tests {
     }
 
     /// A small river, solved for some rounds and open.
-    fn session(rounds: u32) -> (Arc<AppState>, Arc<Mutex<Solver>>) {
+    pub(super) fn session(rounds: u32) -> (Arc<AppState>, Arc<Mutex<Solver>>) {
         session_on("Ks8s4d2c7h", 90.0, rounds)
     }
 
@@ -764,7 +1039,10 @@ mod tests {
     ) -> Result<NodeView, ApiError> {
         node(State(state.clone()), Json(ShowRequest { id, row, path }))
             .await
-            .map(|j| j.0)
+            .map(|j| match j.0 {
+                Shown::Two(v) => v,
+                Shown::Three(_) => panic!("expected a two-player node"),
+            })
     }
 
     /// All a solve holds that a reader or a save could see.
@@ -832,17 +1110,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_amounts_with_one_rounded_label_are_two_rows() {
+        let (state, _) = session(40);
+        ask(&state, vec![], &["50.1234", "50.1235"]).await.unwrap();
+        let st = ended(&state).await;
+        assert_eq!(st.rows.len(), 2);
+        let (a, b) = (&st.rows[0].bets, &st.rows[1].bets);
+        assert_eq!(a.actions, b.actions);
+        assert_ne!(a.amounts, b.amounts);
+    }
+
+    #[tokio::test]
     async fn it_ends_when_told_and_what_is_done_stays() {
-        let (state, solver) = session(100);
+        // A river can finish all eight menus in one Windows timer tick.
+        let (state, solver) = session_on("Ks8s4d2c", 90.0, 10);
         let before = picture(&solver);
         let end = |id| stop(State(state.clone()), Json(StopRequest { id }));
         let long = ask(&state, vec![], &LONG).await.unwrap();
-        while now(&state).await.rows.is_empty() {
-            pause(1).await;
+        let flag = lock_unpoisoned(&state.resize.job).stop.clone();
+        loop {
+            let st = now(&state).await;
+            assert!(st.running, "{st:?}");
+            if !st.rows.is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
         }
         assert!(end(long.id + 1).await.running, "that is not this request");
+        assert!(!flag.load(Ordering::Relaxed));
         let st = end(long.id).await.0;
+        assert!(flag.load(Ordering::Relaxed));
         assert!(st.id == long.id && !st.running && !st.rows.is_empty());
+        assert!(st.rows.len() < LONG.len());
         pause(200).await;
         let later = now(&state).await;
         assert_eq!((later.rows.len(), later.running), (st.rows.len(), false));
@@ -894,7 +1193,7 @@ mod tests {
         let st = ended(&state).await;
         assert_eq!((st.id, st.error.as_str()), (0, ""));
         let e = ask(&state, vec![], &["50"]).await.unwrap_err();
-        assert!(e.1.contains("locked"), "{}", e.1);
+        assert!(e.1.contains("Solve again first"), "{}", e.1);
         let e = ask(&state, vec![act(0)], &["50"]).await.unwrap_err();
         assert!(e.1.contains("Solve again first"), "{}", e.1);
         assert!(lock_unpoisoned(&solver).node_view(&[]).unwrap().locked);
@@ -970,6 +1269,7 @@ mod tests {
             gap,
             tie: false,
             kept: true,
+            gpu: false,
         };
         let mut st = ResizeStatus {
             rows: [(5.0, 0.02), (5.1, 0.03), (5.04, 0.04), (5.05, 0.01)]
@@ -1031,9 +1331,13 @@ mod tests {
         s.clear_locks();
         s.iterate();
         let branch = s.branch_at(&[]).unwrap();
-        let e = build(&branch, &parse_sizes("50").unwrap(), 0.0001)
-            .err()
-            .unwrap();
+        let e = build(
+            &Decision::Two(Arc::new(branch)),
+            &parse_sizes("50").unwrap(),
+            0.0001,
+        )
+        .err()
+        .unwrap();
         assert!(e.contains("more memory"), "{e}");
     }
 
@@ -1051,7 +1355,7 @@ mod tests {
     /// in another window too.
     #[tokio::test]
     async fn by_itself_it_makes_way_for_other_work() {
-        let (state, _) = session(100);
+        let (state, _) = session_on("Ks8s4d2c", 90.0, 10);
         let busy = |on: bool| lock_unpoisoned(&state.report).running = on;
         busy(true);
         assert_eq!(itself(&state, &["50"]).await.id, 0);
