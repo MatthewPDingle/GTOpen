@@ -163,7 +163,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   previewBanner.id = 'pfl-publication';
   previewBanner.className = 'pfl-preview-note hidden';
   previewBanner.setAttribute('role', 'status');
-  // Publication owns a full row; actor and evidence keep their existing row.
+  // Publication owns a full row above the chart's own.
   els.nodeTitle.parentElement.before(previewBanner);
   // Early strategy previews are always on (a learned strategy after 2
   // iterations, then every 10): the banner above the grid marks a preview,
@@ -174,7 +174,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     earlyPreviews = supportsEarlyPreview(caps);
     return earlyPreviews;
   }).catch(() => false);
-  // A line that is not solved gets a small warning icon before the node title;
+  // A line that is not solved gets a small warning icon above its chart;
   // its tooltip holds the explanation (hover, focus, click or tap).
   const reachWarning = document.createElement('button');
   reachWarning.type = 'button';
@@ -186,11 +186,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     '<circle cx="8" cy="11.7" r=".85" fill="currentColor"/></svg>';
   els.nodeTitle.before(reachWarning);
   let refreshCopyMenu = () => {}; // an open "copy range" menu follows the chart
-  const nodeEvidence = document.createElement('div');
-  nodeEvidence.id = 'pfl-node-evidence';
-  nodeEvidence.className = 'hidden';
-  els.nodeTitle.after(nodeEvidence);
-  // "How to study this line": a link beside the title of a spot that is not solved opens the
+  // "How to study this line": a link beside that icon opens the
   // by-hand steps under it (web/js/preflop_study.js writes the words; the user does the steps).
   const studyOpen = document.createElement('button');
   studyOpen.type = 'button';
@@ -1700,8 +1696,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     ribbonCursor = null;
     updateRibbonScroll();
     els.nodeTitle.textContent = '';
-    renderEvidenceLink(nodeEvidence, null);
-    els.seats.innerHTML = '';
+    renderEvidenceLink(els.nodeEvidence, null);
     S.view = null;
     renderStudy();
     renderExportCard();
@@ -1887,7 +1882,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     (S.lineHist || []).slice(0, upTo).forEach(h => {
       if (h.chosen != null && h.actions[h.chosen]) {
         const a = h.actions[h.chosen];
-        out.push({ pos: h.actor_pos, label: a.label, phrase: a.phrase, kind: a.kind });
+        out.push({ pos: h.actor_pos, label: a.label, kind: a.kind });
       }
     });
     return out;
@@ -1982,7 +1977,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           if (h.strategy_note) chip.dataset.tip = h.strategy_note;
           else if (h.forced) chip.dataset.tip = autoFoldTip(h.actor_pos);
           else if (a.freq === 0) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
-          else if (rare) chip.dataset.tip += ` The solution has all but dropped this action, so the spots after it are not solved. To study them, take this action and click "${HOW_LABEL}" beside the title.`;
+          else if (rare) chip.dataset.tip += ` The solution has all but dropped this action, so the spots after it are not solved. To study them, take this action and click "${HOW_LABEL}" above the chart.`;
           if (a.sizingHint) chip.dataset.tip += ` ${a.sizingHint}`;
           if (keys[k]) chip.dataset.tip += ` Its key is ${keys[k]}.`;
           chip.addEventListener('click', (e) => {
@@ -2038,7 +2033,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const v = S.view;
     renderNoChart();
     previewBanner.textContent = publicationLabel(v.publication);
-    // a line the solution (almost) never plays is not solved: a warning icon by the title says so, in words
+    // a line the solution (almost) never plays is not solved: a warning icon above the chart says so, in words
     const lineWarning = canon.on || v.strategy_note ? null : lineNote(lineStatus(v));
     reachWarning.className = `pfl-reach-warning ${lineWarning ? lineWarning.level : 'hidden'}`;
     if (lineWarning) {
@@ -2053,21 +2048,17 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     for (const el of [els.grid, els.legend]) el.classList.toggle('pfl-unsolved', lineWarning?.level === 'unsolved');
     previewBanner.classList.toggle('hidden', !showsPublicationBanner(v.publication)
       || (v.publication?.locks_moved && !S.solveRunning && lockBox.enabled));
-    renderEvidenceLink(nodeEvidence, v.model_evidence);
+    renderEvidenceLink(els.nodeEvidence, v.model_evidence);
     renderStudy();
 
     const shown = seatShown();
-    // seats strip: only while there's action (the ribbon carries the rest)
-    els.seats.innerHTML = v.kind !== 'action' ? '' : v.positions.map((p, i) => {
-      const dead = !v.live[i];
-      const cur = v.actor === i;
-      return `<span class="pfl-seat${dead ? ' dead' : ''}${cur ? ' cur' : ''}">${esc(shown(p))} <small>${v.invested[i].toFixed(1)}</small></span>`;
-    }).join('');
+    // At a decision the ribbon says who acts and what they face, so the title has words only for
+    // what it cannot say: a flop's pots, who wins when all fold, an error (Matt, 2026-12-29).
+    els.nodeTitle.textContent = '';
 
     if (v.strategy_note) {
       hideGrid();
       renderExportCard();
-      els.nodeTitle.textContent = v.actor_pos ? `${shown(v.actor_pos)} · strategy unavailable` : 'Unreachable continuation';
       els.gridCap.innerHTML = `<div class="pfl-unavailable" role="status"><strong>${canon.on ? "No pre-solved GTO chart here" : v.strategy_note.startsWith("Unreachable") ? "The solution never reaches this line" : "No solved strategy at this point"}</strong><p>${esc(v.strategy_note)}</p></div>`;
       return;
     }
@@ -2075,15 +2066,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (v.kind !== 'action' || canon.on) handLine.clear();
     if (v.kind === 'action') {
       const colors = actionColors(v.actions);
-      // headline: who acts, and what (if anything) they're facing
-      const past = takenSteps(S.cursor.length);
-      const lastAggr = [...past].reverse().find(s => s.kind === 'raise' || s.kind === 'jam');
-      const facing = lastAggr && lastAggr.pos !== v.actor_pos
-        ? ` — facing ${shown(lastAggr.pos)}'s ${lastAggr.phrase || lastAggr.label}`
-        : lastAggr && lastAggr.pos === v.actor_pos
-          ? '' // their own raise came back around (someone called/limped behind)
-          : past.length ? ' — unraised pot' : ' — first to act';
-      els.nodeTitle.textContent = `${shown(v.actor_pos)} to act${facing}`;
       S.colors = colors;
       els.rangeSeg.innerHTML = '';
       els.grid.classList.remove('hidden');
@@ -2115,7 +2097,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.rangeSeat = wi;
       els.rangeSeg.innerHTML = '';
       els.grid.classList.remove('hidden');
-      els.fillSeg.classList.remove('hidden');
+      els.fillSeg.classList.add('hidden'); // one range and one way to show it: nothing to pick
       paintGrid();
       els.legend.innerHTML =
         `<span class="key"><i style="background:#f28c26"></i>${esc(shown(v.positions[wi]))}'s range when everyone folds. Bar height = how much of each hand gets here</span>`;

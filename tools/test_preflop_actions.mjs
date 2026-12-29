@@ -22,7 +22,6 @@ assert.deepEqual(texts(actions), ['Fold', 'Call 3 bb', '3-bet 11 bb (2.75x)']);
 assert.equal(actions[2].label, '3-bet 11 bb');
 assert.equal(actions[2].note, '2.75x');
 assert.equal(actions[2].sizingHint, "To 11 bb in total: 2.75 times BTN's raise to 4 bb.");
-assert.equal(actions[2].phrase, '3-bet to 11 bb');
 // an open is the bb amount alone: its multiple of the big blind is the same number
 assert.deepEqual(texts(last([step('CO', [fold, raise(4)])])), ['Fold', 'Raise 4 bb']);
 
@@ -52,7 +51,6 @@ actions = last([
 ], { limper_extra: 1 });
 assert.deepEqual(texts(actions), ['Fold', 'Complete 0.5 bb', 'Raise 5 bb']);
 assert.equal(actions[2].sizingHint, 'To 5 bb in total, 2 bb of it for the 2 limpers.');
-assert.equal(actions[2].phrase, 'raise to 5 bb');
 
 // All-in: the stack in bb, no multiple in the label.
 actions = last([
@@ -61,5 +59,4 @@ actions = last([
 ]);
 assert.deepEqual(texts(actions), ['Fold', 'Call 2.5 bb', 'All-in 20 bb']);
 assert.equal(actions[2].note, undefined);
-assert.equal(actions[2].phrase, 'all-in for 20 bb');
 console.log('Preflop action labels: bb everywhere, multiples as notes, callers and limpers explained.');

@@ -79,7 +79,7 @@ With a hero seat chosen, the **trust** slider sets how far to trust your read on
 
 The solver works on a spot in proportion to how often hands reach it. The ranges behind an action the solution almost never takes (shown as `<0.1%` in the action strip) are not a strategy, and two solves of the same game can disagree completely there. The Preflop Lab marks these spots and says which action led off the solution.
 
-To study such a line, give that seat a player model that takes the action, then solve again. **How to study this line**, beside the title of such a spot, lists the steps for that exact action: which player type to pick, which tab and brush of its editor to use, then RE-SOLVE. The result is how to play against that player, not the equilibrium of the original game.
+To study such a line, give that seat a player model that takes the action, then solve again. **How to study this line**, above the chart of such a spot, lists the steps for that exact action: which player type to pick, which tab and brush of its editor to use, then RE-SOLVE. The result is how to play against that player, not the equilibrium of the original game.
 
 ## Setup/Solve Postflop
 
