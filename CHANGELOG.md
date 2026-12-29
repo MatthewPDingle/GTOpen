@@ -2,9 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.114.1 - 2026-12-29
+## 1.114.4 - 2026-12-29
 
 - My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
+## 1.114.1 - 2026-12-29
 
 - Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
 
