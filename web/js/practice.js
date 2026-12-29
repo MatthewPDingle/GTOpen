@@ -319,7 +319,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
           if (spotPlayers() !== names.length) throw new Error(MOVED);
           const deal = await api.practiceDeal({ path, close, solve });
           deal.positions = names;
-          return { src: 'solve', deal, spot: at.spot, was: null, turns: [{ lead: solveHand(deal, deal.history, deal.decision.board), d: deal.decision }], grade: '' };
+          return { src: 'solve', deal, spot: at.spot, was: null, turns: [solveTurn(deal, deal.history, deal.decision)], grade: '' };
         },
         again: start,
       };

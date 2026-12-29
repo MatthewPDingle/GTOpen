@@ -339,6 +339,20 @@ assert.equal(drilled(at(0, 0, acts, 1), at(1, 0)), 'BTN vs BB, facing a bet of 5
 assert.equal(drilled(at(0, 0, acts, 1), at(1, 0, acts, 2), at(0, 0)), 'BTN vs BB, facing a raise to 12.5');
 assert.equal(drilled(at(0, 0, acts, 3), at(1, 0)), 'BTN vs BB, facing an all-in');
 assert.equal(drilled(at(1, 0, acts, 0), { kind: 'card', card: '2c', street: 1 }, at(0, 1)), 'BTN vs BB, first to act on the turn', 'what was done on the flop is not faced on the turn');
+// three players: two may have acted since, and a turn starts anew
+{
+  const seats = ['SB', 'BB', 'BTN'], three = (...h) => drillTitle(seats, h).replace('SB vs BB vs BTN, ', '');
+  const menu = [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 10 (50%)' }, { kind: 'raise', label: 'Raise 34' }, { kind: 'raise', label: 'All-in 90' }, { kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }];
+  const [CHECK, BET, RAISE, JAM, FOLD, CALL] = [0, 1, 2, 3, 4, 5], did = (p, i, street = 0) => at(p, street, menu, i);
+  assert.equal(drillTitle(seats, [at(0, 0)]), 'SB vs BB vs BTN, first to act on the flop');
+  assert.equal(three(did(0, CHECK), at(1, 0)), 'after a check');
+  assert.equal(three(did(0, CHECK), did(1, CHECK), at(2, 0)), 'after two checks');
+  assert.equal(three(did(0, BET), did(1, CALL), at(2, 0)), 'facing a bet of 10 (50%) from SB, BB called');
+  assert.equal(three(did(0, CHECK), did(1, BET), did(2, FOLD), at(0, 0)), 'facing a bet of 10 (50%) from BB, BTN folded');
+  assert.equal(three(did(0, BET), did(1, CALL), did(2, RAISE), at(0, 0)), 'facing a raise to 34 from BTN', 'the call before the raise is no part of what is faced');
+  assert.equal(three(did(0, BET), did(1, JAM), at(2, 0)), 'facing an all-in from BB');
+  assert.equal(three(did(0, CHECK), did(1, BET), did(2, FOLD), did(0, CALL), { kind: 'card', street: 1 }, at(0, 1)), 'first to act on the turn');
+}
 
 // a solve that is far from done is marked before a hand is dealt from it
 assert.match(roughSolve(3.214), /could still win 3\.2% of the pot.*again in Setup.*>rough solve</);
