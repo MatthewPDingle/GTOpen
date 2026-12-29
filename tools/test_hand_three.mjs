@@ -217,6 +217,14 @@ const result = (extra = {}) => ({ ok: true, players: 3, menu: 0, decisions: [flo
     river: [{ p: 2, a: 'bet', to: 12 }, { p: 3, a: 'call', to: 12 }, { p: 1, a: 'call', to: 12 }] });
   const last = JSON.stringify(oddsOf(end, 4, { ...flopCall(), street: 2, pot: 57, evs: [0, 0.4 * 69 * 0.96 - 12, 0], eq: 0.4 }, { rake_pct: 5 }));
   assert.match(last, /after rake/);
+  // The big blind has only six left. The button closes the action but plays
+  // for the last twelve chips against the small blind alone.
+  const short = structuredClone(end);
+  short.seats[3].stack = 17;
+  short.river[1] = { p: 3, a: 'call', to: 6, allin: true };
+  const side = JSON.stringify(oddsOf(short, 4, { ...flopCall(), street: 2, pot: 51, evs: [0, 9, 0], eq: 0.4 }, { rake_pct: 5 }));
+  assert.match(side, /side pot/);
+  assert.doesNotMatch(side, /after rake|all of your equity/);
 
   // a bet the solve hardly makes: the odds against everything both have there
   const e = rowsOf({ hands: [h], pre: { h3: preChecked }, jobs: { h3: threeJob(h, exp3, { held: preChecked.end.held }) }, skips: {} },

@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.109.6 - 2026-12-29
+
+- My Hands: ODDS explains why you can win a side pot even when you lose the main pot, without attributing the difference to rake.
+
 ## 1.109.3 - 2026-12-29
 
 - In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.

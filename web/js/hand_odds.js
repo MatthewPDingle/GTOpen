@@ -109,6 +109,7 @@ export function moneyAt(hand, k) {
     street: f.street, players: f.live.filter(Boolean).length,
     others: f.live.map((on, i) => (on && i !== me ? i : -1)).filter(i => i >= 0),
     behind: call > 0 && f.live.some((on, i) => on && i !== me && f.stacks[i] > 0.005 && f.put[i] < top - 0.005),
+    sidePot: call > 0 && f.live.some((on, i) => on && i !== me && f.stacks[i] <= 0.005 && f.put[i] < Math.min(top, cap) - 0.005),
   };
 }
 
@@ -331,10 +332,12 @@ export function oddsOf(hand, k, d, spot) {
       // left that could change what the equity is worth: what is missing from
       // 100% is the rake, and the row says so (Matt, 2026-12-28).
       // (a third player may still answer the bet, or bet on beside an all-in)
-      const closed = more ? m.street === 2 && !m.behind : m.street === 2 || m.call >= m.room - 0.005;
+      const sidePot = more && m.sidePot;
+      const closed = more ? m.street === 2 && !m.behind && !sidePot : m.street === 2 || m.call >= m.room - 0.005;
       const raked = closed && +spot?.rake_pct > 0 && Math.round(c.eqr * 100) < 100;
       rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds,
-        tip: raked ? TIPS.eqrRake((1 - c.eqr) * c.total, c.total) : closed ? TIPS.eqrClosed : more ? TIPS.eqrMore : TIPS.eqr,
+        tip: sidePot ? 'Equity is measured against both opponents. One is all-in for less, so you can win the side pot even when you lose the main pot. EQR can differ from 100% even without rake.'
+          : raked ? TIPS.eqrRake((1 - c.eqr) * c.total, c.total) : closed ? TIPS.eqrClosed : more ? TIPS.eqrMore : TIPS.eqr,
         text: `${pct(c.eq)} equity × ${pct(c.eqr)}${raked ? ' after rake' : ''} = ${pct(c.got)} of the pot is what the call gets you` });
     }
     if (c.gain != null) {
