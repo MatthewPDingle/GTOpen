@@ -573,8 +573,11 @@ const { Browser } = await import('../web/js/browse.js');
   // they open there, whatever sizes were on the page
   const b = Object.create(Browser.prototype);
   Object.assign(b, { sizes: null, mode: 'strategy', line: [], lineHistory: null, lockSel: new Set(), refresh() {} });
-  const open = [...app.matchAll(/^  openLine: ([\s\S]*?\}),\n/gm)].map(m => m[1]);
-  assert.equal(open.length, 2);
+  const open = [
+    app.match(/^  openLine: (path => \{[^\n]*\}),\n/m)[1], // reports
+    app.match(/^function showLine\([\s\S]*?\n\}/m)[0], // Practice
+  ];
+  assert.match(app, /^  openLine: showLine,\n/m);
   for (const text of open) {
     b.showSizes({ id: 3, row: 0, i: 0, path: act(0), name: 'BB bets 33%' });
     new Function('browser', 'showTab', 'browseCell', `return (${text})`)(b, () => {}, () => null)(act(0, 1, 1), 0, null);

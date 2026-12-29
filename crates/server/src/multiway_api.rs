@@ -36,7 +36,7 @@ use solver::{
     LockHistoryView,
 };
 
-use crate::{bad_request, lock_unpoisoned, panic_msg, time_left, ApiError, AppState};
+use crate::{bad_request, lock_unpoisoned, panic_msg, share, time_left, ApiError, AppState};
 
 /// Largest tree the builder will attempt (nodes).
 pub(crate) const MAX_NODES: usize = 150_000_000;
@@ -739,7 +739,7 @@ async fn solve(
             let solver_after = solver.clone();
             let discard_after = discard.clone();
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                app_worker.share.stand_down();
+                share::make_way(&app_worker);
                 run(solver, stop, discard, status, sess_gen, req, engine)
             }));
             // If storage/algo/isomorphism changed during solve, refresh the
@@ -795,7 +795,7 @@ async fn solve(
     })
     .await
     .map_err(|e| bad_request(e.to_string()))??;
-    let _ = tokio::task::spawn_blocking(move || app.share.stand_down()).await;
+    let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 

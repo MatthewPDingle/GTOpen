@@ -788,8 +788,21 @@ pub(crate) fn offer_hand(share: &ShareState, lab: &LabRef) {
 
 // --------------------------------------------------------------- worker --
 
+/// Something the user started wants the solver: end what is solved in the
+/// background, a shared flop or a practice round's next one, and wait until it
+/// has let go.
+pub(crate) fn make_way(app: &AppState) {
+    app.share.stand_down();
+    app.flops.stand_down();
+}
+
 /// True while anything the user started wants the solver.
 pub(crate) fn busy(app: &AppState) -> bool {
+    asked_for(app) || app.flops.running()
+}
+
+/// `busy` without a practice round's next flop, which makes way for all these.
+pub(crate) fn asked_for(app: &AppState) -> bool {
     if lock_unpoisoned(&app.status).busy() || lock_unpoisoned(&app.report).running {
         return true;
     }

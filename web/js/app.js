@@ -786,6 +786,17 @@ function detailLine(info, st) {
     `${memSummary(info)}${compute ? ` · ${compute}` : ''}`;
 }
 
+/** SETUP's bet sizing for two players, as a SpotRequest has it. */
+function betSizing() {
+  return {
+    allin_threshold: allinThresholdRequest(+$('cfg-allinthr').value),
+    add_allin: $('cfg-addallin').checked,
+    max_raises: 10,
+    oop: collectSizes('oop'),
+    ip: collectSizes('ip'),
+  };
+}
+
 /** The SETUP page's current spot as a SpotRequest (shared by BUILD and
  *  flop reports). Returns null when the config is incomplete. Quiet skips the
  *  error surface (used by live drift checks). */
@@ -827,11 +838,7 @@ function currentSpotRequest({ quiet = false } = {}) {
     effective_stack: +$('cfg-stack').value,
     rake_pct: +$('cfg-rake').value,
     rake_cap: +$('cfg-rakecap').value,
-    allin_threshold: allinThresholdRequest(+$('cfg-allinthr').value),
-    add_allin: $('cfg-addallin').checked,
-    max_raises: 10,
-    oop: collectSizes('oop'),
-    ip: collectSizes('ip'),
+    ...betSizing(),
     ...(icm ? { icm } : {}),
     ...sideGame,
     // labels only (not part of the fingerprint below): BB, BTN, …
@@ -1839,14 +1846,30 @@ $('btn-save').addEventListener('click', saveSolve);
 
 async function loadSolve() {
   if (state.building || state.loading) return;
+  await whileOpening(() => whileBusy($('btn-load'), 'loading…', loadPicked));
+}
+/** `work` puts another solve in the place of the open one. */
+async function whileOpening(work) {
   const opening = on => { state.loading = on; syncRunState(); syncSolveActions(); browser.renderEmptyState(); };
   opening(true);
-  try { await whileBusy($('btn-load'), 'loading…', loadPicked); } finally { opening(false); }
+  try { return await work(); } finally { opening(false); }
 }
 async function loadPicked() {
   const pick = savedSolves[+$('load-select').value];
   if ($('load-select').value === '' || !pick) return reportError(new Error('pick a save'));
   const name = pick.name;
+  if (!await mayGo('loading a save')) return;
+  try {
+    await api.load(name, pick.players);
+    await showOpened(pick.players, { saved: true, from: 'the loaded solve' }); // it IS the on-disk copy
+    toast('loaded — go to BROWSE');
+  } catch (e) {
+    refreshSaves();   // the save may be gone: the list lets go of it
+    reportError(e, loadSolve);
+  }
+}
+/** Ask before the open solve goes. `what` would drop it: "loading a save". */
+async function mayGo(what) {
   // a running solve is stopped and dropped by the session swap — confirm it
   // (state.solved is false mid-run, so the unsaved check below can't fire).
   // Node locks go with it, also those set before the first iteration;
@@ -1856,50 +1879,41 @@ async function loadPicked() {
     ? ' Node locks could not be checked and will be discarded if any exist.'
     : locks.length
       ? ` It also throws away your ${locks.length} locked decision${locks.length > 1 ? 's' : ''}.` : '';
-  if (state.running &&
-      !confirm(`A solve is RUNNING — loading a save stops and discards it.${lockNote} Continue?`)) return;
-  if (state.solved && !state.saved &&
-      !confirm(`The current solve has not been saved — loading discards it.${lockNote} Continue?`)) return;
-  if ((locks === null || locks.length) && !state.running && !(state.solved && !state.saved) && !confirm(
-    locks === null
-      ? 'Could not check whether the current spot has node locks — loading a save discards any locks on it. Continue?'
-      : `The current spot has ${locks.length} node lock${locks.length > 1 ? 's' : ''} — loading a save discards them. Continue?`)) {
-    return;
-  }
+  if (state.running) return confirm(`A solve is RUNNING — ${what} stops and discards it.${lockNote} Continue?`);
+  if (state.solved && !state.saved) return confirm(`The current solve has not been saved — ${what} discards it.${lockNote} Continue?`);
+  if (locks === null) return confirm(`Could not check whether the current spot has node locks — ${what} discards any locks on it. Continue?`);
+  return !locks.length || confirm(`The current spot has ${locks.length} node lock${locks.length > 1 ? 's' : ''} — ${what} discards them. Continue?`);
+}
+/** The page after the server opened a finished solve of `players`: `saved` when
+ *  it is on disk, `from` what undo calls its ranges in SETUP. */
+async function showOpened(players, { saved, from }) {
+  clearError();
+  state.built = true; state.solved = true;
+  state.running = false; // the opened session is settled, not running
+  state.saved = saved;
+  browser.reset(); // different solve: drop any stale browse line
+  labCheckedFor = null; // ... and look its Preflop Lab hand up again
+  // SETUP must describe the opened solve: SOLVE compares SETUP's
+  // fingerprint against the session's and rebuilds on a mismatch. Left
+  // holding the previous spot, that would throw the opened solve (and its
+  // node locks) away and re-solve a different spot from scratch.
   try {
-    await api.load(name, pick.players);
-    clearError();
-    state.built = true; state.solved = true;
-    state.running = false; // the loaded session is settled, not running
-    state.saved = true; // it IS the on-disk copy
-    browser.reset(); // different solve: drop any stale browse line
-    labCheckedFor = null; // ... and look its Preflop Lab hand up again
-    // SETUP must describe the loaded solve: SOLVE compares SETUP's
-    // fingerprint against the session's and rebuilds on a mismatch. Left
-    // holding the previous spot, that would throw the loaded solve (and its
-    // node locks) away and re-solve a different spot from scratch.
-    try {
-      const st = await api.status();
-      if (st && st.spot_request) {
-        browser.setPositions(pick.players > 2 ? null : st.spot_request.positions);
-        // a page refresh restores SETUP from this key: left on the last BUILT
-        // spot, the refreshed page would call the loaded solve "SETUP changed"
-        // and offer to rebuild it
-        try {
-          localStorage.setItem(pick.players > 2 ? `gtopen-last-spot-${pick.players}` : 'gtopen-last-spot',
-            JSON.stringify(st.spot_request));
-        } catch { /* storage full */ }
-        await applySpotToSetup(st.spot_request, { from: 'the loaded solve' });
-      }
-    } catch (e) { reportError(e, null, 'SETUP not updated'); }
-    toast('loaded — go to BROWSE');
-    await pollStatus(); // also refreshes the memory line under SOLVE from the new session
-    // gone to BROWSE before the save was open: the page still shows a decision of the solve that is gone
-    if ($('view-browse').classList.contains('active')) browser.refresh();
-  } catch (e) {
-    refreshSaves();   // the save may be gone: the list lets go of it
-    reportError(e, loadSolve);
-  }
+    const st = await api.status();
+    if (st && st.spot_request) {
+      browser.setPositions(players > 2 ? null : st.spot_request.positions);
+      // a page refresh restores SETUP from this key: left on the last BUILT
+      // spot, the refreshed page would call the opened solve "SETUP changed"
+      // and offer to rebuild it
+      try {
+        localStorage.setItem(players > 2 ? `gtopen-last-spot-${players}` : 'gtopen-last-spot',
+          JSON.stringify(st.spot_request));
+      } catch { /* storage full */ }
+      await applySpotToSetup(st.spot_request, { from });
+    }
+  } catch (e) { reportError(e, null, 'SETUP not updated'); }
+  await pollStatus(); // also refreshes the memory line under SOLVE from the new session
+  // gone to BROWSE before it was open: the page still shows a decision of the solve that is gone
+  if ($('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-load').addEventListener('click', loadSolve);
 
@@ -2171,15 +2185,16 @@ async function applySpot(spot, board, { ranges = true, from } = {}) {
 }
 
 /** Apply a report's spot + a chosen board into SETUP, then build and solve.
- *  `steps` is where Browse lands: action indices up to the first card. */
-async function openReportSpot(spot, board, steps = []) {
-  try { await applySpot(spot, board, { from: "the report's spot" }); } catch (e) { return reportError(e, () => openReportSpot(spot, board, steps)); }
+ *  `steps` is where Browse lands: action indices up to the first card. `from`
+ *  is what undo calls the spot, `sure`: the open solve may go without asking. */
+async function openReportSpot(spot, board, steps = [], { from = "the report's spot", sure = false } = {}) {
+  try { await applySpot(spot, board, { from }); } catch (e) { return reportError(e, () => openReportSpot(spot, board, steps, { from, sure })); }
   showTab('setup');
   refreshSession();
-  toast(`report spot loaded on ${board} — building…`);
+  toast(`spot loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
-  if (!await buildTree({ solving: true })) return;
+  if (!await buildTree({ solving: true, sure })) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
@@ -2266,18 +2281,39 @@ const myHands = initMyHands({
 });
 handsBusy = myHands.busy;
 $('status-pill').addEventListener('click', () => { if (handsBusy()) showTab('hands'); });
+/** A decision of the open solve in Browse, with these two cards picked. */
+function showLine(path, player, hand) {
+  browser.leaveSizes();
+  browser.path = path;
+  browser.player = player;
+  browser.selectedCell = browseCell(hand);
+  showTab('browse');
+}
+/** A flop that Practice solved for one hand, in Browse at a decision of it. */
+async function openPracticeFlop(solve, spot, path, player, hand) {
+  if (state.building || state.loading || !await mayGo('opening this flop')) return;
+  const from = 'the flop from Practice';
+  try {
+    await whileOpening(async () => {
+      await api.practiceFlopsOpen(solve);
+      await showOpened(2, { saved: false, from });
+    });
+  } catch (e) {
+    if (e.status !== 410) return reportError(e);
+    // the round is over or goes on with another flop: this one is solved again
+    await openReportSpot(spot, spot.board, path, { from, sure: true });
+    if (!state.built) return;
+  }
+  showLine(path, player, hand);
+}
 // PRACTICE: hands dealt again from the user's leaks and the open solves
 const practice = initPractice({
   el: $('practice'),
   toast,
   openInMyHands: (session, id, k) => { showTab('hands'); myHands.openAt(session, id, k); },
-  openLine: (path, player, hand) => {
-    browser.leaveSizes();
-    browser.path = path;
-    browser.player = player;
-    browser.selectedCell = browseCell(hand);
-    showTab('browse');
-  },
+  openLine: showLine,
+  openFlop: openPracticeFlop,
+  sizes: betSizing,
   goTab: showTab,
 });
 // Browse's TURN REPORT / RIVER REPORT button at the card picker

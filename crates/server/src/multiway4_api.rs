@@ -36,7 +36,7 @@ use crate::{
         clean_seat_name, shared_sizes, ExploitRequest, LastWords, MwHistoryPoint, SizeRow,
         SolveRequest, MAX_NODES,
     },
-    panic_msg, replace_postflop, time_left, ApiError, AppState, NodeRequest,
+    panic_msg, replace_postflop, share, time_left, ApiError, AppState, NodeRequest,
 };
 
 mod checkpoint;
@@ -745,7 +745,7 @@ impl Session {
             .name("four-player".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    app.share.stand_down();
+                    share::make_way(&app);
                     session.run(req)
                 }));
                 let mut st = lock_unpoisoned(&session.status);

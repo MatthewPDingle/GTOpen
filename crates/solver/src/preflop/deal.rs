@@ -1,5 +1,6 @@
 //! Practice before the flop: a hand dealt to every seat of a solved game and
-//! played by the solve up to one decision of the user's seat.
+//! played by the solve up to one decision of the user's seat. And the lines of
+//! that game on which two players see a flop, for practice after it.
 
 use std::collections::HashMap;
 
@@ -9,7 +10,7 @@ use crate::deal::{close_call, draw};
 
 use super::{
     equity::{class_index, NUM_CLASSES},
-    PreflopSolver, KIND_ACTION,
+    PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
 };
 
 /// Deals tried for one that reaches the spot asked for.
@@ -42,6 +43,27 @@ pub struct PfDealt {
     pub path: Vec<usize>,
     /// `PreflopSolver::action_values` at the decision.
     pub evs: Vec<Option<f32>>,
+}
+
+/// One player's step before the flop.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct PfStep {
+    pub seat: usize,
+    /// "fold", "check", "call", "raise" or "jam".
+    pub kind: String,
+    /// All the seat has put in after a raise (bb).
+    pub to: f64,
+}
+
+/// A line on which two players see a flop with chips behind.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct FlopLine {
+    pub path: Vec<usize>,
+    /// How often a hand goes this way.
+    pub share: f64,
+    /// The two seats, first to act after the flop first.
+    pub seats: [usize; 2],
+    pub steps: Vec<PfStep>,
 }
 
 /// The 169-class index of two cards.
@@ -179,6 +201,83 @@ impl PreflopSolver {
         }
         Err("the solve hardly ever gets there".into())
     }
+
+    /// The lines on which two players see a flop with chips behind, most
+    /// common first, down to those that `least` of all hands take.
+    pub fn flop_lines(&self, least: f64) -> Vec<FlopLine> {
+        let mut out = Vec::new();
+        self.flop_lines_from(
+            0,
+            &mut self.root_reaches(),
+            &mut Vec::new(),
+            least,
+            &mut out,
+        );
+        out.sort_by(|a, b| b.share.total_cmp(&a.share));
+        out
+    }
+
+    fn flop_lines_from(
+        &self,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        path: &mut Vec<usize>,
+        least: f64,
+        out: &mut Vec<FlopLine>,
+    ) {
+        let nd = &self.nodes[node];
+        let mass = |r: &Vec<f32>| r.iter().map(|&w| w as f64).sum::<f64>();
+        let share: f64 = reaches.iter().map(mass).product();
+        if share < least || self.strategy_note(node, &None).is_some() {
+            return;
+        }
+        if nd.kind != KIND_ACTION {
+            let live = (self.postflop_order().into_iter()).filter(|&i| nd.live & (1 << i) != 0);
+            let live: Vec<usize> = live.collect();
+            let &[first, last] = live.as_slice() else {
+                return;
+            };
+            let behind = |seat: usize| self.cfg.left(seat, nd.invested[seat]) > 1e-9;
+            if nd.kind == KIND_POT_SHARE && nd.side_pots.is_empty() && behind(first) && behind(last)
+            {
+                out.push(FlopLine {
+                    path: path.clone(),
+                    share,
+                    seats: [first, last],
+                    steps: self.steps_of(path),
+                });
+            }
+            return;
+        }
+        let sigma = self.average_strategy(node);
+        let actor = nd.actor as usize;
+        let held = reaches[actor].clone();
+        for a in 0..nd.actions.len() {
+            let taken = &sigma[a * NUM_CLASSES..][..NUM_CLASSES];
+            for ((r, &h), &s) in reaches[actor].iter_mut().zip(&held).zip(taken) {
+                *r = h * s;
+            }
+            path.push(a);
+            self.flop_lines_from(self.child(node, a), reaches, path, least, out);
+            path.pop();
+        }
+        reaches[actor] = held;
+    }
+
+    fn steps_of(&self, path: &[usize]) -> Vec<PfStep> {
+        let mut node = 0;
+        path.iter()
+            .map(|&a| {
+                let nd = &self.nodes[node];
+                node = self.child(node, a);
+                PfStep {
+                    seat: nd.actor as usize,
+                    kind: nd.actions[a].kind.clone(),
+                    to: nd.actions[a].to,
+                }
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -204,15 +303,31 @@ mod tests {
 
     // the kinds of action on the way to a decision, with who took them
     fn line(s: &PreflopSolver, path: &[usize]) -> Vec<(usize, String)> {
-        let mut node = 0;
-        path.iter()
-            .map(|&a| {
-                let nd = &s.nodes[node];
-                let step = (nd.actor as usize, nd.actions[a].kind.clone());
-                node = s.child(node, a);
-                step
-            })
-            .collect()
+        let steps = s.steps_of(path).into_iter();
+        steps.map(|x| (x.seat, x.kind)).collect()
+    }
+
+    /// The lines are the flops the learned model prices, the common ones first.
+    #[test]
+    fn two_player_flops_are_found_with_how_often_they_come() {
+        let s = game();
+        let all = s.flop_lines(0.0);
+        let leaves = s.hu_flop_leaves();
+        assert!(!all.is_empty() && all.len() <= leaves.len());
+        for line in &all {
+            let (node, _) = s.walk(&line.path).unwrap();
+            let leaf = leaves.iter().find(|l| l.node == node).unwrap();
+            assert!((leaf.reach - line.share).abs() < 1e-6);
+            let seats = line.seats.map(|i| s.cfg.positions[i].clone());
+            assert_eq!(seats, leaf.positions);
+            assert_eq!(line.steps.len(), line.path.len());
+            assert!(s.export_spot(&line.path).is_ok());
+        }
+        assert!(all.is_sorted_by(|a, b| a.share >= b.share));
+        let some = s.flop_lines(0.01);
+        let common = all.iter().filter(|l| l.share >= 0.01);
+        assert_eq!(some.len(), common.count());
+        assert!(!some.is_empty() && some.len() < all.len());
     }
 
     #[test]
