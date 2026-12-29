@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.93.1 - 2026-12-29
+## 1.93.2 - 2026-12-29
 
 - Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
 - A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
@@ -16,6 +16,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Browse, node locking: the closed box says "K7s picked", not "K7S PICKED".
 - Postflop Reports on a phone: the button that turns the sort order around was partly outside the screen and made the page wider than the phone. It is back beside the sort menu.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 441).
+
+## 1.93.1 - 2026-12-29
+
+- Setup: the chart under SOLVE shows a dot for each accuracy check of the solve, from the first one on. Point at a dot (or tap it on a phone) to read its iteration and how accurate the solve was there. Until now there was only a curve, and nothing before the second check.
+- The chart also has lines at 0.3%, 3% and 30% between those at 0.1%, 1% and 10%, so the usual target of 0.3% has its number beside it. The numbers are easier to read.
+- Refresh the page to get this. Thanks to Thomas-MMJ, who built it (pull request 447).
 
 ## 1.93.0 - 2026-12-29
 

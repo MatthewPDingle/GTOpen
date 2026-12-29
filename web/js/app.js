@@ -27,6 +27,7 @@ import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
+import { layoutConvergence, nearestCheckPoint, formatCheckExploit, placeCallout } from './convergence_chart.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -1577,9 +1578,21 @@ async function pollStatus(epoch = statusPollEpoch) {
 }
 
 let chartHistory = []; // last drawn data, for redraws on tab switch / resize
+let chartLayout = null;
+let chartHoverIdx = null;
+const chartCanvas = $('convergence-chart');
+const chartDefaultTip = chartCanvas?.dataset.tip || '';
+
+function setChartTip(hovered) {
+  if (!chartCanvas) return;
+  chartCanvas.style.cursor = hovered ? 'crosshair' : '';
+  if (hovered) delete chartCanvas.dataset.tip;
+  else if (chartDefaultTip) chartCanvas.dataset.tip = chartDefaultTip;
+}
+
 function drawChart(history) {
   chartHistory = history;
-  const cv = $('convergence-chart');
+  const cv = chartCanvas;
   // render at the element's CSS size x devicePixelRatio so text stays crisp
   // (the CSS stretches the canvas to width:100%); skip while the page is
   // hidden (zero rect) — showTab redraws on entry
@@ -1597,46 +1610,118 @@ function drawChart(history) {
   const W = rect.width, H = rect.height;
   ctx.clearRect(0, 0, W, H);
   ctx.font = '11px IBM Plex Mono';
-  if (history.length < 2) {
+  const target = +$('run-target').value || 0.3;
+  const layout = layoutConvergence(history, { width: W, height: H, target });
+  chartLayout = layout;
+  if (!layout) {
+    chartHoverIdx = null;
+    setChartTip(false);
     ctx.fillStyle = '#4d5564';
     ctx.fillText('convergence chart appears here during solving', 20, H / 2);
     return;
   }
-  const target = +$('run-target').value || 0.3;
-  const xs = history.map(h => h.iteration);
-  const ys = history.map(h => Math.max(h.exploit_pct, 1e-3));
-  const xMax = Math.max(...xs);
-  const yMax = Math.max(...ys, target * 2);
-  const yMin = Math.min(...ys, target / 2);
-  const lY = v => {
-    const t = (Math.log10(v) - Math.log10(yMin)) / (Math.log10(yMax) - Math.log10(yMin) + 1e-12);
-    return H - 28 - t * (H - 48);
-  };
-  const lX = v => 46 + (v / xMax) * (W - 66);
+  const { pad, xMax, targetY, ticks, points } = layout;
+  if (chartHoverIdx != null && chartHoverIdx >= points.length) {
+    chartHoverIdx = null;
+    setChartTip(false);
+  }
 
-  // grid lines at decades
-  ctx.strokeStyle = '#262b34';
-  ctx.fillStyle = '#5b6474';
-  for (let d = Math.ceil(Math.log10(yMin)); d <= Math.floor(Math.log10(yMax)); d++) {
-    const v = Math.pow(10, d);
-    ctx.beginPath(); ctx.moveTo(46, lY(v)); ctx.lineTo(W - 20, lY(v)); ctx.stroke();
-    ctx.fillText(`${v}%`, 8, lY(v) + 4);
+  // grid lines at decades (1×) and visual halfway markers (3×)
+  const majorYs = ticks.filter(t => t.major).map(t => t.y);
+  for (const t of ticks) {
+    ctx.strokeStyle = t.major ? '#262b34' : '#1d222a';
+    ctx.beginPath(); ctx.moveTo(pad.left, t.y); ctx.lineTo(W - pad.right, t.y); ctx.stroke();
+    const crowded = !t.major && majorYs.some(my => Math.abs(my - t.y) < 14);
+    if (!crowded) {
+      ctx.fillStyle = '#7f8898'; // as the round count: the lines tell the two kinds apart
+      ctx.fillText(t.label, 6, t.y + 4);
+    }
   }
   // target line
   ctx.strokeStyle = '#3d86c6'; ctx.setLineDash([5, 4]);
-  ctx.beginPath(); ctx.moveTo(46, lY(target)); ctx.lineTo(W - 20, lY(target)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(pad.left, targetY); ctx.lineTo(W - pad.right, targetY); ctx.stroke();
   ctx.setLineDash([]);
-  // curve
-  ctx.strokeStyle = '#2fc26e'; ctx.lineWidth = 2;
-  ctx.beginPath();
-  history.forEach((h, k) => {
-    const x = lX(h.iteration), y = lY(Math.max(h.exploit_pct, 1e-3));
-    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
+  // trend line
+  if (points.length >= 2) {
+    ctx.strokeStyle = '#2fc26e'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    points.forEach((pt, k) => {
+      if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+  // dot for every accuracy check. The dark rims come first, all of them: in a
+  // long solve the dots touch, and a rim drawn later would cover the dot before
+  const dotR = points.length > 40 ? 2.5 : 3.2;
+  for (const [color, r] of [['#14181f', dotR + 0.6], ['#2fc26e', dotR - 0.6]]) {
+    ctx.fillStyle = color;
+    for (const pt of points) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   ctx.lineWidth = 1;
   ctx.fillStyle = '#7f8898';
   ctx.fillText(`iter ${xMax}`, W - 80, H - 8);
+
+  // hover guide, highlight ring and readout for the hovered check dot
+  const hov = chartHoverIdx != null ? points[chartHoverIdx] : null;
+  if (hov) {
+    ctx.strokeStyle = '#5b6474';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hov.x, pad.top);
+    ctx.lineTo(hov.x, H - pad.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#2fc26e';
+    ctx.strokeStyle = '#e6edf3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hov.x, hov.y, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = 1;
+
+    const line1 = `iter ${hov.iteration}`;
+    const line2 = `${formatCheckExploit(hov.exploit_pct)} pot`;
+    const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 16;
+    const boxH = 38;
+    const pos = placeCallout(hov, boxW, boxH, W, H);
+    ctx.fillStyle = 'rgba(18, 22, 29, 0.94)';
+    ctx.strokeStyle = '#3a4250';
+    ctx.beginPath();
+    ctx.roundRect(pos.x, pos.y, boxW, boxH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9aa4b4';
+    ctx.fillText(line1, pos.x + 8, pos.y + 14);
+    ctx.fillStyle = '#e6edf3';
+    ctx.fillText(line2, pos.x + 8, pos.y + 30);
+  }
+}
+if (chartCanvas) {
+  chartCanvas.addEventListener('mousemove', e => {
+    if (!chartLayout) return;
+    const rect = chartCanvas.getBoundingClientRect();
+    const hit = nearestCheckPoint(chartLayout.points, e.clientX - rect.left, e.clientY - rect.top);
+    const next = hit ? hit.index : null;
+    if (next !== chartHoverIdx) {
+      chartHoverIdx = next;
+      setChartTip(next != null);
+      drawChart(chartHistory);
+    }
+  });
+  chartCanvas.addEventListener('mouseleave', () => {
+    if (chartHoverIdx != null) {
+      chartHoverIdx = null;
+      setChartTip(false);
+      drawChart(chartHistory);
+    }
+  });
 }
 window.addEventListener('resize', () => drawChart(chartHistory));
 // the dashed target line follows the box as it is edited
