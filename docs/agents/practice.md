@@ -67,6 +67,10 @@ that matter:
   dealt, so such a round does not deal ahead (`lookAhead`), and "practice these
   again" grades by what the page kept (`gone`): no server, and WHY only for the
   first answer.
+- A decision on the flop reads the whole solve, seconds for a big one. So the
+  worker looks at the ones a hand can begin with as soon as a flop is solved
+  (`look_ahead`), and a flop keeps what was looked at (`practice::look`, never
+  for a flop open in Browse, which can change). Hands then come at once.
 - Everything else comes first. Whatever the user starts calls
   `share::make_way`, which ends the flop that is being solved; the worker looks
   at `share::asked_for` before it begins. Add both to anything new that solves.

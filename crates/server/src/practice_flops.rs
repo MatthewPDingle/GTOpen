@@ -16,6 +16,7 @@
 //! the open solve otherwise.
 
 use std::{
+    collections::HashMap,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
@@ -25,7 +26,7 @@ use std::{
 
 use axum::{extract::State, http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
-use solver::{cards::cards_to_string, datagen::Rng, Solver};
+use solver::{cards::cards_to_string, datagen::Rng, query::PathStep, reasons::PLAYED, Solver};
 
 use crate::{
     bad_request, batch_storage_policy, board_set_up, clean_positions, install_solved,
@@ -61,6 +62,8 @@ pub(crate) struct Flop {
     pub(crate) solver: Arc<Mutex<Solver>>,
     /// Browse has it open too, where it can be locked and solved on.
     pub(crate) open: bool,
+    /// Its flop decisions, as far as they were looked at (`practice::look`).
+    pub(crate) seen: Arc<Mutex<HashMap<String, Arc<practice::Look>>>>,
     exploit_pct: f64,
     mb: f64,
 }
@@ -81,6 +84,10 @@ struct Desk {
     /// The flop hands are dealt on, and the one that waits for the next hand.
     now: Option<Flop>,
     next: Option<Flop>,
+    /// The one before. The worker frees its memory, which takes a moment.
+    old: Option<Flop>,
+    /// Who decides first in the hands asked for, when that is on the flop.
+    seats: &'static [usize],
     solving: Option<Solving>,
     /// It waits until something else is done with the solver.
     held: bool,
@@ -128,6 +135,7 @@ impl Flop {
             name,
             solver,
             open: true,
+            seen: Arc::default(),
             exploit_pct: 0.0,
             mb: 0.0,
         }
@@ -143,7 +151,7 @@ impl Round {
         let mut desk = self.desk();
         self.over.store(true, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
-        let solved = (desk.now.take(), desk.next.take());
+        let solved = [desk.now.take(), desk.next.take(), desk.old.take()];
         self.moved.notify_all();
         drop(desk);
         drop(solved); // (this takes a moment)
@@ -204,35 +212,32 @@ impl Round {
         }
     }
 
-    fn turn(&self) -> Turn {
+    fn turn(&self, seats: &'static [usize]) -> Turn {
         let mut desk = self.desk();
         desk.played = Instant::now();
-        let mut last = None; // dropped when the desk is free again
+        desk.seats = seats;
         let next = match desk.next.take() {
             Some(next) => {
-                last = desk.now.replace(next);
+                desk.old = desk.now.replace(next);
                 None
             }
             None => Some(self.coming(&desk)),
         };
         desk.error.clear();
         self.moved.notify_all();
-        let turn = match &desk.now {
+        match &desk.now {
             Some(flop) => Turn::Deal {
                 flop: flop.clone(),
                 next,
             },
             None => Turn::Wait(next.unwrap_or_default()),
-        };
-        drop(desk);
-        drop(last);
-        turn
+        }
     }
 
     fn held_mb(&self) -> f64 {
         let desk = self.desk();
         // (one that is open in Browse is counted there)
-        let held = [&desk.now, &desk.next].into_iter().flatten();
+        let held = [&desk.now, &desk.next, &desk.old].into_iter().flatten();
         held.filter(|f| !f.open).map(|f| f.mb).sum()
     }
 }
@@ -298,9 +303,10 @@ impl FlopsState {
         Some(flop)
     }
 
-    /// What the round has for its next hand.
-    pub(crate) fn turn(&self, round: &str) -> Result<Turn, ApiError> {
-        Ok(self.round(round)?.turn())
+    /// What the round has for its next hand, in which one of `seats` makes the
+    /// first decision on the flop (none: on a later street).
+    pub(crate) fn turn(&self, round: &str, seats: &'static [usize]) -> Result<Turn, ApiError> {
+        Ok(self.round(round)?.turn(seats))
     }
 }
 
@@ -327,7 +333,10 @@ fn work(app: &Arc<AppState>, round: &Round) {
     let mut failed = 0;
     while round.wants_a_flop() {
         match solve_next(app, round, random_flop(&mut rng)) {
-            Ok(()) => failed = 0,
+            Ok(flop) => {
+                failed = 0;
+                look_ahead(app, round, &flop);
+            }
             Err(BoardErr::Stopped) => {
                 let desk = round.desk();
                 if !round.over.load(Ordering::SeqCst) {
@@ -352,8 +361,36 @@ fn too_big(error: &str) -> bool {
     error.contains("too large") || error.contains("max_nodes")
 }
 
+/// Look at the decisions on a new flop that a hand can begin with, so the hand
+/// is there as soon as it is asked for.
+fn look_ahead(app: &AppState, round: &Round, flop: &Flop) {
+    let seats = round.desk().seats;
+    for &seat in seats {
+        let mut paths = vec![Vec::new()];
+        if seat == 1 {
+            // after what the other player does first, the most common first
+            let shares = lock_unpoisoned(&flop.solver).action_shares(&[], &[]);
+            let shares = shares.map_or(Vec::new(), |(_, shares)| shares);
+            let mut played: Vec<usize> = (0..shares.len()).collect();
+            played.retain(|&a| shares[a] >= PLAYED as f64);
+            played.sort_by(|&a, &b| shares[b].total_cmp(&shares[a]));
+            let steps = played.into_iter().map(|index| PathStep::Action { index });
+            paths = steps.map(|step| vec![step]).collect();
+        }
+        for path in paths {
+            if round.over.load(Ordering::SeqCst) || share::asked_for(app) {
+                return;
+            }
+            // (one that cannot be looked at says why when a hand comes there)
+            let _ = practice::look(&lock_unpoisoned(&flop.solver), flop, &path, seat);
+        }
+    }
+}
+
 /// Solve one flop and put it on the desk.
-fn solve_next(app: &AppState, round: &Round, board: String) -> Result<(), BoardErr> {
+fn solve_next(app: &AppState, round: &Round, board: String) -> Result<Flop, BoardErr> {
+    let old = round.desk().old.take();
+    drop(old);
     let began = Instant::now();
     {
         let mut desk = round.desk();
@@ -386,14 +423,16 @@ fn solve_next(app: &AppState, round: &Round, board: String) -> Result<(), BoardE
     }
     desk.count += 1;
     desk.seconds = Some(began.elapsed().as_secs_f64());
-    desk.next = Some(Flop {
+    let flop = Flop {
         name: format!("{}/{}", round.name, desk.count),
         mb: (solver.arena_bytes() + solver.spot.tree_bytes()) as f64 / 1e6,
         solver: Arc::new(Mutex::new(solver)),
         open: false,
+        seen: Arc::default(),
         exploit_pct,
-    });
-    Ok(())
+    };
+    desk.next = Some(flop.clone());
+    Ok(flop)
 }
 
 fn solve(round: &Round, board: &str) -> Result<(Solver, f64), BoardErr> {
@@ -463,6 +502,8 @@ fn begin(app: &Arc<AppState>, spot: SpotRequest) -> String {
         desk: Mutex::new(Desk {
             now: None,
             next: None,
+            old: None,
+            seats: &[],
             solving: None,
             held: false,
             count: 0,
@@ -615,6 +656,23 @@ mod tests {
 
     /// A solve somebody started comes first: the round waits, and its next
     /// hand is on the same flop.
+    /// The first decisions on the next flop are ready before a hand comes there,
+    /// but not for a flop that can be changed in Browse.
+    #[tokio::test]
+    async fn a_flop_is_looked_at_before_its_first_hand() {
+        let app = Arc::new(AppState::default());
+        let round = begin_round(&app).await;
+        ask(&app, &round).await.unwrap(); // (says that both seats are asked for)
+        let next = || app.flops.current().and_then(|r| r.desk().next.clone());
+        let both = || next().is_some_and(|f| lock_unpoisoned(&f.seen).len() == 2);
+        until("the next flop was not looked at", both).await;
+        let mut flop = next().unwrap();
+        let look = |flop: &Flop| practice::look(&lock_unpoisoned(&flop.solver), flop, &[], 0);
+        assert!(Arc::ptr_eq(&look(&flop).unwrap(), &look(&flop).unwrap()));
+        flop.open = true;
+        assert!(!Arc::ptr_eq(&look(&flop).unwrap(), &look(&flop).unwrap()));
+    }
+
     #[tokio::test]
     async fn a_round_makes_way_for_a_solve() {
         let app = Arc::new(AppState::default());
@@ -643,7 +701,7 @@ mod tests {
         until("the round did not go on", || has_next(&app)).await;
         let third = ask(&app, &round).await.unwrap();
         assert_ne!(third["solve"], first["solve"]);
-        assert!(share::busy(&app) || has_next(&app), "it is one ahead");
+        until("it is not one ahead", || has_next(&app)).await;
         assert!(!share::asked_for(&app));
     }
 

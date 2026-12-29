@@ -27,6 +27,7 @@ use solver::{
     deal::{Dealt, Stand},
     evaluator::{category_name, evaluate7},
     preflop::deal::PfSpot,
+    query::NodeView,
     reasons::PLAYED,
 };
 
@@ -104,19 +105,15 @@ fn at_rest(state: &AppState) -> Result<(), ApiError> {
     Err((StatusCode::CONFLICT, why.into()))
 }
 
-/// Run `f` with a solve locked, off the async threads. `f` also gets the name
-/// of this solve, which a deal hands to the page: a hand goes on only in the
-/// solve it was dealt from (`solve_of`), since its steps mean something else in
-/// another one.
+/// Run `f` with a solve locked, off the async threads.
 async fn with_solve<T: Send + 'static>(
     state: &Arc<AppState>,
     solve: Flop,
-    f: impl FnOnce(&mut Solver, String) -> Result<T, String> + Send + 'static,
+    f: impl FnOnce(&mut Solver, &Flop) -> Result<T, String> + Send + 'static,
 ) -> Result<T, ApiError> {
     let app = state.clone();
     tokio::task::spawn_blocking(move || {
-        let Flop { solver, name, .. } = &solve;
-        let mut s = browse_lock(solver);
+        let mut s = browse_lock(&solve.solver);
         if solve.open {
             at_rest(&app)?;
         }
@@ -124,10 +121,44 @@ async fn with_solve<T: Send + 'static>(
             return Err(bad_request("The open spot is not solved yet."));
         }
         s.ensure_symmetric();
-        f(&mut s, name.clone()).map_err(bad_request)
+        f(&mut s, &solve).map_err(bad_request)
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
+}
+
+/// A decision as the solve plays it, and what each action is worth to every
+/// hand of the player who decides.
+pub(crate) struct Look {
+    view: NodeView,
+    worth: Vec<Option<Vec<Option<f32>>>>,
+}
+
+/// Look at the decision at `path`, where `seat` acts. On the flop that reads
+/// the whole solve, seconds for a big one, so a flop of a round keeps what it
+/// has seen of its flop decisions: many hands come to the same few.
+pub(crate) fn look(
+    s: &Solver,
+    flop: &Flop,
+    path: &[PathStep],
+    seat: usize,
+) -> Result<Arc<Look>, String> {
+    let key = format!("{seat} {path:?}");
+    // (one that is open in Browse can be locked and solved on)
+    if !flop.open {
+        if let Some(seen) = lock_unpoisoned(&flop.seen).get(&key) {
+            return Ok(seen.clone());
+        }
+    }
+    let worth = s.exploit_view(path, seat)?.hands.into_iter();
+    let look = Arc::new(Look {
+        worth: worth.map(|h| h.evs).collect(),
+        view: s.node_view(path)?,
+    });
+    if !flop.open && look.view.street == 0 {
+        lock_unpoisoned(&flop.seen).insert(key, look.clone());
+    }
+    Ok(look)
 }
 
 /// The decision at the end of `path` for these cards, with no action chosen
@@ -135,7 +166,7 @@ async fn with_solve<T: Send + 'static>(
 fn decision(
     s: &Solver,
     path: &[PathStep],
-    view: &solver::query::NodeView,
+    view: &NodeView,
     evs: Vec<Option<f32>>,
     who: usize,
     want: Cards,
@@ -203,17 +234,20 @@ pub(crate) async fn deal(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solve, next) = match req.round.clone() {
         Some(round) => {
-            let app = state.clone();
-            // the flop before goes, and freeing its memory takes a moment
-            let turn = tokio::task::spawn_blocking(move || app.flops.turn(&round));
-            match turn.await.map_err(|e| bad_request(e.to_string()))?? {
+            let seats: &[usize] = match req.seat {
+                _ if req.street > 0 => &[],
+                Some(0) => &[0],
+                Some(_) => &[1],
+                None => &[0, 1],
+            };
+            match state.flops.turn(&round, seats)? {
                 Turn::Wait(first) => return Ok(Json(serde_json::json!({ "wait": first }))),
                 Turn::Deal { flop, next } => (flop, next),
             }
         }
         None => (solve_of(&state, req.solve.clone())?, None),
     };
-    let out = with_solve(&state, solve, move |s, name| {
+    let out = with_solve(&state, solve, move |s, flop| {
         if req.street > 2 || req.seat.is_some_and(|p| p > 1) {
             return Err("no such seat or street".into());
         }
@@ -232,20 +266,17 @@ pub(crate) async fn deal(
             }
         };
         let seat = d.hero;
-        let view = s.node_view(&d.path)?;
-        let worth: Vec<_> = s
-            .exploit_view(&d.path, seat)?
-            .hands
-            .into_iter()
-            .map(|h| h.evs)
-            .collect();
+        let look = look(s, flop, &d.path, seat)?;
+        let view = &look.view;
         if req.close {
-            let freqs = hands::range_freqs(&view);
-            s.deal_close(&mut d, &view, &worth, &freqs, &mut rng);
+            let freqs = hands::range_freqs(view);
+            s.deal_close(&mut d, view, &look.worth, &freqs, &mut rng);
         }
-        let evs = evs_of(&view, &worth, &d);
+        let evs = evs_of(&look, &d);
         Ok(serde_json::json!({
-            "solve": name,
+            // the hand goes on only in this solve (`solve_of`): its steps mean
+            // something else in another one
+            "solve": flop.name,
             // the hand is on the same flop as the last one: how far the next is
             "next": next,
             "hero": d.hero,
@@ -255,7 +286,7 @@ pub(crate) async fn deal(
             "start": s.spot.config.tree.starting_pot,
             "path": d.path,
             "history": view.history,
-            "decision": decision(s, &d.path, &view, evs, d.hero, d.cards[d.hero]),
+            "decision": decision(s, &d.path, view, evs, d.hero, d.cards[d.hero]),
         }))
     })
     .await?;
@@ -263,16 +294,12 @@ pub(crate) async fn deal(
 }
 
 /// The value of each action to the dealt cards.
-fn evs_of(
-    view: &solver::query::NodeView,
-    worth: &[Option<Vec<Option<f32>>>],
-    d: &Dealt,
-) -> Vec<Option<f32>> {
-    view.players[d.hero]
+fn evs_of(look: &Look, d: &Dealt) -> Vec<Option<f32>> {
+    look.view.players[d.hero]
         .hands
         .iter()
         .position(|h| hands::same_combo((h.c1, h.c2), d.cards[d.hero]))
-        .and_then(|i| worth.get(i).cloned().flatten())
+        .and_then(|i| look.worth.get(i).cloned().flatten())
         .unwrap_or_default()
 }
 
@@ -293,7 +320,7 @@ pub(crate) async fn act(
     Json(req): Json<ActRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let solve = solve_of(&state, Some(req.solve))?;
-    let out = with_solve(&state, solve, move |s, _| {
+    let out = with_solve(&state, solve, move |s, flop| {
         let cards = [two_cards(&req.cards[0])?, two_cards(&req.cards[1])?];
         if req.hero > 1 {
             return Err("no such seat".into());
@@ -329,19 +356,14 @@ pub(crate) async fn act(
         }
         let stand = s.play_on(&mut path, cards, req.hero, 0, &mut fresh_rng())?;
         if stand == Stand::Turn {
-            let view = s.node_view(&path)?;
-            let worth: Vec<_> = s
-                .exploit_view(&path, req.hero)?
-                .hands
-                .into_iter()
-                .map(|h| h.evs)
-                .collect();
+            let look = look(s, flop, &path, req.hero)?;
+            let view = &look.view;
             let d = Dealt { cards, hero: req.hero, path };
-            let evs = evs_of(&view, &worth, &d);
+            let evs = evs_of(&look, &d);
             return Ok(serde_json::json!({
                 "path": d.path,
                 "history": view.history,
-                "decision": decision(s, &d.path, &view, evs, d.hero, cards[d.hero]),
+                "decision": decision(s, &d.path, view, evs, d.hero, cards[d.hero]),
             }));
         }
         let walk = s.walk_path(&path)?;
@@ -398,15 +420,18 @@ pub(crate) async fn why(
     Json(req): Json<WhyRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let solve = solve_of(&state, Some(req.solve))?;
-    let out = with_solve(&state, solve, move |s, _| {
+    let out = with_solve(&state, solve, move |s, flop| {
         let want = two_cards(&req.cards)?;
-        let view = s.node_view(&req.path)?;
+        let node = s.walk_path(&req.path)?.node_idx as usize;
+        let seat = s.spot.tree.nodes[node].player.min(1);
+        let look = look(s, flop, &req.path, seat as usize)?;
+        let view = &look.view;
         let who = view.player.ok_or("nobody acts there")? as usize;
         if req.chosen >= view.actions.len() {
             return Err("no such action".into());
         }
         Ok(hands::answer_whys(
-            s, &req.path, &view, who, want, req.chosen,
+            s, &req.path, view, who, want, req.chosen,
         ))
     })
     .await?;
