@@ -979,8 +979,8 @@ fn run(
         // only a cap set by hand: without one the solver reads the card
         // itself, for the first pass and again for the solve after it
         let budget_bytes = crate::gpu_manual_mb().map(|mb| mb.saturating_mul(1_000_000));
-        let nvrtc = solver::gpu::ensure_nvrtc();
-        let headstart = if nvrtc.is_ok() && req.max_iterations > 0 {
+        let cuda = solver::gpu::ensure_cuda();
+        let headstart = if cuda.is_ok() && req.max_iterations > 0 {
             first_pass(
                 &solver,
                 &stop,
@@ -1003,7 +1003,7 @@ fn run(
             Some((w, r)) => (Some(w), Some(r)),
             None => (None, None),
         };
-        let gpu = nvrtc.and_then(|()| {
+        let gpu = cuda.and_then(|()| {
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
                 budget_bytes,

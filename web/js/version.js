@@ -4,6 +4,10 @@
 // CHANGELOG.md (GET /api/version), so the link shows what the checkout holds
 // at this page load. Against an older server, or outside a checkout, the link
 // keeps its plain "change log" text.
+//
+// The installed app (crates/desktop) says so in the same reply (`installed`:
+// the system it runs on). A weekly release brings its page and server together,
+// so there the note is the other way round: a newer release is out.
 
 // The page and the change log come from disk, so a pull alone updates them.
 // The server program does not change until it is rebuilt and restarted. It
@@ -38,13 +42,57 @@ export function versionLabel(info) {
   return date ? `v${info.version} · ${date}` : `v${info.version}`;
 }
 
+/** The installed app on each system: its icon, its installer and how that one is used. */
+const INSTALLED = {
+  windows: { icon: 'beside the clock (it can be behind the small arrow there)', file: 'GTOpen-Setup.exe', next: 'quit GTOpen and open the file you downloaded' },
+  macos: { icon: 'in the Dock', file: 'GTOpen.dmg', next: 'quit GTOpen, open the file you downloaded and drag GTOpen to Applications again' },
+};
+const LATEST_RELEASE = 'https://api.github.com/repos/MatthewPDingle/GTOpen/releases/latest';
+
 /** The link's tooltip. */
 export function versionTip(info) {
   const open = 'Click to see what changed in each version (opens the change log on GitHub).';
   if (!info?.version) return open;
   const date = releaseDate(info.date);
   const commit = info.commit ? ` (commit ${info.commit})` : '';
-  return `GTOpen ${info.version}${date ? `, released ${date}` : ''}${commit}.\n${open}`;
+  const app = INSTALLED[info.installed];
+  return `GTOpen ${info.version}${date ? `, released ${date}` : ''}${commit}.\n` + (app
+    ? `Click to see what is new in it.\nGTOpen goes on running when you close this page. To quit it, right-click its icon ${app.icon}.`
+    : open);
+}
+
+function newer(a, b) {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number));
+  const at = x.findIndex((n, i) => n !== y[i]);
+  return at >= 0 && x[at] > y[at];
+}
+
+/** The installed app's note about a newer weekly release: {text, tip, href}, or null.
+ *  `release` is GitHub's reply about the latest one. */
+export function updateNote(info, release) {
+  const app = INSTALLED[info?.installed];
+  const version = /^v(\d+\.\d+\.\d+)$/.exec(release?.tag_name || '')?.[1];
+  if (!app || !version || !info.version || !newer(version, info.version)) return null;
+  const href = release.assets?.find(a => a.name === app.file)?.browser_download_url || '';
+  if (!href.startsWith('https://github.com/')) return null;
+  return {
+    text: `\u2193 ${version} is out`,
+    tip: `A newer GTOpen is out. Click to download it. Then save your work, ${app.next}. Your saves stay as they are.`,
+    href,
+  };
+}
+
+/** Fills the header's note when a newer release is out. No answer, no note. */
+export async function initUpdate(notice, info, ask = () => fetch(LATEST_RELEASE).then(r => r.json())) {
+  if (!notice || !INSTALLED[info?.installed]) return;
+  const note = updateNote(info, await ask().catch(() => null));
+  if (!note) return;
+  const link = notice.ownerDocument.createElement('a');
+  link.textContent = note.text;
+  link.href = note.href;
+  notice.replaceChildren(link);
+  notice.dataset.tip = note.tip;
+  notice.classList.remove('hidden');
 }
 
 /** `notice` is the header's restart note: shown only when the server is older than the page. */

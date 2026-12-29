@@ -104,7 +104,7 @@ pub(super) fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> 
     if let Some(module) = slot.as_ref() {
         return Ok(module.clone());
     }
-    super::ensure_nvrtc()?;
+    super::ensure_cuda()?;
     let (major, minor) = ctx.compute_capability().map_err(e)?;
     let arch = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
     let options = cudarc::nvrtc::CompileOptions {

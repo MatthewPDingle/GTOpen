@@ -383,7 +383,7 @@ impl EquityTable {
             Some(samples) if samples != EXACT => {
                 Self::load_or_build("cache/preflop_eq169.bin", samples)
             }
-            _ => Self::load_or_build_exact(EXACT_PATH),
+            _ => Self::load_or_build_exact(&crate::files::shipped(EXACT_PATH).to_string_lossy()),
         }
     }
 

@@ -2,13 +2,14 @@
 //!
 //! The newest entry of `CHANGELOG.md` at the repository root IS the app's
 //! version and release date; no other file holds a version number. The file
-//! is read on every request, like `web/` (the server runs from the repository
-//! root), so an update that was only pulled shows its new version at the next
-//! page load, with no rebuild.
+//! is read on every request, like `web/`, so an update that was only pulled
+//! shows its new version at the next page load, with no rebuild. The installed
+//! app carries the file as it was when that release was built.
 
 use std::path::{Path, PathBuf};
 
 use axum::Json;
+use solver::files;
 
 /// What this server can do for the page, as a number. The page and the change
 /// log are read from disk, so a pull alone updates them while a server that
@@ -20,6 +21,10 @@ pub const SERVER_LEVEL: u32 = 68;
 
 /// Where the app's change log link points.
 pub const CHANGELOG_URL: &str = "https://github.com/MatthewPDingle/GTOpen/blob/master/CHANGELOG.md";
+
+/// The installed app's link: the change log on master is ahead of the weekly
+/// release, whose own page says what that week brought.
+const RELEASES_URL: &str = "https://github.com/MatthewPDingle/GTOpen/releases/tag/v";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Release {
@@ -122,25 +127,32 @@ pub fn checkout_commit(repo: &Path) -> Option<String> {
     (full.len() >= 9 && full.bytes().all(|b| b.is_ascii_hexdigit())).then(|| full[..9].to_string())
 }
 
-/// `GET /api/version`: `{version, date, commit, changelog_url, server_level}`.
-/// `version` and `date` are null when no change log is found, `commit`
-/// outside a git checkout. `server_level` is this program's own, not the
-/// checkout's.
-pub fn version_info(repo: &Path) -> serde_json::Value {
+/// `GET /api/version`: `{version, date, commit, changelog_url, server_level,
+/// installed}`. `version` and `date` are null when no change log is found,
+/// `commit` outside a git checkout. `server_level` is this program's own, not
+/// the checkout's. `installed` is the system the installed app runs on
+/// (`windows` or `macos`), null for a copy built from the source.
+pub fn version_info(repo: &Path, installed: bool) -> serde_json::Value {
     let release = std::fs::read_to_string(repo.join("CHANGELOG.md"))
         .ok()
         .and_then(|text| latest_release(&text));
+    let version = release.as_ref().map(|r| r.version.as_str());
+    let changelog_url = match version {
+        Some(version) if installed => format!("{RELEASES_URL}{version}"),
+        _ => CHANGELOG_URL.to_string(),
+    };
     serde_json::json!({
-        "version": release.as_ref().map(|r| r.version.as_str()),
+        "version": version,
         "date": release.as_ref().map(|r| r.date.as_str()),
         "commit": checkout_commit(repo),
-        "changelog_url": CHANGELOG_URL,
+        "changelog_url": changelog_url,
         "server_level": SERVER_LEVEL,
+        "installed": installed.then_some(std::env::consts::OS),
     })
 }
 
 pub async fn get_version() -> Json<serde_json::Value> {
-    Json(version_info(Path::new(".")))
+    Json(version_info(&files::root(), files::installed()))
 }
 
 #[cfg(test)]
@@ -255,7 +267,7 @@ mod tests {
         std::fs::write(tree_git.join("commondir"), "../..\n").unwrap();
         assert_eq!(checkout_commit(&tree).as_deref(), Some("fedcba987"));
         // no change log there: version and date are null, the link stays
-        let info = version_info(&tree);
+        let info = version_info(&tree, false);
         assert!(info["version"].is_null() && info["date"].is_null());
         assert_eq!(info["commit"], "fedcba987");
         assert_eq!(info["changelog_url"], CHANGELOG_URL);
@@ -266,9 +278,16 @@ mod tests {
     fn version_info_reports_the_repository_change_log() {
         let text = std::fs::read_to_string(repo_root().join("CHANGELOG.md")).unwrap();
         let newest = latest_release(&text).unwrap();
-        let info = version_info(&repo_root());
+        let info = version_info(&repo_root(), false);
         assert_eq!(info["version"], newest.version.as_str());
         assert_eq!(info["date"], newest.date.as_str());
+        assert_eq!(info["changelog_url"], CHANGELOG_URL);
+        assert!(info["installed"].is_null());
+        // the installed app says so, and links to the page of its own release
+        let info = version_info(&repo_root(), true);
+        assert_eq!(info["installed"], std::env::consts::OS);
+        let page = format!("{RELEASES_URL}{}", newest.version);
+        assert_eq!(info["changelog_url"], page.as_str());
     }
 
     /// The page asks for a restart when the server's level is below the one
@@ -285,6 +304,9 @@ mod tests {
             needs, SERVER_LEVEL,
             "raise SERVER_LEVEL and NEEDS_SERVER_LEVEL together"
         );
-        assert_eq!(version_info(&repo_root())["server_level"], SERVER_LEVEL);
+        assert_eq!(
+            version_info(&repo_root(), false)["server_level"],
+            SERVER_LEVEL
+        );
     }
 }

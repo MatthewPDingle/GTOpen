@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.106.0 - 2026-12-29
+
+- GTOpen can be installed. There is one file to download for Windows and one for Mac, and nothing else is needed: no Rust, no Git, no waiting for a build. On Windows it solves on your NVIDIA card with nothing to set up.
+- There is a new version to download every week. The top bar says so when it is there. Your saves are in a folder of your own, which an update does not touch.
+- The installed app runs as an icon beside the clock (Windows) or in the Dock (Mac), with a menu to open GTOpen, to open the folder with your saves and to quit.
+- If you built GTOpen yourself, nothing changes: you go on getting every feature as soon as it is there.
+- With an NVIDIA driver that is too old GTOpen says so in plain words, and which one to get.
+
 ## 1.105.0 - 2026-12-29
 
 - Practice: a new flop for every hand. The box "After the flop" (before: "The solve you have open") now has two more choices. "The flop": ALWAYS NEW, or the flop you have open. "The line": the spot you have open, or any line of the game in the Preflop Lab that two players take to the flop, such as "BB 3-bets, BTN calls", the most common first.

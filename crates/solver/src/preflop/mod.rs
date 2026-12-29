@@ -933,14 +933,12 @@ impl RealizationFit {
         })
     }
 
-    /// Default search: REALIZATION_FIT env, then cache/ from the CWD, then
-    /// relative to the crate (tests run from crates/solver).
+    /// The fit REALIZATION_FIT names, else the shipped one.
     pub fn load_default() -> Result<RealizationFit, String> {
         if let Ok(p) = std::env::var("REALIZATION_FIT") {
             return Self::load(&p);
         }
-        Self::load("cache/realization_fit.json")
-            .or_else(|_| Self::load("../../cache/realization_fit.json"))
+        Self::load(&crate::files::shipped("cache/realization_fit.json").to_string_lossy())
     }
 
     fn spr_bucket(&self, spr: f64) -> usize {
@@ -5939,12 +5937,13 @@ pub fn archetypes_all() -> Vec<Archetype> {
             note: String::new(),
         })
         .collect();
-    let file = std::env::var("ARCHETYPES_JSON").ok().or_else(|| {
-        ["cache/archetypes.json", "../../cache/archetypes.json"]
-            .iter()
-            .find(|p| std::path::Path::new(p).exists())
-            .map(|p| p.to_string())
-    });
+    let file = std::env::var("ARCHETYPES_JSON")
+        .map(std::path::PathBuf::from)
+        .ok()
+        .or_else(|| {
+            let shipped = crate::files::shipped("cache/archetypes.json");
+            shipped.exists().then_some(shipped)
+        });
     if let Some(path) = file {
         if let Ok(text) = std::fs::read_to_string(&path) {
             match serde_json::from_str::<Vec<Archetype>>(&text) {

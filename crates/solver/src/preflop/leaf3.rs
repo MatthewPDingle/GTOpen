@@ -255,12 +255,10 @@ impl LeafNet3 {
         Self::from_bytes(&bytes).map_err(|e| format!("{}: {e}", p.display()))
     }
 
-    /// A shipped net by its name, from cache/ (the server runs from the repo
-    /// root, tests from crates/solver).
+    /// A shipped net by its name, from cache/.
     pub fn load_shipped(name: &str) -> Result<Arc<Self>, String> {
         let file = shipped3(name)?.file;
-        Self::load(format!("cache/{file}"))
-            .or_else(|_| Self::load(format!("../../cache/{file}")))
+        Self::load(crate::files::shipped(&format!("cache/{file}")))
             .map(Arc::new)
             .map_err(|e| format!("three-player leaf net {name}: {e}"))
     }

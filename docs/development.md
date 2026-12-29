@@ -8,6 +8,8 @@ For installing and using the app, start with the [README](../README.md). For wor
 | --- | --- |
 | `crates/solver` | The Rust engine: the postflop solver, the Preflop Lab and the CUDA kernels |
 | `crates/server` | The local HTTP server and API; it also serves `web/` |
+| `crates/desktop` | The installed app for Windows and Mac: starts the server and shows the page |
+| `installer` | Builds and checks the two installers; [the weekly release](agents/releases.md) |
 | `web` | The browser page: plain HTML, CSS and JavaScript modules, no build step |
 | `tools` | Launchers, page tests (`test_*.mjs`), the data generator and the leaf-net training harness |
 | `research` | Reports, scripts and figures from performance and modeling studies; [where the raw records are](../research/README.md) |

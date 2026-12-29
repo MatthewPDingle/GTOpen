@@ -1,0 +1,72 @@
+# The installed app and the weekly release
+
+GTOpen comes in two ways (user, 2026-12-29): an installer for Windows and for
+Mac with a new version every week, and this repository for people who want
+each feature as it is built. Both run the same server and page.
+
+## What the installer brings
+
+- `GTOpen` (`crates/desktop`): starts the server without a window, shows the
+  page in the browser, is an icon beside the clock (Windows) or in the Dock
+  (Mac), and ends the server when it quits. A copy built from the source does
+  not use it (`GTOpen.cmd`, `start.sh`).
+- `gto-server`, on Windows twice: for processors with AVX2 (about 2015 and
+  later) and for every 64-bit one. The app picks. The first solves as fast as a
+  build for the machine's own processor (measured 2026-12-29: a flop on the
+  processor, ten rounds, 11.4 to 12.3 s against 11.9 to 12.8 s; the second 15.3 to
+  16.2 s). The Mac app holds the program for Apple silicon and for Intel.
+- `web/`, the files at the top of `cache/`, `CHANGELOG.md` and the license: what
+  Git tracks, never what else lies in a working copy.
+- On Windows NVIDIA's NVRTC, two DLLs that NVIDIA lets apps bring along
+  (Attachment A of its license, which is installed beside them). Nothing else of
+  CUDA is needed, only the driver. The version is pinned in `installer/nvrtc.txt`:
+  12.6 does not know the RTX 50 cards, 12.9 asks for a newer driver than 12.8
+  (570, January 2025).
+
+## Folders
+
+The app tells the server where the installed files are (`GTOPEN_FILES`) and
+starts it in the user's own folder, `%LOCALAPPDATA%\GTOpen` or `~/Library/Application
+Support/GTOpen`. So:
+
+- A file that ships is opened through `solver::files::shipped("cache/...")`,
+  never by a path relative to the working folder. Forget it and the feature
+  works in a checkout and fails in the installed app.
+- A file of the user's goes to `saves/...`, as everywhere. An update and removing
+  the app never touch it.
+- A new folder in `cache/` or a new kind of shipped file has to be added to
+  `copy_shipped_files` in `installer/build.py`.
+- `/api/version` says `installed: "windows" | "macos"`. The page then links the
+  version to its release, asks GitHub for a newer one and shows it in the top
+  bar (`web/js/version.js`).
+- `GTOPEN_DATA` moves the user's folder, for tests. Logs are in `logs/` there.
+
+## Building one
+
+`python installer/build.py` on the system it is for, then
+`python installer/check.py`: it installs the app, opens it, solves after and
+before the flop, saves, quits and removes it. **That is for GitHub's machines:**
+it replaces an installed GTOpen. `check.py --app FOLDER` checks an unpacked app
+and installs nothing.
+
+A pull request that touches `installer/`, `crates/desktop/` or the workflow
+builds and checks both installers, and an Intel Mac runs the Mac one.
+
+## Every week
+
+1. `.github/workflows/release.yml` runs on Monday morning in Adelaide (or by hand,
+   Actions, Release, Run workflow). It stops when the change log has nothing
+   new. Otherwise it runs the solver and server tests, builds and checks the
+   installers, and leaves a **draft** release `vX.Y.Z` with the two files and
+   the change log since the last release. Nobody sees a draft. When GitHub has
+   no Mac free for 15 minutes it cancels that job: run the failed jobs again.
+2. GitHub has no graphics card. Run the GPU suites at the draft's commit (its
+   `target_commitish`) on a rented one (`tools/cloud-gpu/README.md`).
+3. Shorten the draft's text to what a player wants to know.
+4. The owner publishes it, or says so. Publishing makes the tag, and the
+   download links in the README, on gtopen.org and in the app lead to the new
+   files at once: they always name `releases/latest`, so the two file names stay
+   as they are.
+
+A release that turns out bad: publish a fixed one, or delete it on GitHub, and the
+links lead to the one before.

@@ -1,0 +1,26 @@
+[package]
+name = "desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98"
+license = "Apache-2.0"
+description = "The installed GTOpen app for Windows and macOS: starts the server, opens the page, quits"
+
+[[bin]]
+name = "GTOpen"
+path = "src/main.rs"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+open = "5"
+rfd = { version = "0.18", default-features = false }
+tao = { version = "0.38", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = { version = "0.29", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

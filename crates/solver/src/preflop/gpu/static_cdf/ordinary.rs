@@ -146,7 +146,7 @@ pub(crate) fn compiled(ctx: &Arc<CudaContext>, sides: bool) -> Result<cudarc::nv
         [const { std::sync::OnceLock::new() }; 2];
     PTX[sides as usize]
         .get_or_init(|| {
-            crate::gpu::ensure_nvrtc()?;
+            crate::gpu::ensure_cuda()?;
             let (major, minor) = ctx.compute_capability().map_err(e)?;
             let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
             cudarc::nvrtc::compile_ptx_with_opts(
