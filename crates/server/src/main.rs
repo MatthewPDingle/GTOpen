@@ -7016,6 +7016,20 @@ fn session_solver(
         .ok_or_else(|| bad_request("no spot built yet"))
 }
 
+/// Let the solver pick up the edits and cancel comparisons, including a
+/// worker waiting for another process's turn on the card. A late edit
+/// from a spot just closed must not end work on the new one.
+fn note_lock_edit(state: &AppState, lock_gen: &Arc<std::sync::atomic::AtomicU64>) {
+    let session = lock_unpoisoned(&state.session);
+    lock_gen.fetch_add(1, Ordering::Relaxed);
+    if session
+        .as_ref()
+        .is_some_and(|s| Arc::ptr_eq(&s.lock_gen, lock_gen))
+    {
+        state.resize.forget();
+    }
+}
+
 /// History label for a lock request: what it did, then where.
 fn lock_edit_label(mode: &solver::query::LockMode, at: &str, frozen: usize) -> String {
     use solver::query::LockMode;
@@ -7485,6 +7499,8 @@ struct SaveHeaderPeek {
     #[serde(default)]
     lock_labels: Vec<(u32, String)>,
     #[serde(default)]
+    model: Option<solver::query::PlayerModel>,
+    #[serde(default)]
     trust: Option<solver::save::SavedTrust>,
     #[serde(default)]
     free_villain: Option<usize>,
@@ -7540,6 +7556,9 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
     // current session still exists.
     if let Some(tag) = &header.algo {
         Algorithm::parse(tag).map_err(|e| format!("bad header: {e}"))?;
+    }
+    if let Some(model) = &header.model {
+        model.validate().map_err(|e| format!("bad header: {e}"))?;
     }
     let node_cap = node_budget(cap_mb, &header.config, storage);
     // a save without the shape switch predates the check-through fix (the
@@ -7976,9 +7995,7 @@ async fn main() {
         .route("/api/exploit", post(exploit_view))
         .route("/api/why", post(why::why_view))
         .route("/api/why/progress", get(why::why_progress))
-        .route("/api/resize", get(resize::status).post(resize::start))
-        .route("/api/resize/stop", post(resize::stop))
-        .route("/api/resize/node", post(resize::node))
+        .merge(resize::routes())
         .route("/api/lock", post(lock_node))
         .route(
             "/api/profile_locks",

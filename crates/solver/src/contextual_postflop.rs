@@ -31,7 +31,7 @@ impl BettingKind {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextualBetCell {
     pub street: u8,
@@ -41,7 +41,7 @@ pub struct ContextualBetCell {
     pub bets: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextualBetting {
     pub version: u8,

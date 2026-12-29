@@ -25,7 +25,7 @@ use solver::{
 };
 
 use super::*;
-use crate::practice::{fresh_rng, no_card_twice, started, two_cards, MOVED};
+use crate::practice::{fresh_rng, no_card_twice, two_cards, MOVED};
 
 type Cards = (u8, u8);
 
@@ -33,11 +33,15 @@ const NOT_OPEN: &str =
     "No solve of three players is open. Open or solve one, then practice against it.";
 const RUNNING: &str = "A solve is running. Practice can deal from it when it has stopped.";
 
-/// The open solve and a name for it that no other solve ever has
-/// (`practice::named_solve`): a hand belongs to it.
+/// A name for a solve that no other one ever has, like `practice::solve_name`.
+pub(crate) fn solve_name(number: u64) -> String {
+    format!("3-{}", crate::practice::solve_name(number))
+}
+
+/// The open solve and its name: a hand belongs to it.
 pub(crate) fn named_solve() -> Result<(Arc<Mutex<MwSolver>>, String), ApiError> {
     let (solver, number) = multiway_api::session_solver_with_gen()?;
-    Ok((solver, format!("3-{:x}-{number}", started())))
+    Ok((solver, solve_name(number)))
 }
 
 /// Run `f` with the open solve locked, off the async threads, as

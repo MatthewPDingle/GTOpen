@@ -21,6 +21,7 @@ mod reasons_tests;
 mod report;
 #[cfg(test)]
 mod report_tests;
+pub mod resize;
 pub mod save;
 #[cfg(test)]
 mod seat_size_tests;

@@ -15,7 +15,7 @@ import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
 import { browsePath, browseCell, roomFor } from './hand_check.js';
 import { initBrowseBestSize } from './best_size.js';
-import { initResize, SIZES_LEVEL } from './resize.js';
+import { initResize, canResize } from './resize.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
@@ -284,7 +284,7 @@ for (const p of [0, 1]) {
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
 /** The server level that came with flop reports for three players; an older
  *  one refuses them. */
-const THREE_REPORT_LEVEL = 76;
+const THREE_REPORT_LEVEL = 77;
 let serverThreeReports = false;
 serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
 /** Whether the flop reports can run what SETUP holds, and if not why. */
@@ -2029,6 +2029,8 @@ const trustDial = initTrust($('trust-panel'), {
   onChange: () => browser.renderLocksBar(),
   onTrustEdit: () => {
     browser.subgame?.clear();
+    if (browser.sizes) browser.backToSolve();
+    else browser.reread();
     state.saved = false;
     pollStatus();
   },
@@ -2073,21 +2075,22 @@ const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
 // Browse "other bet sizes": solve on from the decision on screen
 const browseSizes = initResize($('resize-browse'), {
   posLabel: p => browser.posLabel(p),
+  level: () => sizesLevel,
   running: () => !!state.running,
   onScreen: () => $('view-browse').classList.contains('active'),
   show: at => browser.showSizes(at),
   back: () => browser.backToSolve(),
   reread: () => browser.reread(),
 });
-let comparesSizes = false; // the running server can
+let sizesLevel = 0;
 serverLevel.then(lv => {
-  comparesSizes = lv >= SIZES_LEVEL;
+  sizesLevel = lv;
   if (browser.view) browser.onReread(browser.view, browser.viewPath); // it was there first
 });
 browser.onReread = (view, path) => {
   const at = browser.sizes;
   browseSizes.showing(at ? at.i : null, !!at && path.length > at.path.length);
-  if (!at) browseSizes.update(comparesSizes && spotPlayers() === 2 ? view : null, path);
+  if (!at) browseSizes.update(canResize(spotPlayers(), sizesLevel) ? view : null, path);
 };
 // Find best size sweeps the two-player solver.
 browser.onNodeChange = (view, path) => {

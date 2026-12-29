@@ -184,6 +184,9 @@ pub struct Solver {
     pub locks: std::collections::HashMap<u32, Vec<f32>>,
     /// Display labels for locked nodes (path descriptions), node index keyed.
     pub lock_labels: std::collections::HashMap<u32, String>,
+    /// The read that produced the profile locks. The locks alone cannot
+    /// tell us how this player would answer a bet of a different size.
+    pub(crate) model: Option<Arc<crate::query::PlayerModel>>,
     /// The two players' position names, first to act first (e.g. BB, BTN).
     /// Labels only: nothing in the solve reads them. Kept in saves.
     pub positions: Option<[String; 2]>,
@@ -323,6 +326,7 @@ impl Solver {
             algo: Algorithm::Dcfr,
             locks: std::collections::HashMap::new(),
             lock_labels: std::collections::HashMap::new(),
+            model: None,
             positions: None,
             lock_history: Default::default(),
             fits: std::collections::HashMap::new(),
@@ -366,6 +370,7 @@ impl Solver {
             algo: self.algo,
             locks: self.locks.clone(),
             lock_labels: self.lock_labels.clone(),
+            model: self.model.clone(),
             positions: self.positions.clone(),
             lock_history: Default::default(),
             fits: std::collections::HashMap::new(),

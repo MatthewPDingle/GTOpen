@@ -193,6 +193,7 @@ impl MwSolver {
             h.undo.push(LockEdit {
                 label,
                 changes,
+                models: [None, None],
                 bytes,
             });
             h.trim();
