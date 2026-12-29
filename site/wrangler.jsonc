@@ -1,0 +1,10 @@
+// Cloudflare serves site/public as it is, at gtopen.org. See docs/agents/website.md.
+{
+  "name": "gtopen-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "not_found_handling": "404-page" },
+  "routes": [
+    { "pattern": "gtopen.org", "custom_domain": true },
+    { "pattern": "www.gtopen.org", "custom_domain": true }
+  ]
+}
