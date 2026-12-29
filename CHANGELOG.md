@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.109.3 - 2026-12-29
+
+- In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who fixed it (pull request 508).
+
 ## 1.109.2 - 2026-12-29
 
 - Browse: a flop three players took shows how the hand went before the flop, in the boxes left of the board ("BTN Raise 2.5 bb", "SB Call 2 bb", "BB Call 1.5 bb"). Until now only two-player spots did. It comes back after a refresh or a loaded save too, as long as the spot is one you sent from the Preflop Lab. A three-player spot you sent before this version has no line yet: send it again.
