@@ -200,6 +200,31 @@ async fn a_saved_game_says_how_far_its_solve_got() {
     assert!(after.gaps.is_empty() && after.stop_reason.is_empty());
 }
 
+/// About how long the solve still takes (`time_left.rs`), from its checks: in
+/// the status while it runs, and only there.
+#[tokio::test]
+async fn a_running_solve_says_how_long_it_still_takes() {
+    let state = session(serde_json::json!({"realization": "raw"}));
+    assert!(http_status(&state).await["left_secs"].is_null());
+    solve_until(&state, 5, 40).await;
+    let st = http_status(&state).await;
+    // it cannot meet its target: the rounds it may take, at the pace so far
+    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
+    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    // its rounds get quicker between two checks, so the last one is timed too
+    let (_, _, status) = pf_session(&state).unwrap();
+    assert!(status.lock().unwrap().round_at.is_some());
+    post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
+    assert!(http_status(&state).await["left_secs"].is_null());
+    assert_eq!(join(&state).await.state, "stopped");
+    assert!(http_status(&state).await["left_secs"].is_null());
+    // SOLVE goes on: the checks of the solve before it do not count
+    solve_until(&state, 1_000_000, 45).await;
+    assert!(http_status(&state).await["left_secs"].is_null());
+    post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
+    join(&state).await;
+}
+
 #[tokio::test]
 async fn stop_during_a_check_keeps_that_check() {
     let state = session(serde_json::json!({"realization": "raw"}));

@@ -15,6 +15,7 @@ import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
 import { browsePath, browseCell, roomFor } from './hand_check.js';
 import { initBrowseBestSize } from './best_size.js';
+import { initResize, SIZES_LEVEL } from './resize.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
@@ -27,6 +28,7 @@ import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
+import { solveLeft, LEFT_TIP } from './time_left.js';
 import { isPioTree } from './pio_tree.js';
 import { pioImport } from './pio_import.js';
 import { layoutConvergence, nearestCheckPoint, formatCheckExploit, placeCallout } from './convergence_chart.js';
@@ -1068,6 +1070,12 @@ function accuracyText(st) {
   return ` · ${st.exploit_pct.toFixed(2)}%${earlier ? ` at iter ${at.toLocaleString()}` : ''}`;
 }
 
+/** " · about 5 min left" (on one line), or nothing while nobody can say. */
+function andLeft(st) {
+  const left = solveLeft(st, state.stopping);
+  return left && ` · ${left.replaceAll(' ', '\u00a0')}`;
+}
+
 function engineToken(st) {
   if (!st?.tree) return '';
   if (st.gpu) return 'GPU · ';
@@ -1089,7 +1097,7 @@ function stripStateInfo() {
   const fits = st?.fits?.length ? ` · fitting ${st.fits.length}` : '';
   if (st?.state === 'running') {
     if (state.stopping) return { text: `stopping · iter ${iter.toLocaleString()}${pct}`, tone: 'live', target: 'solve', phase: 'stopping' };
-    return { text: `${engineToken(st)}iter ${iter.toLocaleString()}${pct}`, tone: 'live', target: 'solve', phase: 'running' };
+    return { text: `${engineToken(st)}iter ${iter.toLocaleString()}${pct}${andLeft(st)}`, tone: 'live', target: 'solve', phase: 'running' };
   }
   if (iter > 0) {
     const word = st?.state === 'stopped' ? 'stopped' : 'solved';
@@ -1128,7 +1136,7 @@ const RUN_TIPS = {
   loading: 'The save is being opened. It takes the place of what is open now.',
   drift: 'The setup on this page no longer matches the tree that was built. BUILD TREE or SOLVE builds it again from what is on the page now.',
   unbuilt: 'No tree yet. SOLVE builds one from the setup on this page, then solves it.',
-  running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips.',
+  running: 'The solve is running. The % compares what a perfect opponent could still gain with the starting pot in chips. The time left is a guess from how the solve has gone so far.',
   ended: 'How the last solve ended. The % compares what a perfect opponent could still gain with the starting pot in chips.',
   built: 'The tree is built. Press SOLVE to solve it.',
 };
@@ -1147,7 +1155,7 @@ function syncRunState() {
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
   else if (running) {
     const pct = accuracyText(st);
-    text = `${state.stopping ? 'stopping · ' : engineToken(st)}iter ${st.iteration.toLocaleString()}${pct}`;
+    text = `${state.stopping ? 'stopping · ' : engineToken(st)}iter ${st.iteration.toLocaleString()}${pct}${andLeft(st)}`;
     tone = 'live'; tip = RUN_TIPS.running;
   } else if ((st?.iteration || 0) > 0) {
     const pct = accuracyText(st);
@@ -1524,7 +1532,12 @@ async function pollStatus(epoch = statusPollEpoch) {
     pill.classList.add('running');
     $('status-text').textContent = hands;
     pill.dataset.tip = 'My Hands is checking your hands: each flop you played is solved on its own, which keeps the GPU busy. Click to see how far it is, or to stop it.';
-  } else delete pill.dataset.tip;
+  } else {
+    // (the line itself has no room for it on a small window)
+    const left = solveLeft(st, state.stopping);
+    if (left) pill.dataset.tip = `${left[0].toUpperCase()}${left.slice(1)}. ${LEFT_TIP}`;
+    else delete pill.dataset.tip;
+  }
 
   $('iter-now').textContent = st.iteration;
   $('elapsed-now').textContent = `${Math.round(st.elapsed_secs)}s`;
@@ -1920,7 +1933,7 @@ browser.solveInfo = () => ({
   drift: !!state.drift,
   running: !!state.running,
 });
-state.onSessionRefresh = () => { browser.renderLocksBar(); browser.renderEmptyState(); };
+state.onSessionRefresh = () => { browser.renderLocksBar(); browser.renderEmptyState(); browseSizes.sync(); };
 // Trust the read: the exploit dial under a villain profile lock
 const trustDial = initTrust($('trust-panel'), {
   toast,
@@ -1968,8 +1981,30 @@ const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
   refreshReports: () => reports.refreshLibrary(),
   openReport: name => reports.openReport(name),
 });
+// Browse "other bet sizes": solve on from the decision on screen
+const browseSizes = initResize($('resize-browse'), {
+  posLabel: p => browser.posLabel(p),
+  running: () => !!state.running,
+  onScreen: () => $('view-browse').classList.contains('active'),
+  show: at => browser.showSizes(at),
+  back: () => browser.backToSolve(),
+  reread: () => browser.reread(),
+});
+let comparesSizes = false; // the running server can
+serverLevel.then(lv => {
+  comparesSizes = lv >= SIZES_LEVEL;
+  if (browser.view) browser.onReread(browser.view, browser.viewPath); // it was there first
+});
+browser.onReread = (view, path) => {
+  const at = browser.sizes;
+  browseSizes.showing(at ? at.i : null, !!at && path.length > at.path.length);
+  if (!at) browseSizes.update(comparesSizes && spotPlayers() === 2 ? view : null, path);
+};
 // Find best size sweeps the two-player solver.
-browser.onNodeChange = (view, path) => browseBestSize.update(spotPlayers() > 2 ? null : view, path);
+browser.onNodeChange = (view, path) => {
+  browseBestSize.update(spotPlayers() > 2 || browser.sizes ? null : view, path);
+  browser.onReread(view, path);
+};
 
 // HANDS OF has a button per player, so listen on the group
 $('seg-player').addEventListener('click', e => {
@@ -2192,7 +2227,7 @@ const reports = initReports({
   },
   openInBrowse: openReportSpot,
   // a card of a turn or river report: the open solve at that line
-  openLine: path => { browser.path = path; showTab('browse'); },
+  openLine: path => { browser.leaveSizes(); browser.path = path; showTab('browse'); },
 });
 // MY HANDS: played hands checked against the solve
 const myHands = initMyHands({
@@ -2215,6 +2250,7 @@ const practice = initPractice({
   toast,
   openInMyHands: (session, id, k) => { showTab('hands'); myHands.openAt(session, id, k); },
   openLine: (path, player, hand) => {
+    browser.leaveSizes();
     browser.path = path;
     browser.player = player;
     browser.selectedCell = browseCell(hand);
