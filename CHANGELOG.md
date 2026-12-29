@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.111.1 - 2026-12-29
+
+- The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
+- These player types are now counted from hands with three or more players only. The LAG limps less and the whale folds a little more; the nit, the tight-passive player, the TAG and the fish stay almost the same. READ THE PLAYER in Practice uses the new numbers too.
+- A player already in a seat keeps the old numbers: pick it from the list again, then solve again. Refreshing the page is enough, no restart. Thanks to gag0712, who found the mistake and counted 8 million hands again (pull request 509).
+
 ## 1.111.0 - 2026-12-29
 
 - Practice works with three players. Open a solved three-player spot, go to PRACTICE and under "After the flop" pick your seat, or ANY to be dealt all three. The solve plays the other two with its own cards, and after each of your decisions you see how often it makes each play with your hand and what the others give up. Hands that go to showdown with a side pot are paid out the right way.

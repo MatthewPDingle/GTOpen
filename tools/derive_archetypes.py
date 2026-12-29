@@ -51,9 +51,9 @@ MIN_PLAYERS = 30
 # quarter of the stack (a bigger one is answered by the solver). A third of the
 # 4-bets of 2009 were smaller than that, few folded to them (8%), and the app's own
 # games never make one. Too rare for a number per player or per postflop modifier.
-FOLD_TO_4BET = {'Nit': (144, 324), 'Tight-passive': (74, 308), 'TAG': (756, 1514),
-                'Loose-passive fish': (103, 621), 'LAG': (171, 386), 'Whale': (18, 224),
-                'Maniac': (10, 64)}
+FOLD_TO_4BET = {'Nit': (145, 329), 'Tight-passive': (75, 312), 'TAG': (776, 1541),
+                'Loose-passive fish': (102, 623), 'LAG': (149, 345), 'Whale': (19, 221),
+                'Maniac': (7, 58)}
 
 def r1(x, lo=0.0, hi=100.0):
     return None if x is None else round(min(hi, max(lo, x)), 1)
@@ -113,7 +113,7 @@ def entry(tname, t, mod=None):
     }
     name = f"Data · {tname}" + (f" · {mod}" if mod else "")
     note = (f"{BLURB[tname]}" + (f"; {MOD_BLURB[mod]}" if mod else "") +
-            f". Measured from {t['players']:,} real players / {t['hands']:,} hands of 25–50NL online cash, all table sizes "
+            f". Measured from {t['players']:,} real players / {t['hands']:,} hands of 25–50NL online cash, hands with three players or more "
             f"(HandHQ July 2009 via the U of Toronto PHH dataset). "
             f"First-in: raises {fmt(t.get('open_raise'))} / limps {fmt(t.get('open_limp'))}; vs limpers: iso-raises {fmt(t.get('iso_raise'))} / limps behind {fmt(t.get('limp_behind'))}; "
             f"folds to a raise {fmt(fc)} cold / {fmt(fl)} after limping; folds to a 3-bet as the raiser {fmt(f3b)}, to a 4-bet as the 3-bettor {fmt(f4b)}; "
@@ -143,7 +143,8 @@ def main():
             existing = json.load(f)
     preserved = [a for a in existing if a.get('source', {}).get('group') != 'micro']
     with open('cache/archetypes.json', 'w', encoding='utf-8', newline='\n') as f:
-        json.dump(out + preserved, f, indent=1, ensure_ascii=False)
+        # the layout the file is kept in, so that a recount changes only the lines it moves
+        f.write(json.dumps(out + preserved, indent=2, ensure_ascii=False) + '\n')
     print(f"wrote cache/archetypes.json with {len(out)} archetypes")
     for a in out:
         s = a['stats']; p = a['postflop']
