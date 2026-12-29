@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.110.1 - 2026-12-29
+
+- My Hands: when a three-player flop needs slightly more memory than is available, the message now shows the difference.
+
 ## 1.110.0 - 2026-12-29
 
 - Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
