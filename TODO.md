@@ -351,11 +351,16 @@ in the memory file (SOLVER_THREADS).
   (docs/technical_reference.md, "Per-seat stacks and side pots").
 - **3-way table as the default?** `three_way_table_v1` is opt-in; decide
   after comparing it with `coupled_deck_v1` on standard 3-handed spots.
-- **Safe re-solve gadget for SEND TO POSTFLOP**: exporting a subgame and
-  solving it in isolation is "unsafe" subgame solving (fine for study);
-  add an optional maxmargin/reach-style resolve (Libratus lineage) that
-  constrains the flop solution so villain can't beat his preflop EV —
-  a correctness toggle for the purists.
+- **Safe re-solving for "Solve further"**: solving one line further with both
+  ranges held fixed (`subgame.rs`) can make the whole spot a little easier to
+  beat. A maxmargin or resolving gadget prevents that. Tried in PR 542
+  (2026-12-29, not merged) on a small turn spot: from a solve at 1.25% of the
+  pot, one of five lines made the whole spot 0.3 to 0.4% worse without the
+  gadget and none did with it; from a solve at 0.08% it made no real
+  difference. It needs the opponent's best-response values at the decision
+  (his average-play values are not safe), one run per player and a GPU
+  version. Not for SEND TO POSTFLOP: a hand's preflop EV is an average over
+  flops, not a limit for one flop.
 - **MCCFR sampling option for huge multiway preflop trees**: external-
   sampling blueprint pass (Pluribus-style) if 9-max configs ever outgrow
   the vectorized full traversal + RAM caps.

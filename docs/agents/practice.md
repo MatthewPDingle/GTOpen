@@ -210,9 +210,15 @@ takes another where that seat has no decision left to ask about (`deal_any`).
   one of them is all-in. ODDS is the one of My Hands. There, too, nobody can
   bluff a player who is all-in (`stuck` in `moneyAt`).
 - The hand is over when the user folds, whoever is left (`out`).
-- No WHY: it splits a bet against one opponent (see [why.md](why.md)). No DRILL
-  HERE either: Browse shows that button by `drill` of `/api/node`, which a
-  three-player decision does not have.
+- DRILL HERE works as with two players (server level 74): `path` and `solve` in
+  the deal, `drill` and `solve` in the `/api/mw/node` reply, `can_deal_at` and
+  `deal_at` in `multiway/deal.rs`. The three hands are drawn from the ranges at
+  that decision, a folded player's too, since those cards are gone from the
+  deck. Whether a line is too rare is read on the card the solver visits, so
+  suit twins never disagree about the button. In an `unpriced` decision the user
+  gets no cards the solve hardly ever brings there (`HELD`). The title names
+  the last bet and what the player behind it did (`drillTitle`).
+- No WHY: it splits a bet against one opponent (see [why.md](why.md)).
 - Tests: `cargo test --release -p solver --lib multiway::deal_tests`,
   `cargo test --release -p server --test three_player_practice`,
   `node tools/test_practice.mjs`.
