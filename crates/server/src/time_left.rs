@@ -92,9 +92,9 @@ impl Run {
     }
 
     /// Its rounds take another time from now on: the graphics card gave up and
-    /// the processor goes on, or the card works another way. The rounds it may
-    /// take count from round `start`.
-    #[cfg(any(feature = "gpu", test))]
+    /// the processor goes on, or the card works another way, or a check of the
+    /// solve before it is still on show. The rounds it may take count from round
+    /// `start`.
     pub(crate) fn new_pace(&mut self, start: u32) {
         self.since = Some(Instant::now());
         self.start = Some(start);

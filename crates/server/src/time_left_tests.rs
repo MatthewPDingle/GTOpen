@@ -15,6 +15,9 @@ use tower::ServiceExt;
 struct Api {
     app: Arc<AppState>,
     at: &'static str,
+    /// The round the last solve began at: a check from before it (three players
+    /// keep one on show) tells nothing.
+    from: std::cell::Cell<u64>,
 }
 
 impl Api {
@@ -41,7 +44,14 @@ impl Api {
         serde_json::from_slice(&bytes).unwrap()
     }
 
+    fn new(app: Arc<AppState>, at: &'static str) -> Api {
+        let from = Default::default();
+        Api { app, at, from }
+    }
+
     async fn solve(&self, rounds: u32) {
+        let st = self.call("status", None).await;
+        self.from.set(st["iteration"].as_u64().unwrap());
         let req = json!({"max_iterations": rounds, "target_exploit_pct": 0.0});
         self.call("solve", Some(req)).await;
     }
@@ -55,7 +65,8 @@ impl Api {
             assert_eq!(st["error"], "", "{st}");
             let rounds = |st: &Value| {
                 let seen = st["history"].as_array().unwrap().iter();
-                let seen: Vec<u64> = seen.map(|h| h["iteration"].as_u64().unwrap()).collect();
+                let seen = seen.map(|h| h["iteration"].as_u64().unwrap());
+                let seen: Vec<u64> = seen.filter(|n| *n > self.from.get()).collect();
                 Some(seen.last()? - seen.first()?)
             };
             let tells = st["state"] == "running" && rounds(&st) >= Some(20);
@@ -96,21 +107,26 @@ fn more_players(ranges: &[&str]) -> Value {
 /// when it is over.
 async fn tells(at: &'static str, spot: Value) {
     let app = Arc::new(AppState::default());
-    let api = Api { app, at };
+    let api = Api::new(app, at);
     api.call("spot", Some(spot)).await;
     api.next("built", |st| st["state"] == "ready").await;
-    api.solve(ROUNDS).await;
-    let st = api.next("told", |st| st["left_secs"].is_f64()).await;
-    // it cannot meet its target: the rounds it may take, at the pace so far
-    let a_round = st["left_secs"].as_f64().unwrap() / ROUNDS as f64;
-    let so_far = st["elapsed_secs"].as_f64().unwrap();
-    assert!(a_round > 0.0 && a_round < so_far / 10.0, "{st}");
-    // it counts down between two checks as well
-    let last = |st: &Value| st["history"].as_array().unwrap().last().unwrap()["iteration"].as_u64();
-    api.next("counted", |st| st["iteration"].as_u64() > last(st))
-        .await;
-    api.call("stop", Some(json!({}))).await;
-    api.next("stopped", |st| st["state"] == "stopped").await;
+    for _ in 0..2 {
+        api.solve(ROUNDS).await;
+        let st = api.next("told", |st| st["left_secs"].is_f64()).await;
+        // it cannot meet its target: the rounds it may take, at the pace so far
+        let a_round = st["left_secs"].as_f64().unwrap() / ROUNDS as f64;
+        let so_far = st["elapsed_secs"].as_f64().unwrap();
+        assert!(a_round > 0.0 && a_round < so_far / 10.0, "{st}");
+        // it counts down between two checks as well
+        let last =
+            |st: &Value| st["history"].as_array().unwrap().last().unwrap()["iteration"].as_u64();
+        api.next("counted", |st| st["iteration"].as_u64() > last(st))
+            .await;
+        api.call("stop", Some(json!({}))).await;
+        api.next("stopped", |st| st["state"] == "stopped").await;
+        // the time nobody solved does not count when it goes on
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     // gone on from there, it ends by itself
     api.solve(50).await;
     api.next("done", |st| st["state"] == "done").await;
@@ -138,7 +154,7 @@ async fn with_three_and_four_players_it_does_too() {
 #[tokio::test]
 async fn after_a_lock_the_guess_begins_again() {
     let app = Arc::new(AppState::default());
-    let api = Api { app, at: "/api" };
+    let api = Api::new(app, "/api");
     api.call("spot", Some(two_players())).await;
     api.solve(ROUNDS).await;
     let first = |st: &Value| st["history"][0]["iteration"].as_u64();

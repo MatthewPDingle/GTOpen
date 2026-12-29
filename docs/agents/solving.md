@@ -94,7 +94,7 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   `tests/first_pass.rs` (card), those in `clusters.rs`; manual bench
   `tests/first_pass_bench.rs`.
 
-## STOP on the card, and the solve after it
+## STOP in the middle of a round, and the solve after it
 
 - THREE PLAYERS ON A SMALL CARD. A big flop is solved a few turn cards at a
   time there, and one round can take ten seconds and more. STOP used to wait
@@ -110,6 +110,14 @@ every warm start does, with an empty average and the clock at `WARM_CLOCK`.
   far, is not even begun. What part of a round had changed stays changed and
   does not count as a round. Without a last check, `exploit_pct` is still the
   one of the last check in `history`.
+- THREE PLAYERS ON THE PROCESSOR (`on_cpu`). A round of a big flop takes some
+  seconds to a minute there and an accuracy check about two rounds. Both can be
+  left at any dealt card (`iterate_until`, `progress_until`; `exit.rs`, which
+  four players use too). No decision above a card that was left out learns from
+  the round, so each one is as it was or as the whole round leaves it
+  (`a_round_that_is_left_teaches_nothing_wrong`). `LastWords` holds as on the
+  card: for the last check, and for the first round of a solve whose first pass
+  was on a card without room for the rest (`bare`).
 - A SOLVE THAT STARTS WHILE ANOTHER IS STOPPING waits until that one has given
   back its graphics memory (`crates/server/src/card.rs`; the Preflop Lab says
   so, `phase: "waiting"`). Before, it could find the card full and stay on the

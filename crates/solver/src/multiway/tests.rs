@@ -1,4 +1,10 @@
-use std::{io::Cursor, sync::Arc};
+use std::{
+    io::Cursor,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
 
 use super::{
     eval::{compatible_mass, terminal_cfv, terminal_cfv_brute},
@@ -447,6 +453,94 @@ fn isomorphism_matches_full_traversal() {
                 "{board}: {before:?} {after:?}"
             );
         }
+    }
+}
+
+/// Every decision's learned numbers: (node, regrets, strategy sums).
+fn learned(s: &MwSolver) -> Vec<(usize, Vec<f32>, Vec<f32>)> {
+    let nodes = s.spot.tree.nodes.iter().enumerate();
+    nodes
+        .filter(|(_, n)| n.kind == KIND_ACTION)
+        .map(|(i, n)| {
+            let p = n.player as usize;
+            let len = n.num_children as usize * s.spot.hands[p].len();
+            let read = |store: &crate::store::Store| {
+                let mut out = vec![0f32; len];
+                unsafe { store.read_f32(i as u32, n.data_offset, len, &mut out) };
+                out
+            };
+            (i, read(&s.regrets[p]), read(&s.strat[p]))
+        })
+        .collect()
+}
+
+/// Says "leave" from the `n`th time it is asked on, and counts the questions.
+fn after(n: usize, asked: &AtomicUsize) -> impl Fn() -> bool + Sync + '_ {
+    move || asked.fetch_add(1, Ordering::Relaxed) >= n
+}
+
+/// A round that is left leaves each decision as it was or as the whole round
+/// leaves it: none learns from what was left out below it. (Four players:
+/// `a_long_round_can_be_left_and_taken_up_again`.)
+#[test]
+fn a_round_that_is_left_teaches_nothing_wrong() {
+    let r = ["AA,KQs,99,JTs", "KK,AKs,77,T9s", "QQ,99,44,AQs"];
+    let c = cfg("Ks9d4c7h", r, 30.0, [60.0; 3], "66", "a");
+    for (storage, algo) in [
+        (Storage::F32, Algorithm::Dcfr),
+        (Storage::Compressed, Algorithm::Dcfr),
+        (Storage::Compressed, Algorithm::PcfrPlus),
+    ] {
+        let rounds = |n| solve(c.clone(), n, storage, true, algo).0;
+        let (untouched, before) = (learned(&rounds(0)), learned(&rounds(5)));
+        let mut s = rounds(5);
+        let asked = AtomicUsize::new(0);
+        assert!(s.iterate_until(&after(usize::MAX, &asked)));
+        assert_eq!(s.iteration, 6);
+        let (after_it, asked) = (learned(&s), asked.into_inner());
+        for part in [0, 1, 40, 60, 95] {
+            let quit = asked * part / 100;
+            // in the first round: the spot is as it was built
+            let mut s = rounds(0);
+            assert!(!s.iterate_until(&after(quit, &AtomicUsize::new(0))));
+            assert_eq!(s.iteration, 0);
+            assert_eq!(learned(&s), untouched, "{storage:?} {part}%");
+
+            let mut s = rounds(5);
+            s.mark_locks_moved();
+            assert!(!s.iterate_until(&after(quit, &AtomicUsize::new(0))));
+            assert_eq!(s.iteration, 5, "the round does not count");
+            assert!(s.locks_moved(), "nor for the locks");
+            let mut moved = 0;
+            for ((now, old), new) in learned(&s).iter().zip(&before).zip(&after_it) {
+                assert!(now == old || now == new, "{storage:?} {part}%: {}", now.0);
+                moved += (now != old) as usize;
+            }
+            assert_eq!(moved > 0, part > 0, "{storage:?} {part}%: {moved}");
+            // and the solve goes on from there
+            if part == 60 {
+                (0..80).for_each(|_| s.iterate());
+                assert!(!s.locks_moved());
+                let e = s.progress(0.0).exploit_pct_pot;
+                assert!(e < 1.0, "{storage:?} {algo:?}: {e}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_accuracy_check_can_be_left() {
+    let c = cfg("Ks9d4c7h", [R0, R1, R2], 30.0, [90.0; 3], "66", "a");
+    let (s, e) = solve(c, 4, Storage::F32, true, Algorithm::Dcfr);
+    let asked = AtomicUsize::new(0);
+    let whole = s.progress_until(0.0, &after(usize::MAX, &asked)).unwrap();
+    assert_eq!(whole.exploit_pct_pot, e);
+    let asked = asked.into_inner();
+    for n in [0, asked / 2, asked - 1] {
+        let quit = AtomicUsize::new(0);
+        assert!(s.progress_until(0.0, &after(n, &quit)).is_none());
+        // it goes no further than the cards that were being dealt
+        assert!(quit.into_inner() < n + 200, "{n} of {asked}");
     }
 }
 
