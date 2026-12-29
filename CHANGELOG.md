@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.111.7 - 2026-12-29
 
-- On reload, a range that cannot be read clears the ranges for that table size and leaves the other table sizes alone.
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
 
 ## 1.111.2 - 2026-12-29
 

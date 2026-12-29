@@ -627,8 +627,8 @@ const lastSpot4 = lastBuilt(4);
 const rangesReady = (async () => {
   // Parse each spot as a unit. A broken range must not leave a mixture of
   // saved and demo hands or prevent another table size from loading.
-  const restore = (n, texts, saved) => putRanges(firstSlot(n), texts, { saved })
-    .catch(e => reportError(e, null, `Could not restore ${n}-player ranges`));
+  const failed = [];
+  const restore = (n, texts, saved) => putRanges(firstSlot(n), texts, { saved }).catch(error => failed.push({ n, error }));
   await Promise.all([
     restore(2, lastSpot ? [lastSpot.range_oop, lastSpot.range_ip] : [
       '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
@@ -636,6 +636,8 @@ const rangesReady = (async () => {
     ], !!lastSpot),
     restore(3, lastSpot3 ? Array.from({ length: 3 }, (_, i) => lastSpot3.ranges?.[i]) : THREE_RANGES, !!lastSpot3),
   ]);
+  // one message for all of them, because the error bar shows only the last one
+  if (failed.length) reportError(failed[0].error, null, `Could not restore the ranges for ${failed.map(f => f.n).sort().join(' and ')} players`);
   if (setupPlayers > 2 && editor.player < THREE_SLOT) selectRangeTab(firstSlot(setupPlayers));
   refreshSession();
 })();
