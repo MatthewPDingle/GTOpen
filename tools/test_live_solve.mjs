@@ -111,7 +111,7 @@ const moment = (ms = 5) => new Promise(done => setTimeout(done, ms));
 const on = b => b.view.players[1].hands[0].strategy[1]; // the numbers on screen
 const browser = (over = {}) => {
   const b = Object.create(Browser.prototype);
-  const box = { style: {}, innerHTML: '' };
+  const box = { style: {}, innerHTML: '', classList: { toggle: (name, on) => { box[name] = on; } } };
   Object.assign(b, {
     els: { matrix: { style: {} }, pot: { textContent: 'pot 6' }, history: { scrollTop: 0, scrollLeft: 90 },
       actionList: { contains: el => el?.box === 'lock', querySelectorAll: () => { b.greyed = true; return []; } } },
@@ -174,6 +174,19 @@ const browser = (over = {}) => {
   b.live.last = Date.now();
   b.followSolve(status(25), 0.3);
   assert.match(b.said(), /from before the first accuracy check and can still change a lot\. The solve is at 25%/);
+  assert.equal(b.liveNoteEl.live, true, 'nothing is wrong while it runs: green');
+  // a tree that is built and not solved: an even mix. With another spot in SETUP the button would solve that one
+  const built = { state: 'ready', tree: { nodes: 9 }, iteration: 0, solves: 0, history: [] };
+  b.followSolve(built, null);
+  assert.equal(b.said(), 'NOT SOLVED This spot is not solved yet: every action is played equally often. Press SOLVE.');
+  assert.equal(b.liveNoteEl.live, false, 'yellow, as a warning');
+  b.solveInfo = () => ({ label: 'REBUILD & SOLVE', drift: true });
+  b.renderLiveNote();
+  assert.match(b.said(), /equally often\.$/);
+  b.view.locked = true; // it plays its lock
+  b.renderLiveNote();
+  assert.equal(b.said(), '');
+  b.view.locked = false;
   // the line about the locks stands there until the solve with them has ended; EXPLOIT goes without that one
   b.pendingLockEdits = 1;
   b.followSolve(status(9), 0.3);

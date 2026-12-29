@@ -2809,6 +2809,29 @@ impl PreflopStatus {
     fn save_name(&self) -> Option<String> {
         self.save.as_ref()?.name(self.locks.revision)
     }
+
+    /// The last accuracy check, for a save of the game.
+    fn measured(&self) -> Option<solver::preflop::Measured> {
+        Some(solver::preflop::Measured {
+            iteration: self.accuracy_iteration?,
+            gaps: self.gaps.clone(),
+            gap_total: self.gap_total,
+            evs: self.evs.clone(),
+            target_gap: self.target_gap,
+            stop_reason: self.stop_reason.clone(),
+        })
+    }
+
+    /// The check that a loaded game was saved with.
+    fn set_measured(&mut self, m: solver::preflop::Measured) {
+        self.accuracy_iteration = Some(m.iteration);
+        self.gaps = m.gaps;
+        self.gap_total = m.gap_total;
+        self.evs = m.evs;
+        self.target_gap = m.target_gap;
+        self.stop_reason = m.stop_reason;
+    }
+
     fn invalidate_accuracy(&mut self, iteration: u32) {
         self.iteration = iteration;
         self.published_iteration = iteration;
@@ -4127,7 +4150,9 @@ async fn pf_save_game(
     let (iteration, saved) = tokio::task::spawn_blocking(move || {
         let s = write.solver()?;
         std::fs::create_dir_all(state.pf_games_dir()).map_err(|e| bad_request(e.to_string()))?;
-        s.save_game(path.to_str().unwrap()).map_err(bad_request)?;
+        let measured = lock_unpoisoned(&write.status).measured();
+        s.save_measured(path.to_str().unwrap(), measured)
+            .map_err(bad_request)?;
         Ok::<_, ApiError>((s.iteration, write.saved(&path)))
     })
     .await
@@ -4152,16 +4177,18 @@ async fn pf_load_game(
         // before the file is read: one put in its place meanwhile is another
         // game (which starts at revision 0)
         let save = PfSave::at(&path, 0);
-        let loaded =
-            solver::preflop::PreflopSolver::load_game(path.to_str().unwrap(), preflop_equity())?;
+        let (loaded, measured) = solver::preflop::PreflopSolver::load_measured(
+            path.to_str().unwrap(),
+            preflop_equity(),
+        )?;
         let size = PfSize::of(&loaded);
         let locks = loaded.point_locks_view();
-        Ok::<_, String>((loaded, size, locks, save))
+        Ok::<_, String>((loaded, measured, size, locks, save))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    let (loaded, size, locks, save) = loaded;
+    let (loaded, measured, size, locks, save) = loaded;
     let seats: Vec<serde_json::Value> = (0..loaded.cfg.positions.len())
         .map(|i| {
             serde_json::json!({
@@ -4198,6 +4225,9 @@ async fn pf_load_game(
         ..Default::default()
     };
     status.mirror_trust(&loaded);
+    if let Some(measured) = measured {
+        status.set_measured(measured);
+    }
     status.locks.lock_count = locks.len();
     out["lock_state"] = serde_json::json!(status.locks);
     pf_install_session(

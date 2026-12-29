@@ -85,7 +85,10 @@ function showTab(name) {
   // gate on built, not solved: a built tree is browsable even mid-solve (the
   // server keeps mid-solve browse data fresh) — gating on solved showed the
   // PREVIOUS tree's solution until the first solve finished
-  if (name === 'browse' && state.built) browser.refresh();
+  if (name === 'browse') {
+    if (state.built) browser.refresh();
+    else browser.waiting = true; // for a solve that is on its way, or that the page was not told of yet
+  }
   if (name === 'setup') {
     drawChart(chartHistory); // canvas can't size/draw while hidden
     recheckFour();
@@ -1610,6 +1613,8 @@ async function pollStatus(epoch = statusPollEpoch) {
       showTab(tab);
     }
   }
+  // Browse was opened before its solve was there, or before the page knew of it
+  if (browser.waiting && browser.onScreen() && state.built && !state.building && !state.loading) browser.refresh();
 }
 
 let chartHistory = []; // last drawn data, for redraws on tab switch / resize
@@ -1824,7 +1829,7 @@ $('btn-save').addEventListener('click', saveSolve);
 
 async function loadSolve() {
   if (state.building || state.loading) return;
-  const opening = on => { state.loading = on; syncRunState(); syncSolveActions(); };
+  const opening = on => { state.loading = on; syncRunState(); syncSolveActions(); browser.renderEmptyState(); };
   opening(true);
   try { await whileBusy($('btn-load'), 'loading…', loadPicked); } finally { opening(false); }
 }
@@ -1909,7 +1914,15 @@ const browser = new Browser({
   eqStats: $('eqchart-stats'),
   segPlayer: $('seg-player'),
   segMode: $('seg-mode'),
-}, { onError: reportError, currentSpot: () => state.builtSpot });
+  empty: $('browse-empty'),
+}, {
+  onError: reportError,
+  currentSpot: () => state.builtSpot,
+  // nothing to browse: the server said so, and no solve is on its way
+  nothingOpen: () => !!state.status && !state.built && !state.building && !state.loading,
+  // a decision could not be read: ask what the server holds (it may have been restarted)
+  recheck: () => startPolling(),
+});
 // expose for console debugging / tooling
 window.browser = browser;
 browser.onGrid = initRangeCopy($('copy-range'), () => browser.copyRanges());
@@ -1920,7 +1933,7 @@ browser.solveInfo = () => ({
   drift: !!state.drift,
   running: !!state.running,
 });
-state.onSessionRefresh = () => { browser.renderLocksBar(); browseSizes.sync(); };
+state.onSessionRefresh = () => { browser.renderLocksBar(); browser.renderEmptyState(); browseSizes.sync(); };
 // Trust the read: the exploit dial under a villain profile lock
 const trustDial = initTrust($('trust-panel'), {
   toast,
@@ -2065,7 +2078,7 @@ initPreflopLab({
     ribbonLeft: $('pfl-ribbon-left'), ribbonRight: $('pfl-ribbon-right'),
     seats: $('pfl-seats'), rangeSeg: $('pfl-rangeseg'), grid: $('pfl-grid'),
     lockPanel: $('pfl-lock-panel'), locks: $('pfl-locks'), stale: $('pfl-stale'),
-    legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), exportBtn: $('pfl-export'),
+    legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), empty: $('pfl-empty'), exportBtn: $('pfl-export'),
     source: $('pfl-source'), sourceHint: $('pfl-source-hint'), canonBox: $('pfl-canon'), canonGame: $('pfl-canon-game'),
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),

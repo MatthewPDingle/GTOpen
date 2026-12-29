@@ -12,6 +12,17 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Browse, WHY: the words in the grid are in a narrower font, so "semi-bluff" and "eq. denial" stand there in full on a laptop too. On a phone they are still the short ones, "semi" and "denial".
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 445).
 
+## 1.99.0 - 2026-12-29
+
+- Browse with nothing open now says so and has a button to Setup. It used to show an empty grid. A spot that is built or opened after that shows up by itself, also when another window built it.
+- Preflop Lab: where the chart will be, the page now says what to do first, and then that it is building, loading or solving. With pre-solved GTO charts it says so when this computer has no chart files. It used to be an empty box.
+- A spot that is built but not solved now says so in Browse, in yellow. Every action is played equally often there, and that could be taken for an answer.
+- Preflop Lab: an empty size box now says in grey what it means: "all-in", "no raise", "no 3-bet" or "no 4-bet". It goes along with "All-in as a raise size" and "Max raises".
+- My Hands and Practice now mark a solve that is far from done with a yellow tag, "rough solve". Hover it to read how far off the solve is and what to do. A preflop game gets it when its seats could still gain more than 0.05 bb a hand between them, a spot after the flop in Practice when a perfect opponent could still win more than 1% of the pot.
+- A saved preflop game now keeps how accurate its solve was, and says it when you open it. A game you saved before does not know it: press RE-SOLVE, then save it again.
+- My Hands: "GPU only" is gone from a GTOpen that cannot use a graphics card. With that tick no check could run there.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 449).
+
 ## 1.98.0 - 2026-12-29
 
 - Browse has a new box, "Other bet sizes", under "Find best size". At any decision after the flop it solves on from there with other sizes for the player to act and shows which one earns more. SHOW puts a size on the same page, with its hands, the answers to it and the streets after it. BACK TO THE SOLVE brings you back to where you were.

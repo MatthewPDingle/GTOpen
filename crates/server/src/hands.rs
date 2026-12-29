@@ -1736,6 +1736,7 @@ pub(crate) async fn stop(State(state): State<Arc<AppState>>) -> Json<serde_json:
 }
 
 /// The sessions, newest first: the name and the `summary` its document holds.
+/// `card`: this GTOpen can use a graphics card, so that "GPU only" means something.
 pub(crate) async fn list() -> Json<serde_json::Value> {
     let mut rows: Vec<(std::time::SystemTime, serde_json::Value)> = Vec::new();
     if let Ok(dir) = std::fs::read_dir(hands_dir()) {
@@ -1769,6 +1770,7 @@ pub(crate) async fn list() -> Json<serde_json::Value> {
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     Json(serde_json::json!({
         "sessions": rows.into_iter().map(|r| r.1).collect::<Vec<_>>(),
+        "card": cfg!(feature = "gpu"),
     }))
 }
 
@@ -2730,6 +2732,12 @@ mod tests {
         // stopped: no sizes
         stop.store(true, Ordering::Relaxed);
         assert!(size_up(&jobs[..1], &stop, 4_000.0, &|_| {}).is_none());
+    }
+
+    /// The page leaves "GPU only" out where this says false.
+    #[tokio::test]
+    async fn the_list_says_whether_a_card_can_be_used() {
+        assert_eq!(list().await.0["card"], cfg!(feature = "gpu"));
     }
 
     #[test]
