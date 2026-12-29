@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.114.1 - 2026-12-29
+
+- Setup: when undo brings back a range from before the solve you opened, a line under the grid says so. Building a tree for another number of players no longer takes that line away. It goes when you build a tree with that range.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found and fixed it (pull request 525).
+
 ## 1.114.0 - 2026-12-29
 
 - Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
