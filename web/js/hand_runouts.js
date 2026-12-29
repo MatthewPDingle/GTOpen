@@ -10,7 +10,7 @@ import { cardHtml } from './cards.js';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** The first server that has the map (SERVER_LEVEL, crates/server/src/version.rs). */
-const MAP_LEVEL = 64;
+const MAP_LEVEL = 65;
 const STREETS = ['Flop', 'Turn', 'River'];
 
 // A line has the colour of what the hand does last, as Browse paints it, and

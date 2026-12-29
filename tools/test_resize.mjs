@@ -20,7 +20,7 @@ assert.ok(SIZES_LEVEL <= NEEDS_SERVER_LEVEL, 'the page asks for a server that ca
 assert.deepEqual(readMenus(USUAL), ['25', '33', '50', '75', '125']);
 assert.deepEqual(readMenus('33, 75%  33 + 75'), ['33', '75', '33 75']);
 assert.deepEqual(readMenus('50 50 a 2.5x'), ['50', 'a', '2.5x']);
-for (const bad of ['', '  ', 'abc', '-5', '0', '33+', '5..5', '<b>', 'a300']) assert.equal(readMenus(bad), null, bad);
+for (const bad of ['', '  ', 'abc', '-5', '0', '33+', '5..5', '<b>', 'a300', 'e', '2e']) assert.equal(readMenus(bad), null, bad);
 assert.equal(menuName('33 75'), '33% + 75%');
 assert.equal(menuName('a'), 'all-in');
 assert.equal(menuName('2.5x'), '2.5x');

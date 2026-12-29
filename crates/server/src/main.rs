@@ -7500,6 +7500,11 @@ fn sizes_to_string(sizes: &[solver::tree::BetSize]) -> String {
             solver::tree::BetSize::PotPct(p) => format!("{p}"),
             solver::tree::BetSize::PrevMult(m) => format!("{m}x"),
             solver::tree::BetSize::AllIn => "a".to_string(),
+            solver::tree::BetSize::Geometric(n, most) => {
+                let streets = if *n > 0 { n.to_string() } else { String::new() };
+                let most = most.map_or(String::new(), |p| p.to_string());
+                format!("{streets}e{most}")
+            }
             solver::tree::BetSize::AllInUpTo(p) => format!("a{p}"),
         })
         .collect::<Vec<_>>()
@@ -8184,6 +8189,15 @@ mod allin_threshold_tests {
             "message should name the unit: {err}"
         );
         assert!(err.contains("0.85"), "message should echo the value: {err}");
+    }
+
+    /// A solve that is opened shows its sizes the way they were typed.
+    #[test]
+    fn sizes_come_back_as_they_were_typed() {
+        for typed in ["33 75", "2.5x a", "e", "2e 33", "e150", "3e87.5 a"] {
+            let sizes = solver::tree::parse_sizes(typed).unwrap();
+            assert_eq!(sizes_to_string(&sizes), typed);
+        }
     }
 
     #[test]

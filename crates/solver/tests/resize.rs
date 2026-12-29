@@ -170,6 +170,44 @@ fn the_branch_is_the_same_game_from_every_decision() {
     }
 }
 
+/// The geometric size and the limited all-in, which look at the street, the
+/// pot and what is behind, come out the same after a decision as in the whole
+/// tree, and each can take the place of its sizes.
+#[test]
+fn sizes_worked_out_from_the_pot_are_the_same_in_a_branch() {
+    let mut c = config("");
+    for player in [&mut c.tree.oop, &mut c.tree.ip] {
+        for street in player.iter_mut() {
+            street.bet = parse_sizes("e 2e a300").unwrap();
+            street.raise = parse_sizes("e e80").unwrap();
+        }
+    }
+    let mut s = Solver::new(Arc::new(Spot::new(c).unwrap()));
+    s.iterate();
+    s.ensure_symmetric();
+    let mut compared = 0;
+    for path in [
+        vec![],
+        vec![act(1)],
+        vec![act(0), act(1)],
+        vec![act(0), act(0), card("Td")],
+        vec![act(0), act(0), card("Td"), act(0)],
+    ] {
+        let node = s.walk_path(&path).unwrap().node_idx;
+        let branch = s.branch_at(&path).unwrap();
+        let spot = branch.spot(None, None).unwrap();
+        same_below(&s.spot, node, &spot, 0, &mut compared);
+    }
+    assert!(compared > 500, "{compared}");
+    let branch = s.branch_at(&[]).unwrap();
+    // 20 in the pot and 90 behind on the turn: twice the same share, 108%
+    for (typed, ok) in [("e", true), ("a500", true), ("4e", false)] {
+        let sizes = parse_sizes(typed);
+        let built = sizes.and_then(|l| branch.spot(Some(&l), None));
+        assert_eq!(built.is_ok(), ok, "{typed}");
+    }
+}
+
 /// The range's average of what each hand is worth, and how often it takes
 /// each action.
 fn range_of(view: &solver::NodeView, p: usize) -> (f64, Vec<f64>) {

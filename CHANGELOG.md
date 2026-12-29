@@ -2,13 +2,32 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.101.0 - 2026-12-29
+## 1.102.0 - 2026-12-29
 
 - Browse has a new tab, RUNOUTS, beside WHY: one hand on every turn and river card that can still come. Pin a hand in the grid to see the tab, or click one of its tiles in HANDS.
 - MOST COMMON LINE paints each turn and river by what your hand does last there, with the whole line in words under the map. AMOUNT PUT IN shows how much more the hand puts into the pot from here on. Hover a card pair for its line and numbers, click it to go there.
 - The line goes step by step: what the hand does most often, then the other player's most common answer. While cards are still to come it goes on as if that player does not fold, and it says so.
 - It follows your locks and works while a solve runs. It is for two players, on the flop and the turn. It is not there while "Other bet sizes" shows another size.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 469).
+
+## 1.101.1 - 2026-12-29
+
+- My Hands: without a graphics card GTOpen now also checks the big flops that three players saw. How big a flop may be goes by how many cores your processor has. It was the same for every computer, so a flop after a normal raise and two calls with 100 bb stacks was always left out as "too big for the processor".
+- Such a flop takes about five to ten minutes on a fast processor and up to twenty on a slow one. It needs 7 to 11 GB of free memory, so with 100 bb stacks usually a computer with more than 16 GB. With 8 cores a flop with two cards of one suit is solved, a flop of three suits takes 9 to 12. 3-bet pots get more bet sizes than before when your processor has time for them. Every flop is saved when it is done, and STOP no longer waits for the round.
+- For a hand that was left out before, press CHECK THIS FLOP under it. To leave these flops out, untick "include 3-way flops" beside CHECK.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 453).
+
+## 1.101.0 - 2026-12-29
+
+- New bet size after the flop: `e`, for geometric. It bets the same share of the pot on every street that is left, so that the river bet is all-in. With 100 in the pot and 1,300 behind that is a pot-size bet three times: 100, 300 and 900.
+- Type it in any box under "Bet sizing", alone or beside other sizes ("33 e"), for bets, raises and donk bets. It works with two, three and four players. GTOpen works it out from the pot and the stacks at every decision, so you no longer have to do that for each stack depth.
+- `2e` does it over two streets, this one and the next. `e150` is `e` with a limit of 150% of the pot.
+- With 100 big blinds `e` is about 116% of the pot in a single-raised pot, 54% in a 3-bet pot and 30% in a 4-bet pot.
+- With three or four players it counts one call a street. When more players call, the next bet is a smaller share of the pot. With different stacks it counts what the deepest opponent can still call.
+- A tree opened from PioSOLVER keeps its geometric sizes, such as "2e" and "3e". They used to be left out.
+- "Find best size", in Browse and in the reports, compares percentages. A letter in its box, such as "e" or "a", was left out without a word. Now GTOpen says that it needs numbers there.
+- Solves with this size are not shared with the data pool, which does not know it. An older GTOpen shows an error for a save that has it, and keeps the spot you have open.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 443).
 
 ## 1.100.1 - 2026-12-29
 

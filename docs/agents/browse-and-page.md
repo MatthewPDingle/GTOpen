@@ -25,7 +25,7 @@ worked out in `crates/solver/src/hand_runouts.rs`): one combo on every turn
 (rows) and river (columns) that can still come, or on every river once the turn
 is out. The same cells show the hand's most common line there or the chips it
 puts in. The tab is there for a pinned hand of a two-player spot until the
-river is out, on a server of level 64 (`runoutsShow` in `browse.js`), and asks
+river is out, on a server of level 65 (`runoutsShow` in `browse.js`), and asks
 for nothing until it is opened. It is not there while other bet sizes are on
 screen: the map is of the loaded solve. A press on a combo's tile in HANDS opens
 it too; a finger has to press the hand's name, a tap on a coloured block gives
