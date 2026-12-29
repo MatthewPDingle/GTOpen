@@ -19,7 +19,12 @@
 //! a terminal then pays chips, net of rake, plus what each player gains when
 //! a given player wins the main pot.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{BuildHasherDefault, Hasher},
+};
+
+use rayon::prelude::*;
 
 use super::tree::{others, payoff_table, MwNode, MwTree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP};
 use crate::{
@@ -100,18 +105,114 @@ enum Pricing {
 /// paid in chips alone: tournament prizes or a side game.
 pub struct MwIcm {
     pricing: Pricing,
-    /// (live, put bits) -> per-player 3x3 table, as `payoff_table`, and
-    /// order corrections (see `MwIcm::order`).
-    tables: HashMap<(u8, [u32; NP]), IcmTable>,
+    /// Per-player 3x3 table, as `payoff_table`, and order corrections (see
+    /// `MwIcm::order`) of each `kind` of terminal.
+    tables: Kinds<IcmTable>,
+}
+
+/// What a terminal's money depends on: what each player put in, and who is still
+/// in.
+fn kind(node: &MwNode) -> (u64, u64) {
+    let [a, b, c] = node.put.map(|x| x.to_bits() as u64);
+    (a << 32 | b, c << 32 | node.live as u64)
+}
+
+type Kinds<T> = HashMap<(u64, u64), T, BuildHasherDefault<Quick>>;
+
+/// A quick hash for a `kind`: a solve looks one up at every terminal.
+#[derive(Default)]
+struct Quick(u64);
+
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        bytes.iter().for_each(|&x| self.write_u64(x.into()));
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        // both halves, so that each bit of the numbers changes the low bits too
+        let x = (self.0 ^ x) as u128 * 0x9e37_79b9_7f4a_7c15;
+        self.0 = x as u64 ^ (x >> 64) as u64;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 /// One terminal's ICM prices per player: the 3x3 payoff table and the four
 /// order corrections.
 type IcmTable = [([[f64; 3]; 3], [f64; 4]); NP];
 
-/// Prices already worked out, by final stacks and who took each bounty (with
-/// a side game: by what each player put in and the order of the hands).
-pub type Priced = HashMap<([u64; NP], [u32; NP]), [f64; NP]>;
+/// Final stacks, and who took each bounty (with a side game: what each player
+/// put in, and the order of the hands).
+type Outcome = ([u64; NP], [u32; NP]);
+
+/// Prices already worked out.
+pub type Priced = HashMap<Outcome, [f64; NP]>;
+
+/// How three hands compare, as a number below 27: how many each of them beats.
+fn standing(strength: [i32; NP]) -> usize {
+    let beats = strength.map(|s| strength.iter().filter(|&&other| other < s).count());
+    beats[0] + 3 * beats[1] + 9 * beats[2]
+}
+
+/// The thirteen ways three hands can compare: the `standing` of each, and
+/// strengths that compare so.
+fn orders() -> impl Iterator<Item = (usize, [i32; NP])> {
+    let all = (0..27).map(|k| [k % 3, k / 3 % 3, k / 9]).enumerate();
+    all.filter(|&(k, strength)| standing(strength) == k)
+}
+
+fn outcome(
+    pricer: &IcmPricer,
+    reference: &[f64; NP],
+    node: &MwNode,
+    strength: [i32; NP],
+) -> Outcome {
+    let (net, last) = settle(node, strength);
+    let after: [f64; NP] = std::array::from_fn(|i| reference[i] + net[i]);
+    let out = pricer.knocked_out(&after);
+    let takers = std::array::from_fn(|q| last[q] * (out >> q & 1));
+    (after.map(f64::to_bits), takers)
+}
+
+fn price(pricer: &IcmPricer, (after, takers): &Outcome) -> [f64; NP] {
+    let v = pricer.value(&after.map(f64::from_bits), |q| takers[q]);
+    [v[0], v[1], v[2]]
+}
+
+/// One terminal of each kind: a tree has the same ones on every runout.
+fn ends(tree: &MwTree) -> Kinds<&MwNode> {
+    tree.nodes
+        .par_iter()
+        // no thread is worth waking for fewer
+        .with_min_len(1 << 12)
+        .filter(|n| n.kind == KIND_TERM_FOLD || n.kind == KIND_TERM_SHOWDOWN)
+        .fold(Kinds::default, |mut ends, node| {
+            ends.entry(kind(node)).or_insert(node);
+            ends
+        })
+        .reduce_with(|mut a, b| {
+            a.extend(b);
+            a
+        })
+        .unwrap_or_default()
+}
+
+/// The prizes for every way the three hands can compare at `ends`, worked out by
+/// all threads.
+fn priced<'a>(
+    pricer: &IcmPricer,
+    reference: &[f64; NP],
+    ends: impl Iterator<Item = &'a MwNode>,
+) -> Priced {
+    let mut outcomes = HashSet::new();
+    for node in ends {
+        outcomes.extend(orders().map(|(_, s)| outcome(pricer, reference, node, s)));
+    }
+    let priced = |of| (of, price(pricer, &of));
+    outcomes.into_par_iter().map(priced).collect()
+}
 
 impl MwIcm {
     pub fn build(tree: &MwTree, icm: &PostflopIcm) -> Self {
@@ -119,45 +220,53 @@ impl MwIcm {
         let share = cfg.starting_pot / NP as f64;
         let reference: [f64; NP] = std::array::from_fn(|i| cfg.stacks[i] + share);
         let pricer = IcmPricer::new(icm, reference.to_vec()).with_f32_puts(true);
+        let ends = ends(tree);
+        // One price takes a microsecond at a final table and milliseconds with a
+        // large field: a step for each way to place the players not in the hand.
+        let ways = icm.groups().into_iter().map(|g| g.count as f64 + 1.0);
+        let cache = if ways.product::<f64>() > 16.0 {
+            priced(&pricer, &reference, ends.values().copied())
+        } else {
+            Priced::new()
+        };
         Self::with_pricing(
-            tree,
+            ends,
             Pricing::Prizes {
                 pricer: Box::new(pricer),
                 reference,
             },
+            cache,
         )
     }
 
     /// The tables of a cash game with a side game.
     pub fn build_side(tree: &MwTree, gains: &Gains) -> Self {
         Self::with_pricing(
-            tree,
+            ends(tree),
             Pricing::SideGame {
                 gains: gains.clone(),
                 rake_pct: tree.config.rake_pct,
                 rake_cap: tree.config.rake_cap,
             },
+            Priced::new(),
         )
     }
 
-    fn with_pricing(tree: &MwTree, pricing: Pricing) -> Self {
+    fn with_pricing(ends: Kinds<&MwNode>, pricing: Pricing, mut cache: Priced) -> Self {
         let mut me = MwIcm {
             pricing,
-            tables: HashMap::new(),
+            tables: Kinds::default(),
         };
-        let mut cache = Priced::new();
-        for node in &tree.nodes {
-            if node.kind != KIND_TERM_FOLD && node.kind != KIND_TERM_SHOWDOWN {
-                continue;
+        let orders: Vec<_> = orders().collect();
+        let mut table = |node| {
+            let mut values = [[0.0; NP]; 27];
+            for &(k, strength) in &orders {
+                values[k] = me.values(node, strength, &mut cache);
             }
-            let key = (node.live, node.put.map(f32::to_bits));
-            if me.tables.contains_key(&key) {
-                continue;
-            }
-            let t: [([[f64; 3]; 3], [f64; 4]); NP] =
-                std::array::from_fn(|p| me.table_for(node, p, &mut cache));
-            me.tables.insert(key, t);
-        }
+            std::array::from_fn(|p| Self::table_for(node, p, &values))
+        };
+        let tables = ends.into_iter().map(|(kind, node)| (kind, table(node)));
+        me.tables = tables.collect();
         me
     }
 
@@ -233,28 +342,23 @@ impl MwIcm {
                     });
             }
         };
-        let (net, last) = settle(node, strength);
-        let after: [f64; NP] = std::array::from_fn(|i| reference[i] + net[i]);
-        let out = pricer.knocked_out(&after);
-        let takers: [u32; NP] = std::array::from_fn(|q| last[q] * (out >> q & 1));
+        let outcome = outcome(pricer, reference, node, strength);
         *cache
-            .entry((after.map(f64::to_bits), takers))
-            .or_insert_with(|| {
-                let v = pricer.value(&after, |q| takers[q]);
-                [v[0], v[1], v[2]]
-            })
+            .entry(outcome)
+            .or_insert_with(|| price(pricer, &outcome))
     }
 
-    fn table_for(&self, node: &MwNode, p: usize, cache: &mut Priced) -> ([[f64; 3]; 3], [f64; 4]) {
+    /// Player p's table and corrections from everyone's `values`, by `standing`.
+    fn table_for(node: &MwNode, p: usize, values: &[[f64; NP]; 27]) -> ([[f64; 3]; 3], [f64; 4]) {
         let (q, r) = others(p);
         let live = |i: usize| node.live & (1 << i) != 0;
         let both = live(q) && live(r);
-        let mut value = |sq: i32, sr: i32| {
+        let value = |sq: i32, sr: i32| {
             let mut s = [0i32; NP];
             s[p] = 10;
             s[q] = sq;
             s[r] = sr;
-            self.values(node, s, cache)[p]
+            values[standing(s)][p]
         };
         let mut pay = [[0f64; 3]; 3];
         let mut order = [0f64; 4];
@@ -288,7 +392,7 @@ impl MwIcm {
 
     /// Player p's payoff table at a terminal of the tree this was built for.
     pub fn table(&self, node: &MwNode, p: usize) -> [[f64; 3]; 3] {
-        self.tables[&(node.live, node.put.map(f32::to_bits))][p].0
+        self.tables[&kind(node)][p].0
     }
 
     /// Player p's corrections for the opponents' order, added to the table
@@ -296,6 +400,6 @@ impl MwIcm {
     /// ties r] when both beat p, then the same when both lose to p. With p
     /// folded only the first pair is used, over all hands.
     pub fn order(&self, node: &MwNode, p: usize) -> [f64; 4] {
-        self.tables[&(node.live, node.put.map(f32::to_bits))][p].1
+        self.tables[&kind(node)][p].1
     }
 }
