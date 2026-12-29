@@ -296,6 +296,9 @@ impl OwnTree {
                                 what == "raise" && x.is_finite() && x > 1.0 && x <= 100.0
                             }
                             BetSize::AllIn => true,
+                            // the pool's own check (tools/datagen/relay) does
+                            // not know it, so such a solve stays here
+                            BetSize::AllInUpTo(_) => false,
                         };
                         if !sane {
                             return Some(format!("{what} size {size:?} is not a size"));
@@ -780,6 +783,10 @@ mod tests {
             "a multiple is a raise"
         );
         assert!(bad(&|t| t.ip[2].raise = vec![BetSize::PrevMult(1.0)]));
+        assert!(
+            bad(&|t| t.ip[2].bet = vec![BetSize::AllInUpTo(300.0)]),
+            "the pool does not know an all-in limit"
+        );
         assert!(bad(
             &|t| t.oop[0].donk = vec![BetSize::PotPct(f64::INFINITY)]
         ));
