@@ -419,6 +419,27 @@ async fn stop_leaves_a_long_round() {
     close().await;
 }
 
+/// A save has the accuracy of the play in it, or none.
+#[tokio::test]
+async fn a_part_of_a_round_nobody_measured_is_saved_without_an_accuracy() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    send(&r, "/api/mw4/spot", river()).await;
+    send(&r, "/api/mw4/solve", json!({"max_iterations":2})).await;
+    wait_for(&r, |s| s["state"] == "done").await;
+    let name = format!("4p-part-of-round-{}", std::process::id());
+    let _cleanup = Files(vec![saves_dir().join(format!("{name}.gto4"))]);
+    for part in [false, true] {
+        multiway4_api::left_in_a_round(part);
+        send(&r, "/api/mw4/save", json!({"name":name})).await;
+        send(&r, "/api/mw4/load", json!({"name":name})).await;
+        let st = read(&r, "/api/mw4/status").await;
+        assert_eq!(st["iteration"], 2);
+        assert_eq!(st["history"].as_array().unwrap().len(), !part as usize);
+    }
+    close().await;
+}
+
 /// Browse prices the whole tree at the start of a flop. Nothing waits for an
 /// answer that nobody wants any more.
 #[tokio::test]
