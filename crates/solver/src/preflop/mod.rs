@@ -215,6 +215,13 @@ pub struct PreflopConfig {
     /// studies). Other seats' menus are unaffected.
     #[serde(default)]
     pub call_only_seats: Vec<usize>,
+    /// Seats that may not cold call: facing a raise before they have acted,
+    /// they raise or fold. Everything else stays a call: an all-in, a raise
+    /// nobody can raise again (or aces would have to fold to it), and any
+    /// raise after a limp or a raise of their own. Empty (the default, and
+    /// every older save) leaves the tree exactly as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_cold_call_seats: Vec<usize>,
     /// Per-seat size-menu overrides (len n when present; an empty inner list
     /// means "use the global menu"). Lets one seat explore a wide sizing menu
     /// while modeled opponents stay pinned to their observed sizes.
@@ -5193,10 +5200,13 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.max_stack() <= biggest_post {
         return Err("stack must exceed the biggest blind".into());
     }
-    if let Some(&s) = cfg.call_only_seats.iter().find(|&&s| s >= n) {
-        return Err(format!(
-            "call_only_seats index {s} out of range for {n} seats"
-        ));
+    for (name, seats) in [
+        ("call_only_seats", &cfg.call_only_seats),
+        ("no_cold_call_seats", &cfg.no_cold_call_seats),
+    ] {
+        if let Some(s) = seats.iter().find(|&&s| s >= n) {
+            return Err(format!("{name} index {s} out of range for {n} seats"));
+        }
     }
     for (name, per) in [
         ("open_raises_by_seat", &cfg.open_raises_by_seat),
@@ -5446,7 +5456,20 @@ fn legal_actions_of(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> Vec<P
             });
         }
     }
+    if cold_call_barred(cfg, st, actor) && acts.iter().any(|a| a.kind == "raise" || a.kind == "jam")
+    {
+        acts.retain(|a| a.kind != "call");
+    }
     acts
+}
+
+/// Whether the settings take the call away from `actor` here, as long as it
+/// has a raise (`no_cold_call_seats`).
+fn cold_call_barred(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> bool {
+    cfg.no_cold_call_seats.contains(&actor)
+        && st.raises > 0
+        && st.acted[actor] < 0.0
+        && st.allin & (1 << st.aggressor) == 0
 }
 
 /// State after `actor` takes `a` — shared by builder and estimator.
@@ -6549,6 +6572,8 @@ impl PreflopSolver {
 mod bb_ante_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod cold_call_tests;
 #[cfg(test)]
 mod equity_invariant_tests;
 #[cfg(test)]
