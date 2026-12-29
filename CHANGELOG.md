@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.113.0 - 2026-12-29
+
+- On Apple silicon you can try solving two-player flops and turns on the Mac's graphics processor. This needs the [experimental Metal build](docs/metal.md). The downloadable app and normal launcher still solve on the processor.
+
 ## 1.108.0 - 2026-12-29
 
 - Players in the Preflop Lab have a new number, "fold to 4-bet %": how often they give up after a 3-bet when someone raises again. Until now they answered a 4-bet as they answer a 3-bet, so they almost never folded, and the solver had no reason to 4-bet them as a bluff.
