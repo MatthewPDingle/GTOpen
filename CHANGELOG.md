@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.100.1 - 2026-12-29
+
+- Macs: GTOpen asks how much memory there is, as it does on Windows and Linux. Until now it went by two fixed numbers, whatever the Mac had.
+- Preflop Lab: every game over about 2.4 GB was turned down on a Mac. A game may now take up to about 5 GB on a Mac with 16 GB of memory and about 20 GB on one with 64 GB, more when a lot of it is free. It is less while a big spot after the flop is open, since that stays in memory; the other way round too.
+- After the flop a tree could take up to 48 GB on any Mac, also on one with 8 GB. It may now take about half of the Mac's memory, more when a lot is free, and 48 GB at most. A tree that is too big is turned down before it is built, with the numbers.
+- Nothing changes on Windows and Linux. On a Mac, close GTOpen and start it again to get this. Thanks to gag0712, who built it (pull request 440).
+
 ## 1.100.0 - 2026-12-29
 
 - Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.

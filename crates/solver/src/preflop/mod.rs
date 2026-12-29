@@ -5425,11 +5425,6 @@ fn settle_pots(cfg: &PreflopConfig, invested: &[f64], live: u32) -> Option<Settl
     Some((inv, pots))
 }
 
-/// Available RAM in MB (Linux MemAvailable / Windows avail_phys; None elsewhere).
-fn avail_mem_mb() -> Option<f64> {
-    crate::sysmem::avail_mem_mb()
-}
-
 /// Tree-size limits, derived from THIS machine: the regret/strategy arenas
 /// may take ~40% of currently available RAM (leaving room for the node
 /// structures, the equity table, the postflop solver and the OS), and the
@@ -5442,8 +5437,45 @@ pub fn limit_arena_mb() -> f64 {
     {
         return v;
     }
-    avail_mem_mb().map(|a| a * 0.40).unwrap_or(2000.0)
+    match (
+        crate::sysmem::avail_mem_mb(),
+        crate::sysmem::avail_mem_beside_mb(),
+    ) {
+        (Some(all), Some(beside)) => arena_share_mb(all, beside),
+        _ => ARENA_FLOOR_MB,
+    }
 }
+
+/// What a computer that cannot be asked may take, and a Mac with much open.
+const ARENA_FLOOR_MB: f64 = 2000.0;
+
+/// 40% of the memory, but no more than there is beside what is open: the open
+/// game stays until the new one is built, and a spot after the flop stays all
+/// the time. (The nodes come on top of the tables, a quarter of their size, so
+/// 80% of it.) The two numbers differ on a Mac only, see `sysmem`. A Mac took
+/// 2,000 MB whatever was open before it was asked, and still does.
+fn arena_share_mb(all_mb: f64, beside_mb: f64) -> f64 {
+    (all_mb * 0.40).min((beside_mb * 0.80).max(ARENA_FLOOR_MB))
+}
+
+#[cfg(test)]
+mod arena_share_tests {
+    use super::arena_share_mb;
+
+    #[test]
+    fn what_is_open_leaves_less_for_the_next_game() {
+        // Windows and Linux: one number, 40% of it
+        assert_eq!(arena_share_mb(10_000.0, 10_000.0), 4_000.0);
+        // a Mac of 16 GB with a game of 5 GB open: one more of that size
+        assert_eq!(arena_share_mb(10_000.0, 5_000.0), 4_000.0);
+        // of 64 GB with a spot of 32 GB after the flop open
+        assert_eq!(arena_share_mb(40_000.0, 8_000.0), 6_400.0);
+        // never less than before Macs were asked, if the Mac has it at all
+        assert_eq!(arena_share_mb(10_000.0, 0.0), 2_000.0);
+        assert_eq!(arena_share_mb(3_000.0, 0.0), 1_200.0);
+    }
+}
+
 pub fn limit_nodes() -> u64 {
     if let Some(v) = std::env::var("PREFLOP_MAX_NODES")
         .ok()

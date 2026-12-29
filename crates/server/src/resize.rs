@@ -261,7 +261,7 @@ const GONE: &str = "These sizes are gone: the solve has changed, or others were 
 
 /// MB of memory a branch may take now, beside everything that is loaded.
 fn room_mb(in_use_mb: f64) -> f64 {
-    let cap = crate::mem_cap_mb();
+    let cap = crate::mem_cap_beside_mb();
     if crate::mem_cap_is_manual() {
         (cap - in_use_mb).max(0.0)
     } else {
@@ -829,7 +829,7 @@ mod tests {
         // a new spot has the memory these take
         assert!(state.resize.held_mb() > 0.0);
         let credit = crate::old_arena_credit_mb(&state);
-        assert!((credit - 0.8 * state.resize.held_mb()).abs() < 1e-9);
+        assert!((credit - crate::credit_mb(state.resize.held_mb())).abs() < 1e-9);
     }
 
     #[tokio::test]

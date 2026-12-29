@@ -399,16 +399,14 @@ fn ram_cap_mb() -> f64 {
 
 /// Solver memory (MB) of the loaded 3-way spot, credited back to the RAM
 /// cap while its replacement is checked (it is freed before the new arenas
-/// are allocated). A manual SOLVER_MEM_MB cap gets no credit.
+/// are allocated). See `credit_mb`.
 pub(crate) fn arena_credit_mb() -> f64 {
-    if std::env::var("SOLVER_MEM_MB").is_ok() {
-        return 0.0;
-    }
-    0.8 * lock_unpoisoned(&MW.status)
+    let open = lock_unpoisoned(&MW.status)
         .tree
         .as_ref()
         .map(|t| t.arena_mb)
-        .unwrap_or(0.0)
+        .unwrap_or(0.0);
+    crate::credit_mb(open)
 }
 
 /// Stops and joins the solve worker, if one is running. The session stays.

@@ -1084,13 +1084,24 @@ fn tree_info(spot: &Spot, arena_mb: f64) -> TreeInfo {
 /// available system memory (never above 48 GB), so a laptop refuses a spot
 /// sized for a workstation instead of thrashing into OOM.
 fn mem_cap_mb() -> f64 {
+    mem_cap_of(solver::sysmem::avail_mem_mb())
+}
+
+/// The same cap for memory that is taken on top of all that is open: a report,
+/// a copy of the open solve, PCFR+'s third arena, a save that is read before
+/// the open spot goes. (The two differ on a Mac only, see `sysmem`.)
+fn mem_cap_beside_mb() -> f64 {
+    mem_cap_of(solver::sysmem::avail_mem_beside_mb())
+}
+
+fn mem_cap_of(avail_mb: Option<f64>) -> f64 {
     if let Some(v) = std::env::var("SOLVER_MEM_MB")
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
     {
         return v;
     }
-    match solver::sysmem::avail_mem_mb() {
+    match avail_mb {
         Some(a) => (a * 0.8).min(48_000.0),
         None => 48_000.0, // no memory probe on this platform: keep the old cap
     }
@@ -1220,20 +1231,41 @@ fn mem_cap_is_manual() -> bool {
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
 /// before the old session is dropped, so the dynamic memory cap gets this
 /// credited back (dropping the session frees it before the new arena is
-/// allocated), and what Browse's other bet sizes hold, which goes with it. A
-/// manual SOLVER_MEM_MB cap gets no credit: it is an absolute arena budget and
-/// only one arena exists at allocation time.
+/// allocated), and what Browse's other bet sizes hold, which goes with it. See
+/// `credit_mb`. Less what the open Preflop Lab game takes, where the cap does
+/// not say so by itself (`lab_game_mb`).
 fn old_arena_credit_mb(state: &AppState) -> f64 {
-    if mem_cap_is_manual() {
-        return 0.0;
-    }
     let old = lock_unpoisoned(&state.status)
         .tree
         .as_ref()
         .map(|t| t.arena_mb)
         .unwrap_or(0.0);
+    credit_mb(old + state.resize.held_mb()) - lab_game_mb(state)
+}
+
+/// What an open Preflop Lab game takes from the memory cap: it stays when a
+/// spot after the flop is replaced. Windows and Linux leave it out of the free
+/// memory. A Mac's cap counts all that GTOpen holds, so it is taken off here,
+/// as large as it gets once it is solved.
+fn lab_game_mb(state: &AppState) -> f64 {
+    if !cfg!(target_os = "macos") || mem_cap_is_manual() {
+        return 0.0;
+    }
+    let size = (lock_unpoisoned(&state.preflop).as_ref())
+        .and_then(|game| lock_unpoisoned(&game.status).size);
+    0.8 * size.map_or(0.0, |s| s.plan().ram_mb)
+}
+
+/// What the memory cap gains when an open spot of `arena_mb` makes room. A
+/// manual SOLVER_MEM_MB cap gets no credit: it is an absolute arena budget and
+/// only one arena exists at allocation time. A Mac's cap counts the open spot
+/// already.
+pub(crate) fn credit_mb(arena_mb: f64) -> f64 {
+    if mem_cap_is_manual() {
+        return 0.0;
+    }
     // the cap is 80% of MemAvailable, so freed memory is credited at 80% too
-    0.8 * (old + state.resize.held_mb())
+    0.8 * solver::sysmem::gained_mb(arena_mb)
 }
 
 /// Tree-node budget for `Spot::new_with_limit`, derived from the arena
@@ -1503,7 +1535,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
                 (solver.spot.pred_bytes_for(storage, algo) + free_pred_bytes) as f64 / 1e6;
             let have_mb = solver.arena_bytes() as f64 / 1e6;
             let tree_mb = solver.spot.tree_bytes() as f64 / 1e6;
-            let cap_mb = mem_cap_mb();
+            let cap_mb = mem_cap_beside_mb();
             // same accounting as the build gate: a manual cap is an absolute
             // budget for arenas + tree; the dynamic cap is 80% of what is
             // free NOW (the current arenas already came out of it)
@@ -4597,10 +4629,9 @@ fn report_launch(
             // the whole report fast through the existing error break, before any
             // solving starts. The cap is snapshotted once so every flop is judged
             // against the same budget; no old-arena credit — the report never
-            // drops the browse session, whose memory MemAvailable already
-            // excludes.
+            // drops the browse session, whose memory this cap leaves out.
             let storage = batch_storage_policy();
-            let cap_mb = mem_cap_mb();
+            let cap_mb = mem_cap_beside_mb();
             let mut solved_flops: Vec<String> = Vec::new();
             // While the card solves one flop, the next is set up and the last
             // is read out (pipeline.rs). Without a card the solve itself uses
@@ -5318,7 +5349,7 @@ fn board_read(
 /// is a budget for everything, the dynamic one a share of what is free now.
 fn room_for_copy(solver: &Solver) -> Result<(), f64> {
     let need_mb = solver.arena_bytes() as f64 / 1e6;
-    let cap_mb = mem_cap_mb();
+    let cap_mb = mem_cap_beside_mb();
     let over = if mem_cap_is_manual() {
         2.0 * need_mb + solver.spot.tree_bytes() as f64 / 1e6 > cap_mb
     } else {
@@ -9262,5 +9293,24 @@ mod thread_tests {
         assert_eq!(default_threads(10, 10), 10); // no SMT: Apple M1 Max
         assert_eq!(default_threads(16, 4), 4); // limited to four
         assert_eq!(default_threads(0, 1), 1);
+    }
+}
+
+#[cfg(test)]
+mod memory_cap_tests {
+    use super::*;
+
+    /// The cap is 80% of the free memory, so an open spot that makes room for
+    /// the next one brings 80% of its own. A Mac's cap counts that spot
+    /// already: twice would let the second spot be larger than the first.
+    #[test]
+    fn an_open_spot_makes_room_once() {
+        if mem_cap_is_manual() {
+            return;
+        }
+        assert_eq!(mem_cap_of(Some(10_000.0)), 8_000.0);
+        assert_eq!(mem_cap_of(Some(100_000.0)), 48_000.0);
+        let on_a_mac = cfg!(target_os = "macos");
+        assert_eq!(credit_mb(1_000.0), if on_a_mac { 0.0 } else { 800.0 });
     }
 }

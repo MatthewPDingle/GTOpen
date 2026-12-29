@@ -1566,7 +1566,7 @@ pub(crate) async fn run(
             app.share.stand_down();
             let out = flops_path(&doc);
             let mut results = read_results(&doc);
-            let cap_mb = mem_cap_mb();
+            let cap_mb = mem_cap_beside_mb();
             let save = |results: &BTreeMap<String, serde_json::Value>| {
                 write_atomic(&out, &serde_json::json!({ "results": results }))
             };

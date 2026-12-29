@@ -268,7 +268,7 @@ fn needs_of(req: &ReportRequest, kinds: &[Kind]) -> Option<Vec<Need>> {
     if let Some((_, needs)) = last.as_ref().filter(|(k, _)| *k == key) {
         return Some(needs.clone());
     }
-    let (cap_mb, policy) = (mem_cap_mb(), batch_storage_policy());
+    let (cap_mb, policy) = (mem_cap_beside_mb(), batch_storage_policy());
     let mut needs = Vec::new();
     for kind in kinds {
         if *lock_unpoisoned(&ASKED) != key {

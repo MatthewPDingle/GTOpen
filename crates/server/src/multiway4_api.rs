@@ -61,8 +61,9 @@ struct Limits {
 }
 
 impl Limits {
+    /// For what comes on top of the open spot.
     fn cap_mb(self) -> f64 {
-        crate::mem_cap_mb().max(0.0).min(self.max_mb)
+        crate::mem_cap_beside_mb().max(0.0).min(self.max_mb)
     }
 }
 
@@ -546,16 +547,13 @@ pub(crate) fn running() -> bool {
 }
 
 pub(crate) fn arena_credit_mb() -> f64 {
-    if crate::mem_cap_is_manual() {
-        return 0.0;
-    }
     current()
         .ok()
         .and_then(|s| {
             lock_unpoisoned(&s.status)
                 .tree
                 .as_ref()
-                .map(|t| t.arena_mb * 0.8)
+                .map(|t| crate::credit_mb(t.arena_mb))
         })
         .unwrap_or(0.0)
 }
@@ -716,7 +714,7 @@ impl Session {
                 } else {
                     extra
                 };
-                if total > limits.max_mb || required > crate::mem_cap_mb() {
+                if total > limits.max_mb || required > crate::mem_cap_beside_mb() {
                     return Err(bad_request(format!(
                         "PCFR+ needs {:.2} MB more than DCFR, over the RAM cap. Use DCFR or rebuild with fewer sizes.", extra
                     )));
