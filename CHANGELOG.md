@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.112.1 - 2026-12-29
+
+- My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
 ## 1.112.0 - 2026-12-29
 
 - WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
