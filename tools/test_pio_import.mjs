@@ -29,7 +29,7 @@ const TREE = `#Range0#AA,KK:0.5
 #TurnConfig.BetSize#50
 #TurnConfig.AddAllin#True
 #RiverConfigIP.RaiseSize#60`;
-const LEFT_OUT = `${TREE}\n#RiverConfig.BetSize#75,2e\n#CapEnabled#True`;
+const LEFT_OUT = `${TREE}\n#RiverConfig.BetSize#75,20c\n#CapEnabled#True`;
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
 /** The code of app.js from `a` to the first `b` behind `past`. */
 const part = (a, b = '\n}\n', past = a) => { const at = app.indexOf(a), end = app.indexOf(b, app.indexOf(past, at)) + b.length; assert.ok(at > 0 && end > at, a); return app.slice(at, end); };
@@ -126,14 +126,14 @@ for (const lab of [[], [{ name: 'BB vs BTN' }]]) {
   // one line, and what is not the same is in the tip of its link
   const link = s.notes.querySelector('button');
   assert.equal(link.textContent, '2 differences');
-  assert.equal(link.dataset.tip, 'Not the same as in PioSOLVER:\n\u2022 Sizes GTOpen does not have were left out: “2e” (river OOP bet).\n\u2022 The cap on raises is not carried over.');
+  assert.equal(link.dataset.tip, 'Not the same as in PioSOLVER:\n\u2022 Sizes GTOpen does not have were left out: “20c” (river OOP bet).\n\u2022 The cap on raises is not carried over.');
   assert.ok(link.hasAttribute('data-tip-click'), 'a tap opens it too');
   assert.match(words(s.notes), /5% rake · 2 differences$/);
   assert.equal(s.notes.querySelector('.pio-missing'), null);
   assert.match(s.said[0], /5% rake$/);
   assert.ok(s.notes.classList.contains('only-2'), 'not beside the ranges of three players');
   // where no size is left the user has to type one: that stays in sight
-  await s.page.pio.take(LEFT_OUT.replace('75,2e', '2e'));
+  await s.page.pio.take(LEFT_OUT.replace('75,20c', '20c'));
   assert.match(s.notes.querySelector('.pio-missing').textContent, /^No size is left for: river OOP bet\. Type one/);
   // a second tree has its own notes, and another spot has none
   await s.page.pio.take(TREE);

@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::tree::{allin_within, Action, BetSize, StreetSizing, SENTINEL};
+use crate::tree::{
+    allin_within, geometric_fault, geometric_to, Action, BetSize, StreetSizing, SENTINEL,
+};
 
 pub const NP: usize = 3;
 
@@ -196,6 +198,11 @@ fn validate_sizes(list: &[BetSize], what: &str) -> Result<(), String> {
                 return Err(format!(
                     "{what}: raise multiple '{m}x' must be finite and > 1"
                 ));
+            }
+            BetSize::Geometric(n, most) => {
+                if let Some(why) = geometric_fault(*n, *most) {
+                    return Err(format!("{what}: {why}"));
+                }
             }
             BetSize::PotPct(_) | BetSize::AllInUpTo(_) | BetSize::PrevMult(_) | BetSize::AllIn => {}
         }
@@ -390,6 +397,9 @@ impl<'a> MwTreeBuilder<'a> {
                         BetSize::PotPct(p) => hi + p / 100.0 * pot_after_call,
                         BetSize::PrevMult(m) => hi * m,
                         BetSize::AllIn => max_to,
+                        BetSize::Geometric(n, most) => {
+                            geometric_to(*n, *most, st.street, hi, pot_after_call, max_to)
+                        }
                         BetSize::AllInUpTo(p) if !allin_within(max_to - hi, *p, pot_after_call) => {
                             continue
                         }
@@ -424,6 +434,9 @@ impl<'a> MwTreeBuilder<'a> {
                     match s {
                         BetSize::PotPct(p) => cands.push(p / 100.0 * pot),
                         BetSize::AllIn => cands.push(max_to),
+                        BetSize::Geometric(n, most) => {
+                            cands.push(geometric_to(*n, *most, st.street, 0.0, pot, max_to))
+                        }
                         BetSize::AllInUpTo(p) if allin_within(max_to, *p, pot) => {
                             cands.push(max_to)
                         }

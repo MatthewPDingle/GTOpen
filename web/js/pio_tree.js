@@ -99,9 +99,11 @@ export function readPioTree(text) {
     for (const token of raw.split(/[\s,;]+/).filter(Boolean)) {
       const t = token.toLowerCase();
       const pct = /^(\d+(?:\.\d+)?)%?$/.exec(t), mult = /^(\d+(?:\.\d+)?)x$/.exec(t);
+      const geometric = /^[1-3]?e(\d+(?:\.\d+)?)?$/.exec(t); // the same letter in both, with the most it may be behind it
       if (/^(a|all-?in)$/.test(t)) out.add('a');
       else if (pct && +pct[1] > 0) out.add(plain(pct[1]));
       else if (mult && raise && +mult[1] > 1) out.add(times = `${plain(mult[1])}x`);
+      else if (geometric && +(geometric[1] ?? 1) > 0) out.add(t);
       else unknown.set(token, (unknown.get(token) || new Set()).add(where));
     }
     return out;

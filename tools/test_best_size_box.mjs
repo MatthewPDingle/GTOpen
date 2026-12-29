@@ -10,9 +10,9 @@ const every = globalThis.setInterval;
 globalThis.setInterval = (f, ms) => every(f, ms / 100);
 
 let status = { running: false, name: '' };
-const files = {}, stopped = [], told = [];
+const files = {}, stopped = [], told = [], asked = [];
 const routes = {
-  '/api/reports/run': b => { status = { running: true, name: b.name, step: 'size 33% (1/2)' }; return { ok: true, solves_per_board: 2 }; },
+  '/api/reports/run': b => { asked.push(b.sweep.sizes); status = { running: true, name: b.name, step: 'size 33% (1/2)' }; return { ok: true, solves_per_board: 2 }; },
   '/api/reports/status': () => status,
   '/api/reports/get': b => files[b.name],
   '/api/reports/stop': b => { stopped.push(b.name); return { ok: true }; },
@@ -22,7 +22,7 @@ globalThis.fetch = async (url, opt = {}) => {
   return got ? reply(200, got) : reply(400, { error: 'not there any more' });
 };
 
-const { initBrowseBestSize, initBestSizeView } = await import('../web/js/best_size.js');
+const { initBrowseBestSize, initBestSizeView, typedSizes } = await import('../web/js/best_size.js');
 const el = document.body.appendChild(new El('div'));
 let spot = { board: 'AhKs2d', starting_pot: 20, effective_stack: 60, oop: [], ip: [], positions: ['BB', 'BTN'] };
 const box = initBrowseBestSize(el, { toast: text => told.push(text), currentSpot: () => JSON.parse(JSON.stringify(spot)), tree: () => `pot ${spot.starting_pot}`, posLabel: p => ['BB', 'BTN'][p], openInBrowse() {}, refreshReports() {}, openReport() {} });
@@ -35,9 +35,22 @@ const saved = (name, best, more = {}) => {
 };
 const NAME = 'Find best size AhKs2d BB';
 
+// ----- what is typed is what is solved: a size of SETUP that is no percentage is not left out in silence -----
+assert.deepEqual(typedSizes('75, 33%; 33 12.5'), { sizes: [12.5, 33, 75] });
+assert.deepEqual(typedSizes(' , '), { sizes: [] });
+at();
+for (const [text, word] of [['33 e 75', 'e'], ['2e150', '2e150'], ['33,all-in', 'all-in'], ['50;2.5x', '2.5x']]) {
+  el.querySelector('#bsb-sizes').value = text;
+  await el.querySelector('#bsb-run').click();
+  await wait(5);
+  assert.match(told.splice(0).join(), new RegExp(`^“${word}” is not a percentage`));
+}
+assert.deepEqual(asked, [], 'and nothing is solved');
+
 // ----- a report waits behind it: the box ends with its own run -----
 at();
-await find('33 75');
+await find('75 33%');
+assert.deepEqual(asked, [[33, 75]]);
 await until('the first solve', () => /size 33% \(1\/2\)/.test(shown()));
 saved(NAME, 33);
 status = { running: true, name: 'a long one', step: '', done: 0, total: 95 };
