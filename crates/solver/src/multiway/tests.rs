@@ -3501,3 +3501,65 @@ fn write_the_small_save_of_today() {
     println!("{e}% of the pot, {} bytes", file.len());
     std::fs::write(TODAY, file).unwrap();
 }
+
+/// Three players on a turn whose other suits mirror each other: check, or bet
+/// three quarters of the pot.
+fn browsed_turn() -> MwSolver {
+    let c = cfg(
+        "AhKhQh2h",
+        ["AA,KK,QQ,AKs,QJs"; 3],
+        30.0,
+        [60.0; 3],
+        "75",
+        "",
+    );
+    let mut s = solve(c, 40, Storage::F32, true, Algorithm::Dcfr).0;
+    s.ensure_symmetric();
+    s
+}
+
+#[test]
+fn a_strategy_view_leaves_out_only_the_values() {
+    use super::query::{node_view, strategy_view};
+    use crate::query::PathStep;
+    let s = browsed_turn();
+    let act = |index| PathStep::Action { index };
+    let turn = [act(0), act(0), act(0), PathStep::Card { card: "7d".into() }];
+    for path in [&turn[..0], &turn[..1], &turn] {
+        let full = node_view(&s, path).unwrap();
+        let bare = strategy_view(&s, path).unwrap();
+        assert_eq!(full.next, bare.next);
+        for (a, b) in full.players.iter().zip(&bare.players) {
+            assert!(a.hands.iter().any(|h| h.ev.is_some()));
+            for (x, y) in a.hands.iter().zip(&b.hands) {
+                assert_eq!((x.reach, x.valid), (y.reach, y.valid));
+                assert_eq!(x.strategy, y.strategy);
+                assert!(y.ev.is_none() && y.eq.is_none() && y.evs.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_node_says_what_each_action_leads_to() {
+    use super::query::node_view;
+    use crate::query::PathStep;
+    let s = browsed_turn();
+    let next = |line: &[usize]| {
+        let path: Vec<_> = line
+            .iter()
+            .map(|&index| PathStep::Action { index })
+            .collect();
+        node_view(&s, &path).unwrap().next
+    };
+    assert_eq!(next(&[]), ["action", "action"]);
+    // the last to act checks: the river comes
+    assert_eq!(next(&[0, 0]), ["chance", "action"]);
+    // a fold or a call with the third player still to act
+    assert_eq!(next(&[1]), ["action", "action"]);
+    assert_eq!(next(&[1, 0]), ["terminal_fold", "chance"]);
+    assert!(
+        next(&[0, 0, 0]).is_empty(),
+        "nobody acts where a card comes"
+    );
+}
