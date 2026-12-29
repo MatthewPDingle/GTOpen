@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.121.2 - 2026-12-29
 
-- My Hands and reports: when the graphics card rounds the error just below zero, GTOpen no longer treats the solve as stopped.
+- My Hands and reports no longer end early, without saying why, on a flop where neither player can do any better: rounding could make GTOpen take such a solve for a stopped one. This holds on the graphics card and on the processor.
 
 ## 1.121.1 - 2026-12-29
 

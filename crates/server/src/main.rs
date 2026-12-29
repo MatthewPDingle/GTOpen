@@ -6079,6 +6079,8 @@ fn report_solve_cpu(
         let it = solver.iteration - base;
         if it.is_multiple_of(20) || it >= max_iterations {
             let pct = solver.exploitability() / pot * 100.0;
+            // Nothing left to gain can round to a hair under zero here too.
+            let pct = if pct < 0.0 { 0.0 } else { pct };
             seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return (solver.iteration, pct, "cpu");
