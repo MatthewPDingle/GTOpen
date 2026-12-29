@@ -216,7 +216,9 @@ assert.equal(note(), null);
 // a tree built with an old range makes it a range of this spot: nothing is older than the rest of Setup then
 undo();
 assert.deepEqual([text(), note()], ['AA,KK', OLD]);
-ed.settle();
+ed.settle(1, 1);
+assert.equal(note(), OLD, 'a tree of other tabs (three players, say) says nothing about this one');
+ed.settle(0, 1);
 assert.deepEqual([text(), note()], ['AA,KK', null]);
 undo();
 assert.equal(note(), null);
