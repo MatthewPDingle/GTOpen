@@ -215,8 +215,11 @@ export const api = {
   // Practice: hands dealt from the open solves, and the rounds played
   practiceRounds: () => req('GET', '/api/practice'),
   practiceKeep: round => req('POST', '/api/practice', { round }),
-  practiceDeal: body => req('POST', '/api/practice/deal', body),
-  practiceAct: body => req('POST', '/api/practice/act', body),
+  // `n`: how many players the solve has that the hand is dealt from (a round on
+  // new flops is of two, whatever spot is open)
+  practiceDeal: (body, n = 2) => req('POST', postflop('practice/deal', n), body),
+  // a hand goes on in the kind of solve it was dealt from
+  practiceAct: body => req('POST', postflop('practice/act', body.cards.length), body),
   practiceWhy: body => req('POST', '/api/practice/why', body),
   practicePreflop: body => req('POST', '/api/practice/preflop', body),
   /** The two-player flops of the Preflop Lab's game, and rounds with a new flop
