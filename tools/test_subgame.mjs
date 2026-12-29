@@ -129,5 +129,28 @@ await old;
 await wait(5);
 assert(!visible(host) && !visible(panel.undo));
 assert.equal(changes.length, 5);
+// a line found accurate as it is needs no OLD SOLVE either; UNDO of a change takes that back too
+{
+  const last = new Subgame(host, () => {});
+  const deeper = [...turn, { type: 'action', index: 1 }];
+  const solve = async (path, end) => {
+    last.node(action, path, 66, spot);
+    await until('read', () => !last.reading);
+    answer = name => reply(200, { ...(name === 'solve' ? live : end), path });
+    await last.request('solve', { path });
+    await until('end', () => !last.running && last.info.state === 'done');
+  };
+  const short = { ...done, iteration: 0, applied: false };
+  answer = () => reply(200, idle);
+  await solve(line, short);
+  await solve(turn, done);
+  await solve(deeper, short);
+  assert(last.covers(line) && last.covers(turn) && last.covers(deeper));
+  answer = () => reply(200, idle);
+  await last.request('undo');
+  assert.deepEqual(last.lines, [line]);
+  await solve(turn, { ...done, applied: false }); // rounds, and nothing better
+  assert.deepEqual(last.lines, [line]);
+}
 assert(!calls.some(([name, method]) => method !== (name === 'status' ? 'GET' : 'POST')));
 console.log('subgame: gating, form, progress, cursor changes, escaping, undo, stop, errors and stale replies passed');

@@ -7,6 +7,8 @@ const show = (el, yes) => el.classList.toggle('hidden', !yes);
 const pct = n => !Number.isFinite(n) ? '…' : n > 0 && n < 0.01 ? 'under 0.01%' : n.toFixed(2) + '%';
 const samePath = (a, b) => a?.length === b?.length &&
   a.every((s, i) => s.type === b[i].type && s.index === b[i].index && s.card === b[i].card);
+/** It ended before its first round: the play is as accurate as it aims for. */
+const accurate = s => s.state === 'done' && !s.error && !s.applied && s.iteration === 0;
 
 export class Subgame {
   constructor(host, onChange) {
@@ -18,7 +20,7 @@ export class Subgame {
     this.undo = find('.sg-undo');
     this.summary = find('.sg-summary');
     this.error = find('.sg-error');
-    this.epoch = 0;
+    this.epoch = this.undoTo = 0;
     this.reset();
     // how accurate, how many rounds and where it runs is the server's to choose
     this.go.addEventListener('click', () => {
@@ -52,8 +54,9 @@ export class Subgame {
 
   get running() { return this.info?.state === 'running'; }
 
-  /** Was the play at `path` solved further since the last lock change? A lock
-   *  change resets this object, so every line it knows is newer than the locks. */
+  /** Was the play at `path` solved further since the last lock change, or found
+   *  accurate as it is? A lock change resets this object, so every line it
+   *  knows is newer than the locks. */
   covers(path) {
     return this.lines.some(line => samePath(line, path.slice(0, line.length)));
   }
@@ -113,9 +116,12 @@ export class Subgame {
       if (id !== this.epoch) return;
       this.info = info;
       if (info.error) this.error.textContent = info.error;
-      changed = kind === 'undo' || (wasRunning || kind === 'solve') && info.applied && !this.running;
-      if (kind === 'undo') this.lines.pop();
-      else if (changed) this.lines.push(info.path);
+      const ended = (wasRunning || kind === 'solve') && !this.running;
+      changed = kind === 'undo' || ended && info.applied;
+      // UNDO takes the last change back, and all that was measured after it
+      if (kind === 'undo') this.lines.length = Math.min(this.lines.length, this.undoTo);
+      else if (changed) this.undoTo = this.lines.push(info.path) - 1;
+      else if (ended && accurate(info)) this.lines.push(info.path);
       notify = changed || this.running !== wasRunning;
     } catch (e) {
       if (id !== this.epoch) return;
@@ -160,7 +166,7 @@ export class Subgame {
     // what is left of an older line is only its UNDO
     if (!s.applied && !here) return undo ? 'UNDO puts back ' + s.undo_label : '';
     if (s.state === 'stopped') return 'stopped, nothing changed';
-    if (!s.applied) return s.iteration === 0 ? 'already this accurate: ' + pct(s.before_pct) + ' of the pot' : 'no better play found, nothing changed';
+    if (!s.applied) return accurate(s) ? 'already this accurate: ' + pct(s.before_pct) + ' of the pot' : 'no better play found, nothing changed';
     return where + 'off by ' + pct(s.before_pct) + ' of the pot before, ' + pct(s.subtree_exploit_pct) + ' now';
   }
 }
