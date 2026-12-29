@@ -40,6 +40,8 @@ for (const [fn, url] of [
   [() => api.node([]), 'POST /api/mw/node'],
   [() => api.node([], true), 'POST /api/mw/node'],
   [() => api.exploit([], 1), 'POST /api/mw/exploit'],
+  [() => api.why([], 1, [[], [], []]), 'POST /api/mw/why'],
+  [() => api.whyProgress(), 'GET /api/mw/why/progress'],
   [() => api.solve({ max_iterations: 10, engine: 'cpu' }), 'POST /api/mw/solve'],
   [() => api.stop(), 'POST /api/mw/stop'],
   [() => api.status(), 'GET /api/mw/status'],

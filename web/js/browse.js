@@ -11,7 +11,9 @@ import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js'
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
          popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
-         partLabel, betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, MIXES } from './why.js';
+         betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, signed, MIXES } from './why.js';
+import { WAY_COLORS, amount, readSplit, splitStory, splitRows, splitCombos, splitTip, wayRows, wayWord, waysKey,
+         lastLine, lockNote, oftenText, unsolvedNote } from './why_three.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
@@ -46,6 +48,8 @@ const playerColor = (p, np) => (np === 4 ? EQ_COLORS_4 : np === 3 ? EQ_COLORS_3 
 /** "BB", "BB and CO": names in a sentence. */
 const joinNames = names => names.length <= 1 ? (names[0] || '')
   : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** The colours of WHY's bars: the reasons, and with three players who stays in. */
+const WHY_FILL = { ...WHY_COLORS, ...WAY_COLORS };
 // Equity chart margins (CSS px); the roomier left/bottom hold axis titles.
 const EQ_M = { L: 50, R: 12, T: 14, B: 38 };
 
@@ -161,6 +165,10 @@ const MODE_TIPS = {
   exploit: [
     'The best play for the player whose hands are showing, against the other player as that player plays now, locks included. It needs no solve. Lock how someone plays, then read here what beats it. The number is what each hand gains.',
     'The best play for the player whose hands are showing, against the other players as they play now, locks included. It needs no solve. The number is what each hand gains.',
+  ],
+  why: [
+    'Why each hand bets: what the bet gains over a check, split into value, bluff, denial and draw. The colored part of a hand is how often it bets. Hover a hand for its gains and costs.',
+    'Why each hand bets: what the bet gains over a check when both players fold, when one stays in and when both do. The colored part of a hand is how often it bets. Hover a hand for the numbers.',
   ],
 };
 
@@ -1302,8 +1310,8 @@ export class Browser {
       })));
     // auto-follow actor: matrix shows the player to act when at action node
     if (this.view.node_type === 'action' && !same) this.player = this.view.player;
-    // WHY is for two players
-    if (this.multiway) {
+    // WHY is for two and three players
+    if (this.np === 4) {
       if (this.mode === 'why') this.mode = 'strategy';
       if (this.handsTab === 'why') this.handsTab = 'hands';
     }
@@ -2572,7 +2580,7 @@ export class Browser {
   /** Why WHY has nothing to show at this point, in plain words; null when it has. */
   whyBlock() {
     if (!this.view) return 'No spot loaded.';
-    if (this.threeWay || this.np === 4) return 'WHY is for two-player spots.';
+    if (this.np === 4) return 'WHY is for two and three players only for now.';
     if (this.sizes) return 'WHY reads the loaded solve. Go back to it to see the reasons.';
     if (this.view.node_type !== 'action') return 'Nobody acts here. WHY explains a bet: pick a decision in the line above.';
     if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
@@ -2643,9 +2651,14 @@ export class Browser {
 
   /** The range hardly ever makes the bet WHY would explain, and nobody picked
    *  it: the words for that (null otherwise). A size picked on the action
-   *  tiles is explained all the same: what the bet would gain and cost. */
+   *  tiles is explained all the same: what the bet would gain and cost. With
+   *  three players a bet or a check hardly made cannot be (unsolvedNote). */
   whyQuiet() {
     const acts = this.view.actions, target = this.whyTarget();
+    if (this.threeWay) {
+      const v = verbsOf(acts[target], acts[this.whyBase()]);
+      return unsolvedNote(this.whyRare(), this.whyBase(), this.posLabel(this.view.player), v, this.actionFilter === target);
+    }
     if (this.actionFilter === target) return null;
     const rare = this.whyRare().find(r => r.action === target);
     if (!rare) return null;
@@ -2674,8 +2687,9 @@ export class Browser {
     const ask = this._whyAsk = { key, loading: true, done: 0, total: 0, error: null };
     const actor = this.view.player;
     const target = this.whyTarget();
-    const groups = this.cats[1 - actor].map(storyGroup);
-    const own = this.cats[actor].map(storyGroup);
+    const labels = this.cats.map(cats => cats.map(storyGroup));
+    const groups = this.threeWay ? labels : labels[1 - actor];
+    const own = labels[actor];
     const acts = this.view.actions;
     const path = this.path.slice();
     const tick = setInterval(async () => {
@@ -2702,11 +2716,12 @@ export class Browser {
         throw new Error('WHY needs the newer GTOpen for this decision: restart GTOpen.');
       }
       if (this.view && !this.whyBlock() && this.whyKey() === key) {
-        const why = readWhy(reply);
+        const why = this.threeWay ? readSplit(reply, p => this.posLabel(p)) : readWhy(reply);
         why.key = key;
         why.own = own;
         why.verbs = verbsOf(acts[target], acts[why.base]);
-        why.verbs.other = this.posLabel(1 - actor);
+        why.verbs.other = this.oppLabel(actor);
+        why.verbs.pot = this.view.pot;
         // gains this close count as the same either way: half a percent of the pot
         why.eps = Math.max(0.01, 0.005 * (this.view.pot || 0));
         why.byCombo = new Map(why.hands.map((h, i) => [comboIndex(h.c1, h.c2), i]));
@@ -2724,8 +2739,9 @@ export class Browser {
       if (this._whyAsk !== ask) return;
       ask.loading = false;
       const msg = String(e?.message || e);
-      // a line that was never solved stays unsolved: asking again changes nothing
-      ask.final = /^(\d+ — )?Nothing after/.test(msg);
+      // a line that was never solved stays unsolved, a big tree stays big:
+      // asking again changes nothing
+      ask.final = /^(\d+ — )?(Nothing after|This spot is too big)/.test(msg);
       if (/strategies changed/.test(msg) && !retried) again = true;
       else ask.error = /solve is running/.test(msg) ? 'A solve is running. WHY shows when it stops or finishes.'
         : (e?.status === 404 || e?.status === 405) ? 'WHY needs the newer GTOpen: restart GTOpen.'
@@ -2762,6 +2778,7 @@ export class Browser {
   /** A grid cell's bet in one short word: the kind of bet its hands make. */
   whyCellWord(i, j, story, preview = false) {
     const why = this.why;
+    if (this.threeWay) return wayWord(story.main, why);
     const groups = new Set(this.whyCellHands(i, j, preview).map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const type = betType(story.parts, { river: why.river, told: why.told, base: why.verbs.base, size: why.verbs.size, sort: sortOfGroups(groups) });
     return { value: 'value', denial: 'eq. denial', stops: 'stops bluffs', bluff: 'bluff', semi: 'semi-bluff', block: 'block', chop: 'chop' }[type?.main] || '';
@@ -2797,8 +2814,10 @@ export class Browser {
     const f = ask?.total ? ask.done / ask.total : 0;
     return `<span class="why-wait"><span class="why-prog"><i style="width:${(f * 100).toFixed(1)}%"></i></span>` +
       `<span>Working out why ${esc(who)} ${esc(verbs.head)}… <b class="why-pct">${ask?.total ? `${Math.round(f * 100)}%` : ''}</b></span>` +
-      `<button type="button" class="info-dot" data-tip-click data-tip="Each hand the other player can hold is priced on its own. ` +
-      `A flop takes a few seconds; turns and rivers take less. Once it is done, coming back to this spot is instant.">?</button></span>`;
+      `<button type="button" class="info-dot" data-tip-click data-tip="${this.threeWay
+        ? 'Every card that can come is played out on its own. A big flop can take a minute; turns and rivers take a second or two.'
+        : 'Each hand the other player can hold is priced on its own. A flop takes a few seconds; turns and rivers take less.'} ` +
+      `Once it is done, coming back to this spot is instant.">?</button></span>`;
   }
 
   /** Why a hand's popup shows its strategy and not its reasons in the WHY
@@ -2862,8 +2881,9 @@ export class Browser {
     const rest = this.why.verbs.restKey;
     // the river has no card to come: nothing to draw to, no free card to deny
     const { told, river } = this.why;
-    el.innerHTML = gainsKey({ told, river, base: this.why.verbs.base }).map(k =>
-      `<span class="key why-key"><i style="background:${WHY_COLORS[k.part]}"></i><b>${k.label}</b>${k.note}</span>`).join('') +
+    const key = this.threeWay ? waysKey(this.why) : gainsKey({ told, river, base: this.why.verbs.base });
+    el.innerHTML = key.map(k =>
+      `<span class="key why-key"><i style="background:${WHY_FILL[k.part]}"></i><b>${esc(k.label)}</b>${k.note}</span>`).join('') +
       `<span class="key why-key"><i style="background:${WHY_REST};border:1px solid #3e3e3e"></i>${rest}</span>`;
   }
 
@@ -2890,11 +2910,12 @@ export class Browser {
     const who = this.posLabel(this.view.player);
     if (!why.rows) {
       const opts = { base: v.base, size: v.size, river: why.river, told: why.told };
-      why.rows = handTypeRows(why.hands, (h, i) => why.own[i], opts);
-      why.all = rangeStory(why.hands);
+      const own = (h, i) => why.own[i];
+      why.rows = this.threeWay ? splitRows(why.hands, own, why) : handTypeRows(why.hands, own, opts);
+      why.all = this.threeWay ? splitStory(why.hands, why) : rangeStory(why.hands);
     }
     const pct = x => `${Math.round(x * 100)}%`;
-    const bar = sh => GAINS.map(n => `<div style="width:${(sh[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></div>`).join('');
+    const bar = sh => why.parts.map(n => `<div style="width:${(sh[n] * 100).toFixed(1)}%;background:${WHY_FILL[n]}"></div>`).join('');
     // every row is a filter, as in the FILTERS tab: point to see its hands, click to keep it
     const tip = 'Point at the row and the grid shows these hands only. Click to keep the filter on.';
     const on = key => this.filterCats.has(`kind:${key}`);
@@ -2904,11 +2925,11 @@ export class Browser {
       const kind = typeLabel(r.type, v);
       const type = kind ? `<b class="ty">${kind}.</b> ` : '';
       const gains = r.gains.map(g => {
-        const label = partLabel(g.part, { told: why.told, river: why.river, own: r.own });
+        const label = g.label ?? why.label(g.part, r.own);
         return label === kind ? g.text[0].toUpperCase() + g.text.slice(1)
-          : `<em>${label}:</em> ${g.text}`;
+          : `<em>${esc(label)}:</em> ${esc(g.text)}`;
       }).join('; ');
-      const cost = r.cost ? `Cost: ${r.cost.text}.` : '';
+      const cost = r.cost ? `Cost: ${esc(r.cost.text)}.` : '';
       const text = r.quiet || !gains ? `${v.quiet} ${cost}` : `${type}${gains}. <span class="c">${cost}</span>`;
       return `<div class="why-row${r.quiet ? ' quiet' : ''}${on(r.key) ? ' sel' : ''}" data-key="kind:${r.key}">` +
         `<div class="n" data-tip="${tip}">${r.title}<small>${r.examples.join(' ')}</small></div>` +
@@ -2921,22 +2942,25 @@ export class Browser {
         `<div class="why-row quiet sel" data-key="kind:${key}"><div class="n">${title}</div><div class="f"></div><div class="b"></div>` +
         `<div class="t">No line here: fewer than two combos. Click to take the filter off.</div></div>`).join('');
     const a = why.all;
-    const allLabel = n => partLabel(n, { told: why.told, river: why.river });
+    const allLabel = n => why.label(n);
     // the range hardly ever checks: said once on top, for the range as a whole
     const range = rangeBet(why.hands, why.baseShare, v, why.eps);
     const whoEsc = esc(who);
     const all = a.any
-      ? `<div class="why-all">${GAINS.filter(n => a.shares[n] > 0.005).map(n =>
-          `<div style="width:${(a.shares[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}">` +
-          `${a.shares[n] > (allLabel(n).length > 8 ? 0.24 : 0.14) ? `${allLabel(n)} ` : ''}${a.shares[n] > 0.04 ? pct(a.shares[n]) : ''}</div>`).join('')}</div>` +
-        `<div class="why-sub">All of ${whoEsc}'s ${v.count.toLowerCase()} together: where the gain comes from.</div>` +
+      ? `<div class="why-all">${why.parts.filter(n => a.shares[n] > 0.005).map(n =>
+          `<div style="width:${(a.shares[n] * 100).toFixed(1)}%;background:${WHY_FILL[n]}">` +
+          `${a.shares[n] > (allLabel(n).length > 8 ? 0.24 : 0.14) ? `${esc(allLabel(n))} ` : ''}${a.shares[n] > 0.04 ? pct(a.shares[n]) : ''}</div>`).join('')}</div>` +
+        `<div class="why-sub">All of ${whoEsc}'s ${v.count.toLowerCase()} together: where the gain comes from.${this.threeWay ? ` ${esc(oftenText(a, why, v.act))}` : ''}</div>` +
         (range ? `<div class="why-sub why-range"><b>Range ${v.act}.</b> ${esc(rangeBetText(range, who, v))}</div>` : '')
       : `<div class="why-sub">${whoEsc} hardly ever ${v.does} this size here.</div>`;
-    set(`<div class="why-wrap"><div class="why-head"><b>WHY ${whoEsc} ${v.head} HERE</b>` +
+    set(`<div class="why-wrap${this.threeWay ? ' three' : ''}"><div class="why-head"><b>WHY ${whoEsc} ${v.head} HERE</b>` +
       // the "?" stays on the line of the last word
       `<span>what each kind of hand gains by ${v.doing} instead of <span class="why-end">${v.basing} ` +
-      `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, ` +
-      `with the hand playing its best after either. A hand that does both earns the same either way: balance sets how often it ${v.does}. ` +
+      `<button type="button" class="info-dot" data-tip-click data-tip="` + (this.threeWay ? splitTip(v)
+        : `The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, with the hand playing its best after either.`) +
+      // (a lock at the decision itself, a player model's too: no balance there)
+      (this.threeWay && this.view.locked ? ` ${lockNote(v)} `
+        : ` A hand that does both earns the same either way: balance sets how often it ${v.does}. `) +
       `A kind of hand with fewer than two combos here gets no line.` +
       (why.aside ? ` ${whoEsc} hardly ever ${why.baseSolved && why.baseShare < 0.05 ? `${v.base}s` : `${v.does} this size`} here, so the solve never learned the play after it. ` +
         `WHY worked that play out on the side to get these numbers. Your solve is as it was.` : '') +
@@ -2950,9 +2974,26 @@ export class Browser {
     return one(a) + one(b);
   }
 
-  /** "+0.86" / "−0.64": an amount with its sign. */
-  whyNum(x) {
-    return `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs(x).toFixed(2)}`;
+  whyNum(x) { return this.threeWay ? amount(x) : signed(x); }
+
+  /** What WHY says of some hands together, with the `shares` its bars draw. */
+  whyStory(hands) {
+    return this.threeWay ? splitStory(hands, this.why) : cellStory(hands);
+  }
+
+  /** The rows of a three-player split: how often it goes each way, what the
+   *  bet and the check make then and what that adds, with the words below. */
+  whyWayRows(story) {
+    const v = this.why.verbs;
+    const ev = x => amount(x).replace('+', '');
+    const row = (label, often, x, gain, bar) => `<b class="l">${esc(label)}</b><span>${often}</span><span>${ev(x.ev)}</span><span>${ev(x.base_ev)}</span>` +
+      `<b class="v${gain < 0 ? ' cost' : ''}">${amount(gain)}</b>${bar}`;
+    return `<div class="ways"><span class="h l">after the ${v.act}</span><span class="h">happens</span><span class="h">${v.act} makes</span>` +
+      `<span class="h">${v.base} makes</span><span class="h">adds</span><span></span>` +
+      wayRows(story, this.why.nameOf).map(r => row(r.label, `${Math.round(r.often * 100)}%`, r, r.gain,
+        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.gain > 0 ? WHY_FILL[r.part] : WHY_COST}"></i></span>`) +
+        `<span class="w">${esc(r.text)}</span>`).join('') +
+      `<i class="sum"></i>` + row('Together', '', story, story.net, '') + `</div>`;
   }
 
   /** The rows of a split (a part, its amount, a bar and the words). */
@@ -2979,10 +3020,26 @@ export class Browser {
   /** The combos of a cell in WHY, each with its own split (nothing averaged). */
   whyComboStories(i, j) {
     const why = this.why, v = why.verbs;
+    if (this.threeWay) return splitCombos(this.whyCellHands(i, j), why);
     return comboStories(this.whyCellHands(i, j), {
       base: v.base, size: v.size, river: why.river, told: why.told,
       ownOf: h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))],
     });
+  }
+
+  /** How often some hands together fold where WHY explains a raise. */
+  whyFolds(hands) {
+    const { player, actions, players } = this.view;
+    const k = actions.findIndex(a => a.kind === 'fold');
+    if (k < 0) return 0;
+    let folds = 0, all = 0;
+    for (const h of hands) {
+      const { reach, strategy } = players[player].hands[this.handIdx[player].get(comboIndex(h.c1, h.c2))];
+      if (!strategy) continue;
+      folds += reach * strategy[k];
+      all += reach;
+    }
+    return all > 0 ? folds / all : 0;
   }
 
   /** The one-hand popup in WHY: what the bet gains and costs this hand, for
@@ -2991,9 +3048,16 @@ export class Browser {
     const hs = this.whyCellHands(i, j);
     if (!hs.length) return '';
     const why = this.why, v = why.verbs;
-    const agg = cellStory(hs);
+    const agg = this.whyStory(hs);
     if (!agg.any) return '';
+    agg.fold = this.whyFolds(hs);
     const name = cellInfo(i, j).label;
+    const head = type => `<div class="why-pop"><div class="ph"><b>${name}${type ? ` · ${type}` : ''}</b>` +
+      `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>`;
+    const list = this.whyComboList(this.whyComboStories(i, j));
+    if (this.threeWay) {
+      return head('') + this.whyWayRows(agg) + `<div class="pf">${esc(lastLine(agg, name, v, !!this.view.locked))}</div>` + list + `</div>`;
+    }
     const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
     const ownOf = h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))];
@@ -3007,26 +3071,29 @@ export class Browser {
       : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river, told: why.told, base: v.base, size: v.size }), v)
       : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
           : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
-    const combos = this.whyComboStories(i, j);
+    const net = netOf(agg.parts).net;
+    return head(type) +
+      (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
+      (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
+      (body ? `<div class="pf">${esc(popFoot(agg, name, v))}</div>` : '') + list + `</div>`;
+  }
+
+  /** One line per combo of the popup: how often it bets, where its gain comes
+   *  from (the bar), the gains, the costs and what is left. */
+  whyComboList(combos) {
+    if (combos.length < 2) return '';
+    const { parts, verbs: v } = this.why;
     const maxReach = Math.max(...combos.map(c => c.hand.reach), 0);
-    // one line per combo: how often it bets, where its gain comes from (the
-    // bar), the gains, the costs and what is left
-    const list = combos.length > 1 ? `<div class="pc-list"><div class="pc pc-head"><span>each combo</span>` +
+    return `<div class="pc-list"><div class="pc pc-head"><span>each combo</span>` +
       `<span>${v.does}</span><span></span><span>gains</span><span>costs</span><span>${v.act} − ${v.base}</span></div>` +
       combos.map(c => {
-        const segs = GAINS.map(n => `<i style="width:${(c.width * c.shares[n] * 100).toFixed(1)}%;background:${WHY_COLORS[n]}"></i>`).join('');
+        const segs = parts.map(n => `<i style="width:${(c.width * c.shares[n] * 100).toFixed(1)}%;background:${WHY_FILL[n]}"></i>`).join('');
         const dim = c.hand.reach < maxReach * 0.01;
         return `<div class="pc${dim ? ' dim' : ''}"><span class="n">${this.comboNameHtml(c.hand.c1, c.hand.c2)}</span>` +
           `<span class="f">${Math.round(c.bet * 100)}%</span><span class="bar">${segs}</span>` +
           `<span class="g">${this.whyNum(c.gains)}</span><span class="c">${this.whyNum(c.costs)}</span>` +
           `<span class="net">${this.whyNum(c.net)}</span></div>`;
-      }).join('') + `</div>` : '';
-    const net = netOf(agg.parts).net;
-    return `<div class="why-pop"><div class="ph"><b>${name}${type ? ` · ${type}` : ''}</b>` +
-      `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>` +
-      (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
-      (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
-      (body ? `<div class="pf">${esc(popFoot(agg, name, v))}</div>` : '') + list + `</div>`;
+      }).join('') + `</div>`;
   }
 
   /** The HANDS tab in the WHY view: every combo of the hand with its own
@@ -3035,9 +3102,10 @@ export class Browser {
     const v = this.why.verbs;
     const combos = this.whyComboStories(i, j);
     if (!combos.length) return '';
-    return `<div class="why-pop why-combos"><div class="pf top">Each combo on its own: what ${v.doing} gains and costs it, compared with ${v.basing}.</div>` +
+    return `<div class="why-pop why-combos"><div class="pf top">Each combo on its own: what ${v.doing} gains and costs it, compared with ${v.basing}.` +
+      (this.threeWay ? ` <button type="button" class="info-dot" data-tip-click data-tip="${splitTip(v)}">?</button>` : '') + `</div>` +
       combos.map(c => {
-        const body = this.whyPartRows(c.rows);
+        const body = this.threeWay ? this.whyWayRows(c) : this.whyPartRows(c.rows);
         const type = typeLabel(c.type, v);
         return `<div class="wc"><div class="ph"><b>${this.comboNameHtml(c.hand.c1, c.hand.c2)}${type ? ` · ${type}` : ''}</b>` +
           `<span><b>${v.does} ${Math.round(c.bet * 100)}%</b> · ${v.act} − ${v.base} <b>${this.whyNum(c.net)}</b></span></div>` +
@@ -3189,9 +3257,10 @@ export class Browser {
     // a bet split into its reasons (grey until they are in), then the rest of the hand
     const whySegs = (story, f, dir) => {
       const size = x => `${dir}:${(Math.max(0, x) * 100).toFixed(2)}%`;
-      const known = story && GAINS.some(n => story.shares[n] > 0);
+      const parts = this.why?.parts || GAINS;
+      const known = story && parts.some(n => story.shares[n] > 0);
       const bet = known
-        ? GAINS.map(n => `<div style="${size(f * story.shares[n])};background:${WHY_COLORS[n]}"></div>`)
+        ? parts.map(n => `<div style="${size(f * story.shares[n])};background:${WHY_FILL[n]}"></div>`)
         : [`<div style="${size(f)};background:${WHY_PENDING}"></div>`];
       const rest = `<div style="${size(1 - f)};background:${WHY_REST}"></div>`;
       // across: the bet on the left; in a column: the bet at the bottom
@@ -3374,7 +3443,7 @@ export class Browser {
             const w = (100 / list.length).toFixed(3);
             bars.innerHTML = list.map(c => {
               const h = whyOn ? this.why.byName.get(c.combo) : null;
-              const story = h?.parts ? cellStory([h]) : null;
+              const story = h?.parts ? this.whyStory([h]) : null;
               return `<div data-combo="${c.combo}" style="width:${w}%;height:${(fillH(c.reach) * 100).toFixed(1)}%;` +
                 `display:flex;flex-direction:column">${whySegs(story, c.strat[whyAt] || 0, 'height')}</div>`;
             }).join('');
@@ -3383,7 +3452,7 @@ export class Browser {
         } else if (effMode === 'why') {
           // the part of the hand that bets, coloured by what the bet gains
           const f = agg.strat ? (agg.strat[whyAt] || 0) : 0;
-          const story = whyOn ? cellStory(this.whyCellHands(i, j, pv)) : null;
+          const story = whyOn ? this.whyStory(this.whyCellHands(i, j, pv)) : null;
           bars.innerHTML = whySegs(story, f, 'width');
           bars.style.opacity = agg.reach > 1e-9 ? 1 : 0;
           bars.style.height = `${(intensity * 100).toFixed(1)}%`;
@@ -4566,14 +4635,14 @@ export class Browser {
       b.textContent = this.posLabel(p); // BB/BTN… when the spot knows them, else OOP/IP
     });
     this.els.handsTabs?.querySelectorAll('.htab[data-v="why"]').forEach(b => {
-      b.style.display = np > 2 ? 'none' : '';
+      b.style.display = np === 4 ? 'none' : ''; // two and three players only
     });
     const tip = valueTip(this);
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
-      if (b.dataset.v === 'why') b.style.display = np > 2 ? 'none' : ''; // two players only
+      if (b.dataset.v === 'why') b.style.display = np === 4 ? 'none' : '';
       if (b.dataset.v === 'why' || b.dataset.v === 'exploit') b.disabled = !!this.sizes; // they read the loaded solve
-      // EQ and EXPLOIT say who the hands are up against
+      // EQ, EXPLOIT and WHY say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
       if (tips) b.dataset.tip = tips[np > 2 ? 1 : 0];
       if (b.dataset.v === 'ev') {

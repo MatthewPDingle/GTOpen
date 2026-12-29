@@ -2,9 +2,29 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.111.3 - 2026-12-29
+## 1.114.1 - 2026-12-29
 
-- My Hands: when a three-player flop needs slightly more memory than is available, the message now shows the difference.
+- My Hands: a flop that just does not fit in memory no longer says "needs about 9 GB of memory, and 9 GB are free". The amounts are in tenths of a GB now, so you see what is missing. The same goes for flops too big for the graphics card.
+- For a flop with three players the message also says what to do: close other programs, then check the flop again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found it and fixed it for three players (pull request 527).
+
+## 1.114.0 - 2026-12-29
+
+- Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
+- For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
+- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor.
+- This arrives the next time you start GTOpen on such a Mac (it rebuilds itself). Thanks to gag0712, who built it (pull request 507).
+
+## 1.112.0 - 2026-12-29
+
+- WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
+- Point at a hand for the numbers. For each way it can go you see how often it happens, what the bet makes, what a check would have made against the same hands, and what that adds. Below that it says how often you are ahead, or how often a better hand folds, and what the others mostly have. The HANDS tab shows this for every combo, and the WHY tab has one line per kind of hand.
+- With three players a bet is not called value or a bluff. When one player folds and the other calls, both earned the bet its money together.
+- A bet or a check that is made less than 5% of the time has no WHY with three players, because the play after it was never solved. WHY then says who hardly ever does it.
+- WHY facing a bet, with two players and with three: a hand that always folds now reads "Folding is best". Before, it could read "Raising is better", because only the raise and the call were compared. And two actions are called the same only where they are close for the size of the pot.
+- Turns and rivers take a second or two. A big flop can take up to a minute the first time, and coming back to it is instant. On the very biggest flops, where Browse has no EVs either, WHY works from the turn on.
+- My Hands and Practice have WHY for two players only, as before. Four players have no WHY yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 504).
 
 ## 1.111.2 - 2026-12-29
 

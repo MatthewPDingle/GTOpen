@@ -112,12 +112,14 @@ export function initStreetReports(el, ctx) {
 
   const rep = () => S.rep;
   const pos = p => positionLabel(S.rep?.positions, p);
-  /** A report of a three-player solve. What needs the two-player solver (WHY,
-   *  other bet sizes) is left out of it, and `twoOnly` says so. */
+  /** A report of a three-player solve. What needs the two-player solver (WHY
+   *  in a report, other bet sizes) is left out of it, and `twoOnly` says so,
+   *  with `more` where there is another way to it. */
   const three = () => S.rep?.positions?.length === 3;
   const everyone = () => three() ? [0, 1, 2] : [0, 1];
-  const twoOnly = (names, are = 'is') => `<div class="two-only"><span>${esc(names)}</span><button type="button" class="info-dot" data-tip-click aria-label="Why this is greyed" ` +
-    `data-tip="${esc(names)} ${are} for two players only for now. Everything else in this report works with three.">?</button></div>`;
+  const inBrowse = ' For one hand on one card, open the spot in Browse and press WHY.';
+  const twoOnly = (names, more = '') => `<div class="two-only"><span>${esc(names)}</span><button type="button" class="info-dot" data-tip-click aria-label="Why this is greyed" ` +
+    `data-tip="${esc(names)} is for two players only for now. Everything else in this report works with three.${more}">?</button></div>`;
   const lineKey = (line = S.line) => line.join(',');
   const level = (line = S.line) => {
     const l = S.rep?.levels[lineKey(line)] || null;
@@ -958,7 +960,7 @@ export function initStreetReports(el, ctx) {
       seg('sr-mode', [['strategy', 'STRATEGY'], ['change', 'CHANGE FROM AVERAGE', `How much more or less each hand ${lead.verb} on these cards than over all ${r.street} cards.`],
         ...(bets.length && !three() ? [['why', 'KIND OF BET', 'What each hand\'s bet is for: the WHY split of Browse, on every card.']] : []), ['ev', 'EV']], S.mode) +
       (S.mode === 'why' ? select('sr-target', targetOptions(lvl), String(S.target)) + busyHere('kind') : '') + `</div>` +
-      `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key + (three() && bets.length ? twoOnly('Kind of bet') : '');
+      `<div class="sr-gwrap"><div id="sr-gmain"></div>${filtersPanel(lvl, heldAll, colors)}</div>` + key + (three() && bets.length ? twoOnly('Kind of bet', inBrowse) : '');
     bind('sr-by', k => { S.by = k; render(); });
     bind('sr-gview', k => { S.gridView = k; render(); });
     const gmain = body.querySelector('#sr-gmain');
@@ -1398,7 +1400,7 @@ export function initStreetReports(el, ctx) {
           `<div class="sr-note">${esc(SR.movedText(moved, { hand, a: A.words, b: B.words, bet: SR.sizeLabel(lvl.actions[S.target], lvl.pot) + ' bet' }))}</div>`;
       }
     } else if (three() && bets.length) {
-      why = twoOnly('Why here and not there');
+      why = twoOnly('Why here and not there', inBrowse);
     } else if (explain) {
       why = `<div class="sr-pbox sr-try" style="margin-top:14px"><div class="sr-pt"><span>Why here and not there</span></div>` +
         `<div class="sr-pn">Works out the WHY of this bet on the ${need.length} cards of the two sides and shows only the reasons that change between them.</div>` +

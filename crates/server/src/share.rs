@@ -814,6 +814,7 @@ pub(crate) fn asked_for(app: &AppState) -> bool {
     }
     hands::checking(app)
         || app.why.running()
+        || crate::why_three::running()
         || app.resize.wanted()
         || multiway_api::running()
         || crate::multiway4_api::running()
