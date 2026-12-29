@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.2 - 2026-12-29
+
+- The player models from real hands counted the blinds the wrong way round when two players were dealt in. First in, the maniac raises 60% and limps 13%, previously 33% and 55%. The other types and READ THE PLAYER use the new count too.
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

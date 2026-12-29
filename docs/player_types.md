@@ -20,13 +20,13 @@ the whale's whole identity):
 
 | type | VPIP | PFR | 3-bet | first-in: raise / limp | vs limpers: iso / limp behind | folds to a raise: cold / after limping | folds to 3-bet (as raiser) | c-bet F | folds to flop bet | players |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Nit | 10.5 | 7.1 | 3.0 | 10 / 2 | 7 / 7 | 93 / 58 | 47 | 72 | 72 | 3,287 |
-| Tight-passive | 18.8 | 7.2 | 2.2 | 10 / 10 | 7 / 21 | 87 / 58 | 50 | 67 | 64 | 4,115 |
-| TAG | 18.3 | 13.9 | 4.7 | 20 / 1 | 15 / 9 | 87 / 62 | 56 | 69 | 64 | 4,408 |
-| Loose-passive fish | 33.4 | 10.1 | 3.1 | 14 / 25 | 11 / 36 | 74 / 48 | 47 | 66 | 56 | 9,861 |
-| LAG | 29.9 | 21.6 | 7.2 | 29 / 6 | 21 / 15 | 76 / 51 | 49 | 67 | 56 | 1,566 |
-| Whale | 56.5 | 12.5 | 4.8 | 16 / 52 | 14 / 58 | 52 / 35 | 40 | 69 | 49 | 2,284 |
-| Maniac | 56.3 | 37.1 | 13.5 | 33 / 55 | 34 / 29 | 48 / 43 | 38 | 64 | 46 | 743 |
+| Nit | 10.5 | 7.1 | 3.0 | 10 / 2 | 7 / 7 | 93 / 58 | 47 | 72 | 72 | 3,299 |
+| Tight-passive | 18.7 | 7.1 | 2.2 | 10 / 10 | 7 / 21 | 87 / 58 | 50 | 67 | 64 | 4,101 |
+| TAG | 18.3 | 14.0 | 4.7 | 20 / 1 | 15 / 9 | 87 / 62 | 56 | 69 | 64 | 4,436 |
+| Loose-passive fish | 33.3 | 10.0 | 3.1 | 14 / 24 | 11 / 36 | 75 / 48 | 47 | 66 | 56 | 9,661 |
+| LAG | 30.5 | 22.7 | 7.6 | 35 / 2 | 21 / 15 | 75 / 51 | 48 | 67 | 55 | 1,673 |
+| Whale | 57.1 | 13.1 | 5.4 | 17 / 51 | 14 / 57 | 51 / 35 | 39 | 68 | 49 | 2,515 |
+| Maniac | 56.0 | 38.0 | 14.3 | 60 / 13 | 34 / 31 | 46 / 46 | 38 | 64 | 45 | 579 |
 
 All percentages; 25–50NL online cash, July 2009 (HandHQ via the U of
 Toronto PHH dataset), every player with 300+ hands, 6-max and full ring
@@ -34,16 +34,24 @@ pooled (a type's numbers were within a couple of points across table
 sizes). *Players* is the count in that bucket; by hands dealt the regs
 weigh more and the whales less.
 
+*Corrected on 2026-12-29.* Heads-up hands had been read with the two blinds the
+wrong way round, so a big blind who checked counted as a limper and a button who
+limped had done nothing. The maniac came out raising 33% and limping 55% first in,
+the LAG 29 and 6%. The other types moved by 1.4 points at most, the nit, the
+tight-passive and the TAG by 0.2
+([old and new numbers](preflop_modeling_research.md#33-the-archetypes-that-ship)).
+Sections 2 to 4 below were worked out before the correction.
+
 Each type also ships with up to two **postflop modifiers**, split on the
 one postflop stat with the most exploit value and the least preflop
 predictability: `· station` folds to a flop bet under 45% of the time,
 `· folder` over 65%. A station's numbers are its own measured subgroup —
 stations are also a little looser preflop and fold less to 3-bets (a
-TAG station folds 41% to 3-bets, a TAG folder 60%).
+TAG station folds 42% to 3-bets, a TAG folder 60%).
 
 The folds to a flop bet are to the bets of 2009, about 60% of the pot on
 average. The types in the app hold the folds to today's smaller flop bet, about
-40% of the pot: 63% for the Nit, 46% for the LAG ([bet_sizes.md](bet_sizes.md)).
+40% of the pot: 63% for the Nit, 45% for the LAG ([bet_sizes.md](bet_sizes.md)).
 
 In the Preflop Lab these are the `Data · <type>` entries of the seat
 dropdown. Every one carries the first-in and vs-limpers rates the engine
@@ -80,7 +88,7 @@ raises, and how he reacts to c-bets.
 
 ## 3. Reading players live: the cues that separate the buckets
 
-1. **Does he limp first-in?** Regs (TAG, LAG, Nit) essentially never (1–6%).
+1. **Does he limp first-in?** Regs (TAG, LAG, Nit) essentially never (1–2%).
    Tight-passives limp about as often as they raise; fish limp twice as
    often as they raise; whales limp half of everything.
 2. **How often does he voluntarily play?** Under one hand in seven = nit;
@@ -125,6 +133,13 @@ unruled one.
 ### 4.2 The cost of the wrong read (loss in bb/100)
 
 Rows: the counter-strategy hero plays. Columns: what the table actually is.
+
+**The maniac in these tables limps too much.** They were made with the numbers from
+before the correction in section 1: first in this maniac raises 33% and limps 55%,
+where the type now raises 60% and limps 13%. So the row and the column of the
+maniac, here and in 4.1, are prices for a player who limps far more than a real
+maniac does. The LAG had 29 / 6 and has 35 / 2 now; the other types hardly
+moved. The study was not run again.
 
 **8-max 150bb $2/2, 7.5x/10x opens, 10% rake**
 

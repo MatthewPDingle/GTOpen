@@ -19,7 +19,7 @@ const asked = (text, label, tip) => { const i = text.lastIndexOf(' ') + 1; retur
 const pc = x => (x < 0.005 ? '&lt;1%' : x >= 0.995 ? '&gt;99%' : `${Math.round(x * 100)}%`);
 
 const TIPS = {
-  watch: 'More hands say more. Going by the hands alone, the best guess is right 55% of the time after 12 hands, 71% after 25 and 87% after 60.',
+  watch: 'More hands say more. Going by the hands alone, the best guess is right 57% of the time after 12 hands, 72% after 25 and 89% after 60.',
   chance: 'Worked out from these hands alone, with every type as likely as the next before the first one: that is how they are dealt here. At a real table some are far more common than others, a fish more than a maniac.',
   cues: 'How often each type does what comes from real players (25 to 50NL online, 2009). How weak or strong the shown cards are for a type is worked out from that, so take it as a rule of thumb.',
   cost: 'From the study of these types: eight players, 200 bb deep, $2/$5. It is what the wrong plan loses on the button in 100 hands when everybody else is of this player’s type. At a mixed table it is less.',

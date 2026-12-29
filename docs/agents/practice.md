@@ -143,17 +143,10 @@ players of each type). The start page promises the first three of "all":
 
 | hands | all | nit | tight-passive | TAG | fish | LAG | whale | maniac |
 |---|---|---|---|---|---|---|---|---|
-| 12 | 55% | 60 | 40 | 37 | 50 | 41 | 78 | 80 |
-| 25 | 71% | 68 | 58 | 53 | 73 | 63 | 92 | 93 |
-| 60 | 87% | 82 | 83 | 76 | 90 | 82 | 99 | 100 |
-| 150 | 98% | 98 | 97 | 93 | 100 | 97 | 100 | 100 |
-
-**The maniac first in.** The file has 33% raises and 55% limps, because
-`tools/phh/analyze_phh.py` takes the two blinds of a heads-up hand for each other:
-a big blind who checked counts as a limper. At a full table such a player is a
-whale. `FIRST_IN` has what the same hands give when they are read right, 60 and
-13%, and is used only while the file has the maniac limp more than raise. A file
-that is right is taken as it is.
+| 12 | 56.5% | 63 | 38 | 36 | 50 | 51 | 79 | 79 |
+| 25 | 72.1% | 71 | 58 | 51 | 72 | 69 | 91 | 93 |
+| 60 | 88.8% | 83 | 84 | 74 | 93 | 89 | 98 | 100 |
+| 150 | 97.6% | 95 | 98 | 93 | 100 | 97 | 100 | 100 |
 
 **The round** is ten players, kept like the others (`readsRecord`): `kind:
 'reads'`, players for `hands`, and `lost` in bb a hand (bb/100 over 100), so a

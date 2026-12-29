@@ -94,19 +94,12 @@ for (const [i, t] of types.entries()) {
     is({ k: 'lead', st }, 'bet', f.donk);
   }
 }
-// First in: the file's own numbers, except for a maniac who limps more than raises
-// there (its heads-up hands were read with the blinds the wrong way round).
+// First in: the file's own numbers. By the types' own rule (report_phh.py) a maniac
+// raises half of the hands they play: a file whose heads-up hands were read with the
+// blinds the wrong way round had them limp more than raise.
 {
-  const firstIn = list => Object.fromEntries(typesOf(list).types.map(t => [t.name, [t.open.raise, t.open.limp]]));
-  const file = name => [entry(name).stats.open_raise / 100, entry(name).stats.open_limp / 100], got = firstIn(LIST);
-  for (const name of TYPES) if (name !== 'Maniac') assert.deepEqual(got[name], file(name), name);
-  assert.ok(got.Whale[1] > got.Whale[0], 'a whale does limp more than raise');
-  const [raise, limp] = file('Maniac');
-  assert.deepEqual(got.Maniac, limp > raise ? [0.596, 0.134] : [raise, limp]);
-  // a file that is right again is taken as it is
-  const right = LIST.map(a => (a.name === 'Data · Maniac' ? { ...a, stats: { ...a.stats, open_raise: 58, open_limp: 15 } } : a));
-  assert.deepEqual(firstIn(right).Maniac, [0.58, 0.15]);
-  // by the types' own rule (report_phh.py) a maniac raises half of the hands they play
+  for (const [i, t] of types.entries()) assert.deepEqual([t.open.raise, t.open.limp], [entry(TYPES[i]).stats.open_raise / 100, entry(TYPES[i]).stats.open_limp / 100], t.name);
+  assert.ok(types[TYPES.indexOf('Whale')].open.limp > types[TYPES.indexOf('Whale')].open.raise, 'a whale does limp more than raise');
   const m = TYPES.indexOf('Maniac');
   assert.ok(table.raised[m] / table.plays[m] > 0.5, `raises ${pc(table.raised[m] / table.plays[m])}`);
 }
@@ -312,7 +305,7 @@ for (const [n, said, came] of bins) if (n > 100) near(said / n, came / n, 4.2 * 
     hands: [shown, ...Array(19).fill(hand('first', 'raise')), ...Array(8).fill(hand('first', 'limp')), ...Array(7).fill(hand('cold', 'raise')), ...Array(10).fill(hand('cold', 'call'))] };
   const ev = evidence(table, sheet), cues = cuesFor(table, sheet, ev, judge(ev.chance, 'Maniac', 'Maniac'));
   assert.ok(ev.chance[TYPES.indexOf('Maniac')] > 1 - 1e-9);
-  assert.deepEqual(cues.map(c => c.key), ['plays', 'style', 'cards']);
+  assert.deepEqual(cues.map(c => c.key), ['style', 'plays', 'cards']);
   assert.match(cues[2].words, /^They raised first in with \{cards\}\. Of the hands a maniac raises first in with, \d+% are that weak; of a (LAG|whale)’s, (under )?\d+%\.$/);
 }
 
