@@ -1766,7 +1766,8 @@ button.lb-go:hover { background: var(--panel2); }
   margin-right: 6px; border-radius: 2px; }
 #tip .rep-tip-metrics { display: grid; grid-template-columns: minmax(50px, 1fr) auto auto;
   gap: 3px 18px; margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line2); }
-#tip .rep-tip-metrics > :not(:nth-child(3n + 1)) { text-align: right;
+#tip .rep-tip-metrics.three { grid-template-columns: minmax(50px, 1fr) auto auto auto; }
+#tip .rep-tip-metrics:not(.three) > :not(:nth-child(3n + 1)), #tip .rep-tip-metrics.three > :not(:nth-child(4n + 1)) { text-align: right;
   font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .rep-tip-metrics > b { font-size: 10px; color: var(--ink-dim); }
 /* turn and river reports: plain numbers under the action rows, and a closing note */
