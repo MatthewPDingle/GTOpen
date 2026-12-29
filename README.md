@@ -220,6 +220,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 - **You vs the solve.** The numbers a tracker shows (VPIP, PFR, 3-bet, c-bet, fold to a river bet and more), each beside how often the solve does it with the same cards in the same spots, and what the gap cost you.
 - **Preflop chart.** For a seat and a spot, the chart of what you did beside the solve's with the same cards, the hands you keep getting wrong framed, and the differences added up in words with their cost.
 - **Over time.** What your mistakes cost per 100 hands by sitting, week or month, and each of your biggest leaks then and now: getting fixed, getting worse or no change.
+- **Opponents.** The same numbers for everybody you played against, beside yours, and how they fold to small, middle and big bets. One button turns them into a player model for the Preflop Lab, so you can solve against the pool you really play in. Works on any file, checked or not.
 ![My Hands, LEAKS: mistakes added up by habit, costliest first](docs/screenshots/my-hands-leaks.png)
 
 ![My Hands, PREFLOP CHART: what the big blind did against an open beside the solve's play with the same cards](docs/screenshots/my-hands-chart.png)
