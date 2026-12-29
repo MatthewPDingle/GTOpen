@@ -496,12 +496,10 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Other bet sizes at a node: locks, more players and the card.** Browse
-  compares other sizes at a decision in place (`solver/src/resize.rs`,
-  docs/agents/browse-and-page.md). Still open: it refuses a decision with a
-  lock at or below it, and a solve with a player model (since 1.86.0 a model
-  folds by size, so it could answer other sizes too); three and four players;
-  and it solves on the processor.
+- **Other bet sizes with four players and three-player models.** Extend Browse's
+  two- and three-player comparison at a decision to four players and to
+  three-player solves with active player models (`solver/src/resize.rs`,
+  `solver/src/multiway/resize.rs`, docs/agents/browse-and-page.md).
 - **Solve further from a node.** Done for heads-up play in Browse. Refine
   the line on screen to a tighter target with the earlier play held fixed.
   [Undo, locks and suit equivalents](docs/agents/postflop.md#solve-further-from-a-node).

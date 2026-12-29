@@ -2,13 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.120.0 - 2026-12-29
+## 1.121.0 - 2026-12-29
 
 - Preflop Lab: player models now fold more to a big raise than to a small one. One number used to stand for every size, so a solve against a model found that the smallest re-raise folds out just as many hands, and played little else. The numbers of a model are now for a usual size. A player with 45% in "fold to 3-bet+" who opened to 2.5 in the hijack folds 43% to a 3-bet to 8, 15% to one to 5 and 64% to one to 12.
 - Where a raise comes from counts too. The big blind folds less than the button to the same raise, because its call costs less. Everyone folds less to a raise from the small blind, and more to one from an early seat or over limpers. A button that opened folds more to a 3-bet than an early seat that did.
 - This goes for the measured types as well ("Data · Whale" and the others). They used to fold as many hands in the big blind against a small steal as anywhere else; each number is now for an ordinary raise of its sizes and moves from there.
 - Hands you paint in the model editor do what you painted against every size. The other hands make up for them.
 - Models and games you saved keep the answers they had. Generate a model again to give it the new ones. The counts are in docs/raise_sizes.md.
+
+## 1.119.0 - 2026-12-29
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works in more spots. With three players, side pots and prizes included. After you locked hands: every lock stays as you set it, so the size a lock belongs to has to be in each menu (50+33). And with a player model on, two players only: the model answers each size at its own price, with Trust the read as you set it, and the sizes in the solve are solved again beside the others so that the rows compare. With three players, take the models off first.
+- Bigger flops and turns are compared on the graphics card, which takes a fraction of the time. Small spots and rivers stay on the processor, where they are faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 539).
 
 ## 1.118.0 - 2026-12-29
 
