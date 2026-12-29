@@ -79,6 +79,7 @@ assert.equal(runningLabel({ ...run, gap_total: 0, iteration: 1 }, { ...at, shown
   'solving · iter 1 · 0:42 · first strategy at accuracy checkpoint');
 // a postflop solve that was just stopped still holds the graphics card
 assert.equal(runningLabel({ ...run, phase: 'waiting', gap_total: 0, iteration: 0 }, at), 'waiting for the stopped solve to free the GPU · 0:42');
+assert.equal(runningLabel({ ...run, phase: 'starting', gap_total: 0, iteration: 0 }, at), 'getting the graphics card ready · 0:42');
 assert.equal(runningLabel({ ...run, phase: 'waiting' }, { ...at, stopping: true }), 'stopping · iter 110 · 0:42');
 // STOP clicked: the line says so at once and keeps saying so, whatever the solver is finishing
 const stopping = { ...at, stopping: true };

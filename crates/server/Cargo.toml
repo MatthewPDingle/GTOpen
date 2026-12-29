@@ -20,7 +20,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [features]
-gpu = ["solver/gpu"]
+# NVIDIA cards
+gpu = ["solver/gpu", "card"]
+# AMD cards; may be built together with `gpu`
+rocm = ["solver/rocm", "card"]
+# (set by the two above: what they share)
+card = []
 # two-player postflop solving on an Apple silicon GPU (macOS)
 metal = ["solver/metal"]
 

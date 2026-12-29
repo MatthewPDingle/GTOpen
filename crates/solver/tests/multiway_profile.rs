@@ -986,9 +986,9 @@ fn a_turn_with_models_makes_a_small_save() {
 
 /// The way of the app with a card: solve there, put the models on, let the card
 /// answer them.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
-#[ignore = "needs a CUDA device"]
+#[ignore = "needs a graphics card"]
 fn the_card_answers_the_models_as_the_processor_does() {
     use solver::multiway::gpu::MwGpuSolver;
 

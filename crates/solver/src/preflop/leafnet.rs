@@ -58,7 +58,7 @@ struct Layer {
 }
 
 /// Read-only view of one tidied MLP layer (for GPU upload).
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub(crate) struct LayerRef<'a> {
     pub rows: usize,
     pub cols: usize,
@@ -67,7 +67,7 @@ pub(crate) struct LayerRef<'a> {
 }
 
 /// Read-only view of one ensemble member (for GPU upload).
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub(crate) struct MemberRef<'a> {
     pub mu: &'a [f32],
     pub sd: &'a [f32],
@@ -222,7 +222,7 @@ impl LeafNet {
     }
 
     /// Read-only views of the tidied members and their layers (for GPU inference).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn member_refs(&self) -> Vec<MemberRef<'_>> {
         self.members
             .iter()

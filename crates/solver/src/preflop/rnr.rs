@@ -45,7 +45,7 @@ pub(crate) struct PfFree {
     pub regrets: Arena,
     pub strat: Arena,
     /// The free arenas' total length; read by the GPU engine only.
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
     pub len: usize,
 }
 

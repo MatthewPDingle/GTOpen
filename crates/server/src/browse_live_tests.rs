@@ -129,10 +129,12 @@ async fn looking_at_a_running_solve_changes_nothing_in_it() {
         assert_eq!(watched.iteration, alone.iteration);
         assert_eq!(watched.exploit_pct, alone.exploit_pct);
         assert!(nodes == untouched, "the same solve to the last digit");
-        // the looks were answered while it ran, not when it was over
-        assert!(seen.len() > 3, "{} looks", seen.len());
-        if cfg!(feature = "gpu") {
-            continue; // a card copies its strategies off now and then
+        // the looks were answered while it ran, not when it was over (a card is
+        // done after a few of them, and copies its strategies off now and then)
+        let few = if cfg!(feature = "card") { 1 } else { 3 };
+        assert!(seen.len() > few, "{} looks", seen.len());
+        if cfg!(feature = "card") {
+            continue;
         }
         for st in &seen {
             assert_eq!(st.shown_pct, st.history.last().map(|h| h.exploit_pct));

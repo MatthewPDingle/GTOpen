@@ -19,6 +19,8 @@ __pycache__/
 /.playwright-cli/
 # Range Lab charts are private data: local only, never committed.
 /cache/rangelab/
+# What this computer's AMD card has shown (hip/apart.rs).
+/cache/amd_card_tried.txt
 
 # Research evidence is published as source/reports; physical dumps stay local.
 /web/research/postflop-gpu-20261016/local-evidence/

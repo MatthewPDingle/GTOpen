@@ -7,7 +7,7 @@ pub mod deal;
 mod deal_tests;
 pub mod eval;
 pub mod game;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub mod gpu;
 pub mod icm;
 pub mod locks;

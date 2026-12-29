@@ -16,7 +16,7 @@
 //! Where the count has to leave something out it is too low: the locks of a
 //! player model are not in it, as nobody knows how many there are before the
 //! flop is solved.
-#![cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#![cfg_attr(not(feature = "card"), allow(dead_code))]
 
 use std::collections::BTreeMap;
 
@@ -231,16 +231,16 @@ fn short_of(
 
 /// The last spot measured. The form asks at every change and once more at RUN
 /// REPORT.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 static LAST: Mutex<Option<(String, Vec<Need>)>> = Mutex::new(None);
 
 /// The spot asked about last: nobody waits for the answer to an earlier one.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 static ASKED: Mutex<String> = Mutex::new(String::new());
 
 /// What a flop of each kind needs, or `None` when one cannot be built (the
 /// report itself then says why) or another report was asked about meanwhile.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn needs_of(req: &ReportRequest, kinds: &[Kind]) -> Option<Vec<Need>> {
     use solver::gpu::{estimate_locked_bytes, estimate_low_memory_bytes, estimate_read_bytes};
     /// What the engine's estimates keep free, whatever the flop.
@@ -313,7 +313,7 @@ fn needs_of(req: &ReportRequest, kinds: &[Kind]) -> Option<Vec<Need>> {
     Some(needs)
 }
 
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(feature = "card"))]
 fn needs_of(_: &ReportRequest, _: &[Kind]) -> Option<Vec<Need>> {
     None
 }
@@ -561,7 +561,7 @@ mod tests {
     }
 
     /// The engine's own plans, without a card.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     mod measured {
         use super::*;
 

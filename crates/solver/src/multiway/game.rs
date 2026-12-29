@@ -99,6 +99,18 @@ impl MwRiverEval {
             places,
         }
     }
+
+    /// `rank_pair` in the classes of `places`, for the hands someone can hold.
+    #[cfg(feature = "card")]
+    pub(super) fn class_pair(&self) -> Vec<u32> {
+        let mut classes = vec![0; 52 * 52];
+        for place in self.places.iter().flatten() {
+            let [a, b] = place.cards.map(usize::from);
+            classes[a * 52 + b] = place.class.into();
+            classes[b * 52 + a] = place.class.into();
+        }
+        classes
+    }
 }
 
 pub struct MwRiverTable {

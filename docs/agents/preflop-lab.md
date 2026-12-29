@@ -231,7 +231,8 @@ solve then ends with one last accuracy check, so `gaps` and
 `accuracy_iteration` belong to the strategies it leaves; until `state` leaves
 "running", `status` has `stopping: true` and, during that check, `phase:
 "final_check"`; a build or load over a running solve skips the check; `phase:
-"waiting"` is a solve that waits for a stopped postflop solve to free the card),
+"waiting"` is a solve that waits for a stopped postflop solve to free the card,
+`"starting"` one whose AMD card is checked first),
 `node` `{"path":[i,j,...]}` (action indices; returns actor, actions+freqs,
 `strategy` as na×169 action-major flat array, per-class reach), `action-evs` `{"path":[i,j,...]}` (plus optional `"hands": false` to skip the
 per-hand array, used by My Hands at server level ≥ 56; what each hand and action

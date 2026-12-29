@@ -321,13 +321,13 @@ impl GpuRnr {
         arch: &'static str,
         p: Plan,
     ) -> Result<Self, String> {
-        static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+        static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
             std::sync::OnceLock::new();
         let ptx = PTX
             .get_or_init(|| {
-                cudarc::nvrtc::compile_ptx_with_opts(
+                crate::device::nvrtc::compile_ptx_with_opts(
                     include_str!("rnr.cu"),
-                    cudarc::nvrtc::CompileOptions {
+                    crate::device::nvrtc::CompileOptions {
                         arch: Some(arch),
                         ..Default::default()
                     },

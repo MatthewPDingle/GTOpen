@@ -65,6 +65,11 @@ jobs:
           AR_aarch64_apple_darwin: "true"
           RUSTFLAGS: ""
         run: cargo check -p solver -p server --all-targets --features metal --target aarch64-apple-darwin --locked
+      # AMD's libraries are loaded at runtime too. A build can have both.
+      - name: Check the rocm feature
+        run: |
+          cargo check -p solver -p server --all-targets --features rocm --locked
+          cargo check -p solver -p server --all-targets --features gpu,rocm --locked
 
   clippy:
     name: cargo clippy

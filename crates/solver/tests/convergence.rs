@@ -710,7 +710,7 @@ fn setwise_flop_isomorphism_paired_and_trips_equivalence() {
             "{board}: loaded iso-off BR {e_loaded}% != {e_indep}%"
         );
 
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         {
             let plan_iso = solver::gpu::plan::GpuPlan::build(&spot, true);
             let plan_plain = solver::gpu::plan::GpuPlan::build(&spot, false);

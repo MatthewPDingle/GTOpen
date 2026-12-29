@@ -136,7 +136,7 @@ fn pot_inputs(
 
 impl LeafNet3 {
     /// The members' weights as slices, for the GPU engine.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn member_refs(&self) -> Vec<super::leafnet::MemberRef<'_>> {
         self.members
             .iter()
@@ -568,7 +568,7 @@ impl PreflopSolver {
 
     /// The pot's numbers among the net's inputs, per learned terminal: they
     /// do not change while a game solves, so the GPU engine uploads them once.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf3_pot_inputs(&self) -> Option<Vec<f32>> {
         let st = self.leaf3.as_ref()?;
         let mut out = Vec::with_capacity(st.nodes.len() * META);
@@ -587,7 +587,7 @@ impl PreflopSolver {
 
     /// Take the corrections the GPU engine worked out for the average
     /// strategies of `fresh_at` (None: they have moved since).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf3_apply_gpu_snapshot(&mut self, corr: Vec<f32>, fresh_at: Option<u32>) {
         if let Some(st) = self.leaf3.as_mut() {
             st.corr = corr;
@@ -816,7 +816,7 @@ mod tests {
     }
 
     /// What the GPU engine uploads once is what a refresh here would build.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
     fn the_pots_numbers_for_the_card_are_those_of_a_refresh() {
         let mut s = game();

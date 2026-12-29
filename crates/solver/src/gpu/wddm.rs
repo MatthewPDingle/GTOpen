@@ -8,7 +8,7 @@
 //! without double-subtracting memory our previous solve already freed back to
 //! the pool.
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(feature = "gpu", windows), test))]
 fn effective_free_bytes(
     cu_free: u64,
     nvml_free: u64,
@@ -21,7 +21,7 @@ fn effective_free_bytes(
     cu_free.min(phys_free)
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(feature = "gpu", windows), test))]
 fn fallback_free_bytes(cu_free: u64, cu_total: u64) -> u64 {
     cu_free.min(cu_total.saturating_sub(cu_total / 8))
 }

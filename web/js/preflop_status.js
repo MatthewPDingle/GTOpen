@@ -27,6 +27,8 @@ export function runningLabel(st, { clock, shown = 0, earlyPreviews = true, stopp
     const checking = st.phase === 'final_check' || st.phase === 'measuring';
     return `stopping · ${head}${checking ? ' · checking final accuracy…' : ''}`;
   }
+  // an AMD card is checked before its first solve
+  if (st.phase === 'starting') return `getting the graphics card ready · ${clock}`;
   // the postflop solve just stopped still holds the graphics card
   if (st.phase === 'waiting') return `waiting for the stopped solve to free the GPU · ${clock}`;
   if (st.phase === 'publishing') return `solving · ${head} · publishing preview…`;
