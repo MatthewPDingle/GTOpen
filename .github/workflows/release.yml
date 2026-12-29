@@ -133,7 +133,8 @@ jobs:
   draft:
     name: Draft release
     needs: [version, tests, installer, intel-mac]
-    if: github.event_name != 'pull_request'
+    # started by hand on a branch it builds and checks, and leaves nothing
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -147,13 +148,16 @@ jobs:
           pattern: GTOpen*
           merge-multiple: true
           path: files
-      - name: Leave a draft in place of any older one
+      # the older one goes only once the new one is up with both files, and a
+      # draft that a person made is left alone
+      - name: Leave a draft in place of this build's older one
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           LAST: ${{ needs.version.outputs.last }}
         run: |
-          gh release list --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' \
-            | xargs -r -n1 gh release delete --yes
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          older=$(gh api "$releases?per_page=100" --jq '.[] | select(.draft and .author.login == "github-actions[bot]") | .id')
           python3 installer/notes.py "$LAST" > notes.md
           gh release create "v$VERSION" files/* --draft --target "$GITHUB_SHA" --title "GTOpen $VERSION" --notes-file notes.md
+          for id in $older; do gh api -X DELETE "$releases/$id"; done
