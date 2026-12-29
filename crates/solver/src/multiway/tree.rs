@@ -97,6 +97,17 @@ impl MwTreeConfig {
             old_chip_limit: None,
         }
     }
+
+    /// The menus (flop, turn, river) when all three players have the same
+    /// ones; `None` when a player's differ on some street.
+    pub fn shared_sizing(&self) -> Option<&[StreetSizing; 3]> {
+        let [first, rest @ ..] = &self.sizing;
+        let same = |other: &[StreetSizing; 3]| {
+            let mut streets = first.iter().zip(other);
+            streets.all(|(a, b)| a.bet == b.bet && a.raise == b.raise)
+        };
+        rest.iter().all(same).then_some(first)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
