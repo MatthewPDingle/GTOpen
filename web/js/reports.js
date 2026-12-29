@@ -15,19 +15,20 @@
 // is never color-alone).
 
 import { api } from './api.js';
-import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { evMode, evTip, moneyText, NO_EQR } from './postflop_ev.js';
 import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
 import { writtenOver } from './file_name.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
-import { positionLabel } from './positions.js';
+import { positionLabel, SIDES } from './positions.js';
 import { allinThresholdPercent } from './threshold.js';
 import { inShort } from './report_short.js';
 import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
-import { spotLine, estimateLine, queueLine, timeLeft, canQueue } from './report_form.js';
+import { spotLine, estimateLine, cardWarning, queueLine, timeLeft, canQueue } from './report_form.js';
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
+import { flopsCsv, classesCsv, csvName } from './report_csv.js';
 import { GAINS, WHY_COLORS, gainsKey, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView, typedSizes } from './best_size.js';
 import { cardHtml, cardsHtml } from './cards.js';
@@ -279,7 +280,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     }
     return {
       strat: st0 ? { ...st0, freqs: sums.map(s => fw > 0 ? s / fw : 0) } : null,
-      players: P.map((p, i) => ({ hasEq: rows.some(r => r.players[i].hasEq !== false),
+      players: P.map((p, i) => ({ hasEq: rows.some(r => r.players[i].hasEq !== false), w: p.w,
         ev: p.w > 0 ? p.ev / p.w : 0, eq: p.w > 0 ? p.eq / p.w : 0,
         eqr: p.eqr != null && p.w > 0 ? p.eqr / p.w : null })),
       n: rows.length,
@@ -840,9 +841,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   const whyBox = document.getElementById('rep-why-on');
   api.version().then(info => whyRow?.classList.toggle('hidden', !((info?.server_level ?? 0) >= 14))).catch(() => {});
 
-  // The form says which spot it will run and how long that will likely take.
+  // The form says which spot it will run, how long that will likely take and
+  // what of it does not fit on the graphics card.
   const spotEl = document.getElementById('rep-spot');
   const estimateEl = document.getElementById('rep-estimate');
+  const cardEl = document.getElementById('rep-card-warn');
   const sweepPlayer = document.getElementById('rep-sweep-player');
   let estimateTimer = null, estimateSeq = 0;
   function showForm() {
@@ -862,19 +865,35 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     clearTimeout(estimateTimer);
     estimateTimer = setTimeout(refreshEstimate, 250);
   }
-  async function refreshEstimate() {
-    if (!estimateEl) return;
+  // both lines stay away on an older server, the second also when a busy one takes too long
+  const CARD_WAIT = 10_000;
+  const CHECKING = { text: 'Checking the graphics card…', tip: 'Whether the flops of this report fit in its memory.' };
+  const askTime = async body => estimateLine(await api.reportsEstimate(body));
+  const askCard = async body => cardWarning(await Promise.race([
+    api.reportsCard(body), new Promise(late => setTimeout(late, CARD_WAIT))]), body);
+  const said = { time: null, card: null };
+  function say(key, words) {
+    said[key] = words;
+    const card = said.card;
+    // no time beside the warning when it may be that of a report that was all on the card
+    const time = card && card !== CHECKING && (card.now || said.time?.rough) ? null : said.time;
+    for (const [el, line] of [[estimateEl, time], [cardEl, card]]) {
+      if (!el) continue;
+      el.classList.toggle('hidden', !line);
+      el.textContent = line ? line.text : '';
+      if (line) el.dataset.tip = line.tip;
+    }
+  }
+  function refreshEstimate() {
     const seq = ++estimateSeq;
     const body = formBody({ quiet: true });
-    let line = null;
-    if (body) {
-      // an older server has no estimate: the line just stays away
-      try { line = estimateLine(await api.reportsEstimate(body)); } catch { line = null; }
-    }
-    if (seq !== estimateSeq) return;   // the form changed while the server answered
-    estimateEl.classList.toggle('hidden', !line);
-    estimateEl.textContent = line ? line.text : '';
-    if (line) estimateEl.dataset.tip = line.tip;
+    const fill = async (key, ask) => {
+      const words = body ? await ask(body).catch(() => null) : null;
+      if (seq === estimateSeq) say(key, words);   // else the form changed while the server answered
+    };
+    fill('time', askTime);
+    // up to some seconds of work for the server: not for a form nobody looks at
+    if (els.run.closest('details')?.open) fill('card', askCard);
   }
   {
     const form = els.run.closest('details');
@@ -897,6 +916,15 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const there = writtenOver(libraryNames.map(sanitizeReportName), name);
     if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
     body.name = name;
+    lastRun = { form, at: Infinity };   // a second click does not count while the card is asked about
+    const slow = setTimeout(say, 300, 'card', CHECKING);
+    const short = await askCard(body).catch(() => null);
+    clearTimeout(slow);
+    say('card', short);
+    if (short && !confirm(`${short.text}\n\n${short.tip}\n\n${S.running ? 'Add it to the queue' : 'Run the report'} anyway?`)) {
+      lastRun = { form: '', at: 0 };
+      return;
+    }
     lastRun = { form, at: Date.now() };
     try {
       let reply;
@@ -1091,7 +1119,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       ? (cpuBoards ? ` · ⚠ ${cpuBoards} of ${rep.flops.length} boards solved on CPU` : ' · ⚡ GPU')
       : '';
     els.subtitle.textContent =
-      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · rake ${rep.spot.rake_pct}%${prizeLabel(rep.spot) && ` · ${prizeLabel(rep.spot)}`}` +
+      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · ${moneyText(rep.spot)}` +
       ` · sizes ${sz} · target ${rep.target_pct}% pot${rep.complete ? '' : ' · PARTIAL RUN'}${engine}${rep.error ? ` · it failed: ${rep.error}` : ''}`;
 
     renderRibbon();
@@ -1114,6 +1142,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (empty) {
       for (const el of [els.aggregate, els.canvas, chartCaption, els.table, els.legend, els.cats, els.textures, els.features, els.compare, els.detail, turnsEl, whyEl])
         el?.classList.add('hidden');
+      paintCsv([]);
       return;
     }
 
@@ -1154,6 +1183,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       b.addEventListener('click', () => { S.tex = b.dataset.t; render(); }));
 
     const rows = visibleRows();
+    paintCsv(rows);
     renderAggregate(rows);
     if (S.display === 'table') renderTable(displayRows(rows));
     if (groupedView) renderDetail();
@@ -1182,6 +1212,63 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       drawStrip(shown);
     }
   }
+
+  // ----- as CSV: the flops on the screen, at this point of the hand, as a file -----
+
+  const csvEl = document.getElementById('rep-csv');
+  let csvFile = null;   // makes the file, [text, name], of what was painted last
+  /** The actions up to the point being read: "BB Check, BTN Bet 3.3 (33%)". */
+  function lineWords(names) {
+    if (S.mode !== 'lines') return S.node === 'root' ? '' : `${names[0]} Check`;
+    return (S.line ? S.line.split(',') : []).map((step, d) => {
+      const h = S.lineData.history[d];
+      return step === 'c' ? `any ${STREET[h.street].toLowerCase()}` : `${names[h.actor]} ${h.actions[+step.slice(1)]}`;
+    }).join(', ');
+  }
+  /** `rows`: the flops on show. No file in Compare, which shows two reports, nor
+   *  where the hand is over: a report keeps no numbers there. All it needs is
+   *  taken here, because a click can come while the next point is on its way. */
+  function paintCsv(rows) {
+    if (!csvEl) return;
+    const some = rows.length > 0 && S.display !== 'compare' && !/^terminal/.test(rows[0].kind || '');
+    csvEl.classList.toggle('hidden', !some);
+    if (!some) return;
+    const rep = S.report, mode = evMode(rep.spot), lines = S.mode === 'lines';
+    const classes = S.display === 'hands' && rows.some(r => r.players.some(p => p.cats));
+    csvEl.textContent = classes ? 'HAND CLASSES AS CSV' : 'FLOPS AS CSV';
+    csvEl.dataset.tip = 'Saves a table for a spreadsheet: at this point of the hand, ' + (classes
+      ? 'each kind of hand on each flop on show, for both players, with its share of the range, EV, equity and actions.'
+      : `each flop on show, with both players' numbers${rows.some(stratOf) ? ' and how often each action is taken' : ''}.`);
+
+    const total = rows.reduce((sum, r) => sum + wPlayer(r, 0), 0);
+    // an old report has the pot in its spot only
+    const pot = lines ? rows[0].pot : rep.spot.starting_pot;
+    const shown = rows.map(r => ({ ...r, share: wPlayer(r, 0) / total, pot, strat: stratOf(r) }));
+    const all = aggregate(rows), n = allRows().length;
+    const kind = S.tex === 'all' ? '' : TEX.find(([k]) => k === S.tex)[1].toLowerCase().replace(/\b[akq]\b/g, c => c.toUpperCase());
+    Object.assign(all, { label: `${rows.length < n ? `${rows.length} of` : 'All'} ${n} flops${rep.complete ? '' : ' so far'}${kind && `: ${kind}`}`,
+      share: 1, pot });
+
+    const names = posName(0) === posName(1) ? SIDES : [posName(0), posName(1)], line = lineWords(names), title = runLabel(rep.name);
+    const what = { names, ev: mode ? `${mode.label} (${mode.units})` : 'EV', eqr: !mode,
+      // an old report keeps both players' numbers for its first decision only
+      when: !lines && S.node !== 'root' ? ' at the first decision' : '',
+      about: [['Report', rep.name], ['Line', line || 'start of the flop'],
+        ['Model', rep.villain ? `${names[rep.villain.player]}: ${modelLabel(rep.villain.name).slice(3)}` : modelLabel(null)]] };
+    csvFile = () => {
+      if (!classes) return [flopsCsv([all, ...shown], what), csvName(title, line, `${kind && `${kind} `}flops`)];
+      all.players.forEach((p, i) => { p.cats = Object.fromEntries(CLASS_DIMS.map(([dim]) => [dim, poolClasses(rows, i, dim)])); });
+      return [classesCsv([all, ...shown], what), csvName(title, line, `hand classes${kind && ` on ${kind} flops`}`)];
+    };
+  }
+  csvEl?.addEventListener('click', () => {
+    const [text, name] = csvFile();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);   // the browser reads it after the click
+  });
 
   // ----- In short: the report's main points at this decision, in words -----
 
@@ -1815,6 +1902,21 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
   // ----- hand-category breakdown (lines mode, action nodes) -----
 
+  const CLASS_DIMS = [['made', 'MADE HANDS', MADE_ORDER, MADE_LABELS], ['draw', 'DRAWS', DRAW_ORDER, DRAW_LABELS], ['eqa', 'EQUITY', EQA_ORDER, EQA_LABELS]];
+  /** One player's classes over these flops: flop weight × the category's pair mass. */
+  function poolClasses(rows, player, dim) {
+    const acc = CLASS_DIMS.find(d => d[0] === dim)[2].map(() => ({ w: 0, ev: 0, eq: 0, freqs: [] }));
+    for (const r of rows) {
+      (r.players[player].cats?.[dim] || []).forEach((c, k) => {
+        if (!acc[k]) return;
+        const w = (r.weight || 1) * c.w;
+        acc[k].w += w; acc[k].ev += w * c.ev; acc[k].eq += w * c.eq;
+        (c.freqs || []).forEach((f, a) => { acc[k].freqs[a] = (acc[k].freqs[a] || 0) + w * f; });
+      });
+    }
+    return acc.map(a => ({ w: a.w, ev: a.ev / (a.w || 1), eq: a.eq / (a.w || 1), freqs: a.freqs.map(f => f / (a.w || 1)) }));
+  }
+
   function renderCategories(rows) {
     const el = els.cats;
     if (!el) return;
@@ -1826,54 +1928,41 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const actor = st0 ? st0.actor : 0;
     const player = S.catPlayer == null ? actor : S.catPlayer;
     const isActor = st0 && player === actor;
-    const dims = [['made', 'MADE HANDS', MADE_ORDER, MADE_LABELS], ['draw', 'DRAWS', DRAW_ORDER, DRAW_LABELS], ['eqa', 'EQUITY', EQA_ORDER, EQA_LABELS]];
-    const [, , order, labels] = dims.find(d => d[0] === S.catDim);
-    // pooled per category: flop weight × the category's pair mass
-    const acc = order.map(() => ({ w: 0, ev: 0, eq: 0, f: st0 ? new Array(st0.freqs.length).fill(0) : [] }));
-    for (const r of withCats) {
-      const cb = r.players[player].cats;
-      if (!cb) continue;
-      const list = cb[S.catDim] || [];
-      list.forEach((c, k) => {
-        if (!acc[k]) return;
-        const w = (r.weight || 1) * c.w;
-        acc[k].w += w; acc[k].ev += w * c.ev; acc[k].eq += w * c.eq;
-        if (isActor && c.freqs) c.freqs.forEach((f, a) => { acc[k].f[a] += w * f; });
-      });
-    }
+    const [, , order, labels] = CLASS_DIMS.find(d => d[0] === S.catDim);
+    const acc = poolClasses(withCats, player, S.catDim);
     const total = acc.reduce((s, a) => s + a.w, 0) || 1;
     const colors = st0 ? stratColors(st0) : [];
     const head =
       `<div class="rep-cats-head">` +
-      `<div class="seg">${dims.map(d => `<button data-d="${d[0]}" class="${S.catDim === d[0] ? 'active' : ''}">${d[1]}</button>`).join('')}</div>` +
+      `<div class="seg">${CLASS_DIMS.map(d => `<button data-d="${d[0]}" class="${S.catDim === d[0] ? 'active' : ''}">${d[1]}</button>`).join('')}</div>` +
       `<div class="seg">${[0, 1].map(p => `<button data-p="${p}" class="${player === p ? 'active' : ''}" data-tip="${p === actor ? 'The acting player — strategy included.' : 'The other player — no decision here, so no strategy.'}">${posName(p)}${p === actor ? ' · ACTING' : ''}</button>`).join('')}</div>` +
       `<span class="dim" style="font-size:10px">${esc(posName(player))}'s range at this point · pooled over ${withCats.length} flops</span>` +
       `</div>`;
     const hrow = `<div class="combo-row head">` + sortHeading('class', 'Class', 'cname', 'min-width:120px') + sortHeading('share', 'Share', 'cnum', 'min-width:52px') +
       `<span class="cbar" style="background:none">${isActor ? 'strategy' : ''}</span>` + sortHeading('ev', 'EV', 'cnum') + sortHeading('eq', 'EQ', 'cnum') + '</div>';
     const { key: sortKey, dir } = S.handSort;
-    const handMetric = k => sortKey === 'share' ? acc[k].w : sortKey === 'ev' ? acc[k].ev / (acc[k].w || 1) : sortKey === 'eq' ? acc[k].eq / (acc[k].w || 1) : k;
+    const handMetric = k => sortKey === 'share' ? acc[k].w : sortKey === 'ev' ? acc[k].ev : sortKey === 'eq' ? acc[k].eq : k;
     const ordered = order.map((key, k) => ({ key, k })).sort((a, b) => dir * (handMetric(b.k) - handMetric(a.k)));
     const body = ordered.map(({key, k}) => {
       const a = acc[k];
       if (a.w <= 0) return '';
       const share = a.w / total;
       if (share < 0.002) return '';
-      const st = isActor ? { ...st0, freqs: a.f.map(f => f / a.w) } : null;
+      const st = isActor ? { ...st0, freqs: a.freqs } : null;
       const caption = `${posName(player)} · pooled over ${withCats.length} flops`;
-      const metrics = [['Range share', `${(100 * share).toFixed(1)}%`], ['EV', (a.ev / a.w).toFixed(2)], ['Equity', `${(100 * a.eq / a.w).toFixed(1)}%`]];
+      const metrics = [['Range share', `${(100 * share).toFixed(1)}%`], ['EV', a.ev.toFixed(2)], ['Equity', `${(100 * a.eq).toFixed(1)}%`]];
       const tip = {
         text: `${labels[key]} · ${caption}\n` + (st ? st.actions.map((action, i) => `${action} ${(100 * st.freqs[i]).toFixed(1)}%`).join('\n') + '\n' : 'No decision for this player here.\n') + metrics.map(([label, value]) => `${label}: ${value}`).join('\n'),
         html: `<div class="rep-tip-heading"><b>${esc(labels[key])}</b><span class="dim">${esc(caption)}</span></div>` +
           (st ? `<div class="tip-rows">${strategyTooltipRows(st)}</div>` : '<div class="dim">No decision for this player here.</div>') +
           `<div class="tip-rows">${metrics.map(([label, value]) => `<span class="dim">${label}</span><span>${value}</span>`).join('')}</div>`,
       };
-      const bar = isActor ? revIdx(a.f.length).map(i =>
-        `<div style="width:${(100 * a.f[i] / a.w).toFixed(1)}%;background:${colors[i]}"></div>`).join('') : '';
+      const bar = isActor ? revIdx(a.freqs.length).map(i =>
+        `<div style="width:${(100 * a.freqs[i]).toFixed(1)}%;background:${colors[i]}"></div>`).join('') : '';
       return `<div class="combo-row" ${tooltipAttributes(tip)}><span class="cname" style="min-width:120px">${esc(labels[key])}</span>` +
         `<span class="cnum" style="min-width:52px"><i class="rep-share" style="width:${Math.min(100, share * 100).toFixed(1)}%"></i>${(100 * share).toFixed(1)}%</span>` +
         `<span class="cbar">${bar}</span>` +
-        `<span class="cnum">${(a.ev / a.w).toFixed(2)}</span><span class="cnum">${(100 * a.eq / a.w).toFixed(1)}</span></div>`;
+        `<span class="cnum">${a.ev.toFixed(2)}</span><span class="cnum">${(100 * a.eq).toFixed(1)}</span></div>`;
     }).join('');
     el.innerHTML = `<h3>HAND CLASSES <button type="button" class="info-dot" aria-label="How classes are weighted" data-tip="Each class is weighted by how much of it reaches this point on each flop.">?</button></h3>` + head + hrow + body;
     bindSortHeaders(el);

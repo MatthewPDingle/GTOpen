@@ -716,6 +716,63 @@ async fn native_save_keeps_each_seats_menu_when_rebuilt() {
     close().await;
 }
 
+/// "a300", all-in up to 300% of the pot: with two, three and four players a
+/// save gives the size back as it was typed and builds the same tree again.
+#[tokio::test]
+async fn an_all_in_limit_comes_back_from_a_save() {
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    let name = format!("all-in limit.{}", std::process::id());
+    let _cleanup = Files(vec![
+        saves_dir().join(format!("{name}.gto")),
+        saves_dir().join("3way").join(format!("{name}.gtomw")),
+        saves_dir().join(format!("{name}.gto4")),
+    ]);
+    let save = json!({"name":name});
+    for (players, api, menus) in [
+        (2, "/api", ["oop", "ip"].as_slice()),
+        (3, "/api/mw", &["sizes"]),
+        (4, "/api/mw4", &["sizes"]),
+    ] {
+        // the two-player routes take it themselves
+        let _guard = match players {
+            2 => None,
+            _ => Some(multiway_api::MW_TEST_LOCK.lock().await),
+        };
+        let with = |bet: &str| {
+            let mut req = [hu, three, river][players - 2]();
+            // 32 behind into 20 is 160% of the pot
+            req["effective_stack"] = json!(32);
+            req["stacks"] = json!([32, 32, 32, 32][..players]);
+            req.as_object_mut().unwrap().remove(match players {
+                2 => "stacks",
+                _ => "effective_stack",
+            });
+            for menu in menus {
+                req[menu][2]["bet"] = json!(bet);
+                req[menu][2]["raise"] = json!("a87.5");
+            }
+            req["max_raises"] = json!(2);
+            req
+        };
+        let nodes = |v: &Value| v["nodes"].as_u64().unwrap();
+        let every = nodes(&send(&r, &format!("{api}/spot"), with("50 a")).await);
+        let built = nodes(&send(&r, &format!("{api}/spot"), with("50 a150.5")).await);
+        assert!(built < every, "{players} players: {built} of {every}");
+        send(&r, &format!("{api}/save"), save.clone()).await;
+        send(&r, &format!("{api}/spot"), with("50")).await;
+        send(&r, &format!("{api}/load"), save.clone()).await;
+        let form = read(&r, &format!("{api}/status")).await["spot_request"].clone();
+        for menu in menus {
+            assert_eq!(form[menu][2]["bet"], "50 a150.5", "{players} players");
+            assert_eq!(form[menu][2]["raise"], "a87.5");
+        }
+        assert_eq!(nodes(&send(&r, &format!("{api}/spot"), form).await), built);
+        if players > 2 {
+            close().await; // nothing is live when the next test has its turn
+        }
+    }
+}
+
 #[tokio::test]
 async fn compressed_flop_keeps_ordered_runouts_and_prediction_store_on_disk() {
     let _guard = multiway_api::MW_TEST_LOCK.lock().await;

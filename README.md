@@ -94,7 +94,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 
 ### 1 · Setup/Solve Postflop
 
-Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab), or load them from a Preflop Lab spot. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
+Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab), or load them from a Preflop Lab spot. A whole PioSOLVER tree opens too, bet sizes included. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
 
 ![Setup/Solve Postflop: ranges, board, pot, bet sizes and the solve on one page](docs/screenshots/setup-solve.png)
 
@@ -113,6 +113,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Range against range.** An equity distribution graph for nut advantage, a COMPARE tab with both ranges' combos, EV, equity, EQR and equity buckets side by side, and each card's blocker effect on the strategy.
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
+- **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
 - **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it.
 
 ![Browse Postflop, COMPARE tab: both ranges side by side with combos, EV, equity, EQR and equity buckets. The pointer is on the 0 to 25% bucket, so the grid shows the button's hands in it](docs/screenshots/compare.png)
@@ -147,7 +148,8 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Compare** puts two reports side by side at the same node, for example two size menus or two rake structures.
 - **Against a player model** runs the report against a player model, with the same trust dial.
 - **Find the best bet size** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
-- **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take.
+- **As CSV.** Save the flops or the hand classes at the node you are reading for a spreadsheet.
+- **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take and warns when some of its flops do not fit on the graphics card.
 
 ![Postflop Reports, Why view: what the bets gain and cost by hand class over the 47 flops](docs/screenshots/reports-why.png)
 
@@ -201,6 +203,7 @@ The table is dealt, you act, and the solve's answer comes after you do: its mix 
 - **Close ones.** Deals only cards whose two best actions are nearly equal in EV.
 - **How it went.** The share played as the solve, the big blinds given up beside what the same hands cost at the table, and the misses, which can be dealt again on their own.
 - **What has no price.** An action the range takes less than 5% of the time after the flop has no trained line behind it. Choosing one counts as a miss with no cost shown, and the hand ends there.
+- **Read the player.** Needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of [seven player types](docs/player_types.md) they are. The answer shows how likely each type is after exactly those hands, what gave the stranger away and what to do against them, and it prices a wrong read in bb/100.
 
 *Screenshots are from version 1.50 (December 2026). The hands in the My Hands pictures are made up.*
 

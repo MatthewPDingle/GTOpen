@@ -23,6 +23,17 @@ pub enum BetSize {
     /// each of them put the last chip in. The second number is the most it may
     /// be, in % of the pot as in `PotPct`.
     Geometric(u8, Option<f64>),
+    /// All-in, but only where it is no more than this percentage of the pot,
+    /// counted like `PotPct`: 300 leaves out a shove for four times the pot.
+    AllInUpTo(f64),
+}
+
+/// Whether an all-in that puts `amount` on top of the bet faced is within
+/// `most` percent of the pot (`BetSize::AllInUpTo`); for a raise that is the
+/// pot after the call. Exactly the limit is within it, in stacks of millions
+/// too: hence the margin for rounding.
+pub(crate) fn allin_within(amount: f64, most: f64, pot: f64) -> bool {
+    amount <= most / 100.0 * pot * (1.0 + 1e-9)
 }
 
 /// What a `BetSize::Geometric` bet or raise on `street` goes to. `high` is the
@@ -87,6 +98,18 @@ pub fn parse_sizes(s: &str) -> Result<Vec<BetSize>, String> {
         }
         if tok == "a" || tok == "allin" || tok == "all-in" {
             out.push(BetSize::AllIn);
+        } else if let Some(most) = tok.strip_prefix('a') {
+            // "a300": all-in up to 300% of the pot
+            let p: f64 = most
+                .parse()
+                .map_err(|_| format!("invalid size token {tok:?}"))?;
+            if !p.is_finite() || p <= 0.0 {
+                return Err(format!(
+                    "an all-in limit must be a positive number, as in a300 \
+                     (all-in up to 300% of the pot): {tok:?}"
+                ));
+            }
+            out.push(BetSize::AllInUpTo(p));
         } else if let Some(mult) = tok.strip_suffix('x') {
             let m: f64 = mult
                 .parse()
@@ -442,7 +465,7 @@ impl<'a> TreeBuilder<'a> {
                 ] {
                     for size in list.iter() {
                         let v = match size {
-                            BetSize::PotPct(p) => *p,
+                            BetSize::PotPct(p) | BetSize::AllInUpTo(p) => *p,
                             BetSize::PrevMult(m) => *m,
                             BetSize::Geometric(_, Some(most)) => *most,
                             BetSize::AllIn | BetSize::Geometric(_, None) => continue,
@@ -479,7 +502,7 @@ impl<'a> TreeBuilder<'a> {
                     ] {
                         for size in list {
                             let bad = match size {
-                                BetSize::PotPct(p) if *p <= 0.0 => {
+                                BetSize::PotPct(p) | BetSize::AllInUpTo(p) if *p <= 0.0 => {
                                     Some(format!("size {p} must be a positive finite number"))
                                 }
                                 BetSize::PrevMult(m) if *m <= 1.0 => {
@@ -621,6 +644,12 @@ impl<'a> TreeBuilder<'a> {
                             let high = st.street_bet[opp];
                             geometric_to(*n, *most, st.street, high, pot_after_call, max_to)
                         }
+                        BetSize::AllInUpTo(p)
+                            if !allin_within(max_to - st.street_bet[opp], *p, pot_after_call) =>
+                        {
+                            continue
+                        }
+                        BetSize::AllInUpTo(_) => max_to,
                     };
                     candidates.push(to);
                 }
@@ -669,6 +698,8 @@ impl<'a> TreeBuilder<'a> {
                         BetSize::Geometric(n, most) => {
                             geometric_to(*n, *most, st.street, 0.0, pot, max_to)
                         }
+                        BetSize::AllInUpTo(p) if !allin_within(max_to, *p, pot) => continue,
+                        BetSize::AllInUpTo(_) => max_to,
                     };
                     candidates.push(to);
                 }

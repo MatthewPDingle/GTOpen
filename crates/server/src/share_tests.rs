@@ -846,6 +846,14 @@ fn a_finished_solve_is_shared_as_it_is() {
         .lock_node(&[], solver::LockMode::Freeze, "kept".into())
         .unwrap();
     offer_solved(&share, finished(&locked, it4, pct4, "postflop", None));
+    // an all-in up to a share of the pot: the pool's check does not know that size
+    let mut limited = sized_spot(&s, "AsKd7c");
+    limited.oop[2].bet = "50 a300".into();
+    let (own, it5, pct5) = solved(&limited);
+    assert!(pct5 <= fmt::OWN_MAX_EXPLOIT, "accurate enough otherwise");
+    for source in ["postflop", "report"] {
+        offer_solved(&share, finished(&own, it5, pct5, source, None));
+    }
     assert!(inbox_solved(&share).is_empty(), "none of these is shared");
     let _ = std::fs::remove_dir_all(&share.dir);
 }

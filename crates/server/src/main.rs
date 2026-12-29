@@ -36,11 +36,13 @@ mod hands;
 mod multiway4_api;
 mod multiway_api;
 mod other_sites;
+mod page_files;
 mod pipeline;
 mod practice;
 mod preflop_locks;
 use preflop_locks::*;
 mod rangelab;
+mod report_card;
 mod report_queue;
 mod river_sizes;
 mod share;
@@ -696,6 +698,10 @@ struct StatusInfo {
     #[serde(default)]
     shown_pct: Option<f64>,
     elapsed_secs: f64,
+    /// Rounds a second of the solve that runs or ran last, 0 before its first.
+    /// (`iteration` also counts what a save or a warm start brought along.)
+    #[serde(default)]
+    iters_per_sec: f64,
     history: Vec<HistoryPoint>,
     tree: Option<TreeInfo>,
     spot_request: Option<SpotRequest>,
@@ -1501,6 +1507,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         let mut status = lock_unpoisoned(&state.status);
         status.state = "running".to_string();
         status.solves += 1;
+        status.iters_per_sec = 0.0;
         status.gpu = false;
         status.gpu_note = String::new();
         status.error = String::new();
@@ -1712,6 +1719,11 @@ fn measure_at_stop(app: &AppState, iteration: u32) -> bool {
             != Some(iteration)
 }
 
+/// Rounds a second when `rounds` were done since `start`.
+fn rate(rounds: u32, start: std::time::Instant) -> f64 {
+    rounds as f64 / start.elapsed().as_secs_f64().max(1e-9)
+}
+
 /// A stopped solve's last exploitability measurement, taken on the
 /// strategies it stops with.
 fn record_last_measurement(
@@ -1831,6 +1843,7 @@ fn cpu_solve_loop(
             st.exploit_pct = pct;
             st.shown_pct = Some(pct);
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
             st.history.push(HistoryPoint {
                 iteration: it,
                 exploit_pct: pct,
@@ -1872,6 +1885,7 @@ fn cpu_solve_loop(
             let mut st = lock_unpoisoned(&app.status);
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
         }
     }
 }
@@ -2201,7 +2215,8 @@ fn gpu_solve_inner(
             st.exploit_pct = pct;
             st.elapsed_secs = start.elapsed().as_secs_f64();
             if !advanced {
-                // (a new sweep level starts its chart afresh)
+                // (a new sweep level starts its clock and its chart afresh)
+                st.iters_per_sec = rate(run_it, level_start);
                 st.history.push(HistoryPoint {
                     iteration: it,
                     exploit_pct: pct,
@@ -2236,6 +2251,7 @@ fn gpu_solve_inner(
             }
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
         }
     }
 }
@@ -3611,10 +3627,22 @@ async fn pf_status(State(state): State<Arc<AppState>>) -> Json<PreflopStatus> {
     Json(st)
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfPathRequest {
     path: Vec<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PfActionEvsRequest {
+    path: Vec<usize>,
+    #[serde(default = "default_true")]
+    hands: bool,
 }
 
 // ---- player profiles ----
@@ -6441,22 +6469,38 @@ async fn pf_node(
     Ok(Json(view))
 }
 
-/// What each action at a preflop decision is worth to every hand class of
-/// the seat to act, in bb (`PreflopSolver::action_values`): My Hands prices a
-/// played action with it. `evs` is `na x 169`, action-major like `strategy`.
+/// EVs at a preflop decision for every hand class of the seat to act, in bb
+/// from the deal on (`PreflopSolver::measured_node_evs_for`). `evs` is what
+/// each action is worth, `na x 169`, action-major like `strategy`: My Hands
+/// prices a played action with it (passing `"hands": false` to skip the
+/// per-hand array). `hand` (169, null when `"hands": false`) is what each class
+/// makes as the chart plays it, null where there is none: the EV view of the
+/// lab's grid. `note` says why when no class has one, `publication` which
+/// strategy it is about.
 async fn pf_action_evs(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<PfPathRequest>,
+    Json(req): Json<PfActionEvsRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let (solver, _, status) = pf_session(&state)?;
     tokio::task::spawn_blocking(move || {
         // the solver lock first, as every reader of a game that may be solving
-        let s = pf_solver_lock(&solver);
-        pf_reject_if_running(&status)?;
-        let evs = s.action_values(&req.path).map_err(bad_request)?;
+        let mut s = pf_solver_lock(&solver);
+        // check idle and snapshot publication under one lock before computing:
+        // a concurrent RE-SOLVE bumps status.locks.revision before waiting on `solver`
+        let publication = {
+            let st = lock_unpoisoned(&status);
+            st.check_idle(None)?;
+            st.publication()
+        };
+        let evs = s
+            .measured_node_evs_for(&req.path, req.hands)
+            .map_err(bad_request)?;
         Ok(Json(serde_json::json!({
-            "evs": evs,
+            "evs": evs.actions,
+            "hand": req.hands.then_some(evs.hands),
+            "note": evs.note,
             "iteration": s.iteration,
+            "publication": publication,
         })))
     })
     .await
@@ -7276,6 +7320,7 @@ fn sizes_to_string(sizes: &[solver::tree::BetSize]) -> String {
                 let most = most.map_or(String::new(), |p| p.to_string());
                 format!("{streets}e{most}")
             }
+            solver::tree::BetSize::AllInUpTo(p) => format!("a{p}"),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -7472,19 +7517,8 @@ async fn main() {
     });
     share::start(state.clone());
 
-    // The UI is a no-build set of ES modules; without a Cache-Control the
-    // browser heuristically caches them for a while and users run stale JS
-    // after an update (with a working index.html). no-cache = always
-    // revalidate (Last-Modified makes that a cheap 304).
     let serve_dir =
         tower_http::services::ServeDir::new("web").append_index_html_on_directories(true);
-    async fn no_cache(mut res: axum::response::Response) -> axum::response::Response {
-        res.headers_mut().insert(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-cache"),
-        );
-        res
-    }
 
     let app = Router::new()
         .route("/api/version", get(version::get_version))
@@ -7512,6 +7546,7 @@ async fn main() {
         .route("/api/reports/queue", post(report_queue::add))
         .route("/api/reports/queue/remove", post(report_queue::remove))
         .route("/api/reports/estimate", post(report_queue::estimate))
+        .route("/api/reports/card", post(report_card::card))
         .route("/api/reports", get(report_list))
         .route("/api/reports/get", post(report_get))
         .route("/api/reports/lines", post(report_lines))
@@ -7630,7 +7665,7 @@ async fn main() {
         .merge(multiway_api::routes())
         .merge(multiway4_api::routes())
         .fallback_service(serve_dir)
-        .layer(axum::middleware::map_response(no_cache))
+        .layer(axum::middleware::from_fn(page_files::keep_only_the_same))
         .layer(axum::middleware::from_fn(other_sites::refuse))
         .with_state(state);
 
@@ -9005,6 +9040,98 @@ mod server_stability_tests {
             assert!(!stop.load(Ordering::Relaxed), "{bad_name}");
             assert!(!abandon.load(Ordering::Relaxed), "{bad_name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod preflop_ev_tests {
+    use super::*;
+
+    /// The EV view of the lab's grid asks `action-evs` for the decision that
+    /// `node` shows: the hands' EVs average to the seat's EV on the status, they
+    /// are stamped with the strategy they belong to, and My Hands still finds
+    /// what it read there before. No answer while a solve is running.
+    #[tokio::test]
+    async fn action_evs_carry_every_hands_ev_and_whose_strategy_it_is() {
+        use solver::preflop::equity::{class_prob, EquityTable, NUM_CLASSES};
+        let cfg = serde_json::from_value(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 10.0,
+            "open_raises": [2.0], "raise_mults": [3.0], "max_raises": 2, "add_allin": true,
+            "limp": true, "realization": "raw"
+        }))
+        .unwrap();
+        let mut s =
+            solver::preflop::PreflopSolver::new(cfg, Arc::new(EquityTable::build(200))).unwrap();
+        for _ in 0..20 {
+            s.iterate();
+        }
+        let (_, seats) = pf_measured_gaps(&mut s);
+        let actions = s.action_values(&[]).unwrap();
+        let status = Arc::new(Mutex::new(PreflopStatus {
+            state: "done".into(),
+            iteration: 20,
+            published_iteration: 20,
+            ..Default::default()
+        }));
+        let state = Arc::new(AppState::default());
+        *state.preflop.lock().unwrap() = Some(PreflopSession {
+            solver: Arc::new(Mutex::new(s)),
+            stop: Arc::new(AtomicBool::new(false)),
+            abandon: Arc::new(AtomicBool::new(false)),
+            status: status.clone(),
+            worker: None,
+        });
+        let evs_req = |body: serde_json::Value| Json(serde_json::from_value(body).unwrap());
+        let evs = |path| {
+            pf_action_evs(
+                State(state.clone()),
+                evs_req(serde_json::json!({ "path": path })),
+            )
+        };
+
+        let Json(out) = evs(serde_json::json!([])).await.unwrap();
+        assert_eq!(out["evs"], serde_json::json!(actions));
+        assert_eq!(out["iteration"], 20);
+        assert!(out["note"].is_null());
+        let hand: Vec<f64> = serde_json::from_value(out["hand"].clone()).unwrap();
+        assert_eq!(hand.len(), NUM_CLASSES);
+        let average: f64 = (0..NUM_CLASSES)
+            .map(|h| class_prob(h) as f64 * hand[h])
+            .sum();
+        assert!(
+            (average - seats[0]).abs() < 1e-6,
+            "{average} vs {}",
+            seats[0]
+        );
+        let node = pf_node(
+            State(state.clone()),
+            Json(serde_json::from_value(serde_json::json!({ "path": [] })).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            out["publication"],
+            serde_json::to_value(&node.publication).unwrap()
+        );
+
+        // My Hands can opt out of the per-hand array
+        let Json(actions_only) = pf_action_evs(
+            State(state.clone()),
+            evs_req(serde_json::json!({ "path": [], "hands": false })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actions_only["evs"], serde_json::json!(actions));
+        assert!(actions_only["hand"].is_null());
+        assert!(actions_only["note"].is_null());
+        assert_eq!(actions_only["publication"], out["publication"]);
+
+        // a line's end is no decision, and a running solve is not read
+        let err = evs(serde_json::json!([0, 0])).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        status.lock().unwrap().state = "running".into();
+        let err = evs(serde_json::json!([])).await.unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
     }
 }
 

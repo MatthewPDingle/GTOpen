@@ -18,7 +18,8 @@ import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
-import { createPostflopSideGame, prizeLabel, sideFingerprint } from './postflop_side_game.js';
+import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js';
+import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { writtenOver } from './file_name.js';
 import { initVersion } from './version.js';
@@ -26,6 +27,9 @@ import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions } from './positions.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
+import { isPioTree } from './pio_tree.js';
+import { pioImport } from './pio_import.js';
+import { layoutConvergence, nearestCheckPoint, formatCheckExploit, placeCallout } from './convergence_chart.js';
 
 const $ = id => document.getElementById(id);
 initTooltips();
@@ -286,8 +290,22 @@ $('seg-players').addEventListener('click', async e => {
 $('range-clear').addEventListener('click', () => editor.clear());
 $('range-all').addEventListener('click', () => editor.fillAll());
 $('range-apply-text').addEventListener('click', async () => {
+  const text = $('range-text').value;
+  if (isPioTree(text)) return void pio.take(text);
   await editor.applyText();
   refreshSession();
+});
+// a whole PioSOLVER tree pasted into the range box is opened as one
+$('range-text').addEventListener('paste', e => {
+  const text = e.clipboardData?.getData('text/plain') || '';
+  if (!isPioTree(text)) return;
+  e.preventDefault();
+  pio.take(text);
+});
+const pio = pioImport({
+  // the ranges this page starts with may still be on their way
+  apply: async spot => { await rangesReady.catch(() => {}); await applySpotToSetup(spot, { from: 'the PioSOLVER tree' }); },
+  parseRange: text => api.parseRange(text), panel: $('panel-ranges'), toast,
 });
 
 // Range presets are Preflop Lab exports: each one restores both ranges,
@@ -310,19 +328,20 @@ function refreshPresetDropdown() {
     o.disabled = true;
     o.textContent = 'SEND TO POSTFLOP in the Preflop Lab saves spots here';
     sel.appendChild(o);
-    return;
   }
   labs.forEach((sp, i) => {
     const o = document.createElement('option');
     o.value = `pfl:${i}`; o.textContent = sp.name;
     sel.appendChild(o);
   });
+  sel.append(document.createElement('hr'), new Option('PioSOLVER tree\u2026', 'pio'));
 }
 refreshPresetDropdown();
 $('preset-select').addEventListener('change', async () => {
   const sel = $('preset-select');
   const v = sel.value;
   sel.value = '';
+  if (v === 'pio') pio.show();
   if (!v.startsWith('pfl:')) return;
   const sp = pflSpots()[+v.slice(4)];
   if (!sp) return;
@@ -383,6 +402,7 @@ async function restoreLabContext() {
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
  *  Also remembered so BUILD TREE hands the preflop line to Browse's ribbon. */
 async function applyExportedSpot(ex) {
+  pio.hideNotes();
   setSetupPlayers(2);
   $('cfg-pot').value = ex.pot_bb;
   $('cfg-stack').value = ex.eff_stack_bb;
@@ -413,6 +433,7 @@ async function applyExportedSpot(ex) {
 /** Load a three-player Preflop Lab export into SETUP: the three ranges, seat
  *  names, stacks, pot and rake, with Players on 3. The board stays as it is. */
 async function applyExportedThreeWay(ex) {
+  pio.hideNotes();
   setSetupPlayers(3);
   const num = x => +(+x).toFixed(2);
   $('cfg-pot').value = num(ex.pot_bb);
@@ -431,6 +452,10 @@ async function applyExportedThreeWay(ex) {
   showTab('setup');
   refreshSession();
 }
+
+/** The cards of a spot's board. A program may write them with spaces, commas
+ *  or in other letters ("Ks, 7H 2d"): the server takes all of these. */
+const boardCards = text => fourDeadCards(text || '').match(/.{2}/g) || [];
 
 /** Restore the fields that belong only to this player count. */
 function fillSeatFields(spot) {
@@ -487,6 +512,7 @@ function rangeFor(i) {
 
 /** `ranges` and `from` as in applySpotToSetup. */
 async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
+  pio.hideNotes();
   const n = spotPlayerCount(spot);
   fillSeatFields(spot);
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
@@ -497,7 +523,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   syncSeatNames();
@@ -515,6 +541,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
  *  restore at the bottom of this file. */
 async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
+  pio.hideNotes();
   if (isMultiway(spot)) {
     setSetupPlayers(spotPlayerCount(spot));
     await fillMultiwayForm(spot, { ranges, from });
@@ -532,7 +559,7 @@ async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   for (const who of ['oop', 'ip']) {
@@ -824,9 +851,10 @@ function spotFingerprint(req) {
   const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
   const sizes = a => (a || []).map(s =>
     [(s.bet || '').trim(), (s.raise || '').trim(), (s.donk || '').trim()]);
+  const board = boardCards(req.board).join('');
   if (isMultiway(req)) {
     return JSON.stringify([
-      req.ranges.length, req.board, req.dead || '', req.ranges,
+      req.ranges.length, board, req.dead || '', req.ranges,
       num(req.starting_pot), (req.stacks || []).map(num),
       num(req.rake_pct || 0), num(req.rake_cap || 0),
       num(req.allin_threshold), !!req.add_allin, +req.max_raises,
@@ -835,13 +863,16 @@ function spotFingerprint(req) {
       icmFingerprint(req.icm), sideFingerprint(req),
     ]);
   }
+  // The tree has no lead on the flop and none for IP. SETUP has no field for
+  // them, so a request that names sizes there is still what SETUP shows.
+  const leads = (rows, some) => rows.map(([bet, raise, donk], st) => [bet, raise, some && st ? donk : '']);
   return JSON.stringify([
-    req.board, req.range_oop, req.range_ip,
+    board, req.range_oop, req.range_ip,
     num(req.starting_pot), num(req.effective_stack),
     num(req.rake_pct), num(req.rake_cap),
     num(allinThresholdPercent(req.allin_threshold)),
     !!req.add_allin, +req.max_raises,
-    sizes(req.oop), sizes(req.ip),
+    leads(sizes(req.oop), true), leads(sizes(req.ip), false),
     icmFingerprint(req.icm), sideFingerprint(req),
   ]);
 }
@@ -973,7 +1004,7 @@ function sizeSummary(spot) {
 function renderStripBoard(board) {
   const el = $('ss-board');
   el.replaceChildren();
-  const cards = (board || '').match(/.{2}/g) || [];
+  const cards = boardCards(board);
   if (!cards.length) {
     el.textContent = 'no board';
     return;
@@ -1002,7 +1033,7 @@ function renderStrip() {
   if (+spot.rake_pct > 0) {
     money.push(`rake ${+spot.rake_pct}%${+spot.rake_cap > 0 ? ` cap ${+spot.rake_cap}` : ''}`);
   }
-  if (prizeLabel(spot)) money.push(prizeLabel(spot));
+  if (extraLabel(spot)) money.push(extraLabel(spot));
   if (spot.dead) money.push(`dead ${spot.dead}`);
   $('ss-money').textContent = money.join(' · ');
   $('ss-sizes').textContent = sizeSummary(spot);
@@ -1194,8 +1225,10 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  reports' OPEN IN BROWSE build-then-solve. */
 /** `sure`: do not ask before discarding what is open (the caller's earlier
  *  build asked). `quiet`: a build the server refuses returns null and shows
- *  no error (the caller has another spot to try), and no toast on success. */
-async function buildTree({ quiet = false, sure = false } = {}) {
+ *  no error (the caller has another spot to try), and no toast on success.
+ *  `solving`: a solve follows, and the caller reads Browse once it has started
+ *  (the solve would wait for that read, which can take as long as a round). */
+async function buildTree({ quiet = false, sure = false, solving = false } = {}) {
   if (state.building || state.loading) return false;
   await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
@@ -1282,6 +1315,8 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     refreshSession();
     updateIps({ state: 'ready' }); // not left to the status: SOLVE can start before it is back, and it is dropped then
     pollStatus();
+    // an open Browse page still shows a decision of the tree that is gone
+    if (!solving && $('view-browse').classList.contains('active')) browser.refresh();
     if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
     // only make sure it is in view (and leave Browse or Reports alone)
@@ -1330,9 +1365,8 @@ async function startSolve() {
   // SOLVE rebuilds first — buildTree carries the discard confirms — and a
   // refused or failed build aborts the solve.
   const cur = currentSpotRequest({ quiet: true });
-  if (!state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint) {
-    if (!await buildTree()) return;
-  }
+  const rebuild = !state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint;
+  if (rebuild && !await buildTree({ solving: true })) return;
   try {
     await api.solve({
       max_iterations: +$('run-iters').value,
@@ -1354,6 +1388,8 @@ async function startSolve() {
   } catch (e) {
     reportError(e, startSolve);
   }
+  // SOLVE in the top bar, with Browse open: that is a decision of the tree that is gone
+  if (rebuild && $('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-solve').addEventListener('click', startSolve);
 
@@ -1397,6 +1433,7 @@ for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'input
 }
 function busyOnSetup() {
   return pointerDown || Date.now() - lastTouch < HANDS_OFF || state.drift || state.building ||
+    !!document.querySelector('dialog[open]') || // the window for a PioSOLVER tree
     /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 }
 function maybeOpenBrowse(st) {
@@ -1414,18 +1451,22 @@ function maybeOpenBrowse(st) {
 function updateIps(st) {
   const el = $('ips-now');
   if (!el) return;
+  const text = rate => (rate >= 10 ? rate.toFixed(0) : rate.toFixed(1));
   if (st.state !== 'running') {
     ipsPrev = null; ipsEma = null;
-    // a finished solve keeps its last speed on show; a tree that has not been
-    // solved (just built or loaded) has none, so do not leave the old one up
+    // a tree that has not been solved (just built or loaded) has no speed, so
+    // do not leave the old one up
     if (!st.iteration || !(st.elapsed_secs > 0)) el.textContent = '—';
+    // the server's own count over the solve: a river is done before the page
+    // has looked twice, and a page that was opened later has not looked at all
+    else if (st.iters_per_sec > 0) el.textContent = text(st.iters_per_sec);
     return;
   }
   const now = performance.now();
   if (ipsPrev && st.iteration > ipsPrev.iter) {
     const inst = (st.iteration - ipsPrev.iter) / ((now - ipsPrev.t) / 1000);
     ipsEma = ipsEma == null ? inst : 0.7 * ipsEma + 0.3 * inst;
-    el.textContent = ipsEma >= 10 ? ipsEma.toFixed(0) : ipsEma.toFixed(1);
+    el.textContent = text(ipsEma);
   }
   if (!ipsPrev || st.iteration !== ipsPrev.iter) ipsPrev = { iter: st.iteration, t: now };
 }
@@ -1559,9 +1600,21 @@ async function pollStatus(epoch = statusPollEpoch) {
 }
 
 let chartHistory = []; // last drawn data, for redraws on tab switch / resize
+let chartLayout = null;
+let chartHoverIdx = null;
+const chartCanvas = $('convergence-chart');
+const chartDefaultTip = chartCanvas?.dataset.tip || '';
+
+function setChartTip(hovered) {
+  if (!chartCanvas) return;
+  chartCanvas.style.cursor = hovered ? 'crosshair' : '';
+  if (hovered) delete chartCanvas.dataset.tip;
+  else if (chartDefaultTip) chartCanvas.dataset.tip = chartDefaultTip;
+}
+
 function drawChart(history) {
   chartHistory = history;
-  const cv = $('convergence-chart');
+  const cv = chartCanvas;
   // render at the element's CSS size x devicePixelRatio so text stays crisp
   // (the CSS stretches the canvas to width:100%); skip while the page is
   // hidden (zero rect) — showTab redraws on entry
@@ -1579,46 +1632,118 @@ function drawChart(history) {
   const W = rect.width, H = rect.height;
   ctx.clearRect(0, 0, W, H);
   ctx.font = '11px IBM Plex Mono';
-  if (history.length < 2) {
+  const target = +$('run-target').value || 0.3;
+  const layout = layoutConvergence(history, { width: W, height: H, target });
+  chartLayout = layout;
+  if (!layout) {
+    chartHoverIdx = null;
+    setChartTip(false);
     ctx.fillStyle = '#4d5564';
     ctx.fillText('convergence chart appears here during solving', 20, H / 2);
     return;
   }
-  const target = +$('run-target').value || 0.3;
-  const xs = history.map(h => h.iteration);
-  const ys = history.map(h => Math.max(h.exploit_pct, 1e-3));
-  const xMax = Math.max(...xs);
-  const yMax = Math.max(...ys, target * 2);
-  const yMin = Math.min(...ys, target / 2);
-  const lY = v => {
-    const t = (Math.log10(v) - Math.log10(yMin)) / (Math.log10(yMax) - Math.log10(yMin) + 1e-12);
-    return H - 28 - t * (H - 48);
-  };
-  const lX = v => 46 + (v / xMax) * (W - 66);
+  const { pad, xMax, targetY, ticks, points } = layout;
+  if (chartHoverIdx != null && chartHoverIdx >= points.length) {
+    chartHoverIdx = null;
+    setChartTip(false);
+  }
 
-  // grid lines at decades
-  ctx.strokeStyle = '#262b34';
-  ctx.fillStyle = '#5b6474';
-  for (let d = Math.ceil(Math.log10(yMin)); d <= Math.floor(Math.log10(yMax)); d++) {
-    const v = Math.pow(10, d);
-    ctx.beginPath(); ctx.moveTo(46, lY(v)); ctx.lineTo(W - 20, lY(v)); ctx.stroke();
-    ctx.fillText(`${v}%`, 8, lY(v) + 4);
+  // grid lines at decades (1×) and visual halfway markers (3×)
+  const majorYs = ticks.filter(t => t.major).map(t => t.y);
+  for (const t of ticks) {
+    ctx.strokeStyle = t.major ? '#262b34' : '#1d222a';
+    ctx.beginPath(); ctx.moveTo(pad.left, t.y); ctx.lineTo(W - pad.right, t.y); ctx.stroke();
+    const crowded = !t.major && majorYs.some(my => Math.abs(my - t.y) < 14);
+    if (!crowded) {
+      ctx.fillStyle = '#7f8898'; // as the round count: the lines tell the two kinds apart
+      ctx.fillText(t.label, 6, t.y + 4);
+    }
   }
   // target line
   ctx.strokeStyle = '#3d86c6'; ctx.setLineDash([5, 4]);
-  ctx.beginPath(); ctx.moveTo(46, lY(target)); ctx.lineTo(W - 20, lY(target)); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(pad.left, targetY); ctx.lineTo(W - pad.right, targetY); ctx.stroke();
   ctx.setLineDash([]);
-  // curve
-  ctx.strokeStyle = '#2fc26e'; ctx.lineWidth = 2;
-  ctx.beginPath();
-  history.forEach((h, k) => {
-    const x = lX(h.iteration), y = lY(Math.max(h.exploit_pct, 1e-3));
-    if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
+  // trend line
+  if (points.length >= 2) {
+    ctx.strokeStyle = '#2fc26e'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    points.forEach((pt, k) => {
+      if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+    ctx.lineWidth = 1;
+  }
+  // dot for every accuracy check. The dark rims come first, all of them: in a
+  // long solve the dots touch, and a rim drawn later would cover the dot before
+  const dotR = points.length > 40 ? 2.5 : 3.2;
+  for (const [color, r] of [['#14181f', dotR + 0.6], ['#2fc26e', dotR - 0.6]]) {
+    ctx.fillStyle = color;
+    for (const pt of points) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   ctx.lineWidth = 1;
   ctx.fillStyle = '#7f8898';
   ctx.fillText(`iter ${xMax}`, W - 80, H - 8);
+
+  // hover guide, highlight ring and readout for the hovered check dot
+  const hov = chartHoverIdx != null ? points[chartHoverIdx] : null;
+  if (hov) {
+    ctx.strokeStyle = '#5b6474';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hov.x, pad.top);
+    ctx.lineTo(hov.x, H - pad.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = '#2fc26e';
+    ctx.strokeStyle = '#e6edf3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(hov.x, hov.y, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.lineWidth = 1;
+
+    const line1 = `iter ${hov.iteration}`;
+    const line2 = `${formatCheckExploit(hov.exploit_pct)} pot`;
+    const boxW = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 16;
+    const boxH = 38;
+    const pos = placeCallout(hov, boxW, boxH, W, H);
+    ctx.fillStyle = 'rgba(18, 22, 29, 0.94)';
+    ctx.strokeStyle = '#3a4250';
+    ctx.beginPath();
+    ctx.roundRect(pos.x, pos.y, boxW, boxH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9aa4b4';
+    ctx.fillText(line1, pos.x + 8, pos.y + 14);
+    ctx.fillStyle = '#e6edf3';
+    ctx.fillText(line2, pos.x + 8, pos.y + 30);
+  }
+}
+if (chartCanvas) {
+  chartCanvas.addEventListener('mousemove', e => {
+    if (!chartLayout) return;
+    const rect = chartCanvas.getBoundingClientRect();
+    const hit = nearestCheckPoint(chartLayout.points, e.clientX - rect.left, e.clientY - rect.top);
+    const next = hit ? hit.index : null;
+    if (next !== chartHoverIdx) {
+      chartHoverIdx = next;
+      setChartTip(next != null);
+      drawChart(chartHistory);
+    }
+  });
+  chartCanvas.addEventListener('mouseleave', () => {
+    if (chartHoverIdx != null) {
+      chartHoverIdx = null;
+      setChartTip(false);
+      drawChart(chartHistory);
+    }
+  });
 }
 window.addEventListener('resize', () => drawChart(chartHistory));
 // the dashed target line follows the box as it is edited
@@ -1945,6 +2070,7 @@ initPreflopLab({
 // `ranges: false` leaves the range editor alone (the same spot again with
 // other sizes); `from` is what undo calls the spot (putRanges).
 async function applySpot(spot, board, { ranges = true, from } = {}) {
+  pio.hideNotes();
   setSetupPlayers(2); // reports and hands are two-player spots
   setPositionFields(spot.positions);
   $('cfg-pot').value = spot.starting_pot;
@@ -1981,7 +2107,7 @@ async function openReportSpot(spot, board, steps = []) {
   toast(`report spot loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
-  if (!await buildTree()) return;
+  if (!await buildTree({ solving: true })) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
@@ -2014,7 +2140,7 @@ async function handSpot({ spot, board, menus = [], steps = [], player, cell }) {
     const last = i === tries.length - 1;
     // a wider tree the server refuses (not enough memory) is no error: the
     // next one down is tried; only the first build asks before it discards
-    const ok = await buildTree({ quiet: !last, sure: i > 0 });
+    const ok = await buildTree({ quiet: !last, sure: i > 0, solving: true });
     if (ok === false) return;
     built = ok && (last || roomFor(state.treeInfo));
   }
@@ -2116,7 +2242,8 @@ if (lastSpot3) fillSeatFields(lastSpot3);
 if (lastSpot4) fillSeatFields(lastSpot4);
 if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
 
-// On refresh the loaded spot wins over local preferences, even mid-solve.
+// On refresh the loaded spot wins over local preferences, even mid-solve and
+// whoever built it: this browser, another one or a program.
 (async () => {
   let want = await api.detectSpot(await serverLevel);
   $('players-four').disabled = !hasFourPlayers();
@@ -2124,9 +2251,9 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
   const st = await api.status().catch(() => null);
   if (want === 2 && !st?.tree) want = lastPlayers === 4 && !hasFourPlayers() ? 2 : lastPlayers;
   if (want !== setupPlayers) setSetupPlayers(want);
+  const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
   if (want > 2) {
     const saved = want === 4 ? lastSpot4 : lastSpot3;
-    const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
     await rangesReady.catch(() => {});
     if (held || saved) {
       const ranges = want === 4 || (!!held && spotFingerprint(held) !== spotFingerprint(saved));
@@ -2134,12 +2261,14 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
       if (held && want === 4 && st.algorithm) $('run-four-algo').value = st.algorithm;
     } else if (want === 4) await fillFourRanges().catch(reportError);
   }
-  // the server's names for the two-player spot it holds win over the ones
-  // this browser remembered (they may have been typed somewhere else)
   await positionsReady;
-  const held2 = st?.spot_request && !isMultiway(st.spot_request) ? st.spot_request : null;
-  if (serverKeepsPositions && held2 && spotFingerprint(held2) === spotFingerprint(lastSpot)) {
-    setPositionFields(held2.positions);
+  if (want === 2 && held && spotFingerprint(held) !== spotFingerprint(lastSpot)) {
+    await rangesReady.catch(() => {}); // the starting ranges must not land on top
+    await applySpotToSetup(held).catch(e => reportError(e, null, 'SETUP not updated'));
+  } else if (want === 2 && held && serverKeepsPositions) {
+    // the server's names for the spot win over the ones this browser
+    // remembered (they may have been typed somewhere else)
+    setPositionFields(held.positions);
   }
   refreshSession();
   // initial status poll (startPolling reads at once)

@@ -340,14 +340,12 @@ gitignored): "2-5 150bb BB defends vs UTG 3x" (95 flops), "NL10 BB
 defends vs CO 2.5x" (95), "NL10 BB is a WHALE vs CO 2.5x" (47 flops —
 the locked-villain hero re-adapt is CPU-bound; regenerate at 95 on the
 desktop or a high-vCPU pod when wanted). M5's realization extraction
-shares this pipeline as designed. Ops gotchas live in item 8 ("Report
-solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
+shares this pipeline as designed. The New report form warns before a run
+whose flops the card cannot hold (docs/agents/reports.md). Ops gotchas live
+in the memory file (SOLVER_THREADS).
 
 ## 8. Smaller items
 
-- **EV heatmap mode for the lab grid**: per-class EVs fall out of
-  `PreflopSolver::traverse(mode=1)`; wire into `paintGrid` like Browse's EV
-  mode.
 - **Side pots in the GPU throughput variants**: side-pot trees run on the
   normal GPU plan; retained cohorts and static CDFs decline them
   (docs/technical_reference.md, "Per-seat stacks and side pots").
@@ -369,10 +367,6 @@ solver: warn before a CPU fallback") and the memory file (SOLVER_THREADS).
   whole branch, looked at again every few rounds) is 0.5 to 1.3% of a round on
   flops, 1 to 10% on most turns and up to 25% on a few: some hand nearly always
   keeps an action. Skipping single hands would break the vector code.
-- **Report solver: warn before a CPU fallback**: a flop the card cannot
-  solve is logged with the reason and solved on the CPU, and each board
-  records its engine. Still open: tell the user on the page before the run
-  starts, so a report does not crawl on the CPU unnoticed.
 - **Size-sensitive fold-to-3bet+**: after the flop the folds of a player model
   follow the size of the bet (`PostflopStats::fold_at`,
   [docs/bet_sizes.md](docs/bet_sizes.md)). Before the flop they do not yet
@@ -395,9 +389,12 @@ first step. Next, in order:
    live-poker hand-history corpora, tracked-HUD population exports, any limp-heavy low-stakes data.
    Re-run tools/phh/analyze_phh.py -> report_phh.py -> tools/derive_archetypes.py on each and ship
    the clusters as their own "Data - <type> (<pool>)" archetypes.
-2. **Live player-categorisation training**: a drill mode that shows observable behaviour (limp/raise
-   habits, fold-to-raise after limping, c-bet / fold-to-bet, showdown hands) and asks which bucket
-   the player is; score + explain which cue decided it.
+2. **Live player-categorisation training**: DONE 2026-12-28 as READ THE PLAYER in PRACTICE
+   (`web/js/reads_deck.js`, docs/agents/practice.md). It shows what a player did at the table (limps,
+   raises, folds to a raise after limping, bets and folds after the flop, shown cards), asks which of
+   the seven types they are, prices a wrong read and names the cues that decided it. Still open: the
+   `station` / `folder` modifiers as a second question; a whole table at once (who of the seven is the
+   fish); bet sizes as a cue, once a dataset has them by type.
 3. **Per-type counter-strategy study**: hero vs a table of one archetype and vs mixed tables; report
    the max-exploit deltas vs GTO per type (what to open, how to size, when to iso-raise limpers).
 
@@ -413,7 +410,7 @@ cross-exploit study (tools/phh/xev_study.py; `keep_learned` table swaps + /api/p
 says: nits and maniacs are must-identify (80-460 bb/100 for a wrong read), the middle five
 collapse to the fish counter-strategy within ~12 bb/100. Still open: fold to 4-bet as its own
 stat (a 3-bettor facing a 4-bet reuses the VS 3-BET policy); postflop cross-exploit for the
-station/folder modifiers via the report engine; mixed-table studies; the live read-training drill.
+station/folder modifiers via the report engine; mixed-table studies.
 
 ## 10. Things to add or improve (notes, 2026-12-18)
 
@@ -520,12 +517,12 @@ same exploitability, before keeping any of them.
 
 ### Working with other tools
 
-- **Read PioSOLVER's files.** Tree configuration files (the `#Key#Value`
-  header) into Setup, and a folder of ranges with one file per action,
-  named by its line, into the Preflop Lab as a range set. (Ranges copied
-  as text can be pasted into Setup since 1.83.0.)
-- **Report export.** CSV of a report per flop, per hand class and per
-  combo, in the layout other tools already read.
+- **Read PioSOLVER's range folders.** A folder of ranges with one file per
+  action, named by its line, into the Preflop Lab as a range set. (Setup
+  already reads single ranges and whole trees.)
+- **Report export, the rest.** A report can be saved as CSV, per flop and
+  per hand class. Open: per combo (a report keeps no combos), and the
+  layout other tools already read.
 - **A text interface for scripts.** A solver that can be driven line by
   line over stdin and stdout with the commands study scripts already
   use. `solve-cli` covers batch work; this is for people with scripts.

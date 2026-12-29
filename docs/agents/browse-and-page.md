@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -49,6 +49,38 @@ not on the others: they may have changed since, and nobody would see it.
   four players on first use), and no step leads behind it.
 - The keys count only while the grid is on the page and no box is typed in.
   Browse and the Preflop Lab have the same keys for their locks.
+
+## The keys that walk a line
+
+`web/js/line_keys.js` (`node tools/test_line_keys.mjs`, for the Lab
+`node tools/test_preflop_locks.mjs`): one set of keys for every line of play.
+`actionKeys` gives them to the actions of a decision, the same ones as
+`buttonsOf` in `practice_deck.js`, and `walkByKeys` listens, in Browse
+(`pressKey`) and in the Preflop Lab (`walkKey`). Page only.
+
+- A new key on any page goes through `pressed`, not `e.key`: with Korean or
+  Russian letters on, the key marked F does not give an "f". Only the first
+  digit of an amount is `e.key`, as it is written: the box takes the rest.
+- No key does two things. All are off while a box is typed in or a window or
+  menu is open. Only Backspace steps back under an open menu as well: "copy
+  range" follows the line. ← and → belong to a hand grid while it shows its
+  ring (class `keys`: after Tab, ↑, ↓, Space or Enter on it). A click on a
+  hand puts the focus there too, but then they go along the line.
+- A key pressed while a decision is read means the one after it, so it waits
+  until that is on screen (`busy`, `ready`). ← → and Backspace go at once: the
+  line is known. Another spot or a failed read drops what waits (`forget`).
+  Held down, a letter or number counts once, the others go on no faster than
+  the answers come.
+- Another card (`dealCard`, for + and − and for a click in the deck) keeps
+  what the line has after it, because every card has the same actions behind
+  it, and with `refresh({ same: true })` whose hands are shown and the chosen
+  action. A river that is the new turn card has to be picked again. Cards on
+  the board and the dead cards of four players are passed over: the server
+  refuses them, and after a refused step Browse is back at the first decision
+  without its line. A suit twin is a card like any other.
+- While the next decision is read, `path` is that one's already and `viewPath`
+  is still the one on screen. What a button beside the grid does goes by
+  `viewPath`, or a second click takes the wrong step.
 
 ## Hover tips on the hand grids
 
@@ -101,8 +133,9 @@ goes on underneath. The rules are in `web/js/live_solve.js`
 
 - Only from the Setup/Solve Postflop tab and only for a solve started there on
   this page (`browseOpener`). On another tab when it gets close, or in Browse
-  already: never for that solve. Typing, a changed setup, or a click, key or
-  scroll in the last five seconds: it waits, and gives up when the solve ends.
+  already: never for that solve. Typing, a changed setup, an open window, or a
+  click, key or scroll in the last five seconds: it waits, and gives up when
+  the solve ends.
 - `shown_pct` in the status of two and three players is the accuracy of the
   strategies Browse READS: on the card that is the last check before the last
   copy (`CopyPace`), so it can lag `exploit_pct`. It is null until a new solve
@@ -112,8 +145,15 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
 - Four players have no `shown_pct`, nor has a server before level 53. The page
-  is then as it was: nothing opens, nothing is read meanwhile, no line, and the
-  end of a solve is read with the grid dimmed.
+  is then as it was: nothing opens, nothing is read again meanwhile, and the end
+  of a solve is read with the grid dimmed. The line over the grid only says that
+  the numbers are from an earlier round.
+- REBUILD & SOLVE is in the top bar, so Browse can be open when another tree is
+  built. What is drawn of the solve before then goes out of sight (`unread`, set
+  by `reset()`), and the first decision of the new tree is read once the solve
+  has started (`buildTree({ solving: true })`): one that starts during a read
+  waits for it, which can take as long as a round. The same for a save that is
+  opened. Test: `node tools/test_browse_reset.mjs`.
 - The line over the grid (`liveNote`) names the accuracy of the numbers ON
   SCREEN: `shown_pct` of the last status before they were read
   (`live.shown`). Where the solve is by now stands beside it when that is far
@@ -161,3 +201,19 @@ best size is at an edge, so the result can show with the bar near 60%. The box
 and the sweep's Reports view name the players by seat (BB, BTN) when the
 sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
 the bettor's name ("Find best size JsTh6d BB").
+
+## Files of the page, site data and messages
+
+- A browser that is set to keep no site data refuses `localStorage` itself.
+  `web/js/site_data.js`, a plain script in `<head>`, then puts a stand-in there
+  that lasts until a refresh. `node tools/test_storage_off.mjs` fails when the
+  page uses a method the stand-in does not have. Writing can still fail in any
+  browser, when the storage is full (`node tools/test_storage_full.mjs`).
+- The files of the page go out with a mark (an ETag) and without their date
+  (`crates/server/src/page_files.rs`). By date a browser was told "you have it"
+  for every file that is not newer, also for those of another GTOpen on the same
+  address, an older one in a folder of its own, and the page was a mix of both.
+- An error of the server is shown whole, so it can end with what to do
+  (`summarize` in `web/js/api.js`: 500 characters, and 180 of an HTML page that
+  something in between sent). A message stays for as long as it takes to read
+  (`toast`). Test: `node tools/test_error_text.mjs`.

@@ -88,6 +88,7 @@ impl State {
                 }
                 BetSize::AllIn => max_to,
                 BetSize::Geometric(..) => panic!("no research menu has a geometric size"),
+                BetSize::AllInUpTo(_) => panic!("no research menu has an all-in limit"),
             };
             values.push(value);
         }

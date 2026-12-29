@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { icmFingerprint, parseStacks, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
+import { icmFingerprint, parseStacks, payoutsText, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
+import { extraLabel, moneyText } from '../web/js/postflop_ev.js';
 
 // What the page sends for a tournament spot, and what the server echoes back
 // for the same spot: empty lists dropped, fields in its own order.
@@ -40,5 +41,17 @@ const counted = { ...rest, bounties };
 assert.equal(icmFingerprint(counted), icmFingerprint({ ...counted, bounties: { paid: 0.5, seats: [0.75, 0.3], elsewhere: 29.4 } }));
 assert.notEqual(icmFingerprint(counted), icmFingerprint(rest));
 assert.notEqual(icmFingerprint(counted), icmFingerprint({ ...counted, bounties: { ...bounties, seats: [0.75, 0.31] } }));
+
+// a spot says what it pays beside its pot where its pot and stacks are named: the SPOT line, the form of a report and
+// the heading of one
+assert.equal(payoutsText(rest), 'tournament payouts');
+assert.equal(payoutsText(counted), 'tournament payouts and bounties');
+for (const [spot, extra, heading] of [
+  [{ rake_pct: 5 }, '', 'rake 5%'],
+  [{ rake_pct: 0, icm: null }, '', 'rake 0%'],
+  [{ rake_pct: 0, icm: rest }, 'tournament payouts', 'tournament payouts'],
+  [{ rake_pct: 5, side_gains: [[3, 0], [0, 3]] }, 'side game', 'rake 5% · side game'],
+  [{ rake_pct: 5, seven_deuce: { gain: 25, pay: 5 } }, '7-2 prize 25', 'rake 5% · 7-2 prize 25'],
+]) assert.deepEqual([extraLabel(spot), moneyText(spot)], [extra, heading]);
 
 console.log('test_postflop_icm: ok');
