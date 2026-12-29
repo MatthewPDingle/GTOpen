@@ -135,7 +135,7 @@ const fold4 = $('pfe-f4b');
 assert.equal(fold4.disabled, false);
 assert.equal(fold4.value, '');
 assert.match(words(fold4.closest('label')), /fold to 4-bet %/);
-assert.match(fold4.closest('label').dataset.tip, /Leave blank.*3-bet/);
+assert.match(fold4.closest('label').dataset.tip, /Leave empty.*3-bet/);
 assert.deepEqual(['type', 'min', 'max'].map(k => fold4.getAttribute(k)), ['number', '0', '100']);
 const before = generated.length;
 for (const bad of ['-1', '100.1', 'NaN']) {

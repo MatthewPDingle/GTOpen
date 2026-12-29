@@ -255,16 +255,17 @@ blend can't express sticky pools). Class order for 169-vectors: index
 
 `fold_to_4bet` is an optional percentage (0–100) of the player's 3-bets,
 including squeezes. Blank, missing or null keeps the entire old VS 3-BET+
-policy. A number creates `response.vs_4bet` alongside the five buckets.
-Only a prior raiser facing a 4-bet or later raise uses it. Cold and called-only
-seats keep their responses. Point locks, adaptive play and supported contextual
-predictions still take priority. CUDA uploads the same `forced_sigma` as CPU.
-In the editor choose **VS 3-BET+ → Vs 4-bet+ after raising**. Server level
-69 understands this range and `vs_4bet: true` on `model-evidence`. The field
-stays editable with measured 3-bets and squeezes enabled. Older
-engines silently discard the new range on `table`, so the page gates it.
-Run `preflop_fold_to_4bet` with and without the `gpu` feature and
-`node tools/test_model_editor.mjs`.
+policy. A number creates `response.vs_4bet` alongside the five buckets. Only a
+prior raiser facing a 4-bet or later raise uses it. Cold and called-only seats
+keep their responses. The hands that stay are ranked by equity against the hands
+that 4-bet (`hands_that_4bet`), not against any two cards, or AK folds. Point
+locks, adaptive play and supported contextual predictions still take priority.
+CUDA uploads the same `forced_sigma` as CPU. In the editor choose **VS 3-BET+ →
+Vs 4-bet+ after raising**. Server level 69 understands this range and `vs_4bet:
+true` on `model-evidence`. The field stays editable with measured 3-bets and
+squeezes enabled. Older engines silently discard the new range on `table`, so
+the page gates it. Run `preflop_fold_to_4bet` with and without the `gpu` feature
+and `node tools/test_model_editor.mjs`.
 
 ### EV view of the grid
 

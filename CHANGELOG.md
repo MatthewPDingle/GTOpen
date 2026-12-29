@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.108.0 - 2026-12-29
+
+- Players in the Preflop Lab have a new number, "fold to 4-bet %": how often they give up after a 3-bet when someone raises again. Until now they answered a 4-bet as they answer a 3-bet, so they almost never folded, and the solver had no reason to 4-bet them as a bluff.
+- The built-in players come with the number, counted from real hands. At CoinPoker a 3-bettor folds to a 4-bet of the usual size a little under half the time, regulars about half, loose passive players less than a fifth. AK and the big pairs stay in, the smaller pairs and the light hands go.
+- Players you saved, and players already in a seat, play as before. To give them the number, pick the player from the list again or type it in the editor, then solve again. An empty box means as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 491).
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

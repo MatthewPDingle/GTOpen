@@ -11,6 +11,7 @@ Mapping (data field -> engine field):
   fold_to_3bet   = fold % as the RAISER facing a 3-bet
   squeeze        = raise % cold in a squeeze spot (raise + callers in front)
   fourbet        = raise % as the raiser facing a 3-bet
+  fold_to_4bet   = fold % as the 3-BETTOR facing a 4-bet, by type (see FOLD_TO_4BET)
   cont_vs_raise  = 100 - fold % facing a single raise COLD
   cont_vs_raise_limped = 100 - fold % facing a raise AFTER LIMPING (the engine's
                    limp-defence policy; limpers fold far less than cold seats)

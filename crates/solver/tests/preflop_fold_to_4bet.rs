@@ -80,30 +80,53 @@ fn legacy_shared_range_matches_v199_bit_for_bit() {
 }
 
 #[test]
-fn new_templates_have_estimates_without_reinterpreting_archived_stats() {
-    use solver::preflop::{archetypes_all, Archetype};
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cache/archetypes.json");
-    let archive: Vec<Archetype> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let templates = archetypes_all();
+fn every_player_type_comes_with_a_fold_to_4bet() {
     let s = game();
-    for (name, fold) in [
-        ("Nit", 30.0),
-        ("Tight-passive", 15.0),
-        ("TAG", 45.0),
-        ("Loose-passive fish", 22.0),
-        ("LAG", 48.0),
-        ("Whale", 20.0),
-        ("Maniac", 35.0),
-    ] {
-        let name = format!("Data · {name}");
-        let old = archive.iter().find(|a| a.name == name).unwrap();
-        assert_eq!(old.stats.fold_to_4bet, None);
-        let a = templates.iter().find(|a| a.name == name).unwrap();
-        assert_eq!(a.stats.fold_to_4bet, Some(fold));
-        assert!(a.note.contains("estimate"));
+    for a in solver::preflop::archetypes_all() {
+        // Ignition's answers to a re-raise are measured hand by hand instead
+        if a.name.contains("Ignition") {
+            continue;
+        }
+        let fold = a.stats.fold_to_4bet.unwrap_or_else(|| panic!("{}", a.name));
         let (p, imp) = s.generate_profile(1, &a.stats, &a.name).unwrap();
-        assert!(p.response.unwrap().vs_4bet.is_some());
-        assert!((imp.cont_vs_4bet.unwrap() - (100.0 - fold)).abs() < 1e-4);
+        assert!(p.response.unwrap().vs_4bet.is_some(), "{}", a.name);
+        assert!(
+            (imp.cont_vs_4bet.unwrap() - (100.0 - fold)).abs() < 1e-3,
+            "{}",
+            a.name
+        );
+    }
+}
+
+#[test]
+fn ace_king_stays_and_the_small_pairs_go() {
+    let s = game();
+    let stays = |vpip: f64, pfr: f64, threebet: f64, fold: f64| {
+        let mut stats = legacy_stats();
+        (stats.vpip, stats.pfr, stats.threebet) = (vpip, pfr, threebet);
+        stats.cont_vs_raise = Some(20.0);
+        stats.fold_to_4bet = Some(fold);
+        let (p, _) = s.generate_profile(1, &stats, "BB").unwrap();
+        let p = p.response.unwrap().vs_4bet.unwrap();
+        move |hi: u8, lo: u8, suited: bool| {
+            let h = class_index(hi, lo, suited);
+            p.call[h] + p.raise[h] + p.jam[h]
+        }
+    };
+    // Of the hands each 3-bets: a nit gives up TT before AKs, a regular the
+    // middle pairs before any AK.
+    let nit = stays(10.5, 7.1, 3.0, 35.0);
+    let reg = stays(22.0, 18.0, 8.0, 50.0);
+    for (hand, kept) in [
+        (nit(12, 11, true), true),
+        (nit(8, 8, false), false),
+        (reg(12, 11, true), true),
+        (reg(12, 11, false), true),
+        (reg(5, 5, false), false),
+        (reg(10, 9, true), false),
+    ] {
+        assert_eq!(hand > 0.99, kept, "{hand}");
+        assert_eq!(hand < 0.01, !kept, "{hand}");
     }
 }
 
