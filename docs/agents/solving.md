@@ -289,9 +289,9 @@ through. In a kernel that is `node_na[n] == 1`; the plan's `node_data_off` holds
 
 After a street that ends where nobody can bet any more, the rest of the board is
 dealt as after an all-in call (`any_bet_possible_from`), so Browse goes on to the
-next card without showing Check, Check. Saves from before 1.118.1 keep the shape
+next card without showing Check, Check. Saves from before 1.119.1 keep the shape
 they were made with (`TreeConfig::single_action_rows`), and so does the data
-pool's memory estimate, which decides what a job draws. Programs before 1.118.1
+pool's memory estimate, which decides what a job draws. Programs before 1.119.1
 refuse newer saves ("does not fit its tree"). With 16-bit numbers on the card the
 two shapes round differently, because the rounding is drawn by node number.
 

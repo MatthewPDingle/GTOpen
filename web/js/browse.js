@@ -5,6 +5,7 @@ import { cellInfo, cellCombos, comboIndex, comboName, cardToString, cardFromStri
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
 import { Subgame } from './subgame.js';
+import { canResize } from './resize.js';
 import { cleanName, cleanPositions, positionLabel, samePositions } from './positions.js';
 import { fitTiles, placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
@@ -1159,7 +1160,7 @@ export class Browser {
     el._text = text;
     el.style.display = text ? 'flex' : 'none';
     el.innerHTML = text
-      ? `<b class="sn-tag">OTHER SIZES</b><span>${esc(text)}, solved again from that decision with the ranges both players bring there.</span>` +
+      ? `<b class="sn-tag">OTHER SIZES</b><span>${esc(text)}, solved again from that decision with the ranges ${this.threeWay ? 'all three' : 'both'} players bring there.</span>` +
         '<button type="button" class="btn sm">BACK TO THE SOLVE</button>' : '';
     el.querySelector('button')?.addEventListener('click', () => this.backToSolve());
   }
@@ -1792,7 +1793,8 @@ export class Browser {
         this.renderTwoOnly(el, ['Node locking', 'Find best size', 'Other bet sizes']);
       } else if (!this.sizes) { // locks belong to the loaded solve
         this.renderLockControls(el, colors);
-        if (this.multiway) this.renderTwoOnly(el, ['Find best size', 'Other bet sizes']);
+        if (this.multiway) this.renderTwoOnly(el, canResize(this.np, this.serverLevel)
+          ? ['Find best size'] : ['Find best size', 'Other bet sizes']);
       }
     } else if (this.view.node_type === 'chance') {
       this.els.actionsTitle.textContent =

@@ -175,6 +175,19 @@ fn peek_rejects_missing_iteration() {
 }
 
 #[test]
+fn peek_rejects_bad_player_models_before_losing_the_open_solve() {
+    for (tag, player, fold) in [("bad-aggressor", 2, 60), ("bad-fold", 0, 110)] {
+        assert_bad_header_rejected_before_load(tag, |h| {
+            h["model"] = serde_json::json!({
+                "aggressor": player,
+                "stats": {"cbet": [60, 50, 40], "fold_to_bet": [50, 45, 50],
+                          "fold_to_pot": fold}
+            });
+        });
+    }
+}
+
+#[test]
 fn peek_rejects_malformed_lock_labels() {
     assert_bad_header_rejected_before_load("bad-labels", |h| {
         h["lock_labels"] = serde_json::json!([[0, {"not": "a label string"}]]);

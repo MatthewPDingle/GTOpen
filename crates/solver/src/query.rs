@@ -15,7 +15,7 @@ use crate::{
     tree::{Action, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum PathStep {
     #[serde(rename = "action")]
@@ -948,6 +948,9 @@ impl Solver {
         };
 
         self.put_lock(walk.node_idx, sigma, label);
+        if self.model.is_some() && self.read_villain().is_none() {
+            self.model = None;
+        }
         // locks live outside the arenas: isomorphic siblings only see them
         // once ensure_symmetric re-materializes the branch copies
         self.mark_sym_dirty();
@@ -959,12 +962,16 @@ impl Solver {
         let walk = self.walk_path(path)?;
         let removed = self.take_lock(walk.node_idx) | self.fits.remove(&walk.node_idx).is_some();
         if removed {
+            if self.model.is_some() && self.read_villain().is_none() {
+                self.model = None;
+            }
             self.mark_sym_dirty();
         }
         Ok(removed)
     }
 
     pub fn clear_locks(&mut self) {
+        self.model = None;
         self.fits.clear();
         if !self.locks.is_empty() {
             self.mark_sym_dirty();
@@ -1446,7 +1453,7 @@ fn default_bet_size() -> String {
 }
 
 /// Postflop HUD stats for a modeled villain. Percent units throughout.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PostflopStats {
     /// Opt-in context evidence. Legacy custom profiles retain their explicit
     /// aggregate targets; contextual profiles never fall back to pooled donk.
@@ -1632,10 +1639,28 @@ pub struct ProfileLockSummary {
 
 pub(crate) const PROFILE_LABEL: &str = "profile:";
 
+/// The read behind a save's profile locks, for bets outside the saved tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerModel {
+    pub(crate) stats: PostflopStats,
+    pub(crate) aggressor: Option<usize>,
+    pub(crate) pot_type: Option<PostflopPotType>,
+}
+
+impl PlayerModel {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.aggressor.is_some_and(|p| p > 1) {
+            return Err("aggressor must be 0 (OOP) or 1 (IP)".into());
+        }
+        self.stats.validate()
+    }
+}
+
 impl Solver {
     /// Remove every profile-generated lock (manual point-locks keep the
     /// labels the user gave them and survive). Returns how many were cleared.
     pub fn clear_profile_locks(&mut self) -> usize {
+        self.model = None;
         let keys: Vec<u32> = self
             .lock_labels
             .iter()
@@ -1678,13 +1703,33 @@ impl Solver {
         pf_aggressor: Option<usize>,
         pot_type: Option<PostflopPotType>,
     ) -> Result<ProfileLockSummary, String> {
+        let model = PlayerModel {
+            stats: stats.clone(),
+            aggressor: pf_aggressor,
+            pot_type,
+        };
+        let history = BettingHistory::new(pf_aggressor, self.spot.tree.nodes[0].street);
+        let summary = self.profile_from(villain, &model, history, 0.0)?;
+        if summary.locked > 0 {
+            self.model = Some(std::sync::Arc::new(model));
+        }
+        Ok(summary)
+    }
+
+    /// A branch can start after a check, facing a bet, or on a later
+    /// street. Keep the initiative and the price of the bet it faces.
+    pub(crate) fn profile_from(
+        &mut self,
+        villain: usize,
+        model: &PlayerModel,
+        history: BettingHistory,
+        size: f64,
+    ) -> Result<ProfileLockSummary, String> {
         if villain > 1 {
             return Err("villain must be 0 (OOP) or 1 (IP)".into());
         }
-        if pf_aggressor.is_some_and(|p| p > 1) {
-            return Err("aggressor must be 0 (OOP) or 1 (IP)".into());
-        }
-        stats.validate()?;
+        model.validate()?;
+        let stats = &model.stats;
         if self.iteration == 0 {
             return Err("solve the spot first — the profile distorts the solved strategy".into());
         }
@@ -1699,11 +1744,10 @@ impl Solver {
             villain,
             stats,
             eps: root_mass * 1e-6,
-            pot_type,
+            pot_type: model.pot_type,
         };
-        let history = BettingHistory::new(pf_aggressor, self.spot.tree.nodes[0].street);
         let mut found = ProfileLocks::default();
-        walk.node(0, &reach, 1.0, Dealt::default(), history, 0.0, &mut found);
+        walk.node(0, &reach, 1.0, Dealt::default(), history, size, &mut found);
         let mut sums = [Played::default(); PROFILE_ROWS];
         for p in found.played {
             let sum = &mut sums[p.row];
@@ -1796,11 +1840,11 @@ impl ProfileLocks {
     }
 }
 
-impl ProfileWalk<'_> {
+impl Solver {
     /// The size a bet or raise at `node` up to `put` chips counts as: what it
     /// risks against the pot it goes into, and less where players fold less.
-    fn counts_as(&self, node: &crate::tree::Node, put: f64) -> f64 {
-        let (actor, config) = (node.player as usize, &self.solver.spot.tree.config);
+    pub(crate) fn counts_as(&self, node: &crate::tree::Node, put: f64) -> f64 {
+        let (actor, config) = (node.player as usize, &self.spot.tree.config);
         let mut size = (put - node.put[actor]) / (node.put[0] + node.put[1]).max(1e-9);
         if node.put[1 - actor] > node.put[actor] + 1e-9 {
             size *= RAISE_COUNTS;
@@ -1810,7 +1854,9 @@ impl ProfileWalk<'_> {
         }
         size
     }
+}
 
+impl ProfileWalk<'_> {
     /// Every lock from node `node_idx` down, where the villain arrives with
     /// conditional reach `reach` (on the dealt board) and `chance_weight` is
     /// the accumulated orbit-weighted runout probability for summary readback.
@@ -1915,7 +1961,8 @@ impl ProfileWalk<'_> {
                     let child = spot.tree.children[node.children_start as usize + a];
                     let next = history.after(actor, act);
                     let size = if act.is_aggressive() {
-                        self.counts_as(node, spot.tree.nodes[child as usize].put[actor])
+                        self.solver
+                            .counts_as(node, spot.tree.nodes[child as usize].put[actor])
                     } else {
                         size
                     };

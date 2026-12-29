@@ -130,6 +130,9 @@ struct Header {
     locks: Vec<(u32, Vec<f32>)>,
     #[serde(default)]
     lock_labels: Vec<(u32, String)>,
+    // Older saves have the exact locks but no read for a new bet size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<crate::query::PlayerModel>,
     // The players' position names (labels only). Left out when unknown, so a
     // save without names keeps the header it always had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -423,6 +426,7 @@ impl Solver {
             use_isomorphism: Some(self.use_isomorphism),
             locks,
             lock_labels,
+            model: self.model.as_deref().cloned(),
             positions: self.positions.clone(),
             board_swaps: self.spot.symmetry_moves_board().then_some(true),
             locks_moved: self.locks_moved().then_some(true),
@@ -489,6 +493,9 @@ impl Solver {
         }
         let header: Header =
             serde_json::from_slice(&header_line).map_err(|e| format!("bad header: {e}"))?;
+        if let Some(model) = &header.model {
+            model.validate().map_err(|e| format!("bad header: {e}"))?;
+        }
         // Lenient: a saved config may carry sizing quirks the pre-validation
         // builder silently dropped; the arenas match that dropped-size tree,
         // so the rebuild must reproduce it rather than reject the config.
@@ -545,6 +552,7 @@ impl Solver {
         }
         solver.locks = header.locks.into_iter().collect();
         solver.lock_labels = header.lock_labels.into_iter().collect();
+        solver.model = header.model.map(Arc::new);
         solver.positions = header.positions;
         solver.locks_moved = header.locks_moved.unwrap_or(false);
         solver.trust = header.trust.map(SavedTrust::level);
