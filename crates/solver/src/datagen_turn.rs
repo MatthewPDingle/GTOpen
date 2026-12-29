@@ -990,24 +990,53 @@ pub struct TurnRecord {
     pub seconds: f64,
 }
 
-/// Mean and largest difference between two solves of one spot, in fractions
-/// of the pot: the mean weighted by the ranges, the largest among hands with
-/// at least 5% of their range's largest weight.
-pub fn compare_turn_values(range: &[Vec<u16>; 2], a: &TurnValues, b: &TurnValues) -> (f64, f64) {
-    let (mut sum, mut mass, mut max) = (0f64, 0f64, 0f64);
+/// A hand this far off between two solves of one spot (a fraction of the pot)
+/// counts as far off in [`TurnGap::far`].
+pub const FAR_OFF: f64 = 0.06;
+
+/// How far apart two solves of one spot are, in fractions of the pot.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TurnGap {
+    /// The average over both ranges, each hand by its weight.
+    pub mean: f64,
+    /// The largest among hands with at least 5% of their range's largest
+    /// weight. Says little by itself: a solve stops when nobody can win more
+    /// than a sliver of the pot, and one hand is so small a part of a range
+    /// that two good solves can price it very differently.
+    pub max: f64,
+    /// The part of a range that is more than [`FAR_OFF`] apart, by weight, of
+    /// the player where it is larger.
+    pub far: f64,
+}
+
+/// How far apart the values `a` and `b` of one spot are.
+pub fn compare_turn_values(range: &[Vec<u16>; 2], a: &TurnValues, b: &TurnValues) -> TurnGap {
+    let mut gap = TurnGap::default();
+    let (mut sum, mut mass) = (0f64, 0f64);
     for (p, range) in range.iter().enumerate() {
+        let (mut far, mut held) = (0f64, 0f64);
         for (i, &w) in range.iter().enumerate() {
             if let (Some(x), Some(y)) = (a.get(p, i), b.get(p, i)) {
-                let d = (x - y).abs();
-                sum += w as f64 * d;
-                mass += w as f64;
-                if w >= FULL / 20 {
-                    max = max.max(d);
+                let (d, w) = ((x - y).abs(), w as f64);
+                sum += w * d;
+                held += w;
+                if d > FAR_OFF {
+                    far += w;
+                }
+                if w >= (FULL / 20) as f64 {
+                    gap.max = gap.max.max(d);
                 }
             }
         }
+        mass += held;
+        if held > 0.0 {
+            gap.far = gap.far.max(far / held);
+        }
     }
-    (if mass > 0.0 { sum / mass } else { 0.0 }, max)
+    if mass > 0.0 {
+        gap.mean = sum / mass;
+    }
+    gap
 }
 
 /// What both ranges' average values add up to, as a fraction of the pot: 1
@@ -1380,8 +1409,26 @@ mod tests {
         assert_eq!(back.inputs, rec.inputs);
         assert_eq!(
             compare_turn_values(&rec.inputs.range, &back.values, &rec.values),
-            (0.0, 0.0)
+            TurnGap::default()
         );
+        // one rare hand far off shows as such and hardly moves the rest; a
+        // player's whole range far off is a wrong solve
+        let mut odd = rec.values.clone();
+        let hands: Vec<usize> = (0..NUM_COMBOS)
+            .filter(|&i| rec.inputs.range[0][i] >= FULL / 2 && odd.get(0, i).is_some())
+            .collect();
+        let shift = |v: &mut TurnValues, i: usize| {
+            let by = (0.2 / v.scale[0] * i16::MAX as f64).round() as i32;
+            let x = v.value[0][i] as i32;
+            v.value[0][i] = (if x > 0 { x - by } else { x + by }) as i16;
+        };
+        shift(&mut odd, hands[0]);
+        let gap = compare_turn_values(&rec.inputs.range, &odd, &rec.values);
+        assert!((gap.max - 0.2).abs() < 0.01 && gap.mean < 0.01, "{gap:?}");
+        assert!(gap.far > 0.0 && gap.far < 0.1, "{gap:?}");
+        hands[1..].iter().for_each(|&i| shift(&mut odd, i));
+        let gap = compare_turn_values(&rec.inputs.range, &odd, &rec.values);
+        assert!(gap.far > 0.5 && gap.mean > 0.05, "{gap:?}");
         let live = (0..NUM_COMBOS)
             .find(|&i| rec.inputs.range[0][i] > 0)
             .unwrap();
