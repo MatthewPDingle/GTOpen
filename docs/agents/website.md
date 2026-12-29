@@ -34,9 +34,9 @@ cd site && npx wrangler dev
 
 ## Put it live
 
-The owner connects this repository once in their Cloudflare account (Workers &
-Pages, project `gtopen-site`, root directory `site`). From then on a merge into
-master that changes `site/` puts the page live; nothing has to be done by hand.
+This repository is connected in the owner's Cloudflare account (Workers & Pages,
+project `gtopen-site`, root directory `site`). A merge into master that changes
+`site/` puts the page live; nothing has to be done by hand.
 `npx wrangler deploy --dry-run` in `site/` checks the settings.
 
 ## The demo and the pictures
