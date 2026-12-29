@@ -14,7 +14,8 @@ use std::{
 };
 
 use axum::{
-    extract::State,
+    body::Bytes,
+    extract::{Query, State},
     http::StatusCode,
     routing::{get, post},
     Json, Router,
@@ -24,14 +25,15 @@ use solver::{
     cfr::Algorithm,
     check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway::{
+        profile::MwLocksView,
         query::{exploit_view, node_view, MwNodeView},
         tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
     },
-    query::{ExploitView, LockMode, PathStep},
+    query::{ExploitView, LockMode, PathStep, PostflopPotType, PostflopStats},
     store::Storage,
     tree::{parse_sizes, StreetSizing},
-    LockHistoryView, LocksView,
+    LockHistoryView,
 };
 
 use crate::{bad_request, lock_unpoisoned, panic_msg, share, time_left, ApiError, AppState};
@@ -192,6 +194,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/locks/history", get(lock_history))
         .route("/api/mw/locks/undo", post(lock_undo))
         .route("/api/mw/locks/redo", post(lock_redo))
+        .route(
+            "/api/mw/profile_locks",
+            post(profile_locks).delete(profile_locks_clear),
+        )
         .route("/api/mw/save", post(save))
         .route("/api/mw/load", post(load))
         .route("/api/mw/saves", get(list_saves))
@@ -1606,9 +1612,9 @@ async fn list_locks() -> Result<Json<Vec<String>>, ApiError> {
     Ok(Json(locks))
 }
 
-async fn list_locks_detail() -> Result<Json<LocksView>, ApiError> {
+async fn list_locks_detail() -> Result<Json<MwLocksView>, ApiError> {
     let solver = session_solver()?;
-    let view = tokio::task::spawn_blocking(move || handler_lock(&solver).locks_view())
+    let view = tokio::task::spawn_blocking(move || handler_lock(&solver).locks_view_by_seat())
         .await
         .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(view))
@@ -1676,6 +1682,127 @@ async fn lock_undo() -> Result<Json<serde_json::Value>, ApiError> {
 
 async fn lock_redo() -> Result<Json<serde_json::Value>, ApiError> {
     lock_history_step(false).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MwProfileLocksRequest {
+    /// The player to model: 0, 1 or 2 in acting order.
+    player: usize,
+    stats: PostflopStats,
+    /// Who arrives with the initiative (the last preflop raiser), if any of
+    /// the three does.
+    #[serde(default)]
+    aggressor: Option<usize>,
+    #[serde(default)]
+    pot_type: Option<PostflopPotType>,
+    /// Profile name for the undo history ("Profile locks · BTN = Whale").
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Whether there is memory for a player model: a number for each of the
+/// player's hands and actions at every decision (about a third of what the
+/// solve takes), and as much again for the copy that takes it back.
+fn room_for_model(s: &MwSolver, player: usize) -> Result<(), String> {
+    let entries = s.spot.tree.data_size.get(player).copied().unwrap_or(0);
+    let need = 2.0 * 4.0 * entries as f64 / 1e9;
+    let free = ram_cap_mb() / 1e3;
+    if need > free {
+        return Err(format!(
+            "a player model needs {need:.1} GB of memory here and {free:.1} GB are free: \
+             use fewer bet sizes or a later street"
+        ));
+    }
+    Ok(())
+}
+
+/// Compile a postflop stat profile into locks on every decision of one player,
+/// as heads-up `/api/profile_locks`. The models of the other two stay on.
+/// Returns {locked, rows: [{label, target, achieved}], root_evidence, history}.
+async fn profile_locks(
+    Json(req): Json<MwProfileLocksRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    reject_if_running()?;
+    let (solver, sess_gen) = session_solver_with_gen()?;
+    let out = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
+        let mut s = handler_lock(&solver);
+        reject_if_stale_or_running(sess_gen)?;
+        room_for_model(&s, req.player).map_err(bad_request)?;
+        let before_moved = s.locks_moved();
+        let summary = s
+            .record_lock_edit(|s| {
+                let summary =
+                    s.lock_profile_context(req.player, &req.stats, req.aggressor, req.pot_type)?;
+                let who = s.seat_name(req.player);
+                let name = req.name.as_deref().unwrap_or_default().trim();
+                let label = match name {
+                    "" => format!("Profile locks · {who}"),
+                    name => format!("Profile locks · {who} = {name}"),
+                };
+                Ok((summary, label))
+            })
+            .map_err(bad_request)?;
+        sync_status_after_lock_edit(&s, sess_gen, true, s.locks_moved() != before_moved)?;
+        let mut out = serde_json::json!(summary);
+        out["history"] = serde_json::json!(s.lock_history());
+        Ok(out)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))??;
+    Ok(Json(out))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClearProfileRequest {
+    #[serde(default)]
+    player: Option<usize>,
+}
+
+/// Take player models off: that of `player`, named in the query or in a JSON
+/// body, or all of them when neither names one. Locks the user set stay.
+async fn profile_locks_clear(
+    Query(query): Query<ClearProfileRequest>,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    reject_if_running()?;
+    // What cannot be read is an error, and not a request to clear them all.
+    // (Serde would take [] for a request without a player: hence the map.)
+    let body = match body.trim_ascii() {
+        [] => ClearProfileRequest::default(),
+        text => serde_json::from_slice::<serde_json::Map<_, _>>(text)
+            .and_then(|map| serde_json::from_value(map.into()))
+            .map_err(|e| bad_request(e.to_string()))?,
+    };
+    let player = match (query.player, body.player) {
+        (Some(a), Some(b)) if a != b => {
+            return Err(bad_request("the query and the body name different players"));
+        }
+        (a, b) => a.or(b),
+    };
+    let (solver, sess_gen) = session_solver_with_gen()?;
+    let (cleared, history) = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
+        let mut s = handler_lock(&solver);
+        reject_if_stale_or_running(sess_gen)?;
+        let before_moved = s.locks_moved();
+        let cleared = s
+            .record_lock_edit(|s| {
+                let Some(p) = player else {
+                    return Ok((s.clear_profile_locks(), "Clear profile locks".to_string()));
+                };
+                let cleared = s.clear_profile_locks_for(p)?;
+                Ok((cleared, format!("Clear profile locks · {}", s.seat_name(p))))
+            })
+            .map_err(bad_request)?;
+        sync_status_after_lock_edit(&s, sess_gen, cleared > 0, s.locks_moved() != before_moved)?;
+        Ok((cleared, s.lock_history()))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))??;
+    Ok(Json(
+        serde_json::json!({"cleared": cleared, "history": history}),
+    ))
 }
 
 /// The file of a save. Its name is made as with two players, which is also
@@ -1776,7 +1903,7 @@ async fn load(
         let arena_mb = spot.arena_bytes(Storage::Compressed) as f64 / 1e6;
         let tree_mb = spot.tree.bytes() as f64 / 1e6;
         // Account for both the parsed header lock buffers and the solver's map.
-        let lock_peak_mb = 2.0 * solver::multiway::save::lock_bytes(&hdr) as f64 / 1e6;
+        let lock_peak_mb = 2.0 * solver::multiway::save::lock_bytes(&hdr, &spot) as f64 / 1e6;
         if arena_mb + tree_mb + lock_peak_mb > cap {
             return Err(format!(
                 "this save needs {arena_mb:.0} MB of solver memory + {tree_mb:.0} MB of tree \
@@ -3110,6 +3237,298 @@ mod lock_api_tests {
         assert_eq!(c["removed"], 1);
         assert_eq!(c["history"]["locked_nodes"], 0);
 
+        drop_session();
+    }
+}
+
+#[cfg(test)]
+mod profile_lock_api_tests {
+    use super::*;
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+    };
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    const MODELS: &str = "/api/mw/profile_locks";
+
+    /// One request to the routes, as the page sends it: without a body when
+    /// there is nothing to say. The answer is JSON, or the text of an error.
+    async fn ask(app: &Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::builder().method(method).uri(path);
+        let req = match body {
+            Value::Null => req.body(Body::empty()),
+            body => req
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string())),
+        };
+        let reply = app.clone().oneshot(req.unwrap()).await.unwrap();
+        let status = reply.status();
+        let bytes = to_bytes(reply.into_body(), 16 << 20).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        let out = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, out)
+    }
+
+    async fn ok(app: &Router, method: &str, path: &str, body: Value) -> Value {
+        let (status, out) = ask(app, method, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{method} {path}: {out}");
+        out
+    }
+
+    /// The decisions the models hold by player, and the user's own locks.
+    async fn on(app: &Router) -> (Value, usize) {
+        let list = ok(app, "GET", "/api/mw/locks/list", Value::Null).await;
+        (
+            list["profile"].clone(),
+            list["locks"].as_array().unwrap().len(),
+        )
+    }
+
+    async fn solve(app: &Router) -> Value {
+        let rounds = json!({"max_iterations": 10, "target_exploit_pct": 0, "engine": "cpu"});
+        ok(app, "POST", "/api/mw/solve", rounds).await;
+        for _ in 0..1000 {
+            let st = ok(app, "GET", "/api/mw/status", Value::Null).await;
+            if st["state"] != "running" {
+                assert_eq!(st["state"], "done", "{st}");
+                return st;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the solve does not end");
+    }
+
+    async fn build(app: &Router) {
+        let sizes = json!({"bet": "50", "raise": "a"});
+        let spot = json!({
+            "board": "Ks9d4c7h2s",
+            "ranges": ["AA,KK,QQ,99,AQs", "JJ,TT,99,KQs,AKo", "AKs,AQs,KQs,QQ,77"],
+            "starting_pot": 30,
+            "stacks": [45, 45, 45],
+            "sizes": [sizes, sizes, sizes],
+            "seats": ["BB", "CO", "BTN"]
+        });
+        ok(app, "POST", "/api/mw/spot", spot).await;
+    }
+
+    fn nit() -> Value {
+        json!({"cbet": [30, 25, 20], "fold_to_bet": [75, 75, 75], "raise_bet": 3, "donk": 5})
+    }
+
+    fn whale() -> Value {
+        json!({"cbet": [40, 35, 30], "fold_to_bet": [15, 18, 20], "raise_bet": 4,
+               "donk": 10, "lead": 8, "stab": 45, "bet_pct": 60})
+    }
+
+    #[tokio::test]
+    async fn two_players_get_a_model_each_and_lose_it_alone() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        drop_session();
+        let app = routes().with_state(Arc::new(AppState::default()));
+        let first = json!({"player": 0, "stats": nit(), "aggressor": 1, "name": " Nit "});
+        let second =
+            json!({"player": 2, "stats": whale(), "aggressor": 1, "pot_type": "single_raised"});
+
+        let (status, why) = ask(&app, "POST", MODELS, first.clone()).await;
+        assert_eq!(
+            (status, why),
+            (StatusCode::BAD_REQUEST, "no 3-way spot built yet".into())
+        );
+        build(&app).await;
+        let (status, why) = ask(&app, "POST", MODELS, first.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            why.as_str().unwrap().starts_with("solve the spot first"),
+            "{why}"
+        );
+        assert_eq!(on(&app).await, (json!([0, 0, 0]), 0));
+
+        // one player: what was asked for is what they do, and the accuracy of
+        // the solve before is no longer shown
+        let free = solve(&app).await;
+        assert!(free["exploit_pct"].as_f64().unwrap() > 0.0);
+        let out = ok(&app, "POST", MODELS, first.clone()).await;
+        let one = out["locked"].as_u64().unwrap();
+        assert!(one > 0);
+        let rows = out["rows"].as_array().unwrap();
+        assert!(
+            rows.iter().any(|r| r["label"] == "river fold vs bet"),
+            "{out}"
+        );
+        for r in rows {
+            let [target, achieved] = ["target", "achieved"].map(|k| r[k].as_f64().unwrap());
+            assert!((target - achieved).abs() < 1.0, "{r}");
+        }
+        assert!(
+            out.get("root_evidence").is_none(),
+            "as heads-up without contexts"
+        );
+        assert_eq!(out["history"]["undo"], json!(["Profile locks · BB = Nit"]));
+        assert_eq!(out["history"]["profile_players"], json!([0]));
+        assert_eq!(out["history"]["locked_nodes"], one);
+        let st = ok(&app, "GET", "/api/mw/status", Value::Null).await;
+        assert_eq!(st["locks_moved"], true);
+        assert_eq!(
+            (&st["shown_pct"], &st["history"]),
+            (&Value::Null, &json!([]))
+        );
+        let vram = |st: &Value| st["tree"]["vram_mb"].as_f64().unwrap();
+        assert!(
+            vram(&st) > vram(&free) || vram(&free) == 0.0,
+            "0 without a card"
+        );
+
+        // a second one, and a lock of the user's own on the third player
+        let out = ok(&app, "POST", MODELS, second.clone()).await;
+        let two = out["locked"].as_u64().unwrap();
+        assert_eq!(out["history"]["profile_players"], json!([0, 2]));
+        assert_eq!(out["history"]["undo"][0], "Profile locks · BTN");
+        let mine = json!({"path": [{"type": "action", "index": 0}],
+                          "mode": {"kind": "range", "freqs": [0.5, 0.5]}});
+        let out = ok(&app, "POST", "/api/mw/lock", mine).await;
+        assert_eq!(out["history"]["profile_players"], json!([0, 2]));
+        assert_eq!(on(&app).await, (json!([one, 0, two]), 1));
+
+        // the solve answers them, and they stay on
+        let st = solve(&app).await;
+        assert_eq!(
+            (&st["locks_moved"], &st["iteration"]),
+            (&json!(false), &json!(20))
+        );
+        assert_eq!(on(&app).await, (json!([one, 0, two]), 1));
+        // the same model once more is no change: nothing to undo or to solve
+        let out = ok(&app, "POST", MODELS, first).await;
+        assert_eq!(out["locked"], one);
+        assert_eq!(out["history"]["undo"].as_array().unwrap().len(), 3);
+        let st = ok(&app, "GET", "/api/mw/status", Value::Null).await;
+        assert_eq!(st["locks_moved"], false);
+        assert_ne!(st["history"], json!([]));
+
+        // off for one player, by the query or by a body, and back again
+        for (path, body, player, label) in [
+            (
+                format!("{MODELS}?player=0"),
+                Value::Null,
+                0usize,
+                "Clear profile locks · BB",
+            ),
+            (
+                MODELS.into(),
+                json!({"player": 2}),
+                2,
+                "Clear profile locks · BTN",
+            ),
+        ] {
+            let mut left = json!([one, 0, two]);
+            let went = left[player].take();
+            left[player] = json!(0);
+            let out = ok(&app, "DELETE", &path, body).await;
+            assert_eq!(out["cleared"], went);
+            assert_eq!(out["history"]["undo"][0], label);
+            assert_eq!(out["history"]["profile_players"], json!([2 - player]));
+            assert_eq!(on(&app).await, (left.clone(), 1));
+            let out = ok(&app, "POST", "/api/mw/locks/undo", Value::Null).await;
+            assert_eq!(out["label"], label);
+            assert_eq!(out["history"]["profile_players"], json!([0, 2]));
+            assert_eq!(on(&app).await, (json!([one, 0, two]), 1));
+            ok(&app, "POST", "/api/mw/locks/redo", Value::Null).await;
+            assert_eq!(on(&app).await, (left, 1));
+            ok(&app, "POST", "/api/mw/locks/undo", Value::Null).await;
+        }
+
+        // with nobody named, all of them: no body, and what a page may send
+        // for one. The user's own lock stays.
+        for body in [Value::Null, json!({}), json!({"player": null})] {
+            let out = ok(&app, "DELETE", MODELS, body).await;
+            assert_eq!(out["cleared"], one + two);
+            assert_eq!(out["history"]["undo"][0], "Clear profile locks");
+            assert_eq!(out["history"]["profile_players"], json!([]));
+            assert_eq!(on(&app).await, (json!([0, 0, 0]), 1));
+            let out = ok(&app, "DELETE", MODELS, Value::Null).await;
+            assert_eq!(out["cleared"], 0);
+            assert_eq!(
+                out["history"]["undo"][0], "Clear profile locks",
+                "no second entry"
+            );
+            ok(&app, "POST", "/api/mw/locks/undo", Value::Null).await;
+            assert_eq!(on(&app).await, (json!([one, 0, two]), 1));
+        }
+        ok(&app, "POST", "/api/mw/locks/clear", Value::Null).await;
+        let st = ok(&app, "GET", "/api/mw/status", Value::Null).await;
+        assert_eq!(vram(&st), vram(&free));
+        drop_session();
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_leaves_the_models_as_they_are() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        drop_session();
+        let app = routes().with_state(Arc::new(AppState::default()));
+        build(&app).await;
+        solve(&app).await;
+        let good = json!({"player": 1, "stats": nit(), "aggressor": 1});
+        ok(&app, "POST", MODELS, good.clone()).await;
+        let before = on(&app).await;
+
+        let with = |key: &str, value: Value| {
+            let mut req = good.clone();
+            req[key] = value;
+            req
+        };
+        let mut over = nit();
+        over["lead"] = json!(101);
+        let mut bad_cbet = nit();
+        bad_cbet["cbet"] = json!([150, 20, 20]);
+        let mut bad_fold = nit();
+        bad_fold["fold_to_bet"] = json!([50, 50, -5]);
+        let mut bad_raise = nit();
+        bad_raise["raise_bet"] = json!(-1);
+        let mut bad_donk = nit();
+        bad_donk["donk"] = json!(250);
+        let query = |q: &str| format!("{MODELS}?{q}");
+        for (method, path, body) in [
+            ("POST", MODELS.into(), with("player", json!(3))),
+            ("POST", MODELS.into(), with("player", json!(u64::MAX))),
+            ("POST", MODELS.into(), with("aggressor", json!(3))),
+            ("POST", MODELS.into(), with("stats", over)),
+            ("POST", MODELS.into(), with("stats", bad_cbet)),
+            ("POST", MODELS.into(), with("stats", bad_fold)),
+            ("POST", MODELS.into(), with("stats", bad_raise)),
+            ("POST", MODELS.into(), with("stats", bad_donk)),
+            ("DELETE", query("player=3"), Value::Null),
+            ("DELETE", MODELS.into(), json!({"player": 3})),
+            // none of these may end up as "all players"
+            ("DELETE", query("player="), Value::Null),
+            ("DELETE", query("seat=0"), Value::Null),
+            ("DELETE", MODELS.into(), json!({"seat": 0})),
+            ("DELETE", MODELS.into(), json!("player 0")),
+            ("DELETE", MODELS.into(), json!([])),
+            ("DELETE", query("player=0"), json!({"player": 1})),
+        ] {
+            let (status, why) = ask(&app, method, &path, body.clone()).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{method} {path} {body}: {why}"
+            );
+        }
+        // a name that is not known is not passed over (422, as heads-up)
+        let (status, why) = ask(&app, "POST", MODELS, with("agressor", json!(0))).await;
+        assert!(status.is_client_error(), "{why}");
+
+        lock_unpoisoned(&MW.status).state = "running".into();
+        for (method, body) in [("POST", good.clone()), ("DELETE", Value::Null)] {
+            let (status, why) = ask(&app, method, MODELS, body).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{method}: {why}");
+        }
+        assert_eq!(on(&app).await, before, "looking is allowed meanwhile");
+        lock_unpoisoned(&MW.status).state = "done".into();
+
+        let history = ok(&app, "GET", "/api/mw/locks/history", Value::Null).await;
+        assert_eq!(history["undo"], json!(["Profile locks · CO"]));
+        assert_eq!(history["profile_players"], json!([1]));
         drop_session();
     }
 }

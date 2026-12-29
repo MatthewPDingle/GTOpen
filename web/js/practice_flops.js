@@ -10,7 +10,7 @@ import { seatNames } from './seat_names.js';
 import { texOf } from './textures.js';
 
 /** The server level that solves a new flop for every hand. */
-export const FLOPS_LEVEL = 67;
+export const FLOPS_LEVEL = 68;
 
 // ------------------------------------------------------------- the lines --
 

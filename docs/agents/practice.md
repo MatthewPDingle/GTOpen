@@ -45,7 +45,7 @@ after every answer.
 ## A new flop every hand
 
 "After the flop" on the start page (Matt, 2026-12-29, from pictures: no fifth
-box, the box of the open solve does both; server level 67, `FLOPS_LEVEL`). Its
+box, the box of the open solve does both; server level 68, `FLOPS_LEVEL`). Its
 two choices are the line (the open spot, or a two-player line of the game in the
 Preflop Lab) and the flop (`ALWAYS NEW`, or the open one). `afterFlop` in
 `practice.js` says what they come to; the names of the lines, a hand of one at

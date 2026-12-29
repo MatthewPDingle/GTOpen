@@ -51,8 +51,7 @@ own bet, and where a call puts them all-in:
 
 With three or more left players fold more, 66%, 64% and 75% at about half the pot:
 as to a bet about twice as big with two left (1.8, 2.5 and 2.8 times on the three
-streets). They mind the size a little less (0.80 against 1.03). No model uses this:
-only spots for two players have player models after the flop.
+streets). They mind the size a little less (0.80 against 1.03).
 
 ## By type
 
@@ -87,6 +86,10 @@ above.
   "Fold vs pot-size bet" replaces that pace for one player.
 - A raise of the player's own bet counts as a bet of 27% of its size, an all-in as
   one of half its size.
+- In a spot for three players, while all three are in, any of them counts as 1.8,
+  2.5 or 2.8 times as big (flop, turn, river; `THREE_LEFT` in
+  `crates/solver/src/multiway/profile.rs`). That is counted for bets. For raises and
+  all-ins it is assumed.
 - The hands that stay in raise as often at every size as they do at the usual one.
 - A profile without "fold vs pot-size bet", such as every one saved before 1.86.0,
   minds the size like most players. The locks of a solve are strategies, so a solve

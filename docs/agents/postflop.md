@@ -132,7 +132,7 @@ side_gains?}`;
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
+preserving suit isomorphism), `profile_locks` ([player models](#models-with-three-players)), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
 it comes in ([solving.md](solving.md#stop-in-the-middle-of-a-round-and-the-solve-after-it)). ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
@@ -276,11 +276,15 @@ holds the whole solve.
   what is packed, to the order of the walk or to the odds makes every older
   file unreadable: give it a first line of its own and keep the old walk for
   old files.
-- With two players the walk also packs how rare an action is that comes to no
-  step (`trace`). A player model needs it: it multiplies the shares it finds, so
-  a 0 stays a 0. Files for three players go without it, and so do two-player
+- The walk also packs how rare an action is that comes to no step (`trace`). A
+  player model needs it: it multiplies the shares it finds, so a 0 stays a 0.
+  Files for three players from before 1.104 go without it, and so do two-player
   files of the fork `gag0712/GTOpen`, which had this kind first. Those are
   opened and never written.
+- With three players the play of the models that are on is a list of its own in
+  front of that of the players (`ModelPlay`), and the header's `models` names
+  their decisions. It is rounded like all play in the file. The user's own locks
+  stay in the header, to the last digit. Two players have all locks there.
 - It also packs how large each hand's regrets are (`Street::sizes`; the header
   says `regret_sizes`). One size for all hands that play alike, as in the fork's
   files, looks as good from 0.3% of the pot, but an accurate solve then gets up
@@ -300,13 +304,14 @@ holds the whole solve.
   out by being opened and saved.
 - Tests: `cargo test --release -p solver --test save_small --test rnr
   --test save_compat --test cli_save_load`, `cargo test --release -p solver
-  --lib pack::`, the same with `multiway::tests::small_save` and
-  `multiway::tests::a_small_save`, and `cargo test --release -p server save_`.
+  --lib pack::`, the same with `small_save`, `cargo test --release -p solver
+  --test multiway_profile save`, and `cargo test --release -p server save_`.
 
 ## Player models after the flop
 
 Player models after the flop (`PostflopStats`, `crates/solver/src/query.rs`;
-used only by Play as model, `/api/profile_locks`, and vs-villain reports):
+used only by Play as model, `/api/profile_locks`, `/api/mw/profile_locks` and
+vs-villain reports):
 `cbet[3]`, `fold_to_bet[3]`, `raise_bet`, then `lead` (bets first into the
 player who made the last bet or raise and has not checked since) and `stab`
 (bets without the initiative once that player checked, this street or by
@@ -342,7 +347,46 @@ that stay (`raise_at`). The numbers are counted, not judged:
 streets. The same number as `fold_to_bet` gives a player who does not look at
 the size at all, which is how every model played until 1.85.1. A solve or a save
 keeps the locks a model gave it; only putting a model on uses these rules. Spots
-for three and four players have no models.
+for four players have no models.
+
+### Models with three players
+
+`MwSolver::lock_profile` and `lock_profile_context`
+(`crates/solver/src/multiway/profile.rs`) put the same `PostflopStats` on one
+player of a solved three-player spot, by the rules above. In Browse it is the
+same Play as model as with two players, with a button for each seat that has a
+model in the Preflop Lab hand (`Browser.seatModel`, `modelOn`). Trust the read is
+for two players only.
+
+- POST `/api/mw/profile_locks {player, stats, aggressor?, pot_type?, name?}`,
+  players 0 to 2 in acting order. The reply is the heads-up one: `locked`,
+  `rows` (target and achieved), `root_evidence?`, `history`.
+- Each player has a model of their own. A new one replaces that player's alone,
+  so two can be modeled while the third answers both. Locks the user set win and
+  stay (their labels do not start with `profile:`).
+- DELETE `/api/mw/profile_locks` takes all models off, with `?player=` or
+  `{"player": …}` that player's alone (`clear_profile_locks`,
+  `clear_profile_locks_for`). Both routes are one undoable edit and answer 409
+  while a solve runs. `profile` in `locks/list` has three counts here.
+- What a third player adds: players fold more while all three are in
+  (`THREE_LEFT`, [counted](../bet_sizes.md)). Only a raise of the player's OWN
+  bet counts as 27% of its size, for who comes in cold it is a bet like any
+  other. A player who is all-in no longer has the initiative. Everyone who acts
+  before the last to bet can lead into them.
+- Read `achieved`, not the profile. In 16 bits a model misses as heads-up (a
+  river after 1,000 rounds: folds 51% of 73%, heads-up 47% of 70%). A card
+  solves in 32 bits when they fit, and there it meets its percentages.
+- Saves: see [Saves](#saves). The locks of a full one go in the header, which may
+  take 128 MiB here: a turn with a model on can be over it.
+- A model's locks take about a third of the memory of the solve, and as much
+  again while they are put on. What does not fit is refused (`room_for_model`).
+- `profile.rs` shares the bet-size and fold/raise formulas of `query.rs` directly,
+  and `PostflopStats::validate` checks all base rates (`cbet`, `fold_to_bet`,
+  `raise_bet`, `donk`) are finite and in `0..=100`.
+
+Tests: `cargo test -p solver --release --test multiway_profile`, `cargo test -p
+server --release --bin gto-server -- profile_lock_api`, and with a card `cargo
+test -p solver --release --features gpu --test multiway_profile -- --ignored`.
 
 ## Setup and the held spot
 

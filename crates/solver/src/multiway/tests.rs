@@ -2804,7 +2804,7 @@ fn mw_save_load_gtomw4_roundtrip_and_corrupt_lock_rejection() {
         "save() must strip stale exploitability when locks_moved=true"
     );
     assert!(
-        save::lock_bytes(&peeked) >= 64,
+        save::lock_bytes(&peeked, &s.spot) >= 64,
         "lock_bytes includes entry overhead"
     );
     let summary = save::peek_summary(locked_bytes.as_slice()).unwrap();
@@ -3366,7 +3366,7 @@ fn a_small_save_keeps_its_locks() {
             assert_eq!(s.locks_moved(), moved);
             let mut file = Vec::new();
             super::save::save_small(&s, Some(e), &mut file).unwrap();
-            assert!(file.starts_with(b"GTOMWP\n"));
+            assert!(file.starts_with(b"GTOMWT\n"));
             super::save::check(Cursor::new(&file), None).unwrap();
             let (t, hdr) = super::save::load(&file[..], Storage::Compressed).unwrap();
             assert_eq!((&t.locks, &t.lock_labels), (&s.locks, &s.lock_labels));
@@ -3426,7 +3426,13 @@ fn a_small_save_of_the_fork_keeps_its_tree() {
     assert_ne!(today, opens(chips, false, true));
 }
 
-/// The file of `a_small_save_of_the_first_version_opens`.
+/// The file of `a_small_save_opens_in_every_later_version`.
+const TODAY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/small_save_three_v3.bin"
+);
+/// A file written by the first version that had small saves (1.87.0), without
+/// player models and how rare a rare action is.
 const FIRST: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/small_save_three_v2.bin"
@@ -3448,13 +3454,14 @@ fn opened_small_save(file: &[u8]) -> MwSolver {
     s
 }
 
-/// A file written by the first version that had small saves (1.87.0). When
-/// this fails, people's saves no longer open: give the new kind a magic of its
-/// own and keep the old way of reading.
+/// A file with a player model on, written by the first version that had those
+/// (1.104.0). When this fails, people's saves no longer open: give the new kind a
+/// magic of its own and keep the old way of reading.
 #[test]
-fn a_small_save_of_the_first_version_opens() {
-    let file = std::fs::read(FIRST).unwrap();
+fn a_small_save_opens_in_every_later_version() {
+    let file = std::fs::read(TODAY).unwrap();
     let s = opened_small_save(&file);
+    assert!(s.profile_lock_counts()[0] > 0);
     // and is packed the same way again, behind the two lines
     let mut again = Vec::new();
     super::save::save_small(&s, None, &mut again).unwrap();
@@ -3463,23 +3470,34 @@ fn a_small_save_of_the_first_version_opens() {
 }
 
 #[test]
-fn a_small_save_of_the_fork_opens() {
-    let s = opened_small_save(&std::fs::read(FORK).unwrap());
-    // and is saved again in the kind of today
-    let mut again = Vec::new();
-    super::save::save_small(&s, None, &mut again).unwrap();
-    super::save::check(Cursor::new(&again), None).unwrap();
-    super::save::load(&again[..], Storage::Compressed).unwrap();
+fn older_small_saves_open() {
+    for file in [FIRST, FORK] {
+        let s = opened_small_save(&std::fs::read(file).unwrap());
+        // and are saved again in the kind of today
+        let mut again = Vec::new();
+        super::save::save_small(&s, None, &mut again).unwrap();
+        super::save::check(Cursor::new(&again), None).unwrap();
+        super::save::load(&again[..], Storage::Compressed).unwrap();
+    }
 }
 
 #[test]
-#[ignore = "writes the file of a_small_save_of_the_first_version_opens"]
-fn write_the_first_small_save() {
+#[ignore = "writes the file of a_small_save_opens_in_every_later_version"]
+fn write_the_small_save_of_today() {
     let ranges = ["KK,JTs,A5s", "QQ,AJs,T9s", "99,KQs,65s"];
     let c = cfg("KsKd4c7h", ranges, 30.0, [60.0, 90.0, 75.0], "66", "");
-    let (s, e) = solve(c, 30, Storage::Compressed, true, Algorithm::Dcfr);
+    let (mut s, _) = solve(c, 10, Storage::Compressed, true, Algorithm::Dcfr);
+    let stats = serde_json::json!({
+        "cbet": [60, 50, 40], "fold_to_bet": [55, 50, 55], "raise_bet": 8, "donk": 10
+    });
+    let stats = serde_json::from_value(stats).unwrap();
+    s.lock_profile(0, &stats, Some(2)).unwrap();
+    for _ in 0..20 {
+        s.iterate();
+    }
+    let e = s.exploitability().1.iter().sum::<f64>() / 3.0 / 30.0 * 100.0;
     let mut file = Vec::new();
     super::save::save_small(&s, Some(e), &mut file).unwrap();
     println!("{e}% of the pot, {} bytes", file.len());
-    std::fs::write(FIRST, file).unwrap();
+    std::fs::write(TODAY, file).unwrap();
 }

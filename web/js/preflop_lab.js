@@ -2786,9 +2786,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <label data-tip="How often they bet the flop as the preflop raiser when nobody has bet yet.">c-bet flop % <input id="pfe-cb0" type="number" min="0" max="100"></label>
         <label data-tip="How often they bet the turn when they still have the initiative and nobody has bet: after their flop bet was called, or after the flop was checked through.">turn barrel % <input id="pfe-cb1" type="number" min="0" max="100"></label>
         <label data-tip="How often they bet the river when they still have the initiative and nobody has bet.">river barrel % <input id="pfe-cb2" type="number" min="0" max="100"></label>
-        <label data-tip="How often they fold to a bet of the usual size on the flop, about 40% of the pot. They fold more to a bigger bet and less to a smaller one. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet flop % <input id="pfe-fb0" type="number" min="0" max="100"></label>
-        <label data-tip="How often they fold to a bet of the usual size on the turn, about 55% of the pot. They fold more to a bigger bet and less to a smaller one. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet turn % <input id="pfe-fb1" type="number" min="0" max="100"></label>
-        <label data-tip="How often they fold to a bet of the usual size on the river, about half the pot. They fold more to a bigger bet and less to a smaller one. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet river % <input id="pfe-fb2" type="number" min="0" max="100"></label>
+        <label data-tip="How often they fold to a bet of the usual size on the flop, about 40% of the pot. They fold more to a bigger bet and less to a smaller one, and more while three players are in. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet flop % <input id="pfe-fb0" type="number" min="0" max="100"></label>
+        <label data-tip="How often they fold to a bet of the usual size on the turn, about 55% of the pot. They fold more to a bigger bet and less to a smaller one, and more while three players are in. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet turn % <input id="pfe-fb1" type="number" min="0" max="100"></label>
+        <label data-tip="How often they fold to a bet of the usual size on the river, about half the pot. They fold more to a bigger bet and less to a smaller one, and more while three players are in. An all-in counts as half its size, a raise of their own bet as about a quarter of it.">fold vs bet river % <input id="pfe-fb2" type="number" min="0" max="100"></label>
         <label data-tip="How often they fold to a bet as big as the pot, all streets together. It says how much they mind the size: the same number as above for a player who does not look at it, a much higher one for a player who only pays off small bets. Leave empty to react like most players.">fold vs pot-size bet % <input id="pfe-fbp" type="number" min="0" max="100"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they raise a bet of the usual size, on any street. Of the hands they go on with, the same part raises against every size. Their strongest hands raise first.">raise vs bet % <input id="pfe-rvb" type="number" min="0" max="100" step="0.5"></label>
         <label data-tip="How often they bet first into the player who made the last bet or raise, before that player has checked. One number for all streets.">lead % <input id="pfe-lead" type="number" min="0" max="100"></label>
@@ -3932,12 +3932,26 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     paintGridText(document.getElementById('pfl-paint'));
   }
 
+  /** What a flop takes along for the player models in Browse, for the players
+   *  who see it, first to act first: the model after the flop of each seat that
+   *  has one, and who of them comes with the initiative. */
+  function flopModels(positions) {
+    const modelAt = pos => {
+      const seat = canon.on ? null : S.model?.seats[S.positions.indexOf(pos)];
+      return seat?.mode === 'ruled' && seat.postflop ? { name: seat.label, stats: seat.postflop } : null;
+    };
+    const raiser = takenSteps(S.cursor.length).findLast(st => st.kind === 'raise' || st.kind === 'jam')?.pos;
+    const at = positions.indexOf(raiser);
+    return { villains: positions.map(modelAt), aggressor: at < 0 ? null : at };
+  }
+
   els.exportBtn.addEventListener('click', async () => {
     if (S.view && S.view.exportable3 && !canon.on) {
       try {
         const ex = await api.pfExport3(S.cursor);
         // a game from before the seat was renamed still answers "MP"
         ex.positions = ex.positions.map(pos => seatNameAt(S.positions, pos));
+        Object.assign(ex, flopModels(ex.positions));
         await onExport3?.(ex);
       } catch (e) { toast(e.message, true); }
       return;
@@ -3960,19 +3974,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       ex.segments = steps
         .filter(st => st.kind !== 'fold')
         .map(st => ({ pos: shown(st.pos), label: st.label }));
-      // carry each flop player's postflop profile (if the seat is modeled)
-      // and who arrives with the initiative, for villain locks in Browse
-      const profFor = pos => {
-        if (canon.on) return null;
-        const k = S.positions.indexOf(pos);
-        const sm = k >= 0 && S.model ? S.model.seats[k] : null;
-        return sm && sm.mode === 'ruled' && sm.postflop
-          ? { name: sm.label, stats: sm.postflop } : null;
-      };
-      ex.villains = { oop: profFor(ex.oop_pos), ip: profFor(ex.ip_pos) };
-      let lastAggr = null;
-      steps.forEach(st => { if (st.kind === 'raise' || st.kind === 'jam') lastAggr = st.pos; });
-      ex.aggressor = lastAggr === ex.oop_pos ? 0 : lastAggr === ex.ip_pos ? 1 : null;
+      Object.assign(ex, flopModels([ex.oop_pos, ex.ip_pos]));
       await onExport(ex, lineText);
     } catch (e) { toast(e.message, true); }
   });

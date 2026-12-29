@@ -2,13 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.104.0 - 2026-12-29
+## 1.105.0 - 2026-12-29
 
 - Practice: a new flop for every hand. The box "After the flop" (before: "The solve you have open") now has two more choices. "The flop": ALWAYS NEW, or the flop you have open. "The line": the spot you have open, or any line of the game in the Preflop Lab that two players take to the flop, such as "BB 3-bets, BTN calls", the most common first.
 - GTOpen solves the next flop while you play the hand before, so only the first one takes a moment. Without a graphics card a flop can take minutes: you then play more hands on the same flop, and the line under the title says when the next one is ready. The bet sizes are the ones in Setup.
 - A hand of a Preflop Lab line shows the whole table and how it came to the flop. At the end HOW IT WENT also says on which kind of flop most of your loss was, when there is one.
 - SHOW IN BROWSE opens the flop of the hand. The flops of a round are not saved: they go when the round ends, when you open another spot, or when you have not played for 20 minutes. Any solve you start comes first.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.104.0 - 2026-12-29
+
+- Browse, three players: "Play as model". Give players a type in the Preflop Lab, such as a nit or a whale, solve, and send a flop that three players see to postflop. In Browse, press the button with the player's name, for one, two or all three of them. They then play every decision after the flop as their type does. RE-SOLVE finds how the others should play against them, and EXPLOIT shows the best reply at once.
+- A model folds more while all three players are still in, as real players do: in 8 million online hands they folded to a bet of about half the pot 64 to 75% of the time then, against 44 to 54% with two players left.
+- SAVE keeps the models that are on. A three-player solve saved from now on does not open in an older GTOpen; older saves open as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 478).
 
 ## 1.103.0 - 2026-12-29
 

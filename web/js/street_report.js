@@ -675,7 +675,9 @@ export function settledOf(list, trust = null, history = null) {
 /** The model a player was given last ("Profile locks · IP = Whale", newest
  *  first), null when the edits do not reach back that far. */
 function modelName(history, player) {
-  const start = `Profile locks · ${['OOP', 'IP'][player]}`;
+  const seat = ['OOP', 'IP'][player];
+  if (!seat) return null;
+  const start = `Profile locks · ${seat}`;
   const last = (history?.undo || []).find(l => l === start || l.startsWith(`${start} = `));
   return last?.slice(start.length + 3) || null;
 }

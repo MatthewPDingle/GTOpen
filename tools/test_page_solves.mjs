@@ -406,7 +406,7 @@ async function round(pick) {
 // ----- a new flop for every hand of the open spot: waited for, played, and the same one again while the next is not ready -----
 {
   const pickNew = async r => { await until('new flops are offered', () => /ALWAYS NEW/.test(r.says())); await r.el.querySelectorAll('[data-k="flop"]')[0].click(); };
-  level = 67;
+  level = 68;
   flops.next = [{ wait: { board: 'QhTh6h', seconds: 1, left: 3 } }, { flop: 'QhTh6h' }, { flop: 'QhTh6h', next: { left: 130 } }, { flop: 'KsQd4d' }];
   const waiting = [];
   const r = await round(async x => { await pickNew(x); const look = setInterval(() => { if (/first flop/.test(x.says())) { waiting.push(x.says()); clearInterval(look); } }, 5); });
