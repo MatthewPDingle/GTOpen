@@ -324,6 +324,7 @@ impl OwnTree {
             add_allin: self.add_allin,
             max_raises: self.max_raises,
             carry_aggressor_through_checks: None,
+            single_action_rows: None,
             icm: None,
             side_gains: None,
             seven_deuce: None,

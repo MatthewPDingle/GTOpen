@@ -448,8 +448,12 @@ pub(crate) fn capped(cap_gb: Option<f64>, draw: impl Fn(u32) -> ExampleInputs) -
 }
 
 /// Estimated GPU memory of an example's tree, in bytes.
+/// Uses the legacy single-action row layout so capped pool draws (generators
+/// v2–v4 and mixes) stay deterministic for upload verification across versions.
 pub fn estimated_vram_bytes(ex: &ExampleInputs) -> u64 {
-    crate::Spot::new(ex.spot_config())
+    let mut cfg = ex.spot_config();
+    cfg.tree.single_action_rows = Some(true);
+    crate::Spot::new(cfg)
         .map(|s| s.vram_estimate_bytes())
         .unwrap_or(u64::MAX)
 }

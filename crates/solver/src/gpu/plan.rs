@@ -574,7 +574,7 @@ impl GpuPlan {
         for (ni, node) in spot.tree.nodes.iter().enumerate() {
             node_player[ni] = node.player as i32;
             node_na[ni] = node.num_children as i32;
-            if node.kind == KIND_ACTION && reached[ni] {
+            if node.has_data() && reached[ni] {
                 let p = node.player as usize;
                 let used = if own_river && node.street >= 2 {
                     &mut river_elements[p]

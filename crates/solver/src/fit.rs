@@ -689,6 +689,9 @@ impl Solver {
     /// iterations, however fast the bounty settles.
     pub(crate) fn reset_node_average(&mut self, idx: u32) {
         let node = &self.spot.tree.nodes[idx as usize];
+        if !node.has_data() {
+            return;
+        }
         let p = node.player as usize;
         let n = node.num_children as usize * self.spot.hands[p].len();
         let zeros = vec![0f32; n];

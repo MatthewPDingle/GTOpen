@@ -101,7 +101,7 @@ fn postflop_resume_state() {
                     let plan = GpuPlan::build(&spot, iso);
                     let mut inactive = 0;
                     for (idx, node) in spot.tree.nodes.iter().enumerate() {
-                        if node.kind == KIND_ACTION && plan.cfv_slot[idx] == u32::MAX {
+                        if node.has_data() && plan.cfv_slot[idx] == u32::MAX {
                             inactive += 1;
                             // Signed zero is an exact initial bit pattern, not an absent value.
                             if !warm && storage == Storage::F32 && inactive % 23 == 1 {
