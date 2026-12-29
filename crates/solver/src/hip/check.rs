@@ -854,6 +854,12 @@ pub fn report(timed: bool, say: &mut dyn FnMut(&str)) -> bool {
         say("RESULT: FAIL (no AMD card in use)");
         return false;
     }
+    // (without them the Preflop Lab's games look wrong, and it is not the card)
+    if !crate::files::shipped("cache/leaf_net_v4.bin").exists() {
+        say("  GTOpen's `cache` folder is not here: start this in GTOpen's own folder");
+        say("RESULT: FAIL (files of GTOpen are missing, the card was not tried)");
+        return false;
+    }
     let libraries = libraries();
     say("libraries:");
     for line in &libraries.tried {
