@@ -287,6 +287,16 @@ try {
   assert.deepEqual(segPlayer.children.map(b => b.textContent), seats);
   assert.ok(segPlayer.children[3].classList.contains('active'));
   assert.equal(why.style.display, 'none');
+  // WHY is there for three players and not for four
+  assert.match(browse.whyBlock(), /two and three players only/);
+  const three = Object.assign(Object.create(Browser.prototype), browse, {
+    seats: seats.slice(0, 3), player: 2,
+    view: { ...browse.view, player: 2, players: browse.view.players.slice(0, 3), live: [true, true, true] },
+  });
+  three.syncSegs();
+  assert.equal(why.style.display, '');
+  browse.syncSegs();
+  assert.equal(why.style.display, 'none');
   assert.equal(browse.oppLabel(3), 'SB, BB and CO');
   assert.equal(browse.canPickHands(), true);
   browse.serverLevel = 46;

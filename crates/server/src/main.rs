@@ -56,6 +56,7 @@ mod sweep;
 mod time_left;
 mod version;
 mod why;
+mod why_three;
 
 #[cfg(all(test, feature = "gpu"))]
 mod card_lock_tests;

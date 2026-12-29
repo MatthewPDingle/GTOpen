@@ -10,6 +10,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your older three-player saves open as before. An older GTOpen cannot open a save where the players have different sizes.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 499).
 
+## 1.112.0 - 2026-12-29
+
+- WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
+- Point at a hand for the numbers. For each way it can go you see how often it happens, what the bet makes, what a check would have made against the same hands, and what that adds. Below that it says how often you are ahead, or how often a better hand folds, and what the others mostly have. The HANDS tab shows this for every combo, and the WHY tab has one line per kind of hand.
+- With three players a bet is not called value or a bluff. When one player folds and the other calls, both earned the bet its money together.
+- A bet or a check that is made less than 5% of the time has no WHY with three players, because the play after it was never solved. WHY then says who hardly ever does it.
+- WHY facing a bet, with two players and with three: a hand that always folds now reads "Folding is best". Before, it could read "Raising is better", because only the raise and the call were compared. And two actions are called the same only where they are close for the size of the pot.
+- Turns and rivers take a second or two. A big flop can take up to a minute the first time, and coming back to it is instant. On the very biggest flops, where Browse has no EVs either, WHY works from the turn on.
+- My Hands and Practice have WHY for two players only, as before. Four players have no WHY yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 504).
+
+## 1.111.2 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.
+- Games where three or more players see many pots take as long as before. Nothing changes on Windows and Linux PCs.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 500).
+
 ## 1.111.1 - 2026-12-29
 
 - The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.

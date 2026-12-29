@@ -22,6 +22,11 @@
 //! AVX2 is used when the processor has it: wider vectors over the same hero
 //! lanes, with no fused multiply-add and no reordering, so the numbers do
 //! not depend on the processor.
+//!
+//! On ARM the loops above already compile to NEON, but read and write every
+//! sum again for each opponent class. [`neon`] keeps a block of hero classes
+//! in registers over all opponent classes instead: the same products added in
+//! the same order, so again the same bits.
 
 use super::equity::NUM_CLASSES;
 
@@ -84,6 +89,9 @@ pub(crate) fn shares(reach: &[f32], a_t: &[f32], b_t: &[f32]) -> ([f32; N], [f32
         unsafe { shares_avx2(reach, a_t, b_t, &mut out.0, &mut out.1) };
         return out;
     }
+    #[cfg(target_arch = "aarch64")]
+    neon::shares(reach, a_t, b_t, &mut out.0, &mut out.1);
+    #[cfg(not(target_arch = "aarch64"))]
     shares_portable(reach, a_t, b_t, &mut out.0, &mut out.1);
     out
 }
@@ -100,6 +108,7 @@ unsafe fn shares_avx2(
     shares_portable(reach, a_t, b_t, out_a, out_b);
 }
 
+#[cfg_attr(target_arch = "aarch64", allow(dead_code))] // there only the tests compare with it
 #[inline(always)]
 fn shares_portable(
     reach: &[f32],
@@ -189,6 +198,9 @@ pub(crate) fn conditioned_shares(
         unsafe { conditioned_avx2(reach, w_t, a_t, b_t, &mut out.0, &mut out.1, &mut out.2) };
         return out;
     }
+    #[cfg(target_arch = "aarch64")]
+    neon::conditioned(reach, w_t, a_t, b_t, &mut out.0, &mut out.1, &mut out.2);
+    #[cfg(not(target_arch = "aarch64"))]
     conditioned_portable(reach, w_t, a_t, b_t, &mut out.0, &mut out.1, &mut out.2);
     out
 }
@@ -207,6 +219,7 @@ unsafe fn conditioned_avx2(
     conditioned_portable(reach, w_t, a_t, b_t, norm, sum_a, sum_b);
 }
 
+#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 #[inline(always)]
 fn conditioned_portable(
     reach: &[f32],
@@ -229,6 +242,141 @@ fn conditioned_portable(
             sum_a[h] += d * a[h] as f64;
             sum_b[h] += d * b[h] as f64;
         }
+    }
+}
+
+/// The same sums on ARM, where every 64-bit processor has NEON.
+#[cfg(target_arch = "aarch64")]
+pub(crate) mod neon {
+    use std::arch::aarch64::*;
+
+    use super::N;
+
+    /// Vectors of four sums `class_sums` keeps in registers (of 32).
+    const F32_BLOCK: usize = 14;
+    /// The same for `conditioned`, where each takes six registers.
+    const F64_BLOCK: usize = 3;
+    // both leave exactly the last hero class to the scalar loops
+    const _: () = assert!((N - 1).is_multiple_of(4 * F32_BLOCK));
+    const _: () = assert!((N - 1).is_multiple_of(4 * F64_BLOCK));
+
+    /// The opponent classes with any reach, in order, with where their row of
+    /// the tables starts.
+    fn present<'a>(reach: &[f32], rows: &'a mut [(usize, f32); N]) -> &'a [(usize, f32)] {
+        let mut n = 0;
+        for (j, &r) in reach.iter().enumerate().take(N) {
+            rows[n] = (j * N, r);
+            n += usize::from(r != 0.0);
+        }
+        &rows[..n]
+    }
+
+    pub(super) fn shares(
+        reach: &[f32],
+        a_t: &[f32],
+        b_t: &[f32],
+        out_a: &mut [f32; N],
+        out_b: &mut [f32; N],
+    ) {
+        let mut rows = [(0, 0.0); N];
+        let rows = present(reach, &mut rows);
+        class_sums(rows, a_t, 0.0, out_a);
+        class_sums(rows, b_t, 0.0, out_b);
+    }
+
+    /// For every hero class `h`: `start` plus `r * t[row + h]` over `rows`, in
+    /// their order. Each row is (where it starts in `t`, r).
+    pub(crate) fn class_sums(rows: &[(usize, f32)], t: &[f32], start: f32, out: &mut [f32; N]) {
+        assert!(rows
+            .iter()
+            .all(|&(row, _)| t.get(row..).is_some_and(|r| r.len() >= N)));
+        let (blocks, last) = out.as_chunks_mut::<{ 4 * F32_BLOCK }>();
+        for (b, block) in blocks.iter_mut().enumerate() {
+            let h = b * 4 * F32_BLOCK;
+            // SAFETY: NEON is part of every aarch64 processor this builds for.
+            // Every row has N values from its start (checked above) and
+            // h + 4 * F32_BLOCK <= N; the block holds 4 * F32_BLOCK sums.
+            unsafe {
+                let mut sums = [vdupq_n_f32(start); F32_BLOCK];
+                for &(row, r) in rows {
+                    let values = t.as_ptr().add(row + h);
+                    for (k, sum) in sums.iter_mut().enumerate() {
+                        let product = vmulq_n_f32(vld1q_f32(values.add(4 * k)), r);
+                        *sum = vaddq_f32(*sum, product);
+                    }
+                }
+                for (k, &sum) in sums.iter().enumerate() {
+                    vst1q_f32(block.as_mut_ptr().add(4 * k), sum);
+                }
+            }
+        }
+        last[0] = rows
+            .iter()
+            .fold(start, |s, &(row, r)| s + r * t[row + N - 1]);
+    }
+
+    pub(super) fn conditioned(
+        reach: &[f32],
+        w_t: &[f32],
+        a_t: &[f32],
+        b_t: &[f32],
+        norm: &mut [f64; N],
+        sum_a: &mut [f64; N],
+        sum_b: &mut [f64; N],
+    ) {
+        assert!(w_t.len() == N * N && a_t.len() == N * N && b_t.len() == N * N);
+        let mut rows = [(0, 0.0); N];
+        let rows = present(reach, &mut rows);
+        for h in (0..N - 1).step_by(4 * F64_BLOCK) {
+            // SAFETY: NEON as above. `present` starts every row at j * N with
+            // j < N, the tables hold N * N values, and h + 4 * F64_BLOCK < N.
+            unsafe {
+                let zero = [vdupq_n_f64(0.0); 2];
+                let mut n = [zero; F64_BLOCK];
+                let mut a = [zero; F64_BLOCK];
+                let mut b = [zero; F64_BLOCK];
+                for &(row, r) in rows {
+                    let r = r as f64;
+                    for k in 0..F64_BLOCK {
+                        let at = row + h + 4 * k;
+                        let w = widened(w_t.as_ptr().add(at));
+                        let (va, vb) =
+                            (widened(a_t.as_ptr().add(at)), widened(b_t.as_ptr().add(at)));
+                        for half in 0..2 {
+                            let d = vmulq_n_f64(w[half], r);
+                            n[k][half] = vaddq_f64(n[k][half], d);
+                            a[k][half] = vaddq_f64(a[k][half], vmulq_f64(d, va[half]));
+                            b[k][half] = vaddq_f64(b[k][half], vmulq_f64(d, vb[half]));
+                        }
+                    }
+                }
+                for (out, sums) in [(&mut *norm, n), (&mut *sum_a, a), (&mut *sum_b, b)] {
+                    for (k, sum) in sums.iter().enumerate() {
+                        vst1q_f64(out.as_mut_ptr().add(h + 4 * k), sum[0]);
+                        vst1q_f64(out.as_mut_ptr().add(h + 4 * k + 2), sum[1]);
+                    }
+                }
+            }
+        }
+        let (mut n, mut a, mut b) = (0f64, 0f64, 0f64);
+        for &(row, r) in rows {
+            let at = row + N - 1;
+            let d = r as f64 * w_t[at] as f64;
+            n += d;
+            a += d * a_t[at] as f64;
+            b += d * b_t[at] as f64;
+        }
+        (norm[N - 1], sum_a[N - 1], sum_b[N - 1]) = (n, a, b);
+    }
+
+    /// Four values from `p` on, as f64.
+    ///
+    /// # Safety
+    /// `p` must be good for reading four values.
+    #[inline(always)]
+    unsafe fn widened(p: *const f32) -> [float64x2_t; 2] {
+        let v = vld1q_f32(p);
+        [vcvt_f64_f32(vget_low_f32(v)), vcvt_high_f64_f32(v)]
     }
 }
 
