@@ -26,6 +26,9 @@ PREDICT = {
 }
 MIN_HANDS = 100
 PRIOR = 100.0
+# 3-bettors facing a 4-bet: rare, and the types differ far more than in other
+# spots (7 to 52% folds), so the stake pool pulls less.
+PRIOR_4BET = 25.0
 
 class Grouping:
     """A reusable classifier; training never receives validation-player rows."""
@@ -184,10 +187,11 @@ def choose_k(players):
 
 def make_model(stake,label,c,pool,source):
     adjustments=[]
-    def rate(key,out): return round(100*fraction(c,key,out,pool,PRIOR),2)
+    def rate(key,out,prior=PRIOR): return round(100*fraction(c,key,out,pool,prior),2)
     stats=dict(vpip=rate('vpip','yes'),pfr=rate('pfr','yes'),
                threebet=rate('pre/raise','raise'),squeeze=rate('pre/squeeze','raise'),
                fold_to_3bet=rate('pre/3bet_raiser','fold'),fourbet=rate('pre/3bet_raiser','raise'),
+               fold_to_4bet=rate('pre/4bet_3bettor','fold',PRIOR_4BET),
                open_raise=rate('pre/open','raise'),open_limp=rate('pre/open','call'),
                iso_raise=rate('pre/limps','raise'),limp_behind=rate('pre/limps','call'),
                cont_vs_raise=rate('pre/raise',['call','raise']),cont_squeeze=rate('pre/squeeze',['call','raise']),
@@ -218,12 +222,12 @@ def make_model(stake,label,c,pool,source):
                            'Position/stack details are retained in the study; current archetype inputs pool positions and stacks.',
                            'Raise/bet min/max choices approximate observed size bands and depend on the configured menu.',
                            'Ante-game measurements are not a validated no-ante or live-casino population.'],
-            'opportunities':{key:n(c,key) for key in list(PREDICT)+['vpip','pfr']+['size/raise/'+b for b in ['2.5','3.5','5','999']]},
-            'low_sample_fields':[key for key in PREDICT if n(c,key)<500]}
+            'opportunities':{key:n(c,key) for key in list(PREDICT)+['pre/4bet_3bettor','vpip','pfr']+['size/raise/'+b for b in ['2.5','3.5','5','999']]},
+            'low_sample_fields':[key for key in [*PREDICT,'pre/4bet_3bettor'] if n(c,key)<500]}
     note=(f"CoinPoker {stake} · {label}. HHDealer {source['date_from']}–{source['date_to']}; "
           f"7-max ante tables, 5–7 players dealt. {source['players']:,} player names / {source['player_hands']:,} player-hands. "
           f"VPIP/PFR/3-bet {stats['vpip']:.1f}/{stats['pfr']:.1f}/{stats['threebet']:.1f}%; "
-          f"fold to flop bet {post['fold_to_bet'][0]:.1f}%. Opportunity-weighted, smoothed toward the stake pool. "
+          f"3-bets given up to a 4-bet {stats['fold_to_4bet']:.1f}%; fold to flop bet {post['fold_to_bet'][0]:.1f}%. Opportunity-weighted, smoothed toward the stake pool. "
           "2025 sample; positions/stacks pooled. Hand-range ordering and size-menu mapping remain model assumptions. "
           + ("Sparse fields borrow pool estimates. " if source['low_sample_fields'] else '')
           + "Full sample counts and validation: docs/coinpoker_models.md.")
@@ -255,7 +259,7 @@ def fit_stake(path):
     trainpool=merge(players[p][0] for p in trainids)
     source=dict(site='CoinPoker',stakes=stake,format='7-max ante / 5–7 dealt',date_from=min(data['dates']),date_to=max(data['dates']),
                 unique_hands=data['audit']['accepted'],players=len(players),type='pool',version='2026-09-08-v1')
-    source['version']='2026-09-08-v2'
+    source['version']='2026-12-29-v3'
     context_validation=context.select(players)
     models=[make_model(stake,'Pool',pool,pool,source)]
     models[0]['stats']['dataset']=context.export(pool,pool,context_validation)

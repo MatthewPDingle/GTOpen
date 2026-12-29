@@ -47,8 +47,9 @@ assert.equal('fold_to_pot' in editPostflopBoxes(measured, {}, { ...boxes, foldPo
 // what the empty box says is what the server plays: the same numbers
 const rust = readFileSync(new URL('../crates/solver/src/query.rs', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../web/js/postflop_context.js', import.meta.url), 'utf8');
-for (const name of ['USUAL_BET', 'SIZE_SENSE', 'RAISE_COUNTS', 'ALL_IN_COUNTS']) {
-  const there = rust.match(new RegExp(`const ${name}: [^=]+ = ([^;]+);`)), here = page.match(new RegExp(`const ${name} = ([^;]+);`));
+const three = readFileSync(new URL('../crates/solver/src/multiway/profile.rs', import.meta.url), 'utf8');
+for (const name of ['USUAL_BET', 'SIZE_SENSE', 'RAISE_COUNTS', 'ALL_IN_COUNTS', 'THREE_LEFT']) {
+  const there = (name === 'THREE_LEFT' ? three : rust).match(new RegExp(`const ${name}: [^=]+ = ([^;]+);`)), here = page.match(new RegExp(`const ${name} = ([^;]+);`));
   assert.deepEqual(JSON.parse(here[1]), JSON.parse(there[1]), name);
 }
 assert.equal(Math.round(usualFoldToPot([45, 45, 45])), 63);
