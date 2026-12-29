@@ -62,6 +62,10 @@ def replay(h, pool, players):
     names = h.get('players') or [None] * n
     if len(names) != n:
         names = [None] * n
+    # With two players the format lists blinds and antes the other way round:
+    # player i posts entry "not i" (pokerkit, get_effective_blind_or_straddle).
+    if n == 2:
+        blinds, antes = blinds[::-1], antes[::-1]
     left = [float(s) - float(a) - float(b) for s, a, b in zip(stacks, antes, blinds)]
     put = [float(b) for b in blinds]
     pot = sum(put) + sum(float(a) for a in antes)
