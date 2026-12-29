@@ -6,6 +6,32 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - On Apple silicon you can try solving two-player flops and turns on the Mac's graphics processor. This needs the [experimental Metal build](docs/metal.md). The downloadable app and normal launcher still solve on the processor.
 
+## 1.111.1 - 2026-12-29
+
+- The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
+- These player types are now counted from hands with three or more players only. The LAG limps less and the whale folds a little more; the nit, the tight-passive player, the TAG and the fish stay almost the same. READ THE PLAYER in Practice uses the new numbers too.
+- A player already in a seat keeps the old numbers: pick it from the list again, then solve again. Refreshing the page is enough, no restart. Thanks to gag0712, who found the mistake and counted 8 million hands again (pull request 509).
+
+## 1.111.0 - 2026-12-29
+
+- Practice works with three players. Open a solved three-player spot, go to PRACTICE and under "After the flop" pick your seat, or ANY to be dealt all three. The solve plays the other two with its own cards, and after each of your decisions you see how often it makes each play with your hand and what the others give up. Hands that go to showdown with a side pot are paid out the right way.
+- Every hand of a three-player solve is on the board of that solve. A new flop every hand stays for two players, and the page says so.
+- A seat that plays a player model is not dealt, because there is no answer to learn in it: ANY gives you one of the others. A decision you locked is played as you locked it and is not asked.
+- ODDS is there too, as in My Hands: with two opponents left it shows your equity against both, and how often both fold to a bet. MDF is left out for a bet made against two players, because no player has to defend against it alone. When one of the two is all-in there are no odds for a bluff, here and in My Hands, because no bet can win the whole pot at once. WHY and DRILL HERE are still for two players only.
+- On a very big three-player flop, working out what a flop play is worth takes too long to wait for. Your flop answers are then judged by how often the solve makes the play with your cards, with no price, and the page says so. The turn and river have their prices as usual.
+- On a phone held upright, the two other players at a table of three no longer cover the edges of the board.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 503).
+
+## 1.110.0 - 2026-12-29
+
+- Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
+- Barrel paths with three players asks who calls the bet: one of the other two, or both. The rivers that follow are read for that case.
+- A player who has folded shows as "folded".
+- The report is read from the solve that is open, once it has finished or you stopped it. That takes a few seconds, on a very big flop a little longer.
+- Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+- Barrel paths, with two players too: "Every hand" can be picked again. It jumped back to one kind of hand.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 506).
+
 ## 1.109.3 - 2026-12-29
 
 - In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.

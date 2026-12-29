@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict';
 import {
   leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, solveHand, preflopHand, endingOf,
-  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle, roughSolve, ROUGH_PCT,
+  leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle, roughSolve, ROUGH_PCT, solveNames, solveTurn, versus,
 } from '../web/js/practice_deck.js';
 import { namedLines, lineSpot, atTable, leftWords, sameFlopWords, flopWords } from '../web/js/practice_flops.js';
 import { leaksOf } from '../web/js/hand_leaks.js';
 import { replayFrames } from '../web/js/hand_replay.js';
-import { timeline } from '../web/js/hand_words.js';
-import { decisionNotes, decisionRows } from '../web/js/hand_panel.js';
+import { timeline, sizedDecision } from '../web/js/hand_words.js';
+import { decisionNotes, decisionRows, handPanel } from '../web/js/hand_panel.js';
+import { oddsOf } from '../web/js/hand_odds.js';
 
 const near = (a, b, what) => assert.ok(Math.abs(a - b) < 1e-6, `${what || ''} ${a} is not ${b}`);
 const POS = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], CO = 2, BB = 5;
@@ -133,6 +134,105 @@ assert.equal(hand.hero, 1); assert.equal(hand.button, -1); assert.deepEqual(hand
 assert.equal(question(hand), 'Your move.');
 assert.deepEqual(buttonsOf(hand, { street: 0, actions: [{ kind: 'check' }, { kind: 'bet', amount: 1.815 }, { kind: 'bet', amount: 4.125 }, { kind: 'bet', amount: 97.5 }] }).map(b => [b.word, b.tag, b.key]),
   [['CHECK', '', 'C'], ['BET', '33%', '1'], ['BET', '75%', '2'], ['ALL-IN', '', 'A']]);
+
+// ------------------------------------------- a solve with three players --
+{
+  const three = { hero: 2, cards: ['KsQs', 'AhJh', '7c7d'], positions: ['SB', 'BB', 'BTN'], stacks: [40, 97, 90], start: 30 };
+  const FLOP = ['Qs', 'Th', '6h'];
+  let line = [act(0, 0, 1, ['check', 0], ['bet', 15]), act(0, 1, 1, ['fold', 0], ['call', 15])];
+  let h = solveHand(three, line, FLOP);
+  // round the table: the last to act, then the others as they act
+  assert.deepEqual(h.seats.map(s => [s.pos, s.stack]), [['BTN', 100], ['SB', 50], ['BB', 107]]);
+  assert.deepEqual([h.n, h.hero, h.button, h.cards.join('')], [3, 0, 0, '7c7d']);
+  let fr = replayFrames(h).at(-1);
+  near(fr.pot + fr.put.reduce((a, b) => a + b), 60); assert.deepEqual(fr.stacks, [90, 25, 82]);
+  assert.equal(question(h), 'SB bets 15, BB calls. Your move.', 'what both did, not only the last one');
+  const D = { street: 0, board: FLOP, pot: 60, freqs: [0.6, 0.3, 0.1], mine: [0.5, 0.5, 0], held: 1, evs: [0, 0.01, -4], eq: 0.25, ends: [true, false, false], folds: [null, null, 0.2],
+    actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 15 }, { kind: 'raise', label: 'All-in 90', amount: 90 }] };
+  assert.equal(spotWords(answered(h, D, 1)), 'SB bets 15, BB calls', 'the pot has the call in it: not what the bet was made into');
+  // the price of the call; MDF is one player's defending against one bettor
+  assert.deepEqual(plainOdds(h, D), ['Pot odds 20%: 15 to call ÷ 75, the pot after your call.']);
+  let o = oddsOf(answered(h, D, 1), 0, graded(D, 1));
+  assert.deepEqual(o.rows.map(r => r.key), ['odds', 'eq', 'eqr', 'net'], 'no MDF against two');
+  assert.match(o.rows[1].text, /against what SB bets with and what BB has/);
+  // a fold after the bet leaves two players, but the bet was made against two
+  h = solveHand(three, [line[0], act(0, 1, 0, ['fold', 0])], FLOP);
+  assert.equal(question(h), 'SB bets 15, BB folds. Your move.');
+  assert.equal(spotWords(answered(h, D, 1)), 'SB bets 15, BB folds');
+  assert.equal(plainOdds(h, D).length, 1);
+  o = oddsOf(answered(h, D, 1), 0, graded(D, 1));
+  assert.deepEqual(o.rows.map(r => r.key), ['odds', 'eq', 'eqr', 'net']);
+  // on the next street the two of them are alone, and MDF is back
+  line = [line[0], act(0, 1, 0, ['fold', 0]), act(0, 2, 1, ['fold', 0], ['call', 15]), { kind: 'card' }, act(1, 0, 1, ['check', 0], ['bet', 20])];
+  h = solveHand(three, line, [...FLOP, '2c']);
+  assert.equal(question(h), 'SB bets 20. Your move.');
+  assert.equal(plainOdds(h, { ...D, street: 1 }).length, 2);
+
+  // a raise over a raise: its share of the pot is the same in the list and in the line
+  {
+    const steps = [act(0, 0, 0, ['check', 0]), act(0, 1, 1, ['check', 0], ['bet', 10]), act(0, 2, 1, ['fold', 0], ['call', 10]), act(0, 0, 2, ['fold', 0], ['call', 10], ['raise', 40])];
+    const got = { ...D, pot: 90, actions: [{ kind: 'fold', label: 'Fold', amount: 0 }, { kind: 'call', label: 'Call', amount: 30 }, { kind: 'raise', label: 'Raise 97', amount: 97 }] };
+    const { lead, d } = solveTurn({ ...three, hero: 1 }, steps, got);
+    assert.equal(d.actions[1].amount, 40, 'as the two-player solve gives a call');
+    const x = answered(lead, d, 2), e = timeline(x).at(-1);
+    near(replayFrames(x).at(-1).share, 57 / 120);
+    assert.equal(sizedDecision(graded(d, 2), e).actions[2].label, 'Raise 97 (48%)');
+    assert.equal(solveTurn({ hero: 0, cards: ['KsQs', 'AhJh'], stack: 90, start: 30 }, [], got).d, got, 'two players: as it came');
+  }
+
+  // a bluff into two needs both to fold
+  h = solveHand(three, [act(0, 0, 0, ['check', 0]), act(0, 1, 0, ['check', 0])], FLOP);
+  assert.equal(question(h), 'SB checks, BB checks. Your move.');
+  const B = { ...D, pot: 30, freqs: [0.5, 0.5], mine: [0.5, 0.5], evs: [5, 5], eq: 0.2, ends: [false, false], folds: [null, 0.3], actions: [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 15 (50%)', amount: 15 }] };
+  assert.match(plainOdds(h, B)[0], /^Bet 15: a bluff needs both players to fold 33% of the time/);
+  const nine = { ...three, cards: ['KsQs', 'AhJh', '9c8c'] };
+  h = solveHand(nine, [act(0, 0, 0, ['check', 0]), act(0, 1, 0, ['check', 0])], FLOP);
+  o = oddsOf(answered(h, B, 1), 0, graded(B, 1));
+  assert.match(o.head, /folds from SB and BB/); assert.match(o.rows[0].text, /SB and BB both fold 30%/);
+  // 40% of a pot three play for is more than a share of it: no bluff
+  assert.equal(oddsOf(answered(h, B, 1), 0, graded({ ...B, eq: 0.4 }, 1)), null);
+  // nobody can bluff a player who is all-in
+  h = solveHand(nine, [act(0, 0, 1, ['check', 0], ['bet', 40]), act(0, 1, 1, ['fold', 0], ['call', 40]), act(0, 2, 1, ['fold', 0], ['call', 40]), { kind: 'card' }, act(1, 1, 0, ['check', 0])], [...FLOP, '2c']);
+  assert.deepEqual(plainOdds(h, { ...B, street: 1 }), []);
+  assert.equal(oddsOf(answered(h, { ...B, street: 1 }, 1), 1, graded({ ...B, street: 1 }, 1)), null);
+
+  // a call on the river with a player behind it does not end the betting
+  const R = { ...D, street: 2, freqs: [0.6, 0.02, 0.38], mine: [1, 0, 0] };
+  assert.equal(graded(R, 1).off, true);
+  assert.equal(graded({ ...R, ends: [true, true, false] }, 1).off, false);
+
+  // a spot too big to price: the solve's own play is right, any other a miss with no price
+  const big = { ...D, evs: null, unpriced: true };
+  const [can, not] = [graded(big, 1), graded(big, 2)];
+  assert.deepEqual([gradeOf(can), gradeOf(not), can.loss, not.loss, not.off], ['ok', 'sm', null, null, false]);
+  assert.match(decisionNotes(not).join(' '), /too big to work out.*how often the solve makes it/);
+  assert.ok(!decisionNotes(not).join(' ').includes('restart'));
+  assert.ok(decisionRows(not).every(x => x[3] === '—'));
+  h = solveHand(three, line.slice(0, 1).concat(act(0, 1, 1, ['fold', 0], ['call', 15])), FLOP);
+  const say = i => { const x = answered(h, big, i), f = replayFrames(x).at(-1); return handPanel({ level: () => 56, fold: {} }).decision(x, f, { ...timeline(x).at(-1), d: graded(big, i) }, { what: '', fix: false }).say; };
+  assert.match(say(1), /v ok">AS THE SOLVE/); assert.match(say(2), /v sm">NOT WITH THESE CARDS/);
+  const s = roundSum([can, not].map(x => ({ grade: gradeOf(x), answers: [{ g: x, hand: answered(h, big, x.chosen), k: 0 }] })));
+  assert.deepEqual([s.right, s.small, s.lost, s.off, s.bare, s.misses.length], [1, 1, 0, 0, 2, 1]);
+
+  // how hands end: `won` by the order the players act
+  const at = answered(h, D, 1);
+  const whole = solveHand(three, [...line.slice(0, 1), act(0, 1, 1, ['fold', 0], ['call', 15]), act(0, 2, 1, ['fold', 0], ['call', 15]), { kind: 'card' }, act(1, 0, 1, ['check', 0], ['bet', 25]), act(1, 1, 0, ['fold', 0])], [...FLOP, '2c']);
+  let e = endingOf(whole, three, at, { end: { kind: 'out' } });
+  assert.equal(e.text, 'SB bets 25 (all-in), BB folds. You are out, and SB and BB play on. SB had');
+  assert.deepEqual([e.cards.join(''), e.more.who, e.more.cards.join('')], ['KsQs', 'BB', 'AhJh']);
+  assert.deepEqual(replayFrames(e.hand).at(-1).shown, [null, ['Ks', 'Qs'], ['Ah', 'Jh']]);
+  e = endingOf(at, three, at, { end: { kind: 'showdown', won: [75, 14, 0], ranks: ['Pair', 'High Card', null] } });
+  assert.equal(e.text, 'SB wins 75 bb, BB wins 14 bb. SB had'); assert.equal(e.rank, 'pair'); assert.equal(e.more.rank, 'high card');
+  assert.deepEqual(e.hand.end.won, [0, 75, 14]);
+  e = endingOf(at, three, at, { end: { kind: 'showdown', won: [30, 0, 30], ranks: [] } });
+  assert.match(e.text, /^You and SB share the pot of 60 bb/);
+  e = endingOf(at, three, at, { end: { kind: 'fold', won: [0, 0, 30], ranks: [] } });
+  assert.match(e.text, /^You win 30 bb\. SB had/);
+  for (const kind of ['off', 'blind']) assert.equal(endingOf(at, three, at, { end: { kind } }).hand, null);
+  assert.deepEqual(solveNames(null, 3), ['P1', 'P2', 'P3']); assert.deepEqual(solveNames(['BB', ''], 2), ['BB', 'IP']);
+  // a round's title: two players with the one in position first, three as they act
+  assert.deepEqual([versus(['BB', 'BTN']), versus(['SB', 'BB', 'BTN'])], ['BTN vs BB', 'SB vs BB vs BTN']);
+}
 
 // ------------------------------------------------------- before the flop --
 const pf = {
