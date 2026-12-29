@@ -15,7 +15,7 @@
 // is never color-alone).
 
 import { api } from './api.js';
-import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { evMode, evTip, moneyText, NO_EQR } from './postflop_ev.js';
 import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
@@ -1120,7 +1120,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       ? (cpuBoards ? ` · ⚠ ${cpuBoards} of ${rep.flops.length} boards solved on CPU` : ' · ⚡ GPU')
       : '';
     els.subtitle.textContent =
-      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · rake ${rep.spot.rake_pct}%${prizeLabel(rep.spot) && ` · ${prizeLabel(rep.spot)}`}` +
+      `pot ${rep.spot.starting_pot} · stack ${rep.spot.effective_stack} · ${moneyText(rep.spot)}` +
       ` · sizes ${sz} · target ${rep.target_pct}% pot${rep.complete ? '' : ' · PARTIAL RUN'}${engine}${rep.error ? ` · it failed: ${rep.error}` : ''}`;
 
     renderRibbon();

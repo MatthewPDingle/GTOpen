@@ -249,6 +249,18 @@ fn clean_seats(seats: Option<[String; NP]>) -> Option<[String; NP]> {
     seats.map(|s| s.map(|x| clean_seat_name(&x)))
 }
 
+impl MwSpotRequest {
+    /// The settings this request left out, as the solver took them. The rest
+    /// stays in the words it was sent in.
+    fn complete(mut self, tree: &MwTreeConfig) -> Self {
+        self.max_raises.get_or_insert(tree.max_raises);
+        self.allin_threshold
+            .get_or_insert(tree.allin_threshold * 100.0);
+        self.sizes.resize_with(3, SizeRow::default);
+        self
+    }
+}
+
 /// The request that rebuilds `config` (a loaded save fills the form from it).
 fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
     let t = &config.tree;
@@ -445,10 +457,11 @@ fn lock_sigma_bytes(s: &MwSolver) -> u64 {
     s.locks.values().map(|v| v.len() as u64 * 4).sum()
 }
 
-/// `request` is the spot as the page sent it (echoed back word for word, so
-/// the page can tell its form still describes the tree); a loaded save has
-/// none and gets one rebuilt from its config. Serializes with `MW.ending` and
-/// atomically detaches/joins any previous worker before installing the replacement.
+/// `request` is the spot as it was sent. It is echoed back word for word, with
+/// the settings it left out filled in, so the page can tell its form still
+/// describes the tree. A loaded save has none and gets one rebuilt from its
+/// config. Serializes with `MW.ending` and atomically detaches/joins any
+/// previous worker before installing the replacement.
 fn install(
     solver: MwSolver,
     info: MwTreeInfo,
@@ -457,7 +470,11 @@ fn install(
     exploit_pct_pot: Option<f64>,
 ) -> MwStatus {
     let _ending = lock_unpoisoned(&MW.ending);
-    let spot_request = request.unwrap_or_else(|| spot_request_from_config(&solver.spot.config));
+    let config = &solver.spot.config;
+    let spot_request = request.map_or_else(
+        || spot_request_from_config(config),
+        |request| request.complete(&config.tree),
+    );
     let iteration = solver.iteration;
     let locks_moved = solver.locks_moved();
     let exploit = if locks_moved { None } else { exploit_pct_pot };
@@ -1875,6 +1892,40 @@ mod seat_tests {
         let none_cfg = spot_config(&sample_request(None)).unwrap();
         assert_eq!(none_cfg.seats, None);
         assert_eq!(spot_request_from_config(&none_cfg).seats, None);
+    }
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::*;
+
+    /// SETUP takes a spot that a program built from this echo. With a setting
+    /// missing it read "SETUP changed", and SOLVE built another spot.
+    #[tokio::test]
+    async fn a_spot_names_the_settings_its_request_left_out() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        let short: MwSpotRequest = serde_json::from_value(serde_json::json!({
+            "board": "Ks 9d 4c 7h 2s",
+            "ranges": ["AA", "KK", "QQ"],
+            "starting_pot": 30.0,
+            "stacks": [60.0, 60.0, 60.0],
+            "sizes": [{ "bet": "50, 75", "raise": "a" }],
+        }))
+        .unwrap();
+        let asked = spot_config(&short).unwrap().tree;
+        let app = State(Arc::new(AppState::default()));
+        assert!(build(app, Json(short)).await.is_ok());
+        let told = lock_unpoisoned(&MW.status).spot_request.clone().unwrap();
+        drop_session();
+        assert_eq!(told.max_raises, Some(asked.max_raises));
+        assert_eq!(
+            told.allin_threshold,
+            Some(crate::DEFAULT_ALLIN_THRESHOLD_PCT)
+        );
+        assert_eq!(told.sizes.len(), 3);
+        // the rest is still in the words it was sent in
+        assert_eq!(told.sizes[0].bet, "50, 75");
+        assert_eq!(told.board, "Ks 9d 4c 7h 2s");
     }
 }
 

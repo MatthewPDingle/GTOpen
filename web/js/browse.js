@@ -1167,6 +1167,7 @@ export class Browser {
     Object.assign(live, known, { last: Date.now(), took: Date.now() - began });
     this.loadingNode = false;
     this.view = view;
+    document.getElementById('view-browse')?.classList.remove('unread');
     this.viewPath = fetchPath;
     this.lockLabels = lockLabels; // which nodes hold a lock
     this.locksView = locksView;
@@ -1306,6 +1307,8 @@ export class Browser {
     this.loadingNode = false;
     this.view = null;
     this.sizes = null;
+    // what is drawn is of the solve before: out of sight until this one is read
+    document.getElementById('view-browse')?.classList.add('unread');
     this.path = [];
     this.viewPath = [];
     this.line = [];
