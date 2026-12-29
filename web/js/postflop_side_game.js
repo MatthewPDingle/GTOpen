@@ -33,6 +33,8 @@ export function sevenDeuceText(prize) {
 /** The seven-deuce prize among a spot's pot, stack and rake: "7-2 prize 25",
  *  or '' without one. */
 export const prizeLabel = spot => (spot?.seven_deuce ? `7-2 prize ${bb(spot.seven_deuce.gain)}` : '');
+/** The same for either kind of side game. */
+export const sideLabel = spot => (Array.isArray(spot?.side_gains) ? 'side game' : prizeLabel(spot));
 
 /**
  * Builds the row after `anchor`. `names` gives the players in the order they

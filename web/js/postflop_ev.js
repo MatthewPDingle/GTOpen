@@ -1,3 +1,6 @@
+import { payoutsText } from './postflop_icm.js';
+import { sideLabel } from './postflop_side_game.js';
+
 // The open solve or saved report owns these units, even if Setup has changed.
 // Keep the winner-take-all exception in step with TreeConfig::chip_ev.
 const ICM = { label: 'ICM EV', units: 'ICM bb equivalents', what: 'ICM EV in big blind equivalents.' };
@@ -19,6 +22,18 @@ export function evTip(mode, players = 2) {
     (players > 2
       ? 'When you can fold, each hand counts what the others do after you fold. Otherwise EV is measured from giving the pot to each live opponent in turn, with equal weight.'
       : 'Even when you cannot fold, EV is measured from giving up the pot now.');
+}
+
+/** What a spot pays beside its pot, for the lines that name its pot and
+ *  stacks: "tournament payouts", "side game", "7-2 prize 25" ('' for a plain
+ *  cash game). */
+export const extraLabel = spot => payoutsText(spot?.icm) || sideLabel(spot);
+
+/** Rake and all that in a report's heading: "rake 5% · 7-2 prize 25". A
+ *  tournament takes no rake. */
+export function moneyText(spot) {
+  const rake = spot.icm && !(+spot.rake_pct > 0) ? '' : `rake ${spot.rake_pct}%`;
+  return [rake, extraLabel(spot)].filter(Boolean).join(' · ');
 }
 
 export const NO_EQR = 'EQR is unavailable because winning the pot can be worth a different amount from the chips in it.';
