@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.109.9 - 2026-12-29
+
+- On reload, a range that cannot be read clears the ranges for that table size and leaves the other table sizes alone.
+
 ## 1.109.3 - 2026-12-29
 
 - In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
