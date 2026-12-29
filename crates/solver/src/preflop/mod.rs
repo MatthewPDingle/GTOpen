@@ -1196,6 +1196,7 @@ pub struct PreflopSolver {
     /// within a fraction of an iteration instead of after a whole one.
     /// Once observed, the rest of that pass writes nothing (see `traverse`).
     stop_flag: Option<Arc<AtomicBool>>,
+    ev_waiter: Option<fn() -> bool>,
     /// Reuses inference across identical contexts without a 169-vector per node.
     /// Hard cap is 16,384 entries (33 MB vector payload); overflow stays correct
     /// by computing an uncached prediction. Old profiles allocate no entries.
@@ -1446,6 +1447,7 @@ impl PreflopSolver {
             icm: None,
             seven_deuce: None,
             stop_flag: None,
+            ev_waiter: None,
             contextual_cache: Default::default(),
             trust: None,
             pf_free: None,
@@ -3346,9 +3348,11 @@ impl PreflopSolver {
 
     #[inline]
     fn stop_requested(&self) -> bool {
-        self.stop_flag
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Relaxed))
+        self.ev_waiter.is_some_and(|wanted| wanted())
+            || self
+                .stop_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     pub fn iterate(&mut self) {
@@ -6487,6 +6491,37 @@ impl PreflopSolver {
         let br_mode = if self.constrained_br(p) { 3 } else { 2 };
         let mass = self.opponent_mass(p, &reaches);
         self.decision_values(node, &reaches, &mass, br_mode)
+    }
+
+    /// What giving the hand up at `path`'s decision leaves each class, on the
+    /// scale of `values` (its `action_values`): the zero for a player who
+    /// reads them from the decision on. That is the fold where there is one. A
+    /// seat that can check for free gives up what it has put in. With payouts
+    /// or a side game that costs what the seat then ends with: nobody puts
+    /// more in, and each of the others takes the pot alike often, as Browse
+    /// counts it after the flop.
+    pub fn give_up_values(
+        &self,
+        path: &[usize],
+        values: &[Option<f32>],
+    ) -> Result<Vec<Option<f32>>, String> {
+        let (node, reaches) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        let p = nd.actor as usize;
+        let find = |node: usize, kind: &str| {
+            let actions = &self.nodes[node].actions;
+            actions.iter().position(|a| a.kind == kind)
+        };
+        if let Some(fold) = find(node, "fold") {
+            return Ok(values[fold * NUM_CLASSES..][..NUM_CLASSES].to_vec());
+        }
+        let mut end = node;
+        while let Some(a) = find(end, "check").or_else(|| find(end, "fold")) {
+            end = self.child(end, a);
+        }
+        let left = self.icm_pot_lost(end, p).unwrap_or(-nd.invested[p] as f32);
+        let paid = self.seven_deuce_given_up(end, p, &reaches);
+        Ok(paid.iter().map(|paid| Some(left - paid)).collect())
     }
 
     const MIN_EV_MASS: f64 = 1e-12;

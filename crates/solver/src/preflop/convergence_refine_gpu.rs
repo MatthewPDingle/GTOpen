@@ -311,6 +311,7 @@ impl PreflopSolver {
             side: None,
             seven_deuce: None,
             stop_flag: self.stop_flag.clone(),
+            ev_waiter: None,
             contextual_cache: Default::default(),
             trust: None,
             pf_free: None,

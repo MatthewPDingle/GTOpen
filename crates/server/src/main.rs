@@ -213,6 +213,8 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// worker yields to registered waiters between iterations.
 static PF_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+static PF_ASIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn pf_solver_lock(
     m: &Mutex<solver::preflop::PreflopSolver>,
 ) -> std::sync::MutexGuard<'_, solver::preflop::PreflopSolver> {
@@ -3090,7 +3092,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             // nodes and the GPU engine between per-player sweeps, so STOP lands
             // within a fraction of an iteration instead of after a whole one
             // (plus a full accuracy pass) on big games
-            lock_unpoisoned(&solver).set_stop_flag(Some(stop.clone()));
+            pf_solver_lock(&solver).set_stop_flag(Some(stop.clone()));
             // ...and cleared on every exit (normal, stopped, panic) so a later
             // browse/export/hero traversal never sees a stale "stop" and bails
             struct ClearStop(Arc<Mutex<solver::preflop::PreflopSolver>>);
@@ -3891,6 +3893,8 @@ struct PfPathRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PfActionEvsRequest {
+    #[serde(default)]
+    give_way: bool,
     path: Vec<usize>,
     #[serde(default = "default_true")]
     hands: bool,
@@ -6883,7 +6887,9 @@ async fn pf_action_evs(
     let (solver, _, status) = pf_session(&state)?;
     tokio::task::spawn_blocking(move || {
         // the solver lock first, as every reader of a game that may be solving
+        PF_ASIDE.fetch_add(req.give_way as usize, Ordering::SeqCst);
         let mut s = pf_solver_lock(&solver);
+        PF_ASIDE.fetch_sub(req.give_way as usize, Ordering::SeqCst);
         // check idle and snapshot publication under one lock before computing:
         // a concurrent RE-SOLVE bumps status.locks.revision before waiting on `solver`
         let publication = {
@@ -6891,10 +6897,27 @@ async fn pf_action_evs(
             st.check_idle(None)?;
             st.publication()
         };
-        let evs = s
-            .measured_node_evs_for(&req.path, req.hands)
+        let evs = if req.give_way {
+            let Some(out) = s
+                .chart_evs(&req.path, req.hands, || {
+                    PF_WAITERS.load(Ordering::SeqCst) > PF_ASIDE.load(Ordering::SeqCst)
+                })
+                .map_err(bad_request)?
+            else {
+                return Ok(Json(serde_json::Value::Null));
+            };
+            out
+        } else {
+            s.measured_node_evs_for(&req.path, req.hands)
+                .map_err(bad_request)?
+        };
+        let zero = req
+            .hands
+            .then(|| s.give_up_values(&req.path, &evs.actions))
+            .transpose()
             .map_err(bad_request)?;
         Ok(Json(serde_json::json!({
+            "zero": zero,
             "evs": evs.actions,
             "hand": req.hands.then_some(evs.hands),
             "note": evs.note,

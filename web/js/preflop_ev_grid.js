@@ -168,7 +168,7 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
     const view = shown, key = keyOf(view), got = kept.get(key), { running, cfg } = context();
     // a hand the strategy view leaves out of the range stays as it is there
     const here = cells.map((cell, i) => (cell.classList.contains('empty') ? -1 : classAt(Math.floor(i / 13), i % 13)));
-    const unit = evUnit(cfg), folds = got && foldEvs(view, got.evs, unit);
+    const unit = evUnit(cfg), folds = got && (got.zero ?? foldEvs(view, got.evs, unit));
     const from = (ev, h) => (folds && Number.isFinite(ev) ? ev - folds[h] : ev);
     const evs = here.map(h => from(got?.hand[h], h));
     const bound = evBound(evs);
@@ -201,12 +201,12 @@ export function createEvGrid({ seg, note, grid, legend, cells, api, context, rep
     asking = true;
     const view = shown, key = keyOf(view);
     let out = null, error = null;
-    try { out = await api.pfActionEvs(pathOf(view)); } catch (e) { error = e; }
+    try { out = await api.pfActionEvs(pathOf(view), (view.server_level ?? context().level ?? 0) >= 79 ? { give_way: true } : undefined); } catch (e) { error = e; }
     asking = false;
     const same = !!out && strategyOf(out.publication) === strategyOf(view.publication);
     if (same && Array.isArray(out.hand)) {
       if (kept.size >= KEEP) kept.delete(kept.keys().next().value);
-      kept.set(key, { hand: out.hand, evs: out.evs, note: out.note });
+      kept.set(key, { hand: out.hand, evs: out.evs, zero: out.zero, note: out.note });
     } else {
       failed = { key, text: `Could not work out the EVs${error ? ` (${error.detail || error.message})` : ''}. Click EV to try again.` };
     }
