@@ -13,6 +13,7 @@ import { createIcmControls } from './preflop_icm.js';
 import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineNote, lineNoteText, segmentLevels } from './preflop_reach.js';
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
+import { labSegments } from './lab_context.js';
 import { cellInfo } from './cards.js';
 import { initRangeCopy, classEntries } from './range_copy.js';
 import { createHandLine } from './hand_line.js';
@@ -4044,14 +4045,19 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     return { villains: positions.map(modelAt), aggressor: at < 0 ? null : at };
   }
 
+  /** A line in words, for the name of a spot in SETUP's "from Preflop Lab…". */
+  const lineWords = steps => steps.map(s => `${s.pos} ${s.label}`).join(' · ') || 'root';
+
   els.exportBtn.addEventListener('click', async () => {
     if (S.view && S.view.exportable3 && !canon.on) {
       try {
         const ex = await api.pfExport3(S.cursor);
         // a game from before the seat was renamed still answers "MP"
         ex.positions = ex.positions.map(pos => seatNameAt(S.positions, pos));
+        const steps = takenSteps(S.cursor.length);
+        ex.segments = labSegments(steps, seatShown());
         Object.assign(ex, flopModels(ex.positions));
-        await onExport3?.(ex);
+        await onExport3?.(ex, lineWords(steps));
       } catch (e) { toast(e.message, true); }
       return;
     }
@@ -4066,13 +4072,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const steps = takenSteps(S.cursor.length);
       const shown = seatShown();
       const lineText = canon.on
-        ? 'Pre-solved GTO charts · ' + (steps.filter(s => s.kind !== 'fold').map(s => `${s.pos} ${s.label}`).join(' · ') || 'root')
-        : steps.map(s => `${s.pos} ${s.label}`).join(' · ') || 'root';
-      // ribbon segments for Browse: continuing actions only (folds are just
-      // dead money in the pot, same convention as the study module)
-      ex.segments = steps
-        .filter(st => st.kind !== 'fold')
-        .map(st => ({ pos: shown(st.pos), label: st.label }));
+        ? 'Pre-solved GTO charts · ' + lineWords(steps.filter(s => s.kind !== 'fold'))
+        : lineWords(steps);
+      ex.segments = labSegments(steps, shown);
       Object.assign(ex, flopModels([ex.oop_pos, ex.ip_pos]));
       await onExport(ex, lineText);
     } catch (e) { toast(e.message, true); }
