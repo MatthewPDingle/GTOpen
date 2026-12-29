@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.114.3 - 2026-12-29
+
+- My Hands: a flop that just does not fit in memory no longer says "needs about 9 GB of memory, and 9 GB are free". The amounts are in tenths of a GB now, so you see what is missing. The same goes for flops too big for the graphics card.
+- For a flop with three players the message also says what to do: close other programs, then check the flop again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found it and fixed it for three players (pull request 527).
+
 ## 1.114.2 - 2026-12-29
 
 - Turn and river reports: take off your last lock or player model, make a report before solving again, and it now says "locks removed". Before, it looked like GTO play while it still showed the answer to the lock, and it took the place of your real GTO report in the library. The new one is kept beside it.
