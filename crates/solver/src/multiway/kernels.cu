@@ -320,6 +320,8 @@ __device__ __forceinline__ void card_sums(
         }
     }
 #else
+    // Most look-ups after a fold need the total alone.
+    if (!n0 && !n1) { out[0] = 0.f; out[1] = 0.f; return; }
     u32 start = off[c];
     u32 lo = start, hi = start;
     // Nonzero reach implies a nonempty sorted list. Move the two bounds
