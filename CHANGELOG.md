@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.118.1 - 2026-12-29
+
+- Two-player solves after the flop take a little less memory, with the same answers. GTOpen no longer keeps numbers for a "decision" where a player can only check. A big flop needs 1 to 3% less memory and, on the processor, about 5% less time. Spots where the turn and river can only be checked shrink much more.
+- Where nobody can bet on a street, Browse goes straight to the next card instead of showing Check, Check.
+- Solves you saved before open and go on as they were. An older GTOpen cannot open solves saved by this version, and says so.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to loremcdmx, who built it (pull request 530).
+
 ## 1.118.0 - 2026-12-29
 
 - Browse, two players: **Solve further** now says how far off the play on screen is, before you press anything. Rest at a decision or a card for a moment and the row shows it in % of the pot there: over 0.5% is rough, up to 0.3% is fine. A line that is hardly ever played can be rough in a good solve.

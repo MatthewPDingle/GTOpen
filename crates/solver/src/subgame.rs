@@ -513,7 +513,7 @@ fn line_at(parent: &Solver, path: &[PathStep]) -> Result<(Vec<PathStep>, Walk), 
         return Err("a terminal node has no play to refine".into());
     }
     if parent.action_free_runout(root) {
-        return Err("no decisions remain after an all-in call".into());
+        return Err("no decisions remain from here on".into());
     }
     // A nonempty range on each side does not imply a compatible deal.
     // Look for a witness directly, without cancellation in blocker sums.
@@ -1696,7 +1696,7 @@ mod tests {
         assert!(Subgame::new(&mut s, &[a(1), a(1)], u64::MAX)
             .err()
             .unwrap()
-            .contains("all-in"));
+            .contains("no decisions remain"));
         identical_outside(&before, &s, &[]);
     }
 

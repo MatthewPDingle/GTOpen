@@ -18,11 +18,7 @@ use super::{
     plan::{GpuPlan, LevelSpan, RiverMode, SmallPlan},
     DownArgs, GpuSolver, UpArgs,
 };
-use crate::{
-    cfr::Solver,
-    store::Store,
-    tree::{Node, KIND_ACTION},
-};
+use crate::{cfr::Solver, store::Store, tree::Node};
 
 /// What a solve in small numbers has besides the normal buffers and kernels.
 pub(super) struct Small {

@@ -254,7 +254,6 @@ impl OwnTree {
             || tree.side_gains.is_some()
             || tree.seven_deuce.is_some()
             || tree.carry_aggressor_through_checks == Some(true)
-            || tree.single_action_rows == Some(true)
         {
             return None;
         }

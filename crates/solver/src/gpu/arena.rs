@@ -5,7 +5,7 @@ use crate::device::driver::{CudaSlice, CudaStream};
 use rayon::prelude::*;
 
 use super::{e, plan::GpuPlan, small::SmallLayout, write_arena};
-use crate::{cfr::Solver, store::Store, tree::KIND_ACTION};
+use crate::{cfr::Solver, store::Store};
 
 struct ActiveBlock {
     node: u32,
