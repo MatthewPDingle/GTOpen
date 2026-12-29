@@ -225,7 +225,7 @@ cards.js). The hand filter of the Grids is a FILTERS panel beside them that reus
 Browse's `.filter-row` look and rules (point to preview, click to keep,
 INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.
 
-With three players (server level 69) the same report comes from the same code;
+With three players (server level 70) the same report comes from the same code;
 `three()` in the view tells. Its `positions` are the three seats, its `v` is 2 (a
 page from before that refuses it instead of showing two of the three), and a
 player who folded is `out` in a card's `p`.

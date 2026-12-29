@@ -165,7 +165,7 @@ const MODE_TIPS = {
 };
 
 /** The server level that came with the turn and river reports of three players. */
-const THREE_STREET_LEVEL = 69;
+const THREE_STREET_LEVEL = 70;
 
 export class Browser {
   constructor(els, hooks = {}) {

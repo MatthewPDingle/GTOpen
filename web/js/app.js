@@ -283,7 +283,7 @@ function setSetupPlayers(n) {
   // Reports solve many flops with the two-player solver
   $('rep-run').disabled = setupPlayers > 2;
   $('rep-run').dataset.tip = setupPlayers > 2
-    ? 'Reports are for two players only for now. Set Players to 2 on the Setup/Solve Postflop page to run one.'
+    ? 'Flop reports are for two players only for now. Set Players to 2 on the Setup/Solve Postflop page to run one.'
     : REPORT_RUN_TIP;
   try { localStorage.setItem('gtopen-setup-players', String(setupPlayers)); } catch { /* storage off */ }
 }

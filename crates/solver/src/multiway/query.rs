@@ -43,99 +43,6 @@ pub struct MwNodeView {
     pub ev_skipped: Option<&'static str>,
 }
 
-/// One card of a `MwRunoutsReport`: the node after it, each range summed up.
-#[derive(Debug, Clone, Serialize)]
-pub struct MwRunoutRow {
-    pub card: String,
-    /// How often the player to act takes each action (empty when the money
-    /// is in and nobody acts).
-    pub freqs: Vec<f32>,
-    /// Equity and EV of each range, `None` for a player who folded.
-    pub eq: [Option<f32>; NP],
-    pub ev: [Option<f32>; NP],
-}
-
-/// Every card that can come at a chance node, the heads-up `RunoutsReport`
-/// for three players.
-#[derive(Debug, Clone, Serialize)]
-pub struct MwRunoutsReport {
-    pub actions: Vec<ActionView>,
-    pub player: Option<u8>,
-    pub pot: f64,
-    pub rows: Vec<MwRunoutRow>,
-}
-
-impl MwRunoutsReport {
-    /// Add the row of `card`, whose node is `v`. (Cards come in the order of
-    /// `runout_cards`.)
-    pub fn add(&mut self, card: &str, v: &MwNodeView) {
-        self.actions.clone_from(&v.actions);
-        self.player = v.player;
-        self.pot = v.pot;
-        // A hand counts by how often it is there: its reach times what the
-        // others can hold beside it. Only then do the EVs add up to the pot.
-        let mean = |p: usize, of: &dyn Fn(&HandView) -> Option<f32>| {
-            let (mut sum, mut mass) = (0f64, 0f64);
-            for h in &v.players[p].hands {
-                if let Some(x) = of(h) {
-                    let w = h.reach as f64 * h.valid as f64;
-                    sum += w * x as f64;
-                    mass += w;
-                }
-            }
-            (mass > 0.0).then(|| (sum / mass) as f32)
-        };
-        let freqs = v.player.map_or_else(Vec::new, |p| {
-            (0..v.actions.len())
-                .map(|a| {
-                    mean(p as usize, &|h| h.strategy.as_ref().map(|s| s[a])).unwrap_or_default()
-                })
-                .collect()
-        });
-        self.rows.push(MwRunoutRow {
-            card: card.to_string(),
-            freqs,
-            eq: std::array::from_fn(|p| mean(p, &|h| h.eq)),
-            ev: std::array::from_fn(|p| mean(p, &|h| h.ev)),
-        });
-    }
-
-    pub fn new() -> Self {
-        MwRunoutsReport {
-            actions: Vec::new(),
-            player: None,
-            pot: 0.0,
-            rows: Vec::new(),
-        }
-    }
-}
-
-impl Default for MwRunoutsReport {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The cards that can come at the chance node `path` leads to, high to low.
-pub fn runout_cards(s: &MwSolver, path: &[PathStep]) -> Result<Vec<String>, String> {
-    let (idx, _, dealt) = walk(s, path)?;
-    let node = &s.spot.tree.nodes[idx as usize];
-    if node.kind != KIND_CHANCE {
-        return Err("runouts report requires a chance (card) node".to_string());
-    }
-    let mut cards = next_cards(s, node, dealt);
-    cards.reverse();
-    Ok(cards)
-}
-
-fn next_cards(s: &MwSolver, node: &MwNode, dealt: Dealt) -> Vec<String> {
-    let child = |c: u8| s.spot.tree.children[node.children_start as usize + c as usize];
-    (0..52u8)
-        .filter(|&c| child(c) != SENTINEL && !dealt.contains(c))
-        .map(card_to_string)
-        .collect()
-}
-
 /// Arena entries above which root-street EVs are skipped while browsing (one
 /// pass over this many takes several seconds). One pass gives one player's
 /// EVs, so all three players get theirs up to a third of this.
@@ -484,8 +391,15 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
     let actor = (node.kind == KIND_ACTION).then_some(node.player as usize);
     let na = node.num_children as usize;
 
-    let available_cards =
-        (browsed_node.kind == KIND_CHANCE).then(|| next_cards(s, browsed_node, browsed_dealt));
+    let available_cards = (browsed_node.kind == KIND_CHANCE).then(|| {
+        (0..52u8)
+            .filter(|&c| {
+                spot.tree.children[browsed_node.children_start as usize + c as usize] != SENTINEL
+                    && !browsed_dealt.contains(c)
+            })
+            .map(card_to_string)
+            .collect::<Vec<_>>()
+    });
 
     let dealt_mask = dealt.as_slice().iter().fold(0u64, |m, &c| m | (1u64 << c));
     let mut skipped_actor = false;

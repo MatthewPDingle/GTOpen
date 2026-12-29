@@ -182,6 +182,10 @@ for (const [pay, label] of [
   await press();
   await until('the rivers are read', () => !r.el.querySelector('#sr-rivers') && !r.el.querySelector('#sr-busy-here'));
   assert.deepEqual([...new Set(r.river().match(/again \d+%/g))], ['again 90%'], 'no rivers of the other solve are mixed in');
+  const follow = r.el.querySelector('#sr-follow');
+  follow.value = 'all';
+  await follow.fire('change');
+  assert.match(words(r.el.querySelector('#sr-body')), /keeps betting with the whole range, street by street/, 'Every hand stays picked');
   // why hands bet, card by card
   await r.tab('grids');
   whys.length = 0;
@@ -364,6 +368,7 @@ const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = n
   assert.deepEqual(all.el.querySelectorAll('#sr-fway option').map(words), ['CO calls, BTN folds', 'CO folds, BTN calls', 'CO and BTN call']);
   full = [];
   const menu = all.el.querySelector('#sr-fway');
+  assert.match(menu.dataset.tip, /^Who of the others calls the bet/);
   menu.value = '2';
   await menu.fire('change');
   await all.el.querySelector('#sr-rivers').click();

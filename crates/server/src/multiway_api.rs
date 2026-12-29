@@ -26,9 +26,7 @@ use solver::{
     check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway::{
         profile::MwLocksView,
-        query::{
-            exploit_view, node_view, runout_cards, strategy_view, MwNodeView, MwRunoutsReport,
-        },
+        query::{exploit_view, node_view, strategy_view, MwNodeView},
         tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
     },
@@ -201,7 +199,6 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/stop", post(stop))
         .route("/api/mw/status", get(status))
         .route("/api/mw/node", post(node))
-        .route("/api/mw/runouts", post(runouts))
         .route("/api/mw/exploit", post(exploit))
         .route("/api/mw/lock", post(lock_node))
         .route("/api/mw/unlock", post(unlock_node))
@@ -1457,32 +1454,6 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<MwNodeView>, ApiE
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    Ok(Json(v))
-}
-
-/// Every card that can come next, one row each. The solver is let go after
-/// each card, so a running solve and Browse wait for one card at most; the
-/// rows of a running solve can then come from different rounds.
-async fn runouts(Json(req): Json<NodeRequest>) -> Result<Json<MwRunoutsReport>, ApiError> {
-    let solver = session_solver()?;
-    let v = tokio::task::spawn_blocking(move || {
-        let mut out = MwRunoutsReport::new();
-        let cards = runout_cards(&handler_lock(&solver), &req.path)?;
-        for card in cards {
-            let mut path = req.path.clone();
-            path.push(PathStep::Card { card: card.clone() });
-            let v = {
-                let mut s = handler_lock(&solver);
-                s.ensure_symmetric();
-                node_view(&s, &path)?
-            };
-            out.add(&card, &v);
-        }
-        Ok(out)
-    })
-    .await
-    .map_err(|e| bad_request(e.to_string()))?
-    .map_err(|e: String| bad_request(e))?;
     Ok(Json(v))
 }
 
@@ -2944,6 +2915,13 @@ mod lock_api_tests {
         .await
         .unwrap();
         assert!(nv.locked);
+        let light = serde_json::json!({"path": [], "strategy_only": true});
+        let Json(bare) = node(Json(serde_json::from_value(light).unwrap()))
+            .await
+            .unwrap();
+        assert!(bare.locked);
+        let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
+        assert!(ev(&nv) && !ev(&bare), "the strategy alone has no EVs");
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();

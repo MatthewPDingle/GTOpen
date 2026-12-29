@@ -519,11 +519,11 @@ export function initStreetReports(el, ctx) {
     `<button type="button" data-k="${esc(k)}" class="${k === on ? 'active' : ''}"${tip ? ` data-tip="${esc(tip)}"` : ''}>${esc(label)}</button>`).join('') + `</div>`;
   // An option may carry a colour as its third part (a card in its suit's
   // colour); the closed menu then shows the picked option's colour too.
-  const select = (id, options, on) => {
+  const select = (id, options, on, tip = '') => {
     const flat = options.flatMap(o => o.group ? o.options : [o]);
     const tinted = flat.some(o => o[2]), picked = flat.find(o => o[0] === on);
     const opt = ([k, l, color]) => `<option value="${esc(k)}"${k === on ? ' selected' : ''}${tinted ? ` style="color:${color || 'var(--ink)'}"` : ''}>${esc(l)}</option>`;
-    return `<select id="${id}"${tinted ? ` class="sr-tinted" style="color:${picked?.[2] || 'var(--ink)'}"` : ''}>` + options.map(o => o.group
+    return `<select id="${id}"${tip ? ` data-tip="${esc(tip)}"` : ''}${tinted ? ` class="sr-tinted" style="color:${picked?.[2] || 'var(--ink)'}"` : ''}>` + options.map(o => o.group
       ? `<optgroup label="${esc(o.group)}" style="color:var(--ink-dim)">${o.options.map(opt).join('')}</optgroup>` : opt(o)).join('') + `</select>`;
   };
   const bind = (id, fn, ev = 'click') => {
@@ -1040,7 +1040,7 @@ export function initStreetReports(el, ctx) {
     const glyphs = c => { const t = cardToString(c); return t[0] + SUIT_GLYPH[t[1]]; };
     const oneText = one ? SR.handText(one) : cc ? cc.map(glyphs).join('') : '';
     const oneHtml = cc ? cc.map(c => cardHtml(cardToString(c))).join('') : esc(oneText);
-    if (!one && !cc && (!S.follow || !held.some(g => g.key === S.follow))) {
+    if (!one && !cc && S.follow !== 'all' && !held.some(g => g.key === S.follow)) {
       // start on the kind of hand whose play turns most on the card
       const short = SR.streetShort({ level: lvl, board: r.board, cards: r.cards, who: '', street: r.street,
         groupOf: (c1, c2) => groupOf(c1, c2, null, 'before'), groupNow: (c1, c2, card) => groupOf(c1, c2, card, 'now'), held });
@@ -1106,10 +1106,11 @@ export function initStreetReports(el, ctx) {
           o.w += a.w;
         }
       }
-      const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet));
+      const betSel = select('sr-fbet', bets.map(k => [String(k), lvl.actions[k].label]), String(S.followBet), `The bet to follow to the river.`);
       // "and a call", or with three players who of the others calls
-      const andCall = !three() ? ' and a call' : !way ? ''
-        : ' and ' + (ways.length > 1 ? select('sr-fway', ways.map(w => [w.key, SR.callWords(w, pos)]), way.key) : esc(SR.callWords(way, pos)));
+      const whoCalls = !way ? '' : ways.length > 1 ? select('sr-fway', ways.map(w => [w.key, SR.callWords(w, pos)]), way.key,
+        `Who of the others calls the bet and sees the river. Each choice is a pot of its own, and its rivers are read separately.`) : esc(SR.callWords(way, pos));
+      const andCall = three() ? way && ` and ${whoCalls}` : ' and a call';
       if (three() && !way) {
         last = `<div class="sr-ph">RIVER</div><div class="sr-pbox"><div class="sr-pn">The others are all-in, so nobody bets on the river.</div></div>`;
       } else if (!rv) {
@@ -1127,7 +1128,7 @@ export function initStreetReports(el, ctx) {
         const boxes = rgs.map(a => slim
           ? `<div class="sr-pbox sr-prow bare"><span class="nm">${esc(a.label)}</span>${barHtml(a.f, rcol, { h: 10 })}<b class="num">${pc(rshow.val(a.f))}</b></div>`
           : `<div class="sr-pbox"><div class="sr-pt"><span>${esc(a.label)}</span><small>${esc(rwords)} ${pc(rshow.val(a.f))}</small></div>${barHtml(a.f, rcol)}</div>`).join('');
-        last = `<div class="sr-ph">RIVER · AFTER ${betSel}${three() ? ' ' : ', '}${three() ? andCall.slice(5) : esc(rv.call.toUpperCase())}${rv.checks > 1 ? ' AND TWO CHECKS' : rv.via ? ` AND A CHECK` : ''}</div>` +
+        last = `<div class="sr-ph">RIVER · AFTER ${betSel}${ways.length > 1 ? ' ' + whoCalls : ', ' + esc(rv.call.toUpperCase())}${rv.checks > 1 ? ' AND TWO CHECKS' : rv.via ? ` AND A CHECK` : ''}</div>` +
           sortBar('river', rs, rv.actions, rcol, rlead.verb === 'bets' ? 'fires again' : rlead.verb, rv.pot) + boxes +
           `<div class="sr-key" style="margin-top:4px">` + rv.actions.map((x, k) => k).reverse().map(k => `<span><i style="background:${rcol[k]}"></i>${esc(rv.actions[k].label)}</span>`).join('') + `</div>`;
       }
