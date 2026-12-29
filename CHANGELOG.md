@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.121.2 - 2026-12-29
+
+- Preflop Lab: games with six players or more solve about 10% faster on an NVIDIA or AMD graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 574).
+
 ## 1.121.1 - 2026-12-29
 
 - GTOpen is a much smaller download: the Windows and Mac installers should shrink to about half from the next weekly release, and a fresh copy from GitHub needs about half as much. The learned flop values of the Preflop Lab no longer carry the parts that never did anything. Every number they give is the same as before.

@@ -317,3 +317,54 @@ fn heads_up_game_with_blockers_is_unexploitable_card_by_card() {
     // Without them the real-card gap is larger than the solver believes.
     assert!(cards_p > own_p, "{cards_p} vs {own_p}");
 }
+
+/// `pf_removal_over` in gpu/removal.cu: x / by, where 1 / by is known already.
+fn over(x: f32, by: f32) -> f32 {
+    let per = 1.0 / by;
+    let q = x * per;
+    (-by).mul_add(q, x).mul_add(per, q)
+}
+
+/// The kernels divide this way and must get what a division gives, to the bit.
+#[test]
+fn dividing_by_a_known_inverse_is_exact() {
+    let check = |x: f32, by: f32| {
+        assert_eq!(over(x, by).to_bits(), (x / by).to_bits(), "{x:e} / {by:e}");
+    };
+    // A reach by the combos of its class. The smallest can come out one float
+    // off, but the kernels divide this way only at a mass of 1e-12 and more, and
+    // add it to what the hero's two cards leave of that: at least the half.
+    let (end, one, left) = (4.8e-38f32.to_bits(), 1f32.to_bits(), 0.5e-12f32);
+    for by in [4.0, 6.0, 12.0] {
+        for small in (0..end).step_by(97).map(f32::from_bits) {
+            assert_eq!(left + over(small, by), left + small / by);
+        }
+        check(0.0, by);
+        (end..=one)
+            .step_by(997)
+            .for_each(|x| check(f32::from_bits(x), by));
+    }
+    // By any mass only a quotient next to the middle of two floats could be
+    // rounded the wrong way. So take whole numbers of 24 bits for the divisor and
+    // find the x that lead there: 2^m x = by * middle - rest.
+    let mut middles = 0;
+    for by in (1i64 << 23 | 1..1 << 24).step_by(2 * 211) {
+        let mut inverse = by; // of `by`, modulo 2^64: each step doubles its right bits
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2i64.wrapping_sub(by.wrapping_mul(inverse)));
+        }
+        for (m, top) in [(25, 0), (24, 1 << 24)] {
+            for rest in (-15i64..=15).step_by(2) {
+                let middle = rest.wrapping_mul(inverse) & ((1 << m) - 1) | top;
+                let x = (by * middle - rest) >> m;
+                if middle >= 1 << 24 && (1 << 23..1 << 24).contains(&x) {
+                    // the size of a mass: from 1e-12 to 1
+                    let size = 0.5f32.powi(24 + (by / 422 % 39) as i32);
+                    check(x as f32 * size, by as f32 * size);
+                    middles += 1;
+                }
+            }
+        }
+    }
+    assert!(middles > 150_000, "{middles}");
+}
