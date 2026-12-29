@@ -9,6 +9,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your own scenarios and saved games keep limps on or off as they were. A GTOpen from before this version cannot open a saved game where only some seats may limp.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn for the idea (issue 567).
 
+## 1.123.3 - 2026-12-30
+
+- Preflop Lab: six-handed games solve 10 to 15% faster on an NVIDIA or AMD graphics card, the biggest ones gain the most. Eight-handed tournament games gain a few percent, two and three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 571).
+
 ## 1.123.2 - 2026-12-30
 
 - Preflop Lab: games with six players or more solve about 10% faster on a graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
