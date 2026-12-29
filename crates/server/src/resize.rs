@@ -290,8 +290,11 @@ pub(crate) fn room_mb(in_use_mb: f64) -> f64 {
     }
 }
 
+/// MB a solve takes up, with its locks: those of a model on every decision of
+/// a player are about half as much as the rest.
 fn mb_of(solver: &Solver) -> f64 {
-    (solver.arena_bytes() + solver.spot.tree_bytes()) as f64 / 1e6
+    let locks: usize = solver.locks.values().map(|sigma| sigma.len() * 4).sum();
+    (solver.arena_bytes() + solver.spot.tree_bytes() + locks as u64) as f64 / 1e6
 }
 
 /// Build one menu's tree if it fits in memory; it comes with the MB its solve
@@ -440,7 +443,7 @@ struct Read {
     own: Bets,
     /// `ResizeStatus::hands`.
     hands: String,
-    /// MB the solve itself takes up.
+    /// MB the solve itself takes up, and the branch with its copy of the locks.
     held: f64,
 }
 
@@ -482,11 +485,13 @@ fn read(solver: &Mutex<Solver>, from: &From, what: For) -> Result<Read, ApiError
         For::Closer => s.closer_at(path),
         For::Look => s.look_at(path),
     };
+    let branch = branch.map_err(bad_request)?;
+    let held = mb_of(&s) + branch.lock_bytes() as f64 / 1e6;
     Ok(Read {
-        branch: Arc::new(branch.map_err(bad_request)?),
+        branch: Arc::new(branch),
         own: Bets::of(s.action_shares(path, &[]).map_err(bad_request)?),
         hands,
-        held: mb_of(&s),
+        held,
     })
 }
 
@@ -1007,6 +1012,39 @@ mod tests {
         gen.fetch_add(1, Ordering::Relaxed);
         let e = show(&state, st.id, 0, vec![act(0)]).await.unwrap_err();
         assert_eq!(e.0, StatusCode::CONFLICT);
+    }
+
+    /// Locks that come along are there three times: in the open solve, in what
+    /// was read out of it and in the solve of that.
+    #[test]
+    fn locks_count_as_memory() {
+        let (_, solver) = session(100);
+        let bare = {
+            let mut s = lock_unpoisoned(&solver);
+            let bare = mb_of(&s);
+            let freqs = vec![0.75, 0.25];
+            s.lock_node(&[act(0)], LockMode::Range { freqs }, "IP".into())
+                .unwrap();
+            s.iterate();
+            bare
+        };
+        let from = From {
+            state: String::new(),
+            path: vec![act(0)],
+        };
+        let read = read(&solver, &from, For::Closer).unwrap();
+        let locks = read.branch.lock_bytes() as f64 / 1e6;
+        let open = lock_unpoisoned(&solver)
+            .locks
+            .values()
+            .map(Vec::len)
+            .sum::<usize>();
+        assert!(locks > 0.0);
+        assert!((read.held - bare - open as f64 * 4e-6 - locks).abs() < 1e-9);
+        let (spot, mb) = build(&read.branch, None, 1000.0).unwrap();
+        let own = read.branch.solver(spot, crate::storage_from_env());
+        assert!((mb - mb_of(&own.solver)).abs() < 1e-9, "said {mb} MB");
+        assert!(mb_of(&own.solver) > locks);
     }
 
     /// More menus than are solved before a test looks.
