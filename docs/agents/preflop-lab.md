@@ -64,7 +64,7 @@ game). Config shape (see `PreflopConfig` in
   of the splash v10), which older binaries refuse; the page asks for a restart
   before building one (`unsupportedPreflopFeatures` in `web/js/version.js`:
   GG Network rake alone needs server level 21, the new raise sizes and a big
-  blind ante need 8, a splash pot 12, a side game 42 and seven-deuce 45), never sends `rake_threebet` with
+  blind ante need 8, a splash pot 12, a side game 42, seven-deuce 45 and cold calls 79), never sends `rake_threebet` with
   `no_flop_no_drop: false`, and with rake 0 (including ICM's forced zero)
   sends the plain No Flop, No Drop game, which needs neither the restart nor
   the `GTOPREFLOPB` format.
@@ -93,6 +93,16 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
+- Cold calls: `no_cold_call_seats` (the form's Cold calls list) takes the call
+  from the listed seats where they face a raise before they have acted, the
+  blinds included. The rule is one line at the end of `legal_actions_of`
+  (`cold_call_barred`), which the builder and the size estimate share. A seat
+  keeps the call against an all-in, or without a raise of its own to make: do
+  not drop that, or aces fold to a shove. The page never lists the first seat
+  to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
+  calls by seat" in `docs/technical_reference.md`; tests in
+  `crates/solver/src/preflop/cold_call_tests.rs` and
+  `node tools/test_preflop_cold_calls.mjs`.
 - `realization`: new UI scenarios use "leafnet" with `leaf_net: "v4"`
   ("learned flop values", on by default since 2026-11): the balanced model
   plus a net's correction at heads-up flop leaves, trained on exact flop
