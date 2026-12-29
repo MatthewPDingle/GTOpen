@@ -233,6 +233,68 @@ fn a_3bettor_folds_some_hands_to_a_4bet() {
     }
 }
 
+/// A number of his own for the 4-bet ("fold to 4-bet") is for a usual one, 2.5
+/// times the 3-bet, and moves with the size like the others.
+#[test]
+fn the_fold_to_a_4bet_moves_with_its_size() {
+    let mut s = game(serde_json::json!({"raise_mults": [3.0], "fourbet_mults": [2.0, 2.5, 2.7]}));
+    s.iterate();
+    let mut st = stats();
+    st.fold_to_4bet = Some(45.0);
+    let (moves, _) = s.generate_profile(2, &st, "p").unwrap();
+    // the same player with one answer to every size
+    let mut alike = moves.clone();
+    alike.response.as_mut().unwrap().usual_prices.clear();
+    let mut before = 0.0;
+    for to in ["18", "22.5", "24.3"] {
+        let line = ["3", "fold", "9", to];
+        put_on(&mut s, 2, alike.clone());
+        let number = answer(&s, &line).0;
+        // (the number is about all his 3-bets, those from the big blind among them)
+        assert!((number - 0.45).abs() < 0.08, "{number}");
+        put_on(&mut s, 2, moves.clone());
+        let folds = answer(&s, &line).0;
+        let want = at(number, 19.0 * (price(&s, &line) - 0.29));
+        assert!((folds - want).abs() < 0.01, "to {to}: {folds} for {want}");
+        assert!(folds > before + 0.03, "to {to}: {folds} after {before}");
+        before = folds;
+    }
+}
+
+/// A number means the same with an ante in the pot: who folds 80% to a raise is
+/// not another player for it.
+#[test]
+fn an_ante_leaves_the_numbers_alone() {
+    let folds = |extra: serde_json::Value| {
+        let mut s = six(extra);
+        s.iterate();
+        let made: Vec<_> = (3..6)
+            .map(|seat| s.generate_profile(seat, &stats(), "p").unwrap().0)
+            .collect();
+        let mut out = vec![];
+        for (seat, line) in [
+            (4, vec!["fold", "fold", "fold", "2.5"]),
+            (5, vec!["fold", "fold", "fold", "2.5", "fold"]),
+            (3, vec!["fold", "fold", "fold", "2.5", "fold", "7.5"]),
+        ] {
+            put_on(&mut s, seat, made[seat - 3].clone());
+            out.push(answer(&s, &line).0);
+        }
+        out
+    };
+    let none = folds(serde_json::json!({}));
+    for ante in [
+        serde_json::json!({"ante": 0.24}),
+        serde_json::json!({"bb_ante": 1.0}),
+        serde_json::json!({"splash": 5.0}),
+    ] {
+        let with = folds(ante.clone());
+        for (a, b) in none.iter().zip(&with) {
+            assert!((a - b).abs() < 0.01, "{ante}: {with:?}, without {none:?}");
+        }
+    }
+}
+
 /// Who called a small raise has more hands left than who called a big one, and
 /// the price of the next raise says how many of those fold.
 #[test]

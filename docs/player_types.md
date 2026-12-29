@@ -73,8 +73,10 @@ and CoinPoker NL10–NL100 of 2025 (3.2 million).
   pool keeps AK, AQs and 88+, and gives up AQo, AJs and KQs. Known hole cards at Ignition say the same: AK goes
   on about nine times in ten. The strongest hands raise again, as often as the
   player 4-bets.
-- An empty box answers a 4-bet as a 3-bet, hand edits included: almost no
-  folds. Zero means no folds at all. With a number, the same range also answers
+- The number is for a 4-bet to 2.5 times the 3-bet. A bigger one gets more folds, a
+  smaller one fewer ([raise_sizes.md](raise_sizes.md)).
+- An empty box answers a 4-bet as a 3-bet, hand edits included: the folds then
+  follow "fold to 3-bet+". Zero means no folds at all. With a number, the same range also answers
   later raises. Saved players keep their ranges until they are generated again.
   The results below are older than this number.
 

@@ -252,5 +252,7 @@ assert.match(lab, /pasteChart\(chartClip\.chart, editorFreeCheck\(\)\)/);
 assert.match(lab, /if \(!chartClip \|\| !canPaint\(\)\) return;/);
 assert.match(lab, /holdHands\(pm\?\.profile\.response, raiseAnswer\(\), \[idx\]\)/);
 assert.match(lab, /setHeldHands\(m\?\.profile\?\.response, raiseAnswer\(\), snap\.held\)/);
+// (the chart against a 4-bet is a range of its own, not the one against a 3-bet)
+assert.match(lab, /raiseAnswer = \(\) => S\.editBucket === 4 \? \(editorVs4bet\(\) \? 'vs_4bet'/);
 
 console.log('preflop brush tests passed');

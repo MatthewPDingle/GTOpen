@@ -1846,7 +1846,7 @@ impl PreflopSolver {
                 // who only called never entered through a raising range.
                 if nd.raised_vs_4bet() {
                     if let Some(pol) = prof.response.as_ref().and_then(|r| r.vs_4bet.as_ref()) {
-                        return Some(self.policy_sigma(node, pol));
+                        return Some(self.raise_sigma(node, prof, "vs_4bet", None, pol));
                     }
                 }
             }
@@ -4554,16 +4554,8 @@ impl PreflopSolver {
             }
             rank
         };
-        let rank_str = rank_positions(&|h| strength[h]);
-        let rank_vs_4bet = {
-            let hands = hands_that_4bet();
-            rank_positions(&|h| {
-                hands
-                    .iter()
-                    .map(|&(j, w)| w * self.eq.eq(h, j) as f64)
-                    .sum()
-            })
-        };
+        // (the same orders `price.rs` moves the answers along)
+        let [rank_str, _, rank_vs_4bet] = self.ranks.get(&self.eq);
 
         // One bucket policy at an explicit (continue, raise) target over a
         // REACHING RANGE `weight` (combos of each class that actually reach
@@ -4695,7 +4687,7 @@ impl PreflopSolver {
             };
         let full: Vec<f64> = (0..NUM_CLASSES).map(|h| class_combos(h) as f64).collect();
         let build_policy = |b: usize, t_cont: f64, t_raise: f64| -> BucketPolicy {
-            build_policy_w(b, t_cont, t_raise, &full, &rank_str)
+            build_policy_w(b, t_cont, t_raise, &full, rank_str)
         };
         let measured = |key: &str| -> Option<BucketPolicy> {
             let d = stats.dataset.as_ref()?;
@@ -4813,7 +4805,7 @@ impl PreflopSolver {
                 let pol = if let Some(p) = measured("reraise") {
                     p
                 } else if raise_range.iter().sum::<f64>() >= 1.0 {
-                    build_policy_w(b, t_cont, t_raise, &raise_range, &rank_str)
+                    build_policy_w(b, t_cont, t_raise, &raise_range, rank_str)
                 } else {
                     build_policy(b, t_cont, t_raise)
                 };
@@ -4839,7 +4831,7 @@ impl PreflopSolver {
                     t_cont,
                     0.03f64.min(t_cont),
                     &wt,
-                    &rank_str,
+                    rank_str,
                 ))
             })
         };
@@ -4920,6 +4912,7 @@ impl PreflopSolver {
                 !sized
                     && match law.key {
                         "limp_defense" => limp_defense.is_some() || limp_unopened.is_some(),
+                        "vs_4bet" => stats.fold_to_4bet.is_some(),
                         // (an answer measured hand by hand is the seat's own)
                         key => measured(key).is_none(),
                     }
@@ -4966,7 +4959,7 @@ impl PreflopSolver {
                 1.0 - fold / 100.0,
                 targets[b].1,
                 if total > 1e-9 { &weights } else { &full },
-                &rank_vs_4bet,
+                rank_vs_4bet,
             );
             let implied = (total > 1e-9).then(|| weighted_continue(&p, &weights, total));
             (Some(p), implied)

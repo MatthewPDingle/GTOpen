@@ -281,10 +281,11 @@ section 3.1 are by table size, use different groups and have not been rerun.
 when the 3-bet came, players who had only called or limped too, and those fold
 more: 39% of the raisers, 51% of the callers and 83% of the limpers in this pool.
 A tracker's number and the engine's are for the raiser. `analyze_phh.py` now tells
-them apart (`pre_came`), and the types hold the raiser's number, with every 3-bet
-their players faced added up. Folds in percent:
+them apart (`pre_came`), but the types in `cache/archetypes.json` were counted before
+that and still hold the mixed number. Folds in percent, with every 3-bet their players
+faced added up:
 
-| type | folds as the raiser | what the types held |
+| type | folds as the raiser | what the types hold |
 |---|---|---|
 | Nit | 45 | 46 |
 | TAG | 55 | 56 |

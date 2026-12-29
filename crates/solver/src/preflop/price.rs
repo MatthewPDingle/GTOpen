@@ -27,8 +27,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    class_combos, class_prob, dataset::DatasetModel, reference, BucketPolicy, BuildState,
-    EquityTable, PAction, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_UNOPENED,
+    class_combos, class_prob, dataset::DatasetModel, hands_that_4bet, reference, BucketPolicy,
+    BuildState, EquityTable, PAction, PreflopConfig, PreflopSolver, SeatProfile, BUCKET_UNOPENED,
     BUCKET_VS_LIMPS, BUCKET_VS_RAISE, NUM_CLASSES,
 };
 
@@ -42,7 +42,7 @@ pub(super) struct Law {
     pub pace: f64,
 }
 
-pub(super) const LAWS: [Law; 4] = [
+pub(super) const LAWS: [Law; 5] = [
     // one raise, no money in by choice
     Law {
         key: "raise",
@@ -68,10 +68,17 @@ pub(super) const LAWS: [Law; 4] = [
         usual: 0.32,
         pace: 15.0,
     },
+    // a 4-bet or more, for a player with a number of his own for it ("fold to
+    // 4-bet"); an ordinary one is 2.5 times the 3-bet, the pace as in `REBET`
+    Law {
+        key: "vs_4bet",
+        usual: 0.29,
+        pace: 19.0,
+    },
 ];
 
-/// Facing a re-raise, a model's number is that of the player who raised and is
-/// 3-bet. How he came in otherwise adds to the log odds of a fold and has a
+/// Facing a re-raise, a model's "fold to 3-bet" is that of the player who raised
+/// and is 3-bet. How he came in otherwise adds to the log odds of a fold and has a
 /// pace of its own: a 3-bettor who is 4-bet, who called the raise before, to a
 /// 3-bet and to a 4-bet or more, and who limped.
 const REBET: (f64, f64) = (-0.4, 19.0);
@@ -242,7 +249,9 @@ impl std::fmt::Debug for Prices {
 /// What the actor's call costs: its share of the pot with the call in it, as
 /// if the raiser, the actor and the blinds were alone. Players look at the size
 /// of a raise, not at the better price that callers and limpers leave them:
-/// only counted this way do pots with and without them fall on one line.
+/// only counted this way do pots with and without them fall on one line. Antes
+/// and a splash stay out too: the ordinary prices are those of games without
+/// them, and counted in they made every model fold far too little.
 /// Nobody plays for more than he can lose.
 pub(super) fn of_call(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> f64 {
     if st.raises == 0 {
@@ -262,7 +271,7 @@ pub(super) fn of_call(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> f64
         })
         .map(|chips| chips.min(to))
         .sum();
-    let pot = theirs + cfg.ante_total() + cfg.splash + call;
+    let pot = theirs + call;
     if pot > 0.0 {
         call / pot
     } else {
@@ -285,14 +294,15 @@ fn moved(usual: f64, by: f64) -> f64 {
     1.0 / (1.0 + (-z).exp())
 }
 
-/// Where each hand class stands (0 = best) by equity against a random hand,
-/// and by how readily the reference solve goes on with it against a raise: the
-/// two orders `generate_profile` fills a model's ranges by.
+/// Where each hand class stands (0 = best) by equity against a random hand, by
+/// how readily the reference solve goes on with it against a raise, and by equity
+/// against the hands that 4-bet: the orders `generate_profile` fills a model's
+/// ranges by.
 #[derive(Default)]
-pub(super) struct Ranks(OnceLock<[Vec<f64>; 2]>);
+pub(super) struct Ranks(OnceLock<[Vec<f64>; 3]>);
 
 impl Ranks {
-    fn get(&self, eq: &EquityTable) -> &[Vec<f64>; 2] {
+    pub(super) fn get(&self, eq: &EquityTable) -> &[Vec<f64>; 3] {
         self.0.get_or_init(|| {
             let strength: Vec<f64> = (0..NUM_CLASSES)
                 .map(|h| {
@@ -310,11 +320,16 @@ impl Ranks {
                 }
                 at
             };
+            let raisers = hands_that_4bet();
             [
                 rank(&|h| strength[h]),
                 rank(&|h| {
                     (reference::CALL_SCORE[h] + reference::THREEBET_SCORE[h]) as f64
                         + 1e-6 * strength[h]
+                }),
+                rank(&|h| {
+                    let against = |&(j, w): &(usize, f64)| w * eq.eq(h, j) as f64;
+                    raisers.iter().map(against).sum()
                 }),
             ]
         })
@@ -322,11 +337,15 @@ impl Ranks {
 
     /// The hand classes in the order a model goes on with them in a situation,
     /// first the one it folds last. `by_cards`: how far the player goes by his
-    /// cards alone (`HudStats::flatten`); facing a re-raise everybody does.
+    /// cards alone (`HudStats::flatten`); facing a re-raise everybody does, and
+    /// a 4-bet is faced with what does best against the hands that make one.
     fn order(&self, eq: &EquityTable, key: &str, by_cards: f64) -> Vec<usize> {
-        let [strength, defense] = self.get(eq);
+        let [strength, defense, vs_4bet] = self.get(eq);
         let by_cards = if key == "reraise" { 1.0 } else { by_cards };
-        let at = |h: usize| by_cards * strength[h] + (1.0 - by_cards) * defense[h];
+        let at = |h: usize| match key {
+            "vs_4bet" => vs_4bet[h],
+            _ => by_cards * strength[h] + (1.0 - by_cards) * defense[h],
+        };
         let mut order: Vec<usize> = (0..NUM_CLASSES).collect();
         order.sort_by(|&x, &y| {
             at(x)
@@ -728,6 +747,7 @@ impl PreflopSolver {
                 .and_then(|r| r.limp_unopened.as_ref())
                 .filter(|_| self.first_in(nd))
                 .or(prof.limp_defense.as_ref()),
+            "vs_4bet" => prof.response.as_ref()?.vs_4bet.as_ref(),
             _ => prof.buckets.get(nd.bucket as usize)?.as_ref(),
         }?;
         self.at_price(node, prof, key, None, pol)
@@ -841,6 +861,7 @@ mod tests {
                 }))
                 .unwrap();
                 if seat % 3 == 1 {
+                    stats.fold_to_4bet = Some(45.0);
                     stats.cont_vs_raise_bands = Some(vec![(3.5, 50.0), (999.0, 25.0)]);
                 }
                 let (mut p, _) = s.generate_profile(seat, &stats, "p").unwrap();

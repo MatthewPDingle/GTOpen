@@ -377,6 +377,10 @@ in the memory file (SOLVER_THREADS).
   with no money in who face a 3-bet (94% fold). What the seats add is the same
   for a whale and for a regular. A profile with its own numbers by size ("fold
   vs big raise") still jumps from one to the other at the border.
+  How fast the folds rise is from 2009; Ignition in 2025 looks less steep, a count
+  of the CoinPoker hands would tell. And the `Data ·` types of 25-50NL hold a fold to
+  3-bet with callers and limpers in it (fish 47%, the raisers alone 31%): count them
+  again with `pre_came`.
   The re-raise number also skips `gated_cont`'s equilibrium/naiveté blending.
 
 ## 9. Player-pool archetypes -> live read training -> per-type counters (Matthew's roadmap, 2026-09-06)

@@ -18,8 +18,10 @@ call in it:
 The pot here is what the raiser, the player and the blinds have in, and nothing
 else. Chips of callers and limpers make a call cheaper, but nobody folds less for
 that: people look at the size of the raise. Counted this way, pots with and without
-callers fall on one line, and so do pots with one limper and with three. Some prices
-at 100 big blinds:
+callers fall on one line, and so do pots with one limper and with three. Antes and a
+splash are left out as well. The hands below were played without them, so a number
+means the same in a game with an ante as in one without. Some prices at 100 big
+blinds:
 
 | Spot | Price |
 |---|---|
@@ -30,6 +32,9 @@ at 100 big blinds:
 | Opened to 2.5, a 3-bet to 5 | 22% |
 | Opened to 2.5, a 3-bet to 8 | 31% |
 | Opened to 2.5, a 3-bet to 12 | 37% |
+| 3-bet to 8, a 4-bet to 16 | 24% |
+| 3-bet to 8, a 4-bet to 20 | 29% |
+| 3-bet to 8, a 4-bet to 24 | 32% |
 
 The price also says most of why the big blind folds less than the button to the same
 open: with one blind already in, the call costs less.
@@ -104,6 +109,7 @@ same way: 56% fold at a price of 35% and 85% at 43%.
   | fold vs squeeze (a raise with callers) | 35.5% | 8 |
   | fold vs raise after limping | 34% | 17 |
   | fold to 3-bet+ | 32% | 15 |
+  | fold to 4-bet | 29% | 19 |
 
 - "Fold vs raise" then moves with who raised: 0.7 less for the small blind, 0.3 more
   for three or more seats before the button, 0.3 more over limpers.
@@ -113,7 +119,11 @@ same way: 56% fold at a price of 35% and 85% at 43%.
   another 0.3 less for each limper he raised over.
 - The others have a pace of their own against a re-raise: 22 for who called the raise
   (0.2 less against a 3-bet, 0.3 more against a 4-bet or more), 19 for who limped.
-  Who 3-bet and is raised again has 19, and 0.4 less.
+  Who 3-bet and is raised again has 19, and 0.4 less, when the profile has no "fold to
+  4-bet" of its own.
+- "Fold to 4-bet" is the number of the player who **3-bet**, for a 4-bet to 2.5 times
+  the 3-bet. The seat adds nothing to it. His weakest hands against the ones that
+  4-bet go first.
 - Against a 4-bet or more the player raises at most 1.7 times as large a share of
   the hands as against a 3-bet.
 - A profile with its own numbers by size ("fold vs big raise", the measured types of
@@ -173,16 +183,19 @@ the pace hardly:
 | Whale | 27,637 | 15 | 17.4 |
 | Maniac | 23,829 | 33 | 16.7 |
 
-The measured types ("Data · Nit" and the others of 25 and 50NL) once held the folds
-of everybody who had money in, callers and limpers too. That made passive players,
-who limp and call a lot, look as if they folded their raises: 47% for the
-loose-passive fish and 40% for the whale, where the raisers among them fold 31 and
-19%.
+The measured types ("Data · Nit" and the others of 25 and 50NL) still hold the folds
+of everybody who had money in, callers and limpers too. That makes passive players,
+who limp and call a lot, fold more of their raises than they did: 47% for the
+loose-passive fish and 41% for the whale, where the raisers among them fold 31 and
+19%. The next count of the types should take the raisers alone (`analyze_phh.py`
+tells them apart).
 
 ## Limits
 
 - The hands are from 2009. The level of the folds differs by pool, which is what a
   profile's own numbers are for. How they follow the price is assumed to be alike.
+  Known hands from Ignition in 2025 point the same way, but less steeply: a pace near
+  9 against a 3-bet and against a 4-bet.
 - What the seats add is the same for every type of player. How it differs by type was
   not counted.
 - The counts mix all stack depths.
