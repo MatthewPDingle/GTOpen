@@ -211,16 +211,29 @@ async fn a_running_solve_says_how_long_it_still_takes() {
     let state = session(serde_json::json!({"realization": "raw"}));
     assert!(http_status(&state).await["left_secs"].is_null());
     solve_until(&state, 5, 40).await;
-    let st = http_status(&state).await;
-    // it cannot meet its target: the rounds it may take, at the pace so far
-    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
-    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    // Switching to all 1024 samples resets the clock. Allow enough checks
+    // at the new pace, but fail if no estimate comes within 200 rounds.
+    let mut st = http_status(&state).await;
+    let start = std::time::Instant::now();
+    while st["left_secs"].is_null()
+        && st["state"] == "running"
+        && st["iteration"].as_u64().unwrap_or_default() < 200
+        && start.elapsed() < std::time::Duration::from_secs(30)
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        st = http_status(&state).await;
+    }
     // its rounds get quicker between two checks, so the last one is timed too
     let (_, _, status) = pf_session(&state).unwrap();
-    assert!(status.lock().unwrap().round_at.is_some());
+    let timed = status.lock().unwrap().round_at.is_some();
     post_json(&state, "/api/preflop/stop", serde_json::json!({})).await;
-    assert!(http_status(&state).await["left_secs"].is_null());
+    let stopping = http_status(&state).await;
     assert_eq!(join(&state).await.state, "stopped");
+    // Assert after joining so a failed estimate cannot leave the card busy.
+    let a_round = st["left_secs"].as_f64().expect("a time") / 1e6;
+    assert!(a_round > 0.0 && a_round < 10.0, "{st}");
+    assert!(timed);
+    assert!(stopping["left_secs"].is_null());
     assert!(http_status(&state).await["left_secs"].is_null());
     // SOLVE goes on: the checks of the solve before it do not count
     solve_until(&state, 1_000_000, 45).await;
