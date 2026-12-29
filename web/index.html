@@ -191,8 +191,8 @@
 
       <section class="panel" id="panel-sizes">
         <h2><span class="setup-step">04</span> Bet sizing <span class="dim">(% pot · “a” = all-in · “e” = geometric · “2.5x” = raise multiple)</span> <button type="button" class="info-dot" aria-label="Bet size syntax" data-tip="Per street. '33 75' = a third-pot and three-quarter-pot bet. 'a300' = all-in, but only where that is at most 300% of the pot. 'e' = geometric: the same share of the pot on every street that is left, so that the river bet is all-in. '2e' does it over two streets, this one and the next. 'e150' is 'e' with a limit of 150% of the pot. Two players have separate rows. With three or four, choose shared sizes or a separate menu per player.">?</button></h2>
-        <label class="only-3 check own-size-toggle" data-tip="Every player gets a Bet row and a Raise row, filled with the shared sizes to start from. Fewer sizes for a player also make the solve smaller."><input type="checkbox" id="three-seat-sizes"> Separate sizes for each player</label>
-        <label class="only-4 check own-size-toggle"><input type="checkbox" id="four-seat-sizes"> Separate sizes for each player</label>
+        <label class="only-3 check own-size-toggle" data-tip="Every player gets a Bet row and a Raise row, filled with the shared sizes to start from. Leave a box empty and that player has no bet, or no raise, on that street (add all-in still counts). Fewer sizes also make the solve smaller."><input type="checkbox" id="three-seat-sizes"> Separate sizes for each player</label>
+        <label class="only-4 check own-size-toggle" data-tip="Every player gets a Bet row and a Raise row, filled with the shared sizes to start from. Leave a box empty and that player has no bet, or no raise, on that street (add all-in still counts). Fewer sizes also make the solve smaller."><input type="checkbox" id="four-seat-sizes"> Separate sizes for each player</label>
         <table class="sizes-table">
           <thead><tr><th></th><th>flop</th><th>turn</th><th>river</th></tr></thead>
           <tbody id="sizes-body"></tbody>
