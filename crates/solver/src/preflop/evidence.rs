@@ -72,6 +72,9 @@ pub struct EvidenceContext {
     pub limp_context: Option<LimpEvidenceContext>,
     #[serde(default)]
     pub cold: bool,
+    /// Inspect the separate 4-bet response without inventing a pot or price.
+    #[serde(default)]
+    pub vs_4bet: bool,
     #[serde(default)]
     pub context: Option<contextual::ContextualInput>,
 }
@@ -621,6 +624,11 @@ fn inspect_profile(
     if request.context.is_some() && request.bucket != BUCKET_VS_3BET {
         return Err("Re-raise context requires the Vs 3-bet+ bucket".into());
     }
+    if request.vs_4bet
+        && (request.bucket != BUCKET_VS_3BET || request.cold || request.context.is_some())
+    {
+        return Err("Choose one re-raise situation for the Vs 4-bet range".into());
+    }
     if let Some(c) = &request.limp_context {
         if request.bucket != BUCKET_VS_LIMPS || !(1..=3).contains(&c.limpers) {
             return Err("Invalid limp evidence context".into());
@@ -713,7 +721,17 @@ fn inspect_profile(
         .as_ref()
         .map(|c| c.entry == contextual::Entry::Cold)
         .unwrap_or(request.cold);
-    if request.bucket == BUCKET_VS_3BET && cold && selected.is_some() {
+    let raised_vs_4bet = request.vs_4bet
+        || request
+            .context
+            .as_ref()
+            .is_some_and(|c| c.raises >= 3 && c.entry == contextual::Entry::Raised);
+    if raised_vs_4bet {
+        if let Some(p) = response.and_then(|r| r.vs_4bet.as_ref()) {
+            selected = Some(p);
+            policy_key = "vs_4bet".into();
+        }
+    } else if request.bucket == BUCKET_VS_3BET && cold && selected.is_some() {
         if let Some(p) = response.and_then(|r| r.cold_reraise.as_ref()) {
             selected = Some(p);
             policy_key = "cold_reraise".into();
@@ -772,18 +790,29 @@ pub fn generated_evidence(
             out.insert(key(bucket).into(), e);
         }
     }
-    if let Ok(e) = inspect_profile(
-        cfg,
-        seat,
-        profile,
-        &EvidenceContext {
-            bucket: BUCKET_VS_3BET,
-            cold: true,
-            ..Default::default()
-        },
-        true,
-    ) {
-        out.insert("cold_reraise".into(), e);
+    for (name, cold) in [("cold_reraise", true), ("vs_4bet", false)] {
+        if !cold
+            && profile
+                .response
+                .as_ref()
+                .is_none_or(|r| r.vs_4bet.is_none())
+        {
+            continue;
+        }
+        if let Ok(e) = inspect_profile(
+            cfg,
+            seat,
+            profile,
+            &EvidenceContext {
+                bucket: BUCKET_VS_3BET,
+                cold,
+                vs_4bet: !cold,
+                ..Default::default()
+            },
+            true,
+        ) {
+            out.insert(name.into(), e);
+        }
     }
     out
 }
@@ -898,6 +927,14 @@ impl PreflopSolver {
             }
         }
         let fallback = status.map(|s| s.note);
+        if nd.raised_vs_4bet() {
+            if let Some(p) = response.and_then(|r| r.vs_4bet.as_ref()) {
+                return Some(with_fallback(
+                    fixed(&self.cfg, seat, profile, p, "vs_4bet", false),
+                    fallback,
+                ));
+            }
+        }
         if (nd.bucket == BUCKET_VS_RAISE || nd.bucket == BUCKET_SQUEEZE) && !self.is_cold(nd) {
             let behind = (0..self.n)
                 .filter(|&i| self.cfg.acts_before(i, seat))

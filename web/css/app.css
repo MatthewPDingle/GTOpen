@@ -2870,6 +2870,8 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .mh-stats tr:first-child.mh-sgroup td { padding-top: 6px; }
 .mh-stats td.w span[data-tip] { cursor: help; }
 .mh-stats tr.near td.w, .mh-stats tr.near td.num { color: var(--ink-dim); }
+/* the opponents beside you: another way to play is no mistake */
+.mh-them .mh-trk .gap, .mh-them .mh-trk .gap.big { background: var(--ink-dim); opacity: .45; }
 .mh-leaks th .info-dot { margin-left: 3px; }
 .mh-big { font-size: 11.5px; color: var(--ink-dim); cursor: help; white-space: nowrap; border-bottom: 1px dotted var(--line2); }
 /* the preflop chart: what the user did beside the solve, hand by hand */
@@ -3609,6 +3611,7 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-fb { padding: 7px 10px; border-radius: 8px; }
   .mh-cgrid { grid-template-columns: repeat(13, minmax(0, 1fr)); }
   #mh-listbox { overflow-x: auto; }
+  .mh-them :is(th, td):nth-child(5) { display: none; }
 
   /* the list of hands: cards, the spot and what it lost; the seat, the user's action and the result under them */
   .mh-list:not(.mh-leaks), .mh-list:not(.mh-leaks) > tbody { display: block; }

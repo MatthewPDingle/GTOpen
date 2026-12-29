@@ -42,6 +42,13 @@ export async function findLabExport(spots, req, setupText) {
   return null;
 }
 
+/** The steps before the flop as Browse shows them: who put money in, and how.
+ *  Folds are left out, they are only dead money in the pot. `shown` is how the
+ *  results name a seat ("UTG (str)" for a straddling one). */
+export function labSegments(steps, shown = pos => pos) {
+  return steps.filter(st => st.kind !== 'fold').map(st => ({ pos: shown(st.pos), label: st.label }));
+}
+
 /** What Browse keeps of an export: the preflop line and the player models,
  *  first to act first. */
 export function labBrowseContext(ex) {

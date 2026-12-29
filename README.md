@@ -41,11 +41,11 @@ This gives you every change on the day it is made.
 Install [Rust](https://www.rust-lang.org/tools/install) (1.98 or newer; `rustup update` brings an older install up to date) and Git, then get the code:
 
 ```sh
-git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git
+git clone --filter=blob:none https://github.com/MatthewPDingle/GTOpen.git
 cd GTOpen
 ```
 
-`--depth 1` leaves out the project's history, which the app does not need: the download is about 140 MB instead of more than 1 GB. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
+`--filter=blob:none` leaves out old versions of the files, which the app does not need: the download is about 150 MB instead of more than 1 GB, and later updates bring only what is new. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
 
 #### Windows
 
@@ -220,6 +220,7 @@ Drop a hand history file on the tab, open the game you play in the Preflop Lab, 
 - **You vs the solve.** The numbers a tracker shows (VPIP, PFR, 3-bet, c-bet, fold to a river bet and more), each beside how often the solve does it with the same cards in the same spots, and what the gap cost you.
 - **Preflop chart.** For a seat and a spot, the chart of what you did beside the solve's with the same cards, the hands you keep getting wrong framed, and the differences added up in words with their cost.
 - **Over time.** What your mistakes cost per 100 hands by sitting, week or month, and each of your biggest leaks then and now: getting fixed, getting worse or no change.
+- **Opponents.** The same numbers for everybody you played against, beside yours, and how they fold to small, middle and big bets. One button turns them into a player model for the Preflop Lab, so you can solve against the pool you really play in. Works on any file, checked or not.
 ![My Hands, LEAKS: mistakes added up by habit, costliest first](docs/screenshots/my-hands-leaks.png)
 
 ![My Hands, PREFLOP CHART: what the big blind did against an open beside the solve's play with the same cards](docs/screenshots/my-hands-chart.png)
@@ -269,6 +270,8 @@ Use the Save controls before you quit GTOpen. Everything you save is in one fold
 To update the installed app, quit it, then download and open the new version. The top bar says when there is one. Your saves stay as they are.
 
 To update a copy you built, stop any running solve, save, and run `git pull`. Then close GTOpen and start it again so it rebuilds. The top bar shows "restart GTOpen" while the running app is older than the files. Windows details are in [Updating on Windows](docs/windows_updates.md).
+
+A copy made with `git clone --depth 1`, as this page said in late December 2026, needs one more command before its next `git pull`: `git fetch --unshallow --filter=blob:none`. Without it an update can download the project's whole history, about 1 GB. If Git answers "--unshallow on a complete repository does not make sense", the copy needs nothing.
 
 The version and its date show at the right end of the top bar. Click it for the [change log](CHANGELOG.md).
 

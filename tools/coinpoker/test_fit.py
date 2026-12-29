@@ -18,10 +18,12 @@ class ModelTests(unittest.TestCase):
     def test_squeeze_uses_cold_opportunities_and_discloses_assumptions(self):
         c={'vpip|yes':25,'vpip|no':75,'pfr|yes':18,'pfr|no':82,
            'pre/squeeze|fold':80,'pre/squeeze|call':10,'pre/squeeze|raise':10,
-           'pre/3bet_raiser|fold':60,'pre/3bet_raiser|call':30,'pre/3bet_raiser|raise':10}
+           'pre/3bet_raiser|fold':60,'pre/3bet_raiser|call':30,'pre/3bet_raiser|raise':10,
+           'pre/4bet_3bettor|fold':22,'pre/4bet_3bettor|call':28}
         m=make_model('NL25','Pool',c,c,{'date_from':'2025-01-01','date_to':'2025-08-01','players':10})
         self.assertEqual(m['stats']['cont_squeeze'],20)
         self.assertEqual(m['stats']['fourbet'],10)
+        self.assertEqual(m['stats']['fold_to_4bet'],44)
         self.assertIn('post/river/facing',m['source']['low_sample_fields'])
         self.assertTrue(m['source']['assumptions'])
 
