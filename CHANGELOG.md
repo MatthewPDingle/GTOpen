@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.97.0 - 2026-12-29
+
+- A running solve now says about how long it still takes: "about 5 min left". After the flop it stands beside the accuracy, in the line at the top and under SOLVE, with two, three and four players. In the Preflop Lab it is under the progress bar.
+- It is a guess from how the solve has gone so far, so it can be wrong by a third or more. A big Preflop Lab game can be done in half the time it says, because its rounds get quicker along the way. The guess changes when your computer gets busier or a program is closed.
+- It shows after the first few accuracy checks, in a big Preflop Lab game near the middle. Short solves are over before that. After a lock that you set while the solve runs it begins again.
+- On a graphics card, a Preflop Lab game with three or more players says it only in the last part of the solve. The rounds get slower there, and a guess from the quick ones would be much too short.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 446).
+
 ## 1.96.0 - 2026-12-29
 
 - GTOpen fits on a phone and in a small window now. In Browse a phone showed the whole page small, because one row over the grid was much wider than the screen. That row now goes on in a second line, and the text in the grid is large enough to read.

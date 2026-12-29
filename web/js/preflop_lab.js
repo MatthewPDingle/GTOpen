@@ -1536,7 +1536,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const shown = publishedIteration(st);
     // each fact once: the progress bar has a running solve's iteration and
     // gap, the size line has memory and the planned engine (preflop_status.js)
-    statusChips.replaceChildren(...chipsFor(st, { positions: S.positions, formEngine: S.formEngine })
+    statusChips.replaceChildren(...chipsFor(st, {
+      positions: S.positions, formEngine: S.formEngine, stopping: isStopping(st, S.stopRequested),
+    })
       .map(chip => statusChip(chip.label, chip.tip)));
     const warnings = [err, realizationNote, st.preview_note || ''].filter(Boolean);
     statusWarn.textContent = warnings.join(' \u00b7 ');
