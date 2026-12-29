@@ -187,7 +187,8 @@ export class RunoutMap {
     Object.assign(this, { top: part('top'), note: part('note'), axes: part('axes'), scroll: part('scroll'), map: part('map'), key: part('key'), card: part('card') });
     this.el.addEventListener('click', e => this.onClick(e));
     this.el.addEventListener('mouseover', e => this.onOver(e));
-    this.el.addEventListener('mouseleave', () => this.letGo());
+    // (after a tap a browser may put the mouse back where it was: nobody has left)
+    this.el.addEventListener('mouseleave', () => { if (!this.touch) this.letGo(); });
     this.el.addEventListener('focusin', e => this.onFocus(e));
     this.el.addEventListener('keydown', e => this.onKey(e));
     this.el.addEventListener('pointerdown', e => { this.touch = e.pointerType === 'touch'; });

@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.101.0 - 2026-12-29
+
+- Browse has a new tab, RUNOUTS, beside WHY: one hand on every turn and river card that can still come. Pin a hand in the grid to see the tab, or click one of its tiles in HANDS.
+- MOST COMMON LINE paints each turn and river by what your hand does last there, with the whole line in words under the map. AMOUNT PUT IN shows how much more the hand puts into the pot from here on. Hover a card pair for its line and numbers, click it to go there.
+- The line goes step by step: what the hand does most often, then the other player's most common answer. While cards are still to come it goes on as if that player does not fold, and it says so.
+- It follows your locks and works while a solve runs. It is for two players, on the flop and the turn. It is not there while "Other bet sizes" shows another size.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 469).
+
 ## 1.100.1 - 2026-12-29
 
 - Macs: GTOpen asks how much memory there is, as it does on Windows and Linux. Until now it went by two fixed numbers, whatever the Mac had.

@@ -26,7 +26,10 @@ worked out in `crates/solver/src/hand_runouts.rs`): one combo on every turn
 is out. The same cells show the hand's most common line there or the chips it
 puts in. The tab is there for a pinned hand of a two-player spot until the
 river is out, on a server of level 64 (`runoutsShow` in `browse.js`), and asks
-for nothing until it is opened. A press on a combo's tile in HANDS opens it too.
+for nothing until it is opened. It is not there while other bet sizes are on
+screen: the map is of the loaded solve. A press on a combo's tile in HANDS opens
+it too; a finger has to press the hand's name, a tap on a coloured block gives
+its numbers.
 
 - The line goes action by action: what the hand does most often, then the other
   player's most common answer, with the range that player can have on that
@@ -53,8 +56,8 @@ for nothing until it is opened. A press on a combo's tile in HANDS opens it too.
   green.
 - While another map is on its way the old one stays, faded and out of reach:
   without it the page got shorter for a moment and jumped. A finger's first tap
-  tells, on a card in the panel (the page's tips go by the window, and on a
-  phone Browse is wider than that), the second one goes.
+  tells, on a card in the panel, the second one goes. After a tap a browser may
+  put its mouse back where it was, so leaving the map counts for a mouse only.
 - Tests: `cargo test --release -p solver --lib hand_runouts`, `cargo test
   --release -p server hand_runouts`, `node tools/test_hand_runouts.mjs`. The
   ignored test `speed` in `hand_runouts.rs` measures a map on the bench flop.

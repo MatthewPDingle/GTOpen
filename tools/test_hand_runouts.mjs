@@ -234,6 +234,24 @@ assert.deepEqual($$('.hand-tile[data-combo]').map(t => t.dataset.combo), ['AdKd'
 await $('.hand-tile[data-combo="AsKs"] .hth').fire('mousedown', { button: 0 });
 await settled(b);
 assert.deepEqual([active(), server.asked.map(a => a.hand)], ['runouts', ['AsKs']]);
+// a finger reads the numbers of a tile with a tap: only the hand's name leads on
+b = await open();
+b.selectCell(0, 1);
+b.finger = true;
+await $('.hand-tile[data-combo="AsKs"] [data-tip]').fire('mousedown', { button: 0 });
+assert.deepEqual([active(), server.asked.length], ['hands', 0]);
+await $('.hand-tile[data-combo="AsKs"] .hth').fire('mousedown', { button: 0 });
+assert.equal(active(), 'runouts');
+await settled(b);
+
+// ----- other bet sizes on screen are another tree: no map of the loaded solve beside them -----
+b = await openMap();
+b.sizes = { id: 1, row: 0, path: [], name: 'BB bets 125%', line: [], lineHistory: null };
+b.renderHandsPanel();
+assert.deepEqual([shown(), active(), $$('.hand-tile[data-combo]').length], [false, 'hands', 0]);
+b.sizes = null;
+b.renderHandsPanel();
+assert.deepEqual([shown(), active(), server.asked.length], [true, 'runouts', 1]);
 
 // ----- a finger: the first tap tells, the second one goes -----
 went = null;
@@ -245,6 +263,9 @@ assert.equal(went, null);
 // compatibility mouseover after touch tap must not attach data-tip alongside .hr-card
 await cells()[1].fire('mouseover');
 assert.equal($('.hr-map').dataset.tip, undefined);
+// nor may a mouse that is put back where it was take the card away
+await b.runouts.el.fire('mouseleave');
+assert.match(words($('.hr-card')), /^Turn A/);
 await tap(cells()[2]);
 assert.match(words($('.hr-card')), /River 7 ♠/);
 await tap(cells()[2]);

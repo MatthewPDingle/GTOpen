@@ -534,6 +534,8 @@ export class Browser {
       content.addEventListener('mousedown', e => {
         const tile = e.button === 0 && e.target.closest?.('.hand-tile[data-combo]');
         if (!tile || !this.runoutsShow()) return;
+        // a finger reads the numbers of a tile's blocks with a tap: only the hand's name leads on
+        if (this.finger && e.target.closest('[data-tip]') !== tile) return;
         this.runouts.picked = tile.dataset.combo;
         this.handsTab = 'runouts';
         this.renderHandsPanel();
@@ -3757,8 +3759,10 @@ export class Browser {
     }
   }
 
-  /** RUNOUTS is there for a pinned hand, while a turn or a river can come. */
-  runoutsShow() { return !!this.selectedCell && runoutMapShows(this.view, this.serverLevel); }
+  /** RUNOUTS is there for a pinned hand, while a turn or a river can come. Not
+   *  with other sizes on screen: the map is of the loaded solve, and the line
+   *  belongs to another tree then. */
+  runoutsShow() { return !!this.selectedCell && !this.sizes && runoutMapShows(this.view, this.serverLevel); }
 
   /** RUNOUTS: the pinned hand on every turn and river that can still come. */
   renderRunouts(content) {
