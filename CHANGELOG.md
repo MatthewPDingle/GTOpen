@@ -2,9 +2,27 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+<<<<<<< HEAD
 ## 1.110.2 - 2026-12-29
 
 - My Hands: ODDS explains why you can win a side pot even when you lose the main pot, without attributing the difference to rake.
+=======
+## 1.111.1 - 2026-12-29
+
+- The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
+- These player types are now counted from hands with three or more players only. The LAG limps less and the whale folds a little more; the nit, the tight-passive player, the TAG and the fish stay almost the same. READ THE PLAYER in Practice uses the new numbers too.
+- A player already in a seat keeps the old numbers: pick it from the list again, then solve again. Refreshing the page is enough, no restart. Thanks to gag0712, who found the mistake and counted 8 million hands again (pull request 509).
+
+## 1.111.0 - 2026-12-29
+
+- Practice works with three players. Open a solved three-player spot, go to PRACTICE and under "After the flop" pick your seat, or ANY to be dealt all three. The solve plays the other two with its own cards, and after each of your decisions you see how often it makes each play with your hand and what the others give up. Hands that go to showdown with a side pot are paid out the right way.
+- Every hand of a three-player solve is on the board of that solve. A new flop every hand stays for two players, and the page says so.
+- A seat that plays a player model is not dealt, because there is no answer to learn in it: ANY gives you one of the others. A decision you locked is played as you locked it and is not asked.
+- ODDS is there too, as in My Hands: with two opponents left it shows your equity against both, and how often both fold to a bet. MDF is left out for a bet made against two players, because no player has to defend against it alone. When one of the two is all-in there are no odds for a bluff, here and in My Hands, because no bet can win the whole pot at once. WHY and DRILL HERE are still for two players only.
+- On a very big three-player flop, working out what a flop play is worth takes too long to wait for. Your flop answers are then judged by how often the solve makes the play with your cards, with no price, and the page says so. The turn and river have their prices as usual.
+- On a phone held upright, the two other players at a table of three no longer cover the edges of the board.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 503).
+>>>>>>> origin/master
 
 ## 1.110.0 - 2026-12-29
 
