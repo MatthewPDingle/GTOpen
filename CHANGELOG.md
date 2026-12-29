@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.0 - 2026-12-30
+
+- Preflop Lab: choose who may limp. **Limps** is now a list in place of the "allow limps" box: everyone, the small blind only, nobody, or the seats you pick. A seat that may not limp raises or folds when nobody has raised.
+- **Small blind only** is for tournaments, where often no other seat limps. The game is 3 to 5 times smaller than with limps for everyone, so it needs less memory and solves faster. A 6-max 30 bb game with a big blind ante took 48 seconds on a processor instead of 220, and the small blind played almost the same.
+- Your own scenarios and saved games keep limps on or off as they were. A GTOpen from before this version cannot open a saved game where only some seats may limp.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn for the idea (issue 567).
+
 ## 1.123.3 - 2026-12-30
 
 - Preflop Lab: six-handed games solve 10 to 15% faster on an NVIDIA or AMD graphics card, the biggest ones gain the most. Eight-handed tournament games gain a few percent, two and three players take as long as before. The answers are the same to the last digit.

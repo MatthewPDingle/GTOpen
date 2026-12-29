@@ -88,6 +88,9 @@ const MAGIC_TRUST: &[u8] = b"GTOPREFLOPG\n";
 // must refuse. Version 17, written "H". A superset of v16 (each earlier
 // feature may be present or not).
 pub(super) const MAGIC_COLD_CALLS: &[u8] = b"GTOPREFLOPH\n";
+// So have seats that may not limp (`no_limp_seats`). Version 18, written "I".
+// A superset of v17 (each earlier feature may be present or not).
+pub(super) const MAGIC_LIMPS: &[u8] = b"GTOPREFLOPI\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -296,7 +299,9 @@ impl PreflopSolver {
         // the adapting players in force; those the next round would drop stay out
         let free = (self.pf_free.as_deref())
             .filter(|f| rnr.is_some_and(|(_, h)| h == f.hero) && f.seats == self.trust_seats());
-        let magic = if !self.cfg.no_cold_call_seats.is_empty() {
+        let magic = if !self.cfg.no_limp_seats.is_empty() {
+            MAGIC_LIMPS
+        } else if !self.cfg.no_cold_call_seats.is_empty() {
             MAGIC_COLD_CALLS
         } else if rnr.is_some() {
             MAGIC_TRUST
@@ -411,10 +416,13 @@ impl PreflopSolver {
             && magic != MAGIC_SIDE_GAME
             && magic != MAGIC_TRUST
             && magic != MAGIC_COLD_CALLS
+            && magic != MAGIC_LIMPS
         {
             return Err("not a preflop game save".to_string());
         }
-        let cold_calls = magic == MAGIC_COLD_CALLS;
+        let limps = magic == MAGIC_LIMPS;
+        // from v18 on cold calls are off or not, like the rest
+        let cold_calls = magic == MAGIC_COLD_CALLS || limps;
         // from v17 on a trust level is present or not, like the rest
         let trust = magic == MAGIC_TRUST || cold_calls;
         // from v16 on a side game is present or not, like the rest
@@ -466,7 +474,13 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if cold_calls == header.config.no_cold_call_seats.is_empty() {
+        if limps == header.config.no_limp_seats.is_empty() {
+            return Err(
+                "saves of a game with limps off for some seats require preflop v18 format and those seats"
+                    .into(),
+            );
+        }
+        if !limps && cold_calls == header.config.no_cold_call_seats.is_empty() {
             return Err(
                 "saves of a game with cold calls off require preflop v17 format and its seats"
                     .into(),
@@ -641,6 +655,7 @@ mod tests {
             realization: "raw".into(),
             call_only_seats: vec![],
             no_cold_call_seats: vec![],
+            no_limp_seats: vec![],
             open_raises_by_seat: None,
             fourbet_mults: None,
             fourbet_mults_by_seat: None,

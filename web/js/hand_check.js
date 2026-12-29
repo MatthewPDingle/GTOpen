@@ -258,7 +258,7 @@ function pickPre(actions, step) {
 const WHY_NOT = {
   fold: 'a fold where the game has none',
   check: 'a check where the game has none',
-  call: 'a call the game does not have (a limp in a game without limps, or a cold call by a seat set to raise or fold)',
+  call: 'a call the game does not have (a limp or a cold call by a seat set to raise or fold)',
   bet: 'a raise the game has no room for',
   raise: 'a raise the game has no room for',
 };
