@@ -55,6 +55,7 @@ mod river_sizes;
 mod share;
 mod subgame_api;
 mod sweep;
+mod three_reports;
 mod time_left;
 mod version;
 mod why;
@@ -303,6 +304,8 @@ struct AppState {
 /// A report's per-board line summaries (see solver::report), in memory.
 struct LoadedReport {
     name: String,
+    /// Players of the report's spot: 2 or 3.
+    players: usize,
     flops: Vec<FlopLines>,
 }
 
@@ -4407,7 +4410,13 @@ struct ReportVillain {
 #[serde(deny_unknown_fields)]
 struct ReportRequest {
     name: String,
+    /// The two-player spot; left out when `three` is there.
+    #[serde(default = "no_spot")]
     spot: SpotRequest,
+    /// A three-player spot: a report of its own kind (three_reports.rs),
+    /// without size sweep, player model or WHY.
+    #[serde(default)]
+    three: Option<multiway_api::MwSpotRequest>,
     #[serde(default = "report_dflt_flops")]
     flops: usize,
     /// Explicit boards (weight 1 each) instead of the canonical flop subset,
@@ -4432,6 +4441,28 @@ struct ReportRequest {
     /// run time; not with a size sweep or a "trust the read" below 100%.
     #[serde(default)]
     why: bool,
+}
+/// Stands in for the two-player spot a request leaves out; `report_check_spot`
+/// refuses it unless there is a three-player one.
+fn no_spot() -> SpotRequest {
+    SpotRequest {
+        board: String::new(),
+        range_oop: String::new(),
+        range_ip: String::new(),
+        starting_pot: 0.0,
+        effective_stack: 0.0,
+        rake_pct: 0.0,
+        rake_cap: 0.0,
+        allin_threshold: default_allin_threshold(),
+        add_allin: false,
+        max_raises: default_max_raises(),
+        oop: Vec::new(),
+        ip: Vec::new(),
+        icm: None,
+        side_gains: None,
+        seven_deuce: None,
+        positions: None,
+    }
 }
 fn report_dflt_flops() -> usize {
     95
@@ -4576,7 +4607,18 @@ fn report_check_spot(req: &ReportRequest) -> Result<(), ApiError> {
     // (ranges, pot/stack, villain seat): by then the claim write below had
     // replaced a same-named finished report with an empty partial, and the
     // reason was never persisted
+    if let Some(three) = &req.three {
+        if req.sweep.is_some() || req.villain.is_some() || req.why {
+            return Err(bad_request(
+                "best size, player models and WHY are for two players only for now",
+            ));
+        }
+        return multiway_api::check_report_spot(three).map_err(bad_request);
+    }
     let mut probe = req.spot.clone();
+    if probe.range_oop.is_empty() && probe.range_ip.is_empty() && probe.oop.is_empty() {
+        return Err(bad_request("the spot is missing"));
+    }
     probe.board = "AhKs2d".into();
     probe.to_spot_config().map_err(bad_request)?;
     for (who, text) in [("OOP", &req.spot.range_oop), ("IP", &req.spot.range_ip)] {
@@ -4691,16 +4733,32 @@ fn report_launch(
             pipeline::run(
                 flops.len(),
                 overlap,
-                |i| board_set_up(&job, &flops[i].0, None),
+                |i| {
+                    let board = &flops[i].0;
+                    match &req.three {
+                        Some(spot) => three_reports::set_up(&job, spot, board)
+                            .map(|ready| AnyReady::Three(Box::new(ready))),
+                        None => board_set_up(&job, board, None)
+                            .map(|ready| AnyReady::Two(Box::new(ready))),
+                    }
+                },
                 |i, ready| {
                     {
                         let mut r = lock_unpoisoned(&app.report);
                         r.board = flops[i].0.clone();
                         r.seconds = t0.elapsed().as_secs_f64();
                     }
-                    card.alone(|| board_play(&job, ready, None))
+                    card.alone(|| match ready {
+                        AnyReady::Two(ready) => board_play(&job, *ready, None).map(AnyPlayed::Two),
+                        AnyReady::Three(ready) => {
+                            three_reports::play(&job, *ready).map(AnyPlayed::Three)
+                        }
+                    })
                 },
-                |i, played| board_read(&job, &flops[i].0, played, None),
+                |i, played| match played {
+                    AnyPlayed::Two(played) => board_read(&job, &flops[i].0, played, None),
+                    AnyPlayed::Three(played) => three_reports::read(&job, &flops[i].0, played),
+                },
                 |i, solved| {
                     let (board, weight) = &flops[i];
                     let b = match solved {
@@ -4729,14 +4787,18 @@ fn report_launch(
                     }
                     // a report that was open in the tab must not serve stale boards
                     lock_unpoisoned(&app.report_cache).clear();
-                    if rows.len().is_multiple_of(8) {
+                    // a three-player flop can take minutes: keep each one
+                    let keep_every = if req.three.is_some() { 1 } else { 8 };
+                    if rows.len().is_multiple_of(keep_every) {
                         let _ = write_report(&path, &req, &rows, false);
                     }
                     true
                 },
             );
             // SHARE SOLVES may give the flops this report solved to the pool
-            share::offer(&app.share, &req.spot, &solved_flops, "report");
+            if req.three.is_none() {
+                share::offer(&app.share, &req.spot, &solved_flops, "report");
+            }
             let done = rows.len();
             // a user STOP is not an error, but the report is NOT complete: the
             // library must show it as PARTIAL, not pass it off as a full study
@@ -4911,6 +4973,16 @@ struct BoardReady<'a> {
     card: CardStart,
     seconds: f64,
     _room: Option<pipeline::Claim<'a>>,
+}
+
+/// A flop between two steps of a report, by its number of players.
+enum AnyReady<'a> {
+    Two(Box<BoardReady<'a>>),
+    Three(Box<three_reports::Ready<'a>>),
+}
+enum AnyPlayed<'a> {
+    Two(BoardPlayed<'a>),
+    Three(three_reports::Played<'a>),
 }
 
 /// A solved board, still to be read.
@@ -5351,10 +5423,7 @@ fn board_read(
             }
             why_secs = wt0.elapsed().as_secs_f64();
         }
-        let text = serde_json::to_string(&lines)
-            .map_err(|e| BoardErr::Failed(format!("{board}: serializing line summaries: {e}")))?;
-        std::fs::write(dir.join(format!("{board}.json")), text)
-            .map_err(|e| BoardErr::Failed(format!("{board}: writing line summaries: {e}")))?;
+        write_lines(dir, board, &lines)?;
     }
     let seconds = seconds + t0.elapsed().as_secs_f64();
     if let (Some(c), None) = (carry, villain) {
@@ -5376,6 +5445,18 @@ fn board_read(
         vs_check,
         villain_lock,
     })
+}
+
+/// Keeps a flop's line summaries beside the report.
+fn write_lines(
+    dir: &std::path::Path,
+    board: &str,
+    lines: &std::collections::BTreeMap<String, solver::report::LineSummary>,
+) -> Result<(), BoardErr> {
+    let text = serde_json::to_string(lines)
+        .map_err(|e| BoardErr::Failed(format!("{board}: serializing line summaries: {e}")))?;
+    std::fs::write(dir.join(format!("{board}.json")), text)
+        .map_err(|e| BoardErr::Failed(format!("{board}: writing line summaries: {e}")))
 }
 
 /// Whether a second copy of `solver`'s arenas fits under the memory cap
@@ -5503,7 +5584,8 @@ fn load_report_lines(state: &AppState, name: &str) -> Result<Arc<LoadedReport>, 
     if v.get("kind").and_then(|x| x.as_str()) == Some("sweep") {
         return Err("this is a size-sweep report: open its Best size view, or one of its size variants to browse by node".into());
     }
-    if v.get("lines").and_then(|x| x.as_bool()) != Some(true) {
+    let three = is_three_report(&v);
+    if !three && v.get("lines").and_then(|x| x.as_bool()) != Some(true) {
         return Err("this report predates line summaries — re-run it to browse it by node".into());
     }
     let dir = report_lines_dir(name)?;
@@ -5538,6 +5620,7 @@ fn load_report_lines(state: &AppState, name: &str) -> Result<Arc<LoadedReport>, 
     }
     let loaded = Arc::new(LoadedReport {
         name: name.to_string(),
+        players: if three { 3 } else { 2 },
         flops,
     });
     let mut cache = lock_unpoisoned(&state.report_cache);
@@ -5555,8 +5638,9 @@ fn aggregate_line(rep: &LoadedReport, key: &str) -> Option<serde_json::Value> {
     let mut proto: Option<&solver::report::LineSummary> = None;
     let mut fsum: Vec<f64> = Vec::new();
     let mut fw = 0f64;
-    let mut pev = [0f64; 2];
-    let mut pw = [0f64; 2];
+    let np = rep.players;
+    let mut pev = vec![0f64; np];
+    let mut pw = vec![0f64; np];
     let mut n = 0usize;
     for f in &rep.flops {
         let Some(s) = f.lines.get(key) else { continue };
@@ -5573,7 +5657,7 @@ fn aggregate_line(rep: &LoadedReport, key: &str) -> Option<serde_json::Value> {
             }
             fw += w;
         }
-        for p in 0..2 {
+        for p in 0..np {
             if let Some(ps) = s.players.get(p) {
                 let w = wf * ps.w as f64;
                 pev[p] += w * ps.ev as f64;
@@ -5582,14 +5666,19 @@ fn aggregate_line(rep: &LoadedReport, key: &str) -> Option<serde_json::Value> {
         }
     }
     let s = proto?;
-    Some(serde_json::json!({
+    let mut out = serde_json::json!({
         "key": key,
         "kind": s.kind, "street": s.street, "pot": s.pot, "actor": s.actor,
         "actions": s.actions, "kinds": s.kinds,
         "freqs": fsum.iter().map(|x| if fw > 1e-12 { x / fw } else { 0.0 }).collect::<Vec<_>>(),
-        "ev": (0..2).map(|p| if pw[p] > 1e-12 { pev[p] / pw[p] } else { 0.0 }).collect::<Vec<_>>(),
+        "ev": (0..np).map(|p| if pw[p] > 1e-12 { pev[p] / pw[p] } else { 0.0 }).collect::<Vec<_>>(),
         "n_flops": n,
-    }))
+    });
+    if np > 2 {
+        // who has folded on the way here
+        out["out"] = s.players.iter().map(|p| p.out).collect();
+    }
+    Some(out)
 }
 
 /// One line of a report across every board: the per-board summaries (the
@@ -5920,13 +6009,23 @@ fn report_solve_cpu(
     }
 }
 
+/// The `kind` of a three-player report's file. Its `lines` is 3 where a
+/// two-player report says `true`: a GTOpen from before three-player reports
+/// then answers that it cannot read the file by node, instead of showing two
+/// of the three players.
+const THREE_KIND: &str = "three";
+
+fn is_three_report(report: &serde_json::Value) -> bool {
+    report.get("kind").and_then(|k| k.as_str()) == Some(THREE_KIND)
+}
+
 fn write_report(
     path: &std::path::Path,
     req: &ReportRequest,
     rows: &[serde_json::Value],
     complete: bool,
 ) -> Result<(), String> {
-    let out = serde_json::json!({
+    let mut out = serde_json::json!({
         "name": req.name,
         "created": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -5941,6 +6040,11 @@ fn write_report(
         "sweep_parent": req.sweep_parent,
         "flops": rows,
     });
+    if let Some(three) = &req.three {
+        out["kind"] = THREE_KIND.into();
+        out["lines"] = 3.into();
+        out["spot"] = serde_json::json!(three);
+    }
     let text = serde_json::to_string(&out).map_err(|e| e.to_string())?;
     // temp file + rename: report_get/report_list read this path while the
     // worker rewrites it every 8 flops — a truncate-in-place write would
@@ -6031,6 +6135,12 @@ struct ReportSummary {
     oop_sizes: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     ip_sizes: Vec<String>,
+    /// A three-player report's stacks, first to act first, and the size menu
+    /// the players share.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    stacks: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    shared_sizes: Vec<String>,
     /// A sweep's candidate sizes.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     sweep_sizes: Vec<f64>,
@@ -6121,7 +6231,11 @@ fn report_title(name: &str) -> (Option<(u32, String, f64)>, String) {
 }
 
 fn size_menu(spot: Option<&serde_json::Value>, side: &str) -> Vec<String> {
-    let Some(rows) = spot.and_then(|s| s.get(side)).and_then(|x| x.as_array()) else {
+    menu_rows(spot.and_then(|s| s.get(side)))
+}
+
+fn menu_rows(rows: Option<&serde_json::Value>) -> Vec<String> {
+    let Some(rows) = rows.and_then(|x| x.as_array()) else {
         return Vec::new();
     };
     rows.iter()
@@ -6176,6 +6290,13 @@ fn report_summary(v: &serde_json::Value, size: Option<f64>) -> ReportSummary {
         size: size.and_then(finite),
         oop_sizes: size_menu(spot, "oop"),
         ip_sizes: size_menu(spot, "ip"),
+        stacks: spot
+            .and_then(|s| s.get("stacks"))
+            .and_then(|x| x.as_array())
+            .map_or(Vec::new(), |x| {
+                x.iter().filter_map(|v| v.as_f64()).collect()
+            }),
+        shared_sizes: size_menu(spot, "sizes"),
         sweep_sizes: v
             .get("grid")
             .and_then(|g| g.as_array())
@@ -6252,7 +6373,7 @@ fn report_library(state: &AppState) -> Vec<serde_json::Value> {
                 "created": v.get("created"),
                 "n_flops": v.get("flops").and_then(|f| f.as_array()).map(|a| a.len()),
                 "complete": v.get("complete"),
-                "lines": v.get("lines").and_then(|x| x.as_bool()).unwrap_or(false),
+                "lines": is_three_report(&v) || v.get("lines").and_then(|x| x.as_bool()).unwrap_or(false),
                 "villain": v.get("villain").and_then(|x| x.get("name")),
                 "kind": v.get("kind").and_then(|x| x.as_str()).unwrap_or("report"),
                 "sweep_parent": v.get("sweep_parent"),
@@ -9095,6 +9216,7 @@ mod server_stability_tests {
         let state = Arc::new(AppState::default());
         lock_unpoisoned(&state.report_cache).push(Arc::new(LoadedReport {
             name: name.clone(),
+            players: 2,
             flops: Vec::new(),
         }));
 

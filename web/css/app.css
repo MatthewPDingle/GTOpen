@@ -1104,6 +1104,9 @@ textarea {
 .rep-summary > div { padding: 10px 12px; background: var(--panel2); }
 .rep-summary label { display: block; font-size: 10px; color: var(--ink-dim); margin-bottom: 8px; }
 .rep-stat > b { font: 500 18px var(--font-data); color: var(--ink); }
+#rep-display button:disabled { opacity: .45; cursor: default; }
+.rep-summary.three { grid-template-columns: minmax(240px, 2fr) repeat(3, minmax(96px, 1fr)); }
+.rep-stat > small { display: block; margin-top: 4px; font: 10px var(--font-data); color: var(--ink-dim); }
 .rep-overall .cbar { display: flex; height: 12px; border-radius: 2px; overflow: hidden; }
 .rep-frequencies { display: flex; gap: 5px 12px; flex-wrap: wrap; margin-top: 8px; font-size: 10px; color: var(--ink-dim); }
 .rep-frequencies i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
@@ -1267,6 +1270,7 @@ textarea {
 }
 @media (max-width: 1400px) {
   .rep-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .rep-summary.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .rep-overall { grid-column: 1 / -1; }
 }
 @media (max-width: 1100px) {
