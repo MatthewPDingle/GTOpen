@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.118.0 - 2026-12-29
+## 1.119.0 - 2026-12-29
 
 - Three players: flop reports work. Set up a three-player spot, open REPORTS and press RUN REPORT. The report solves the spot on many flops, in the queue like any other, and shows for each flop and each kind of flop how often every action is played and the EV and equity of all three players. You can walk the hand action by action, onto the turn and river too, and open any flop in Browse.
 - Hand classes, Textures, Turn cards, In short, Compare and the CSV files work with three as well. A player who has folded shows a dash. A three-player report is compared with another three-player report.
@@ -10,6 +10,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Still for two players only: find the best bet size, player models and WHY.
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 543).
+
+## 1.118.0 - 2026-12-29
+
+- Browse, two players: **Solve further** now says how far off the play on screen is, before you press anything. Rest at a decision or a card for a moment and the row shows it in % of the pot there: over 0.5% is rough, up to 0.3% is fine. A line that is hardly ever played can be rough in a good solve.
+- SOLVE in that row now gets rare lines right. Before, it could stop short on a line that is hardly ever played, for example at 0.84% of the pot where it aims for 0.05%. It starts such a line afresh now, reaches its aim and is often faster too. Common lines go on from the solve as before.
+- A triangle in the row warns when the hands on screen are leftovers, because an action on the way is taken less than 1% of the time. SOLVE finds the right play for those hands but cannot change them. Point at the triangle to read what to do instead.
+- WHY says "less than 0.1%" where it said "only 0.0%".
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found that rare lines stay rough and whose pull request 541 this is built on.
 
 ## 1.117.0 - 2026-12-29
 

@@ -157,6 +157,9 @@ export const api = {
   }),
   stop: () => req('POST', postflop('stop')),
   subgameSolve: opts => req('POST', '/api/subgame/solve', opts),
+  /** How far the solve's play from `path` on is from perfect: { pct, hands, state },
+   *  `pct` null beside other work. Hanging up ends it. Level 74. */
+  subgameLook: (path, signal) => req('POST', '/api/subgame/look', { path }, { signal }),
   subgameStatus: () => req('GET', '/api/subgame/status'),
   subgameStop: () => req('POST', '/api/subgame/stop'),
   subgameUndo: () => req('POST', '/api/subgame/undo'),

@@ -248,14 +248,14 @@ player who folded is `out` in a card's `p`.
 ## Flop reports of three players
 
 A run request with `three` (a three-player spot request) instead of `spot` is
-a three-player report (server level 75). Only the three steps of a flop are
+a three-player report (server level 76). Only the three steps of a flop are
 its own (`crates/server/src/three_reports.rs`); the run, queue, STOP, files,
 estimate, `Room` and `Card` are the two-player reports'. Each flop's lines come
 from `MwSolver::report_lines` (`crates/solver/src/multiway/report.rs`), with the
 keys, depths and weights of `crates/solver/src/report.rs`, whose accumulators
 both share (`LineAcc<N>`).
 - The file has `kind: "three"`, `lines: 3` and the three-player request as
-  `spot`. A GTOpen from before level 75 wants `lines: true` and answers that it
+  `spot`. A GTOpen from before level 76 wants `lines: true` and answers that it
   cannot read the report by node, instead of showing two of the three players.
 - A player who folded is `out` in a line's `players` (no EV, no equity) and in
   the ribbon's `history`. A line nobody plays is kept at zero, so it opens.

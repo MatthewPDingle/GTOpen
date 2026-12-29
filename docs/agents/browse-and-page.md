@@ -12,6 +12,16 @@ within 500 extra rounds and chooses the engine. A shared suit decision changes
 together with its twins. The row says how far off the line was and is. The
 header's whole-spot accuracy goes blank until the whole spot is solved again.
 
+On level 75 or newer the row also says how far off the play on screen is
+before anything is pressed: after 0.7 s of rest at a point the page asks
+`/api/subgame/look` (`rest()`), and a step away hangs up, which ends the work.
+Answers are kept per path and `state` of the solve, so going back costs
+nothing. It says *rough* over 0.5% of the pot there and *fine* up to 0.3%.
+The warning triangle (`.sg-hands`) stands where the way here has a step taken
+under 1% of the time: the hands are leftovers, which SOLVE cannot repair.
+A rare line is solved from nothing and is worse than before at first, so the
+row shows "…" until its figure is better than the old one.
+
 `web/js/subgame.js` keeps the job independent of the Browse cursor. STOP
 and UNDO still belong to that line after navigation. STOP discards
 the private result. On application and undo, refresh whichever node the
