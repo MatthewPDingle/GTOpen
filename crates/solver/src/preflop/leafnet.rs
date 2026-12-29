@@ -24,14 +24,11 @@
 //! caller hands over the same 686.
 //!
 //! Dead weight. Training with weight decay shrinks the units a net does not
-//! use toward zero without ever reaching it: in the shipped ensembles nine
-//! weights in ten are around 1e-40, far below anything a sum of f32 values
-//! can feel, and only a fifth of the hidden units do any work. Numbers that
-//! small are subnormal, and a processor multiplies them on a slow path, up
-//! to a hundred times slower than ordinary ones. So the loader sets them to
-//! zero and takes out the hidden units that then cannot change an output
-//! ([`Member::tidy`]). The net computes the same numbers as before, on a
-//! tenth of the work, and the file is left as it is.
+//! use toward zero without ever reaching it. A processor multiplies those
+//! subnormal weights on a slow path. Both the heads-up and the three-player
+//! loader set them to zero and take out hidden units that then cannot
+//! change an output ([`Member::tidy`]). The shipped nets have had this done
+//! already by `tools/datagen/tidy_leafnet.py`.
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -49,12 +46,12 @@ pub(crate) const INPUTS_NEAR_ZERO: usize = INPUTS + 2 * NUM_CLASSES;
 /// weights whose largest is 1. The same constant as `leafnet_io.NEAR_ZERO_TAU`.
 pub const NEAR_ZERO_TAU: f32 = 0.02;
 
-struct Layer {
-    rows: usize,
-    cols: usize,
+pub(super) struct Layer {
+    pub(super) rows: usize,
+    pub(super) cols: usize,
     /// Row-major, input-major: `w[i * cols + j]` links input i to output j.
-    w: Vec<f32>,
-    b: Vec<f32>,
+    pub(super) w: Vec<f32>,
+    pub(super) b: Vec<f32>,
 }
 
 /// Read-only view of one tidied MLP layer (for GPU upload).
@@ -75,10 +72,10 @@ pub(crate) struct MemberRef<'a> {
 }
 
 /// One net: input normalization and a Linear/ReLU stack.
-struct Member {
-    mu: Vec<f32>,
-    sd: Vec<f32>,
-    layers: Vec<Layer>,
+pub(super) struct Member {
+    pub(super) mu: Vec<f32>,
+    pub(super) sd: Vec<f32>,
+    pub(super) layers: Vec<Layer>,
 }
 
 /// A loaded leaf-value net (one member) or ensemble (the mean of several).
@@ -224,23 +221,7 @@ impl LeafNet {
     /// Read-only views of the tidied members and their layers (for GPU inference).
     #[cfg(feature = "card")]
     pub(crate) fn member_refs(&self) -> Vec<MemberRef<'_>> {
-        self.members
-            .iter()
-            .map(|m| MemberRef {
-                mu: &m.mu,
-                sd: &m.sd,
-                layers: m
-                    .layers
-                    .iter()
-                    .map(|l| LayerRef {
-                        rows: l.rows,
-                        cols: l.cols,
-                        w: &l.w,
-                        b: &l.b,
-                    })
-                    .collect(),
-            })
-            .collect()
+        self.members.iter().map(Member::as_ref).collect()
     }
 
     /// Each member's layer sizes as it runs, inputs first: the file's sizes
@@ -295,11 +276,7 @@ impl LeafNet {
         bytes.extend((blob.len() as u32).to_le_bytes());
         bytes.extend(&blob);
         for m in &self.members {
-            let vals =
-                m.mu.iter()
-                    .chain(&m.sd)
-                    .chain(m.layers.iter().flat_map(|l| l.w.iter().chain(&l.b)));
-            for v in vals {
+            for v in m.values() {
                 bytes.extend(v.to_le_bytes());
             }
         }
@@ -310,14 +287,7 @@ impl LeafNet {
     #[cfg(test)]
     pub(crate) fn ensemble(nets: Vec<LeafNet>) -> LeafNet {
         let members: Vec<Member> = nets.into_iter().flat_map(|n| n.members).collect();
-        let sizes: Vec<Vec<usize>> = members
-            .iter()
-            .map(|m| {
-                std::iter::once(m.layers[0].rows)
-                    .chain(m.layers.iter().map(|l| l.cols))
-                    .collect()
-            })
-            .collect();
+        let sizes: Vec<_> = members.iter().map(Member::sizes).collect();
         LeafNet {
             header: serde_json::json!({"sizes": sizes[0], "ensemble": sizes}),
             total_rule: None,
@@ -399,7 +369,33 @@ fn mean_of(mut outs: impl Iterator<Item = Vec<f32>>) -> Vec<f32> {
 }
 
 impl Member {
-    fn sizes(&self) -> Vec<usize> {
+    #[cfg(test)]
+    pub(super) fn values(&self) -> impl Iterator<Item = &f32> {
+        self.mu
+            .iter()
+            .chain(&self.sd)
+            .chain(self.layers.iter().flat_map(|l| l.w.iter().chain(&l.b)))
+    }
+
+    #[cfg(feature = "card")]
+    pub(super) fn as_ref(&self) -> MemberRef<'_> {
+        MemberRef {
+            mu: &self.mu,
+            sd: &self.sd,
+            layers: self
+                .layers
+                .iter()
+                .map(|l| LayerRef {
+                    rows: l.rows,
+                    cols: l.cols,
+                    w: &l.w,
+                    b: &l.b,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn sizes(&self) -> Vec<usize> {
         std::iter::once(self.layers[0].rows)
             .chain(self.layers.iter().map(|l| l.cols))
             .collect()
@@ -417,11 +413,9 @@ impl Member {
     ///
     /// Taking a unit out drops terms that were exactly 0 from the sums and
     /// keeps the order of the others, so the second step changes no bit of
-    /// the output. The first step can move a sum only where the sum itself
-    /// is of that size, which is 30 orders of magnitude under the values a
-    /// net puts out; on the shipped nets the outputs are the same to the bit
-    /// (`the_shipped_nets_compute_the_same_without_their_dead_weight`).
-    fn tidy(&mut self) {
+    /// the output. The first step is also applied when exporting the
+    /// shipped nets (tools/datagen/tidy_leafnet.py).
+    pub(super) fn tidy(&mut self) {
         for layer in &mut self.layers {
             for v in layer.w.iter_mut().chain(&mut layer.b) {
                 if v.abs() < f32::MIN_POSITIVE {
@@ -434,7 +428,7 @@ impl Member {
             // hidden layer k: the outputs of layers[k], the inputs of layers[k + 1]
             for k in (0..self.layers.len() - 1).rev() {
                 let (into, out_of) = (&self.layers[k], &self.layers[k + 1]);
-                let keep: Vec<bool> = (0..into.cols)
+                let mut keep: Vec<bool> = (0..into.cols)
                     .map(|j| {
                         let read = out_of.w[j * out_of.cols..(j + 1) * out_of.cols]
                             .iter()
@@ -443,6 +437,14 @@ impl Member {
                         read && (fed || into.b[j] > 0.0)
                     })
                     .collect();
+                // CUDA needs a nonempty layer even in a constant net. Disconnect
+                // the one unit we keep so it cannot keep its neighbours alive.
+                if !keep.is_empty() && !keep.iter().any(|&k| k) {
+                    keep[0] = true;
+                    removed |= into.w.iter().chain(&out_of.w).any(|&w| w != 0.0);
+                    self.layers[k].w.fill(0.0);
+                    self.layers[k + 1].w.fill(0.0);
+                }
                 if keep.iter().all(|&k| k) {
                     continue;
                 }
@@ -475,15 +477,15 @@ impl Member {
         }
     }
 
-    /// One input vector of [`LeafNet::features`], normalized, with the
-    /// "near zero" inputs after it when this net was trained with them.
+    /// One normalized input vector. Some heads-up nets also take a
+    /// "near zero" input for each hand, after the ordinary features.
     fn normalized<'a>(&'a self, x: &'a [f32]) -> impl Iterator<Item = f32> + 'a {
-        debug_assert_eq!(x.len(), INPUTS);
         let extra = if self.mu.len() == INPUTS_NEAR_ZERO {
             2 * NUM_CLASSES
         } else {
             0
         };
+        debug_assert_eq!(x.len() + extra, self.mu.len());
         let near_zero = x[..extra]
             .iter()
             .map(|w| (-w.clamp(0.0, 1.0) / NEAR_ZERO_TAU).exp());
@@ -495,7 +497,7 @@ impl Member {
             .map(|((v, m), s)| (v - m) / s)
     }
 
-    fn residual(&self, x: &[f32]) -> Vec<f32> {
+    pub(super) fn residual(&self, x: &[f32]) -> Vec<f32> {
         let mut h: Vec<f32> = self.normalized(x).collect();
         for (k, layer) in self.layers.iter().enumerate() {
             let mut out = layer.b.clone();
@@ -860,22 +862,28 @@ mod tests {
             .collect()
     }
 
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
     #[test]
     fn dead_weight_goes_and_the_output_stays() {
-        // 686 inputs, four hidden units, 338 outputs. Unit 0 works. Unit 1 is read by nothing.
+        // Unit 0 works. Unit 1 is read by nothing.
         // Unit 2 has no weight coming in and a bias below 0: always 0. Unit 3 has no weight
-        // coming in and a bias above 0: a constant the outputs read, which stays.
-        let (h, out) = (4usize, 2 * NUM_CLASSES);
+        // coming in and a bias above 0: a constant the outputs read. The rest are subnormal.
+        let (h, out) = (12usize, 2 * NUM_CLASSES);
         let tiny = f32::MIN_POSITIVE / 4.0; // subnormal
-        let mut w0 = vec![0f32; INPUTS * h];
+        let mut w0 = vec![tiny; INPUTS * h];
         for i in 0..INPUTS {
             w0[i * h] = 0.001 * (i % 7) as f32 - 0.002;
             w0[i * h + 1] = 0.003;
             w0[i * h + 2] = if i % 2 == 0 { tiny } else { -tiny };
             w0[i * h + 3] = tiny;
         }
-        let b0 = vec![0.3, 0.1, -0.5, 0.25];
-        let mut w1 = vec![0f32; h * out];
+        w0[0] = f32::MIN_POSITIVE; // the smallest normal weight stays
+        let mut b0 = vec![tiny; h];
+        b0[..4].copy_from_slice(&[0.3, 0.1, -0.5, 0.25]);
+        let mut w1 = vec![-tiny; h * out];
         for j in 0..out {
             w1[j] = 0.01 * (j % 11) as f32 - 0.04;
             w1[out + j] = -tiny;
@@ -890,19 +898,33 @@ mod tests {
         );
         assert_eq!(
             raw.working_sizes(),
-            [[INPUTS, 4, out]],
+            [[INPUTS, h, out]],
             "parse leaves the file as it is"
         );
-        assert_eq!(net.working_sizes(), [[INPUTS, 2, out]], "units 1 and 2 go");
+        assert_eq!(
+            net.working_sizes(),
+            [[INPUTS, 2, out]],
+            "units 0 and 3 stay"
+        );
+        let work = |net: &LeafNet| {
+            net.members[0]
+                .layers
+                .iter()
+                .map(|l| l.w.len())
+                .sum::<usize>()
+        };
+        assert!(4 * work(&net) < work(&raw));
+        assert_eq!(net.members[0].layers[0].w[0], f32::MIN_POSITIVE);
+        assert!(net.members[0].values().all(|v| !v.is_subnormal()));
         let xs = test_inputs(6);
         for x in &xs {
             let (a, b) = (raw.residual(x), net.residual(x));
             assert!(a.iter().any(|v| v.abs() > 0.01), "the net says something");
-            assert_eq!(a, b);
+            assert_eq!(bits(&a), bits(&b));
         }
         let flat: Vec<f32> = xs.iter().flatten().cloned().collect();
         let singles: Vec<f32> = xs.iter().flat_map(|x| raw.residual(x)).collect();
-        assert_eq!(net.residual_batch(&flat), singles);
+        assert_eq!(bits(&net.residual_batch(&flat)), bits(&singles));
     }
 
     #[test]
@@ -929,54 +951,34 @@ mod tests {
         assert_eq!(net.residual(x), LeafNet::parse(&bytes).unwrap().residual(x));
     }
 
-    /// The promise of [`Member::tidy`] on the nets GTOpen ships: every output is the
-    /// same number with the dead weight as without, and most of the work is gone.
     #[test]
-    fn the_shipped_nets_compute_the_same_without_their_dead_weight() {
+    fn the_shipped_nets_are_already_tidy() {
         use crate::preflop::leafnet_catalog::SHIPPED_NETS;
         let xs = test_inputs(8);
-        let flat: Vec<f32> = xs.iter().flatten().cloned().collect();
-        let work = |sizes: &[Vec<usize>]| -> usize {
-            sizes
-                .iter()
-                .flat_map(|s| s.windows(2))
-                .map(|w| w[0] * w[1])
-                .sum()
-        };
+        let flat: Vec<_> = xs.iter().flatten().copied().collect();
         for shipped in SHIPPED_NETS {
-            let path = format!("../../cache/{}", shipped.file);
-            let Ok(bytes) = std::fs::read(&path) else {
-                eprintln!("{path} is not here (a checkout without the net files): skipped");
-                continue;
-            };
-            let (raw, net) = (
-                LeafNet::parse(&bytes).unwrap(),
-                LeafNet::from_bytes(&bytes).unwrap(),
+            let path = format!("cache/{}", shipped.file);
+            let bytes = std::fs::read(crate::files::shipped(&path)).unwrap();
+            assert!(bytes.len() < 6_000_000, "{path}");
+            let raw = LeafNet::parse(&bytes).unwrap();
+            let net = LeafNet::from_bytes(&bytes).unwrap();
+            assert!(
+                raw.members
+                    .iter()
+                    .flat_map(Member::values)
+                    .all(|x| !x.is_subnormal()),
+                "{path}"
             );
-            let (before, after) = (work(&raw.working_sizes()), work(&net.working_sizes()));
-            println!(
-                "{}: {:?}, work {after} of {before}",
-                shipped.file,
-                net.working_sizes()
-            );
+            assert_eq!(raw.working_sizes(), net.working_sizes(), "{path}");
             let want = raw.residual_batch(&flat);
-            let got = net.residual_batch(&flat);
-            assert!(want.iter().all(|v| v.is_finite()));
-            assert!(want.iter().any(|v| v.abs() > 0.01), "{}", shipped.file);
-            assert_eq!(want, got, "{}", shipped.file);
+            assert!(want.iter().all(|v| v.is_finite()), "{path}");
+            assert!(want.iter().any(|v| v.abs() > 0.01), "{path}");
+            assert_eq!(bits(&want), bits(&net.residual_batch(&flat)), "{path}");
             assert_eq!(
-                net.residual(&xs[0]),
-                got[..2 * NUM_CLASSES],
-                "{}",
-                shipped.file
+                bits(&want[..2 * NUM_CLASSES]),
+                bits(&net.residual(&xs[0])),
+                "{path}"
             );
-            if raw.members() > 1 {
-                assert!(
-                    after * 4 < before,
-                    "{}: the ensembles are mostly dead weight",
-                    shipped.file
-                );
-            }
         }
     }
 

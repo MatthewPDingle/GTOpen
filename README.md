@@ -45,7 +45,7 @@ git clone --filter=blob:none https://github.com/MatthewPDingle/GTOpen.git
 cd GTOpen
 ```
 
-`--filter=blob:none` leaves out old versions of the files, which the app does not need: the download is about 150 MB instead of more than 1 GB, and later updates bring only what is new. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
+`--filter=blob:none` leaves out old versions of the files, which the app does not need: the download is about 80 MB instead of more than 1 GB, and later updates bring only what is new. If an earlier copy stopped on Windows with "Filename too long", see [Filename too long](docs/windows_updates.md#filename-too-long).
 
 #### Windows
 

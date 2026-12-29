@@ -1,6 +1,6 @@
 # The three-player leaf net
 
-Preflop Lab prices a flop that three players see as a check-down: each hand's showdown equity times the
+The starting price of a flop that three players see is a check-down, each hand's showdown equity times the
 pot. Solved three-player flops (the pool's `three/` jobs, `docs/contribute-compute.md`) show what that
 leaves out: the first seat to act loses about 4% of the pot against a check-down, the last gains 1.5%, and
 single hands are off by far more. This folder trains a net that adds the difference, the way the heads-up
@@ -97,13 +97,16 @@ however few flops there are; its 95% ranges resample whole spots and are wide wi
 
 ## In the Preflop Lab
 
-Off by default. With `LEAF_NET_3P=RUN/leaf_net_3p.bin` in the environment, a game under "GTOpen's solver
-(Leafnet model)" adds the net's value to the check-down value of every flop three players see with chips
-behind and one pot (`crates/solver/src/preflop/leaf3.rs`). The net itself always runs on the host, every
-50 rounds; a GPU solve adds its output on the card with one kernel (`preflop/gpu/leaf3.rs`, every plan,
-large-game mode included). The GPU side has only been compiled so far: its tests need a card
-(`cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`, and the same with
-`three_player_net` for large-game mode).
+New games name `v1` in `leaf_net_3p`. The net adds its value to the check-down value of each flop
+three players see with chips behind and one pot (`crates/solver/src/preflop/leaf3.rs`). Games that
+name no net keep the check-down unless `LEAF_NET_3P=RUN/leaf_net_3p.bin` supplies a research net.
+A GPU solve runs the net on the card when it fits and the strategies allow it, otherwise on the
+host (`preflop/gpu/leaf3.rs`).
+
+Before shipping a trained ensemble, run `python tools/datagen/tidy_leafnet.py trained.bin compact.bin`.
+This keeps the training file and writes the same GTOLEAF1 format with each member's own hidden widths.
+To test on a card, run `cargo test --release --features gpu -p solver --lib leaf3_tests -- --test-threads=1`
+and the same with `three_player_net` for large-game mode.
 
     cargo run --release -p solver --example multiway_shape -- GAME 600 RUN/leaf_net_3p.bin
 

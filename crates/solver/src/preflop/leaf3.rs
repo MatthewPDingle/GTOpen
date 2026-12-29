@@ -32,7 +32,7 @@ use rayon::prelude::*;
 
 use super::{
     equity::{class_prob, NUM_CLASSES},
-    leafnet::pot_type_for_raises,
+    leafnet::{pot_type_for_raises, Layer, Member},
     PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
 };
 
@@ -60,12 +60,12 @@ pub struct ShippedNet3 {
 
 /// The shipped three-player nets, newest first.
 ///
-/// v1 (2026-12-21) is the mean of three 2x512 nets that do not see the flop.
+/// v1 (2026-12-21) averages three nets trained with two layers of 512 units.
 /// A flop-aware teacher model, fitted on the pool's 2,579 solved
 /// three-player flops, gave a value to 129,194 practice flops: random ranges
 /// as the pool has them and the three-way ranges of solved Preflop Lab
 /// games. The nets learned that value averaged over flops (tools/leafnet3,
-/// `real.py` run "all"; byte for byte).
+/// `real.py` run "all"). The file leaves out the unused hidden units.
 pub const SHIPPED_NETS_3P: [ShippedNet3; 1] = [ShippedNet3 {
     name: "v1",
     file: "leaf_net_3p_v1.bin",
@@ -84,20 +84,6 @@ pub fn shipped3(name: &str) -> Result<&'static ShippedNet3, String> {
                 names.join(", ")
             )
         })
-}
-
-struct Dense {
-    rows: usize,
-    cols: usize,
-    /// Input-major: `w[i * cols + j]` links input i to output j.
-    w: Vec<f32>,
-    b: Vec<f32>,
-}
-
-struct Member {
-    mu: Vec<f32>,
-    sd: Vec<f32>,
-    layers: Vec<Dense>,
 }
 
 /// A loaded three-player leaf net (one net, or the mean of several).
@@ -138,26 +124,30 @@ impl LeafNet3 {
     /// The members' weights as slices, for the GPU engine.
     #[cfg(feature = "card")]
     pub(crate) fn member_refs(&self) -> Vec<super::leafnet::MemberRef<'_>> {
-        self.members
-            .iter()
-            .map(|m| super::leafnet::MemberRef {
-                mu: &m.mu,
-                sd: &m.sd,
-                layers: m
-                    .layers
-                    .iter()
-                    .map(|l| super::leafnet::LayerRef {
-                        rows: l.rows,
-                        cols: l.cols,
-                        w: &l.w,
-                        b: &l.b,
-                    })
-                    .collect(),
-            })
-            .collect()
+        self.members.iter().map(Member::as_ref).collect()
+    }
+
+    /// The layer sizes of each member after removing unused hidden units.
+    pub fn working_sizes(&self) -> Vec<Vec<usize>> {
+        self.members.iter().map(Member::sizes).collect()
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut net = Self::parse(bytes)?;
+        for member in &mut net.members {
+            // The three-player loader also flushes subnormal input means.
+            for v in &mut member.mu {
+                if v.abs() < f32::MIN_POSITIVE {
+                    *v = 0.0;
+                }
+            }
+            member.tidy();
+        }
+        Ok(net)
+    }
+
+    /// The file as written, before tidying the members.
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < 12 || &bytes[..8] != MAGIC {
             return Err("not a GTOpen leaf net file".into());
         }
@@ -217,24 +207,20 @@ impl LeafNet3 {
             if v.iter().any(|x| !x.is_finite()) {
                 return Err("leaf net has invalid numbers".into());
             }
-            // A weight below the smallest normal f32 does nothing to a sum
-            // and is slow to multiply (leafnet.rs, "dead weight").
-            Ok(v.into_iter()
-                .map(|x| if x.abs() < f32::MIN_POSITIVE { 0.0 } else { x })
-                .collect())
+            Ok(v)
         };
         let mut members = Vec::new();
         for sizes in &all_sizes {
             let mu = take(sizes[0])?;
             let sd = take(sizes[0])?;
-            if sd.contains(&0.0) {
+            if sd.iter().any(|s| s.abs() < f32::MIN_POSITIVE) {
                 return Err("leaf net has invalid numbers".into());
             }
             let mut layers = Vec::new();
             for win in sizes.windows(2) {
                 let w = take(win[0] * win[1])?;
                 let b = take(win[1])?;
-                layers.push(Dense {
+                layers.push(Layer {
                     rows: win[0],
                     cols: win[1],
                     w,
@@ -299,28 +285,7 @@ impl LeafNet3 {
         assert_eq!(x.len(), INPUTS3);
         let mut sum = vec![0f32; OUTPUTS3];
         for m in &self.members {
-            let mut h: Vec<f32> = x
-                .iter()
-                .zip(&m.mu)
-                .zip(&m.sd)
-                .map(|((v, mu), sd)| (v - mu) / sd)
-                .collect();
-            for (k, layer) in m.layers.iter().enumerate() {
-                let mut out = layer.b.clone();
-                for (i, &xi) in h.iter().enumerate().take(layer.rows) {
-                    if xi == 0.0 {
-                        continue;
-                    }
-                    let row = &layer.w[i * layer.cols..(i + 1) * layer.cols];
-                    for (o, w) in out.iter_mut().zip(row) {
-                        *o += xi * w;
-                    }
-                }
-                if k + 1 < m.layers.len() {
-                    out.iter_mut().for_each(|o| *o = o.max(0.0));
-                }
-                h = out;
-            }
+            let h = m.residual(x);
             for (s, v) in sum.iter_mut().zip(&h) {
                 *s += v;
             }
@@ -342,13 +307,13 @@ pub(crate) fn constant_net3(bias: &[f32]) -> LeafNet3 {
             mu: vec![0.0; INPUTS3],
             sd: vec![1.0; INPUTS3],
             layers: vec![
-                Dense {
+                Layer {
                     rows: INPUTS3,
                     cols: 1,
                     w: vec![0.0; INPUTS3],
                     b: vec![0.0],
                 },
-                Dense {
+                Layer {
                     rows: 1,
                     cols: OUTPUTS3,
                     w: vec![0.0; OUTPUTS3],
@@ -796,6 +761,88 @@ mod tests {
         .unwrap();
         x[3] = 0.25;
         assert!(both.correction(&x).iter().all(|v| (v - 1.75).abs() < 1e-6));
+    }
+
+    #[test]
+    fn an_untidied_three_player_file_loses_only_unused_units() {
+        // Of twelve hidden units only the first has a normal weight coming in.
+        let width = 12;
+        let bytes = file(&[INPUTS3, width, OUTPUTS3], 1, |k| {
+            if k < INPUTS3 * width && !k.is_multiple_of(width) {
+                -f32::MIN_POSITIVE / 2.0
+            } else if (INPUTS3 * width..(INPUTS3 + 1) * width).contains(&k) {
+                0.0
+            } else {
+                0.125
+            }
+        });
+        let raw = LeafNet3::parse(&bytes).unwrap();
+        let net = LeafNet3::from_bytes(&bytes).unwrap();
+        assert_eq!(raw.working_sizes(), [[INPUTS3, width, OUTPUTS3]]);
+        assert_eq!(net.working_sizes(), [[INPUTS3, 1, OUTPUTS3]]);
+        let x = vec![0.25; INPUTS3];
+        let want = raw.correction(&x);
+        let got = net.correction(&x);
+        assert!(want.iter().all(|&v| v > 0.125));
+        assert!(want
+            .iter()
+            .zip(got)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    #[test]
+    fn even_a_constant_net_has_nonempty_layers_for_the_card() {
+        // The entire second layer reads the first, but the output reads none of it.
+        let last = (INPUTS3 + 1) * 5 + (5 + 1) * 4;
+        let bytes = file(&[INPUTS3, 5, 4, OUTPUTS3], 1, |k| {
+            if (last..last + 4 * OUTPUTS3).contains(&k) {
+                0.0
+            } else {
+                0.75
+            }
+        });
+        let net = LeafNet3::from_bytes(&bytes).unwrap();
+        assert_eq!(net.working_sizes(), [[INPUTS3, 1, 1, OUTPUTS3]]);
+        assert_eq!(net.correction(&[1.0; INPUTS3]), [0.75; OUTPUTS3]);
+    }
+
+    #[test]
+    fn the_shipped_three_player_nets_are_already_tidy() {
+        let range = |step| {
+            (0..NUM_CLASSES)
+                .map(|i| (i % step) as f32)
+                .collect::<Vec<_>>()
+        };
+        let (a, b, c) = (range(3), range(7), range(13));
+        for shipped in SHIPPED_NETS_3P {
+            let path = format!("cache/{}", shipped.file);
+            let bytes = std::fs::read(crate::files::shipped(&path)).unwrap();
+            assert!(bytes.len() < 2_000_000, "{path}");
+            let raw = LeafNet3::parse(&bytes).unwrap();
+            let net = LeafNet3::from_bytes(&bytes).unwrap();
+            assert!(
+                raw.members
+                    .iter()
+                    .flat_map(Member::values)
+                    .all(|x| !x.is_subnormal()),
+                "{path}"
+            );
+            assert_eq!(raw.working_sizes(), net.working_sizes(), "{path}");
+            for kind in 0..4 {
+                let x = LeafNet3::features([&a, &b, &c], 7.5, 97.5, 0.05, 3.0, kind);
+                let want = raw.correction(&x);
+                let got = net.correction(&x);
+                assert!(want.iter().all(|v| v.is_finite()), "{path}");
+                assert!(want.iter().any(|v| v.abs() > 0.01), "{path}");
+                assert_eq!(got.len(), OUTPUTS3);
+                assert!(
+                    want.iter()
+                        .zip(got)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{path}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -70,7 +70,10 @@ loads. The nets that ship are `cache/leaf_net_v4.bin` (v4, what a new game
 uses: this harness's `snap-v5/ens3-fix`), `cache/leaf_net_v3.bin` (v3, the
 one before: `snap-v4-live/ens3-live-quick`), `cache/leaf_net_v2.bin`
 (v2: `snap-73k-real2/ens3-real2`) and `cache/leaf_net_v1.bin` (v1, the
-first).
+first). Before shipping a trained ensemble, run
+`python tools/datagen/tidy_leafnet.py trained.bin compact.bin` from the repo
+root. Keep the harness's file. The compact copy drops the same unused
+hidden units as the solver, separately for each member.
 
 ## Using a kept net in the Preflop Lab
 

@@ -9,9 +9,13 @@ import hashlib
 import json
 import math
 import os
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+from archetype_io import library_json
+
 LIVE_LIBRARY = Path('T:/Dev/GTOpen/cache/archetypes.json')
 CORPUS_SHA = '6cdd3b7e522253cfdbde55d3e4189b92f7bae63bbf61c0593e02d7feb4f4f197'
 BASE_POSTFLOP = dict(cbet=[62.73, 55.23, 50.95], fold_to_bet=[44.69, 45.7, 53.86],
@@ -125,7 +129,12 @@ def run(library_path, evidence_path, out=None, dry_run=False):
         # small migration does not rewrite every existing line in the library.
         newline = '\r\n' if b'\r\n' in raw else '\n'
         trailing = raw[len(raw.rstrip(b'\r\n')):]
-        encoded = json.dumps(upgraded, ensure_ascii=False, indent=2, allow_nan=False).replace('\n', newline).encode('utf-8')
+        # Keep older, indented copies in their own layout too.
+        if b'\n  {' in raw:
+            text = json.dumps(upgraded, ensure_ascii=False, indent=2, allow_nan=False)
+        else:
+            text = library_json(upgraded)
+        encoded = text.replace('\n', newline).encode('utf-8')
         if raw.startswith(b'\xef\xbb\xbf'):
             encoded = b'\xef\xbb\xbf'+encoded
         destination.write_bytes(encoded+trailing)

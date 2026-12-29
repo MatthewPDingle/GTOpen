@@ -214,8 +214,12 @@ def write_ensemble(path, members, extra=None):
     _write(path, header, members)
 
 
-def read_members(path):
-    """(header, [(weights, biases, mu, sd), ...]): one member for a plain net, several for an ensemble."""
+def read_members(path, *, payout_parts=False):
+    """(header, [(weights, biases, mu, sd), ...]): one member for a plain net, several for an ensemble.
+
+    With payout_parts=True also accept money.py's payout nets, returning each hand and head
+    in file order as separate stacks with empty mu and sd. Only for tools that handle both layouts.
+    """
     with open(path, "rb") as f:
         if f.read(8) != MAGIC:
             raise ValueError(f"{path} is not a GTOpen leaf net")
@@ -232,9 +236,15 @@ def read_members(path):
         pos += count
         return a.reshape(shape) if shape else a
 
+    payout = payout_parts and "payout_nets" in header
+    if payout:
+        shapes = [m[part] for m in header["payout_nets"] for part in ("hand", "head")]
+    else:
+        shapes = header.get("ensemble") or [header["sizes"]]
     members = []
-    for sizes in header.get("ensemble") or [header["sizes"]]:
-        mu, sd = take(sizes[0]), take(sizes[0])
+    for sizes in shapes:
+        count = 0 if payout else sizes[0]
+        mu, sd = take(count), take(count)
         weights, biases = [], []
         for a, b in zip(sizes, sizes[1:]):
             weights.append(take(a * b, (a, b)))
