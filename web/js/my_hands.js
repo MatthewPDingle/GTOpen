@@ -20,7 +20,7 @@
 // the user's own cards added), since many hands reach the flop by one line.
 
 import { api } from './api.js';
-import { readHistory, sessionLabel, usualBb } from './hand_history.js';
+import { mostlyTour, readHistory, sessionLabel, usualBb } from './hand_history.js';
 import { siteNumber, textOf } from './hand_sites.js';
 import {
   walkPreflop, flopJob, handScore, regraded, sessionSummary, counted,
@@ -1797,6 +1797,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     them: 'How often they did, all your opponents together.',
     you: 'How often you did in the same spot, in the same hands.',
     model: 'Opens the model editor of the Preflop Lab with these numbers filled in. Save it there, and any seat can play like them: before the flop and after it.',
+    one: 'Counts the hands of this session.',
+    all: 'Counts the hands of every session in your list, each hand once. Cash games and tournaments are never counted together: it is the kind this session is.',
     size: 'The middle one of all their first bets after the flop, as a share of the pot.',
   };
   // Reads every session once. Their list may change meanwhile (one is deleted, a
@@ -1822,10 +1824,11 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   function pooled() {
     const f = { ...emptyFilter(), from: S.filter.from, to: S.filter.to, seats: S.filter.seats };
     const all = S.pool.all ? S.pool.hands : S.doc.hands;
-    const key = JSON.stringify([S.pool.all || S.name, all.map(h => h.id), f.from, f.to, [...f.seats]]);
+    const tour = mostlyTour(S.doc.hands);   // the open session says which of the two all of them is about
+    const key = JSON.stringify([S.pool.all || S.name, tour, all.map(h => h.id), f.from, f.to, [...f.seats]]);
     if (S.pool.key !== key) {
       const hands = anyOn(f) ? all.filter(hand => keeps(f, { hand })) : all;
-      S.pool.got = { ...poolOf(hands), kept: anyOn(f) ? { n: hands.length, of: all.length } : null };
+      S.pool.got = { ...poolOf(hands, tour), kept: anyOn(f) ? { n: hands.length, of: all.length } : null };
       S.pool.key = key;
     }
     S.kept = S.pool.got.kept;
@@ -1839,7 +1842,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   };
   function themHtml() {
     const seg = S.sessions.length > 1 ? `<span class="seg-cap">COUNTED IN</span><div class="seg">${[['', 'THIS SESSION'], ['all', 'ALL SESSIONS']].map(([v, label]) =>
-      `<button type="button" class="${S.pool.all === !!v ? 'active' : ''}" data-act="pool" data-v="${v}">${label}</button>`).join('')}</div>` : '';
+      `<button type="button" class="${S.pool.all === !!v ? 'active' : ''}" data-act="pool" data-v="${v}" data-tip="${esc(POOL_TIPS[v || 'one'])}">${label}</button>`).join('')}</div>` : '';
     if (S.pool.all && !S.pool.hands) {
       S.kept = null;
       readPool();
@@ -1900,11 +1903,18 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     renderViews(); renderList(); renderFilters();
     els.main.querySelector('#mh-views')?.scrollIntoView({ block: 'nearest' });
   }
-  const VIEWS = [['hands', 'HANDS'], ['leaks', 'LEAKS'], ['stats', 'YOU VS THE SOLVE'], ['chart', 'PREFLOP CHART'], ['time', 'OVER TIME'], ['them', 'OPPONENTS']];
+  const VIEWS = [
+    ['hands', 'HANDS', 'Every hand of the session, once checked the costliest first.'],
+    ['leaks', 'LEAKS', 'Your mistakes added up by habit, the costliest first.'],
+    ['stats', 'YOU VS THE SOLVE', 'How often you do each thing, beside how often the solve does it with the same cards.'],
+    ['chart', 'PREFLOP CHART', 'What you did with every hand before the flop, beside the solve’s chart.'],
+    ['time', 'OVER TIME', 'What your mistakes cost from one week or month to the next, and which ones you are fixing.'],
+    ['them', 'OPPONENTS', 'What the other players at your tables did, beside what you did in the same hands. It needs no check, and it can become a player model to solve against.'],
+  ];
   // what the others did needs no check, the rest does
   const NO_CHECK = ['hands', 'them'];
-  const viewsHtml = () => `<div class="seg">${VIEWS.filter(([k]) => S.doc?.pre || NO_CHECK.includes(k)).map(([k, label]) =>
-    `<button type="button" class="${S.view === k ? 'active' : ''}" data-act="view" data-v="${k}">${label}</button>`).join('')}</div>`;
+  const viewsHtml = () => `<div class="seg">${VIEWS.filter(([k]) => S.doc?.pre || NO_CHECK.includes(k)).map(([k, label, tip]) =>
+    `<button type="button" class="${S.view === k ? 'active' : ''}" data-act="view" data-v="${k}" data-tip="${esc(tip)}">${label}</button>`).join('')}</div>`;
   function renderViews() {
     const box = els.main.querySelector('#mh-views');
     if (box) box.innerHTML = viewsHtml();

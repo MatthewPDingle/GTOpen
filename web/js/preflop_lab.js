@@ -4355,6 +4355,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     refresh,
     /** Open a player made somewhere else (`{ label, stats, postflop, note }`,
      *  the opponents of My Hands) in the model editor, not saved yet. */
-    newModel: player => openEditor(0, draftOf(player)),
+    newModel: player => versionReady.then(() => openEditor(0, draftOf(player))),
   };
 }

@@ -2,11 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.110.0 - 2026-12-29
+## 1.109.0 - 2026-12-29
 
-- My Hands: a new view, OPPONENTS. It counts what everybody else at your tables did, the way a tracker does, beside your own numbers in the same hands: VPIP, PFR, raises and limps first in, 3-bets, folds to a raise, c-bets, folds on every street, and how often they fold to small, middle and big bets.
+- My Hands: a new view, OPPONENTS. It counts what everybody else at your tables did, the way a tracker does, beside your own numbers in the same hands: VPIP, PFR, raises and limps first in, 3-bets, folds to a raise, to a 3-bet and to a 4-bet, c-bets, folds on every street, and how often they fold to small, middle and big bets.
 - It works as soon as a file is read, without a check. Count one session or all of them, and narrow it by date or by the seat you had. Nobody's name is kept, so it is all your opponents together, never one of them. Rows counted fewer than 50 times are grey.
 - MAKE A PLAYER MODEL turns the numbers into a player for the Preflop Lab, before the flop and after it: check it in the model editor, save it, and give it to any seat. Numbers with few hands behind them stay close to an average online player's.
+- Cash games and tournaments are never counted together: the session you have open says which of the two it is.
+- The buttons that switch the view in My Hands say what each one shows when you point at them.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 501).
 
 ## 1.108.0 - 2026-12-29
 

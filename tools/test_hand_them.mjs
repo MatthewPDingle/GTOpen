@@ -60,8 +60,9 @@ assert.equal(models.length, 1);
 assert.match(models[0].note, new RegExp(`${all} hands`));
 // hands that are not counted are named by what the reader said of them, the most common first
 // (Fourth and Fifth: a straddle, an extra blind and a splash pot each; the two typed in with a
-// straddle; and two that neither Other nor Before could read)
-assert.match(words(els.main), /10 hands are left out: a straddle \(4\), an extra blind was posted \(2\), a splash pot \(2\), other reasons \(2\)\./);
+// straddle; two that neither Other nor Before could read; and the tournament hand of Mine, a
+// session of cash games)
+assert.match(words(els.main), /11 hands are left out: a straddle \(4\), an extra blind was posted \(2\), a splash pot \(2\), other reasons \(3\)\./);
 
 // ----- the boxes of the two filters are about the hands that are counted -----
 const box = async k => { await pick(`[data-act="fpop"][data-k="${k}"]`); return words(els.main.querySelector('#mh-pop')); };
@@ -73,7 +74,7 @@ await pick('[data-act="fclear"]');
 await box('seats');
 await pick('#mh-pop [data-act="fpick"][data-v="HJ"]');
 assert.equal(counted(), 3);
-assert.match(words(els.main.querySelector('#mh-fsum')), new RegExp(`3 of ${all + 10} hands`));
+assert.match(words(els.main.querySelector('#mh-fsum')), new RegExp(`3 of ${all + 11} hands`));
 await pick('[data-act="pool"][data-v=""]');
 assert.ok(!els.main.querySelector('#mh-pop'), 'the open box was about all the sessions');
 assert.match(words(els.main), /No hand passes these filters/);

@@ -417,7 +417,8 @@ the way a tracker counts it (`countHand`), beside the user's own numbers in the
 same hands. A session keeps nobody's name, so it is all of them together, never
 one player. It needs no check and no solve: a session that was not checked shows
 the buttons HANDS and OPPONENTS alone (`NO_CHECK`). THIS SESSION or ALL SESSIONS
-picks the hands, a hand in two sessions counting once. `readPool` reads them: a
+picks the hands, a hand in two sessions counting once. Cash games and tournaments are
+never counted together: the open session says which (`mostlyTour`). `readPool` reads them: a
 changed list makes what was read before it void (`S.pool.round`), and a session
 that could not be read is named, with TRY AGAIN. Of the filters only Date
 and Seat count and show (`POOL_KINDS`): one that picks hands by what happened in
@@ -441,7 +442,9 @@ to like. The usual bets and the pace are those of `query.rs` (`USUAL_BET` and
 them). So the model's number is mostly lower than the table's: it is the fold to
 the usual bet, 40, 55 and 50% of the pot, with two players. Which hands a player
 picks (`flatten`) can not be counted: it is the value of the type their VPIP and
-PFR make.
+PFR make. The fold to a 4-bet follows the rule of `tools/coinpoker/analyze.py` (80 bb in
+play, less than a quarter of them in the 4-bet); without that number a model hardly ever
+folds to one ([player_types.md](../player_types.md)).
 
 ## Result column
 
