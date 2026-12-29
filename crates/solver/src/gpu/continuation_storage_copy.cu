@@ -13,6 +13,7 @@ extern "C" __global__ void continuation_storage_copy(
     u32 node=nodes[b];
     if(players[node]!=player) return;
     u64 full=full_offsets[node], packed=packed_offsets[b];
+    if(full==~0ull || packed==~0ull) return;
     int count_values=na[node]*nh;
     for(int i=threadIdx.x;i<count_values;i+=blockDim.x) {
         if(gather) {

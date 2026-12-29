@@ -1046,6 +1046,7 @@ impl SpotRequest {
                 add_allin: self.add_allin,
                 max_raises: self.max_raises,
                 carry_aggressor_through_checks: None, // new build: Spot records Some(false)
+                single_action_rows: None,             // new build: Spot records Some(false)
                 icm: self.icm.clone(),
                 side_gains: self.side_gains.clone(),
                 seven_deuce: self.seven_deuce,
@@ -7427,6 +7428,7 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
         .tree
         .carry_aggressor_through_checks
         .get_or_insert(true);
+    config.tree.single_action_rows.get_or_insert(true);
     let spot = Spot::new_lenient_with_limit(config, Some(node_cap))?;
     // Malformed lock entries would panic at the first query once installed:
     // refuse them HERE, while the current session (and its unsaved solve)

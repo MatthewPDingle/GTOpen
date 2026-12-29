@@ -343,7 +343,7 @@ impl SmallLayout {
         let (mut sixteen, mut rivers) = (Vec::new(), Vec::new());
         for (i, node) in solver.spot.tree.nodes.iter().enumerate() {
             let device = plan.node_data_off[i];
-            if node.kind != KIND_ACTION || node.player as usize != p || device == u64::MAX {
+            if !node.has_data() || node.player as usize != p || device == u64::MAX {
                 continue;
             }
             let block = Block {
@@ -734,7 +734,7 @@ mod tests {
                         let nh = solver.spot.hands[p].len();
                         let mut entries = 0;
                         for (n, node) in solver.spot.tree.nodes.iter().enumerate() {
-                            if node.kind != KIND_ACTION || node.player as usize != p {
+                            if !node.has_data() || node.player as usize != p {
                                 continue;
                             }
                             let at = node.data_offset as usize;

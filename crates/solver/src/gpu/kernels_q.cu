@@ -249,6 +249,23 @@ extern "C" __global__ void down_action_i16(
     int nh_a = actor == 0 ? nh0 : nh1;
     if (nh_a <= 0) return;
     const int na = node_na[n];
+    if (na == 1) {
+        u32 cs = node_children_start[n];
+        u16* reach_a = actor == 0 ? reach0 : reach1;
+        const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
+        u64 parent_base = (u64)rsrc_a[n] * nh_a;
+        u64 dst_base = (u64)rsrc_a[children[cs]] * nh_a;
+        long long loff = lock_off[n];
+        if (loff >= 0) {
+            const float* sig = lock_sigma + loff;
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                store_reach(reach_a, dst_base + i, load_reach(reach_a, parent_base + i) * sig[i]);
+        } else {
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                reach_a[dst_base + i] = reach_a[parent_base + i];
+        }
+        return;
+    }
     if (na == 2) down_action_i16_impl<2>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 3) down_action_i16_impl<3>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 4) down_action_i16_impl<4>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
@@ -391,6 +408,23 @@ extern "C" __global__ void down_action_u16(
     int nh_a = actor == 0 ? nh0 : nh1;
     if (nh_a <= 0) return;
     const int na = node_na[n];
+    if (na == 1) {
+        u32 cs = node_children_start[n];
+        u16* reach_a = actor == 0 ? reach0 : reach1;
+        const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
+        u64 parent_base = (u64)rsrc_a[n] * nh_a;
+        u64 dst_base = (u64)rsrc_a[children[cs]] * nh_a;
+        long long loff = lock_off[n];
+        if (loff >= 0) {
+            const float* sig = lock_sigma + loff;
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                store_reach(reach_a, dst_base + i, load_reach(reach_a, parent_base + i) * sig[i]);
+        } else {
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                reach_a[dst_base + i] = reach_a[parent_base + i];
+        }
+        return;
+    }
     if (na == 2) down_action_u16_impl<2>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 3) down_action_u16_impl<3>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 4) down_action_u16_impl<4>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
@@ -802,6 +836,23 @@ extern "C" __global__ void up_action_q(
     if (blockIdx.x >= (u32)count) return;
     u32 n = nodes[start + blockIdx.x];
     const int na = node_na[n];
+    if (na == 1) {
+        u32 cs = node_children_start[n];
+        u32 cslot0 = cfv_slot[children[cs]];
+        float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+        if (node_player[n] == p) {
+            long long loff = lock_off[n];
+            if (loff >= 0) {
+                const float* sig = lock_sigma + loff;
+                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
+                return;
+            }
+        }
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+        return;
+    }
     if (na == 2) up_action_q_impl<2>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
     else if (na == 3) up_action_q_impl<3>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
     else if (na == 4) up_action_q_impl<4>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
@@ -830,6 +881,21 @@ extern "C" __global__ void up_action_eval_u16(
     int na = node_na[n];
     u32 cs = node_children_start[n];
     float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    if (na == 1) {
+        u32 cslot0 = cfv_slot[children[cs]];
+        if (node_player[n] == p) {
+            long long loff = lock_off[n];
+            if (loff >= 0) {
+                const float* sig = lock_sigma + loff;
+                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
+                return;
+            }
+        }
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+        return;
+    }
     bool small = na > 0 && na <= 8;
     if (small) {
         for (int a = threadIdx.x; a < na; a += blockDim.x) {

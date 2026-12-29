@@ -141,7 +141,7 @@ fn zero_reach_betting_chance_keeps_own_averages() {
         assert!(s.traversal_visits.load(Ordering::Relaxed) > 1);
         let mut total = 0.0;
         for (idx, n) in spot.tree.nodes.iter().enumerate() {
-            if n.kind == KIND_ACTION && n.player == 0 {
+            if n.has_data() && n.player == 0 {
                 let mut sums = vec![0.0; n.num_children as usize * spot.hands[0].len()];
                 unsafe {
                     s.strat[0].read_f32(idx as u32, n.data_offset, sums.len(), &mut sums);

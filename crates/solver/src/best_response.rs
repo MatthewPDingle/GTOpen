@@ -399,6 +399,11 @@ impl Solver {
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let first = node.children_start as usize;
+                if na == 1 && self.lock_view(node_idx, free).is_none() {
+                    let child = spot.tree.children[first];
+                    self.against_into(child, p, w, reach_o, dealt, free, policy, out);
+                    return;
+                }
                 if node.player as usize == p {
                     let mut wa: Vec<Carried> = Vec::with_capacity(w.len());
                     if let Some(picked) = policy.nodes.get(&node_idx) {
@@ -485,6 +490,14 @@ impl Solver {
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
+                if na == 1
+                    && self.lock_view(node_idx, free).is_none()
+                    && (self.fits.is_empty() || !self.fits.contains_key(&node_idx))
+                {
+                    let child = spot.tree.children[node.children_start as usize];
+                    self.br_into(child, p, reach_o, dealt, free, rec, out);
+                    return;
+                }
                 if node.player as usize == p {
                     let mut vals = Buf::for_overwrite(nh);
                     // A running fit is the lock it will become: its average
@@ -619,6 +632,11 @@ impl Solver {
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
+                if na == 1 && self.lock_view(node_idx, free).is_none() {
+                    let child = spot.tree.children[node.children_start as usize];
+                    self.avg_into(child, p, reach_o, dealt, free, policy, out);
+                    return;
+                }
                 if node.player as usize == p {
                     let mut vals = Buf::for_overwrite(nh);
                     if let Some(picked) = policy.and_then(|pol| pol.nodes.get(&node_idx)) {

@@ -166,12 +166,15 @@ impl Solver {
         let kept: Vec<(u32, usize, Vec<f32>)> = self
             .locks
             .keys()
-            .map(|&idx| {
+            .filter_map(|&idx| {
                 let node = &self.spot.tree.nodes[idx as usize];
+                if !node.has_data() {
+                    return None;
+                }
                 let p = node.player as usize;
                 let mut v = vec![0f32; node.num_children as usize * self.spot.hands[p].len()];
                 unsafe { self.strat[p].read_f32(idx, node.data_offset, v.len(), &mut v) };
-                (idx, p, v)
+                Some((idx, p, v))
             })
             .collect();
         self.clear_averages();
@@ -317,6 +320,23 @@ impl Solver {
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let cs = node.children_start as usize;
+                if na == 1
+                    && self.lock_view(node_idx, false).is_none()
+                    && self.lock_view(node_idx, true).is_none()
+                    && (self.fits.is_empty() || !self.fits.contains_key(&node_idx))
+                {
+                    self.cfr_mix(
+                        spot.tree.children[cs],
+                        p,
+                        reach_p,
+                        reach_o2,
+                        dealt,
+                        disc,
+                        trust,
+                        out,
+                    );
+                    return;
+                }
                 if node.player as usize == p {
                     // the hero's own node: exactly cfr()'s traverser branch
                     let nh = spot.hands[p].len();
@@ -441,6 +461,22 @@ impl Solver {
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let cs = node.children_start as usize;
+                if na == 1
+                    && self.lock_view(node_idx, false).is_none()
+                    && self.lock_view(node_idx, true).is_none()
+                    && (self.fits.is_empty() || !self.fits.contains_key(&node_idx))
+                {
+                    self.eval_mix_into(
+                        spot.tree.children[cs],
+                        p,
+                        reach_o2,
+                        dealt,
+                        best,
+                        trust,
+                        out,
+                    );
+                    return;
+                }
                 let mut vals = Buf::for_overwrite(nh);
                 if node.player as usize == p {
                     // a lock or a running fit is a constraint, as in br_into
