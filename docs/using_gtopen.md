@@ -31,7 +31,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ### Limps and cold calls
 
-**Limps** says who may call the big blind, or a straddle, without raising: everyone, the small blind only, nobody, or the seats you pick. A seat that may not raises or folds when nobody has raised, and can still call a raise. In tournaments often only the small blind limps. That game is 3 to 5 times smaller than one with limps for everyone.
+**Limps** says who may call the big blind, or a straddle, without raising: everyone, the small blind only, nobody, or the seats you pick. A seat that may not limp raises or folds when nobody has raised, and can still call a raise. In tournaments often only the small blind limps. That game is 3 to 5 times smaller than one with limps for everyone.
 
 **Cold calls** says who may call a raise before having acted: everyone, the big blind only, nobody, or the seats you pick. A call from the blinds counts too. A seat that may not raises or folds there, and the solve finds which hands raise. It still calls an all-in, or a raise that comes after its own limp or raise. Fewer callers also make the game smaller, so it needs less memory and solves faster.
 
