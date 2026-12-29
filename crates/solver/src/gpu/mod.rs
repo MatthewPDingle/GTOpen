@@ -2498,10 +2498,24 @@ impl GpuSolver {
         Ok(())
     }
 
+    /// Only representative branches get fresh data from the device; queries
+    /// and saves fill their siblings again (`Solver::ensure_symmetric`). Said
+    /// before the first write, so that it also holds for a copy that fails
+    /// half way.
+    fn stale_siblings(&self, solver: &mut Solver) {
+        if self.iso_active {
+            solver.mark_sym_dirty();
+        }
+    }
+
     /// Copy GPU arenas back into the CPU solver (for queries/BR/saves).
     /// Works for both f32 and compressed CPU storage (encodes per node).
+    /// If it fails half way, `solver` holds some arrays of this round beside
+    /// others of the last copy, whose `iteration` it keeps. That is a start to
+    /// solve on from, and its accuracy has to be measured again.
     pub fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
+        self.stale_siblings(solver);
         for p in 0..2 {
             let len = self.d_regrets[p].len();
             self.stream
@@ -2522,11 +2536,6 @@ impl GpuSolver {
         }
         self.sync_free_to_cpu(solver, true)?;
         solver.iteration = self.iteration;
-        if self.iso_active {
-            // only representative branches hold fresh data; queries/saves
-            // re-materialize siblings via Solver::ensure_symmetric
-            solver.mark_sym_dirty();
-        }
         Ok(())
     }
 
@@ -2534,6 +2543,7 @@ impl GpuSolver {
     /// checks and strategy queries need; half the PCIe traffic.
     pub fn sync_strategy(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
+        self.stale_siblings(solver);
         for p in 0..2 {
             let len = self.d_strat[p].len();
             self.stream
@@ -2544,9 +2554,6 @@ impl GpuSolver {
         }
         self.sync_free_to_cpu(solver, false)?;
         solver.iteration = self.iteration;
-        if self.iso_active {
-            solver.mark_sym_dirty();
-        }
         Ok(())
     }
 
@@ -2555,6 +2562,7 @@ impl GpuSolver {
     /// after an in-place lock update or for regret-only warm-start handoffs).
     pub fn sync_regrets(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
+        self.stale_siblings(solver);
         for p in 0..2 {
             // Regrets the host cleared since (a restart after a profile lock,
             // before an in-place GPU update failed) stay cleared: the device
@@ -2586,9 +2594,6 @@ impl GpuSolver {
             // if set_trust ran before GPU adaptation fell back to CPU.
             solver.free_arenas = None;
             solver.sync_free_arenas(Some(r));
-        }
-        if self.iso_active {
-            solver.mark_sym_dirty();
         }
         Ok(())
     }
@@ -4195,6 +4200,51 @@ mod tests {
         let mut legacy = GpuSolver::new_with_budget(&s, u64::MAX).unwrap();
         legacy.iterate().unwrap();
         legacy.trust_readout(&s).unwrap();
+    }
+
+    /// A card that is lost in the middle of a copy: the play of the first
+    /// player has arrived, the rest never does. The suits that mirror another
+    /// one must not keep the play from before.
+    #[test]
+    fn a_copy_that_breaks_off_leaves_no_old_suits() {
+        let copies: [(&str, fn(&mut GpuSolver, &mut Solver) -> Result<(), String>); 2] = [
+            ("everything", GpuSolver::sync_to_cpu),
+            ("the strategy", GpuSolver::sync_strategy),
+        ];
+        for (what, copy) in copies {
+            let mut host =
+                reach_reuse_solver(crate::store::Storage::F32, Algorithm::Dcfr, true, "50");
+            for _ in 0..3 {
+                host.iterate();
+            }
+            host.ensure_symmetric(); // somebody looked at it
+            let mut gpu = GpuSolver::new(&host).expect("test requires CUDA");
+            assert!(gpu.iso_active);
+            for _ in 0..20 {
+                gpu.iterate().unwrap();
+            }
+            let before = host.exploitability();
+            // too long for the buffer it is copied through
+            let len = gpu.h_staging.as_slice().len() + 1;
+            gpu.d_strat[1] = gpu.stream.alloc_zeros::<f32>(len).unwrap();
+            let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                copy(&mut gpu, &mut host)
+            }));
+            assert!(
+                !matches!(broken, Ok(Ok(()))),
+                "{what}: the copy went through"
+            );
+            assert_eq!(host.iteration, 3, "{what}");
+            host.ensure_symmetric();
+            let told = host.exploitability();
+            assert_ne!(told, before, "{what}: nothing was copied");
+            host.use_isomorphism = false;
+            let all_suits = host.exploitability();
+            assert!(
+                (told - all_suits).abs() < 1e-3,
+                "{what}: {told} chips by the suits that were copied, {all_suits} by all"
+            );
+        }
     }
 
     #[test]

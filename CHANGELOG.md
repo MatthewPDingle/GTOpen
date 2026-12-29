@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.1 - 2026-12-29
+
+- If the graphics card fails while it hands over a solve and you press STOP at that moment, every turn and river card now shows the same new strategy. Before, on boards with two suits alike, some cards could keep the older one, and the accuracy shown could be that of an earlier round. This was rare: a solve that goes on after the failure was never affected.
+- The same repair holds for scripts that use the text commands.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
