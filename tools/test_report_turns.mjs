@@ -58,4 +58,13 @@ const facing = poolTurns([{ weight: 1, strat: { actor: 1, actions: ['Fold', 'Cal
 assert.equal(turnsShort(facing, 'BTN').map(p => p[1]).join(''),
   'On the turn BTN folds most when it is an overcard (60%) and least when it is a blank (30%).');
 
+// three players: a number each, a player who folded counts for nothing
+const three = poolTurns([{ weight: 2, strat: { actor: 2, actions: ['Check', 'Bet'], kinds: ['check', 'bet'], freqs: [0.5, 0.5] },
+  players: [{ w: 10, ev: 1, eq: 0.2 }, { w: 0, ev: 0, eq: 0, out: true }, { w: 10, ev: 9, eq: 0.8 }],
+  turns: [{ cards: 5, w: [3, 0, 3], ev: [2, 0, 8], eq: [0.3, 0, 0.7], freqs: [0.2, 0.8] }, none, none, none, none,
+    { cards: 30, w: [7, 0, 7], ev: [0.5, 0, 9.5], eq: [0.1, 0, 0.9], freqs: [0.6, 0.4] }] }]);
+assert.deepEqual(three.all.ev, [1, 0, 9]);
+assert.deepEqual(three.rows[0].ev, [2, 0, 8]);
+assert.ok(Math.abs(three.rows[0].share - 0.3) < 1e-9);
+
 console.log('report_turns ok');

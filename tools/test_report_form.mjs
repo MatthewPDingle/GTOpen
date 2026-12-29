@@ -64,6 +64,13 @@ assert.equal(card({}), null);
 assert.equal(cardWarning({ short: null }), null);
 assert.equal(cardWarning({}), null);
 assert.equal(cardWarning(undefined), null);
+// three players: their seats and stacks, and no word from two-player reports
+const spot3 = { ranges: ['AA', 'KK', 'QQ'], starting_pot: 7.5, stacks: [97.5, 97.5, 97.5], rake_pct: 0, seats: ['BB', 'CO', 'BTN'] };
+assert.equal(spotLine(spot3), 'BB · CO · BTN · pot 7.5 · stack 97.5');
+assert.equal(spotLine({ ...spot3, stacks: [97.5, 40, 97.5], rake_pct: 5 }), 'BB · CO · BTN · pot 7.5 · stacks 97.5 / 40 · 5% rake');
+assert.match(estimateLine({ flops: 47, estimate: null }, { three: true }).text, /No earlier three-player report/);
+assert.equal(estimateLine({ flops: 47, estimate: { seconds: 1500, basis: 'same' } }, { three: true }).text, 'Takes about 25 min');
+assert.equal(estimateLine(null, { three: true }), null);
 
 // the queue
 assert.equal(queueLine({ name: 'SRP', flops: 95, kind: 'report', estimate: { seconds: 2400, basis: 'same' } }, 0),

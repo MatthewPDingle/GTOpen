@@ -56,18 +56,20 @@ export const MIN_TURN_SHARE = 0.02;
 /**
  * The flops' turn-card splits as one. `rows`: the report's flops at a turn
  * decision ({weight, strat: {actor, actions, kinds, freqs}, players: [{w, ev,
- * eq}], turns: [{cards, w: [2], ev: [2], eq: [2], freqs}]}). Returns null
+ * eq}], turns: [{cards, w: [], ev: [], eq: [], freqs}]}), a number per player. Returns null
  * when no flop has a split here (an older report, or not a turn decision).
  */
 export function poolTurns(rows) {
   const live = rows.filter(r => r.strat && Array.isArray(r.turns) && r.turns.length === TURN_KINDS.length);
   if (!live.length) return null;
   const st0 = live[0].strat, actor = st0.actor, na = st0.freqs.length;
-  const blank = () => ({ w: [0, 0], wev: [0, 0], weq: [0, 0], f: new Array(na).fill(0) });
+  const seats = live[0].players.map((_, p) => p);   // two or three
+  const zeros = () => seats.map(() => 0);
+  const blank = () => ({ w: zeros(), wev: zeros(), weq: zeros(), f: new Array(na).fill(0) });
   const all = blank();
   const kinds = TURN_KINDS.map(() => blank());
   const add = (acc, weight, w, ev, eq, freqs) => {
-    for (const p of [0, 1]) {
+    for (const p of seats) {
       const x = weight * (w[p] || 0);
       acc.w[p] += x; acc.wev[p] += x * (ev[p] || 0); acc.weq[p] += x * (eq[p] || 0);
     }
@@ -82,8 +84,8 @@ export function poolTurns(rows) {
   }
   const done = acc => ({
     freqs: acc.f.map(x => (acc.w[actor] > 0 ? x / acc.w[actor] : 0)),
-    ev: [0, 1].map(p => (acc.w[p] > 0 ? acc.wev[p] / acc.w[p] : 0)),
-    eq: [0, 1].map(p => (acc.w[p] > 0 ? acc.weq[p] / acc.w[p] : 0)),
+    ev: seats.map(p => (acc.w[p] > 0 ? acc.wev[p] / acc.w[p] : 0)),
+    eq: seats.map(p => (acc.w[p] > 0 ? acc.weq[p] / acc.w[p] : 0)),
   });
   const whole = done(all);
   const aggr = f => f.reduce((s, x, a) => s + (st0.kinds[a] === 'bet' || st0.kinds[a] === 'raise' ? x : 0), 0);
