@@ -2,12 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.122.2 - 2026-12-30
+## 1.122.3 - 2026-12-30
 
 - Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
 - Browse also reads three-player spots faster, whether they were solved on the graphics card or not.
 - Three-player tournament spots with a large field open sooner.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 570).
+
+## 1.122.2 - 2026-12-30
+
+- Solves after the flop are faster, with the same answers. On a graphics card two-player rivers take a little over half the time they did and two-player turns up to a quarter less. Three-player flops and turns take 10 to 15% less, three-player rivers 15 to 45% less. Two-player flops on the card take as long as before.
+- On the processor, flops and turns take about 10% less time, for two players and for three.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 560).
 
 ## 1.122.1 - 2026-12-30
 

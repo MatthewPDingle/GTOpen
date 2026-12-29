@@ -259,6 +259,11 @@ cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
 Each with the check at its end. `/usr/bin/time -l` counts cycles, which hold on
 a busy machine where seconds do not.
 
+On an NVIDIA card the same work is in `multiway/kernels.cu`. Time a change to it
+on wide ranges too, a turn and a flop: a look-up (`card_sums`) that looked fine
+on narrow ranges made wide turns 15 to 20% slower, until it skipped the sums
+nobody asks for.
+
 ## How much memory a solve may take
 
 `mem_cap_mb` in the server (80% of what `solver::sysmem` finds, 48 GB at most)
