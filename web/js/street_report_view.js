@@ -125,7 +125,7 @@ export function initStreetReports(el, ctx) {
 
   const metaOf = r => ({ name: r.name, kind: 'street', street: r.street, board: r.board, cards: r.cards.length,
     positions: r.positions, created: r.created, title: titleOf(r), pot: r.spot?.starting_pot, tags: tagsOf(r) });
-  const tagsOf = r => SR.settledTags(r.settled, p => positionLabel(r.positions, p));
+  const tagsOf = r => SR.settledTags(r.settled, p => positionLabel(r.positions, p), r.locksRemoved);
   const titleOf = r => `${r.board.join(' ')} · ${r.street} cards`;
   let saveTimer = null;
   function save() {
@@ -308,7 +308,10 @@ export function initStreetReports(el, ctx) {
       const [[st, settled], view] = await Promise.all([SR.retry(openSolve), readNode(path)]);
       if (view.node_type !== 'chance') throw new Error('Pick the report where the next card is dealt.');
       const street = view.street === 1 ? 'turn' : 'river', key = await keyOf(settled);
-      const r = { kind: 'street', v: 1, street, board: view.board, path, name: SR.reportName(view.board, path, street, st.spot_request, key), settled: settled && unsolved ? { ...settled, unsolved } : settled,
+      const locksRemoved = unsolved && !settled;
+      const r = { kind: 'street', v: 1, street, board: view.board, path, locksRemoved,
+        name: SR.reportName(view.board, path, street, st.spot_request, key, locksRemoved),
+        settled: settled && unsolved ? { ...settled, unsolved } : settled,
         history: (view.history || []).slice(0, path.length), cards: SR.sortCards(view.available_cards),
         positions: st.spot_request?.positions || null, spot: st.spot_request || null, iteration: st.iteration ?? 0,
         created: Date.now(), levels: {}, why: {}, rivers: {}, prior: {} };

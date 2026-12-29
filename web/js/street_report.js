@@ -686,7 +686,8 @@ const UNSOLVED = 'It was not solved again after that, so all other play is still
 
 /** The tags of a report read from such a solve: [{ word, tip }]. `pos(p)`: a
  *  player's name. `settled.unsolved`: made before the solve that answers it. */
-export function settledTags(settled, pos) {
+export function settledTags(settled, pos, removed = false) {
+  if (!settled && removed) return [{ word: 'locks removed', tip: 'A lock or player model was removed after the last solve. Solve again to see play without it.' }];
   const tags = [];
   if (settled?.models.length) {
     const who = settled.models.map(m => `${pos(m.player)} plays ${m.name ? `the player model ${m.name}` : 'a player model'}`);
@@ -724,9 +725,10 @@ const numberOf = text => {
  *  user settled in the solve (`settledKey`): building the same again replaces
  *  the old report, and the same cards in another spot, or with play locked, are
  *  a new one. */
-export function reportName(board, path, street, spot = null, settled = null) {
+export function reportName(board, path, street, spot = null, settled = null, locksRemoved = false) {
   const steps = path.map(s => s.type === 'card' ? 'c' + s.card : 'a' + s.index).join(',');
-  return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), settled]))}` : '');
+  const key = locksRemoved ? 'locks removed' : settled;
+  return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), key]))}` : '');
 }
 
 // a spot as one text, whatever order its fields come in: a report the server kept has them sorted

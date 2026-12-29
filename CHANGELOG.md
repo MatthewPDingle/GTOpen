@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.109.8 - 2026-12-29
+
+- Turn and river reports now warn when you removed the last lock or player model and have not solved again.
+
 ## 1.109.3 - 2026-12-29
 
 - In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
