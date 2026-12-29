@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.5 - 2026-12-29
+
+- In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
+- Restart GTOpen to rebuild it.
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
