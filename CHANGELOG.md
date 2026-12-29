@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.113.0 - 2026-12-29
+
+- On Apple silicon you can try solving two-player flops and turns on the Mac's graphics processor. This needs the [experimental Metal build](docs/metal.md). The downloadable app and normal launcher still solve on the processor.
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

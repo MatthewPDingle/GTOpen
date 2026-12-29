@@ -11,7 +11,8 @@ pub mod best_response;
 pub mod cards;
 pub mod cfr;
 pub mod check_plan;
-#[cfg(feature = "gpu")]
+#[cfg(any(feature = "gpu", all(feature = "metal", target_os = "macos")))]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 pub mod clusters;
 mod contextual_postflop;
 pub mod datagen;
@@ -35,6 +36,8 @@ mod gpu_wddm_tests;
 pub mod hand_runouts;
 pub mod icm;
 pub mod lock_history;
+#[cfg(all(feature = "metal", target_os = "macos"))]
+pub mod metal;
 pub mod multiway;
 pub mod multiway4;
 mod pack;

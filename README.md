@@ -83,7 +83,7 @@ For a manual CPU build, run `cargo build --release -p server`, then `./target/re
 
 #### macOS
 
-Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
+Follow the Linux steps: `./start.sh` builds for the CPU. On Apple silicon you can also try an [experimental Metal build](docs/metal.md) for two-player turns and flops.
 
 ### Memory
 

@@ -1022,10 +1022,46 @@ fn solve_quiet(
     (p.iteration, p.exploit_pct_pot)
 }
 
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(any(feature = "gpu", all(feature = "metal", target_os = "macos"))))]
 fn run_gpu(_solver: &mut Solver, _opts: &RunOptions) {
-    eprintln!("SOLVER_GPU=1 requires a build with `--features gpu`");
+    eprintln!("SOLVER_GPU=1 requires a build with `--features gpu` (on a Mac: `--features metal`)");
     std::process::exit(1);
+}
+
+/// SOLVER_GPU=1 on an Apple silicon GPU, whatever the size of the tree.
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "gpu")))]
+fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
+    let result = (|| -> Result<(), String> {
+        let pot = solver.spot.tree.config.starting_pot;
+        let mut gpu = solver::metal::MetalSolver::for_solve(solver)?;
+        println!("gpu: Metal, {:.1} MB", gpu.bytes() as f64 / 1e6);
+        let first = gpu.iteration;
+        let start = std::time::Instant::now();
+        loop {
+            gpu.iterate()?;
+            let it = gpu.iteration;
+            let last = it >= opts.max_iterations;
+            if !last && !it.is_multiple_of(opts.check_every.max(1)) {
+                continue;
+            }
+            let e = gpu.exploitability(solver)?;
+            let (pct, secs) = (e / pot * 100.0, start.elapsed().as_secs_f64());
+            println!("iter {it:5}  exploitability {e:8.4} chips ({pct:.3}% pot)  [{secs:.1}s]");
+            if last || pct <= opts.target_exploit_pct {
+                gpu.sync_to_cpu(solver)?;
+                println!(
+                    "done: iter {it} exploitability {pct:.3}% pot in {secs:.1}s ({:.1} ms/iter)  {}",
+                    secs * 1000.0 / (it - first).max(1) as f64,
+                    format_peak_rss(peak_rss_mb()),
+                );
+                return Ok(());
+            }
+        }
+    })();
+    if let Err(err) = result {
+        eprintln!("the GPU solver stopped: {err}");
+        std::process::exit(1);
+    }
 }
 
 /// Budget from the card's real free memory (Windows reports free VRAM
