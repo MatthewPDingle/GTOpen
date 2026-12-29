@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.122.5 - 2026-12-30
+
+- Preflop Lab: six-handed games solve 10 to 15% faster on an NVIDIA or AMD graphics card, the biggest ones gain the most. Eight-handed tournament games gain a few percent, two and three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 571).
+
 ## 1.122.4 - 2026-12-30
 
 - Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
