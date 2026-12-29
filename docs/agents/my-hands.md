@@ -335,7 +335,7 @@ new id (`saveTyped`); deleting a session deletes the file.
 ## Leaks
 
 Under the tiles a switch picks the VIEW (`S.view`): HANDS (the list), LEAKS,
-YOU VS THE SOLVE, PREFLOP CHART or OVER TIME. LEAKS came first
+YOU VS THE SOLVE, PREFLOP CHART, OVER TIME or OPPONENTS. LEAKS came first
 (Pan, 2026-12-11, after reading DriveHUD's manual: "My Hands is missing a lot
 of potential analytics ... to help identify leaks"; he picked four views,
 leaks first; `web/js/hand_leaks.js` the pure part,
@@ -408,6 +408,40 @@ the count of mistakes moved by two standard errors or more and the cost
 moved the same way, `early` under `TREND_MISTAKES` mistakes, else `same`.
 Do not call a trend from the bb alone: a few big pots swing them. A bar and
 a leak row open their hands like a leak. Page only.
+
+## Opponents
+
+The sixth view is OPPONENTS (`themHtml`; `web/js/hand_pool.js` the pure part,
+`node tools/test_hand_pool.mjs`, on the page `tools/test_hand_them.mjs`): what everybody else at the table did, counted
+the way a tracker counts it (`countHand`), beside the user's own numbers in the
+same hands. A session keeps nobody's name, so it is all of them together, never
+one player. It needs no check and no solve: a session that was not checked shows
+the buttons HANDS and OPPONENTS alone (`NO_CHECK`). THIS SESSION or ALL SESSIONS
+picks the hands, a hand in two sessions counting once. `readPool` reads them: a
+changed list makes what was read before it void (`S.pool.round`), and a session
+that could not be read is named, with TRY AGAIN. Of the filters only Date
+and Seat count and show (`POOL_KINDS`): one that picks hands by what happened in
+them would bend every number. A gap to the user's number is drawn grey, because
+another way to play is no mistake. A number counted under `FEW` times is grey.
+
+Compare `countHand` with `tools/phh/analyze_phh.py` and `bet_sizes.py` when
+changing how opportunities are counted. VPIP here excludes walks. The Date
+and Seat filters apply to the same set of hands on both sides of the table.
+
+MAKE A PLAYER MODEL opens the Preflop Lab's model editor with a draft
+(`modelOf`, `newModel` in `preflop_lab.js`); it is saved there or not at all.
+Every number leans on an average online player's by `LEAN` chances, the NL25
+pool of `cache/archetypes.json` (`USUAL`; lead and stab are judgment), so a few
+hands make a sensible player and a thousand make their own. The folds after the
+flop are not the table's: `foldsOf` fits the line the models play by
+([bet_sizes.md](../bet_sizes.md)) to every bet faced, with a raise of their own
+bet, an all-in and a pot with a third player counted as the size they are folded
+to like. The usual bets and the pace are those of `query.rs` (`USUAL_BET` and
+`SIZE_SENSE` in `postflop_context.js`, `tools/test_postflop_context.mjs` compares
+them). So the model's number is mostly lower than the table's: it is the fold to
+the usual bet, 40, 55 and 50% of the pot, with two players. Which hands a player
+picks (`flatten`) can not be counted: it is the value of the type their VPIP and
+PFR make.
 
 ## Result column
 
