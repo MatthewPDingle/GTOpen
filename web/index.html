@@ -515,6 +515,13 @@
           <label class="chk" data-tip="Lets players call the big blind instead of raising or folding."><input id="pfl-limp" type="checkbox"> allow limps</label>
           <label class="chk" data-tip="Beta. Values three-player pots more accurately, with all three hands dealt from one deck. The first game built with it takes a few extra minutes."><input id="pfl-eq3" type="checkbox"> exact 3-way equity</label>
         </div>
+        <label class="pfl-row" data-tip="Who may call a raise before having acted, blinds included. A seat that may not raises or folds there. It can still call an all-in, or a raise that comes after its own limp or raise. Fewer callers make a smaller game that solves faster.">Cold calls <select id="pfl-cold-calls">
+          <option value="" selected>everyone</option>
+          <option value="bb">big blind only</option>
+          <option value="none">nobody</option>
+          <option value="pick">pick seats…</option>
+        </select></label>
+        <div id="pfl-cold-call-seats" hidden></div>
         <div id="pfl-estimate" class="mono dim" style="font-size:11px;margin:6px 0 2px" tabindex="0"
           data-tip="How big the game on the form is, how much memory it needs, and whether it will solve on the GPU or the CPU. It updates as you change the form."></div>
         <div class="pfl-btncol">

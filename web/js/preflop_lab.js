@@ -23,6 +23,7 @@ import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEV
 import { createEvGrid } from './preflop_ev_grid.js';
 import { blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
+import { coldCallConfig, createColdCalls, usesColdCalls } from './preflop_cold_calls.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes, usualFoldToPot } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
@@ -127,7 +128,9 @@ const PRESETS = [
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const positionSizing = createPositionSizing(els, positionsFor, () => estSoon());
   const seatStacks = createSeatStacks(els, positionsFor, () => estSoon());
-  const straddle = createStraddle(els, positionsFor, () => estSoon());
+  const straddle = createStraddle(els, positionsFor, () => { coldCalls.render(); estSoon(); });
+  const coldCalls = createColdCalls({ select: els.coldCalls, box: els.coldCallSeats, players: els.players },
+    () => ({ positions: positionsFor(+els.players.value), scenario: straddle.scenario() }), () => estSoon());
   localStorage.removeItem(OLD_LEARNED_STORE);
   // The splash box and the side game give way to tournament payouts: a tournament has neither.
   const splashBox = createSplashBox(els.splash);
@@ -726,6 +729,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     seatStacks.restore(p);
     els.maxRaises.value = p.maxRaises;
     els.limp.checked = p.limp;
+    coldCalls.restore(p);
     els.allin.checked = p.allin;
     els.jamPct.value = scenarioJamPct(p);
     els.ante.value = p.ante;
@@ -755,6 +759,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     ...positionSizing.scenario(),
     ...seatStacks.scenario(),
     maxRaises: +els.maxRaises.value, limp: els.limp.checked, allin: els.allin.checked,
+    ...coldCalls.scenario(),
     jamPct: jamPct(els.jamPct.value) ?? '',
     ante: +els.ante.value, anteBy: anteBy(els.anteBy.value), rakePct: +els.rakePct.value, rakeCap: +els.rakeCap.value,
     rakeType: els.rakeType.value,
@@ -949,6 +954,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       ...splashBox.config(),
       ...sideGame.config(),
       limp: els.limp.checked,
+      ...coldCallConfig(positions, currentScenario()),
       open_raises: nums(els.opens.value),
       raise_mults: nums(els.mult.value),
       ...positionSizing.config(),
@@ -1102,6 +1108,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       sideGame: usesSideGame(cfg),
       sevenDeuce: usesSevenDeuce(cfg),
       threeBetRake: usesThreeBetRake(cfg),
+      coldCalls: usesColdCalls(cfg),
     };
     if (Object.values(requestedFeatures).some(Boolean)) {
       let info = null;
@@ -1373,6 +1380,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     seatStacks.load(cfg);
     els.maxRaises.value = cfg.max_raises;
     els.limp.checked = !!cfg.limp;
+    coldCalls.load(cfg);
     els.allin.checked = !!cfg.add_allin;
     els.jamPct.value = jamPctOf(cfg);
     const ante = anteOf(cfg);

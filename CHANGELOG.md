@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.121.2 - 2026-12-30
+## 1.122.2 - 2026-12-30
 
 - The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.
 - The installed GTOpen should work with older NVIDIA drivers on every card up to the RTX 40 series: from early 2024 on, where it used to take one from 2025. An RTX 50 card needs one from 2025 as before. If your card was left out because of its driver, tell us how it goes.
@@ -10,6 +10,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - If the installed GTOpen's files for the card are missing or damaged, it says so and what helps: installing it again.
 - SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
 - Thanks to gag0712, who built it (pull request 564).
+
+## 1.122.0 - 2026-12-29
+
+- Preflop Lab: choose who may cold call. The new **Cold calls** list under the scenario says everyone (as before), the big blind only, nobody, or the seats you pick. A seat that may not raises or folds against a raise it has not acted before, and the solve finds which hands raise.
+- Such a seat still calls an all-in, or a raise that comes after its own limp or raise.
+- Fewer callers make a smaller game that needs less memory and solves faster. With the hijack, cutoff and small blind on raise or fold, a 6-max 100 bb game without limps is a fifth of its usual size.
+- **SAVE SCENARIO** keeps the choice, and so does a saved game. A GTOpen from before this version cannot open a game that uses it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Cardio200 for the idea (issue 558).
 
 ## 1.121.1 - 2026-12-29
 

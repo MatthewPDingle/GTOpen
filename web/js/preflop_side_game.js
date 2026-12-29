@@ -15,6 +15,8 @@
 // refuses. While they are on the list shows none, greyed, with the reason as
 // its tooltip; what the user set is kept and comes back when they go off.
 
+import { seatButtons } from './seat_buttons.js';
+
 export const SIDE_GAME_ICM_TIP = 'No side game while tournament payouts are on. Turn them off to pick one again.';
 
 const KINDS = ['stand_up', 'squid', 'seat_prize', 'seven_deuce'];
@@ -180,31 +182,20 @@ export function createSideGame({ select, box, players }, positionsFor, changed) 
 
   /** One button a seat; lit while the player stands. */
   function standingPicker() {
-    const row = el('div', { className: 'pfl-side-seats' });
-    row.setAttribute('role', 'group');
-    row.setAttribute('aria-label', 'Players still standing');
-    for (const p of seats()) {
-      const b = el('button', { type: 'button', textContent: p });
-      const paint = () => {
-        const stands = !state.seated.includes(p);
-        b.classList.toggle('active', stands);
-        b.setAttribute('aria-pressed', String(stands));
-        b.dataset.tip = stands ? `${p} is still standing. Click once ${p} has won a pot.` : `${p} has won a pot and sits. Click to stand ${p} up.`;
-      };
-      b.addEventListener('click', () => {
+    const row = seatButtons('Players still standing', seats(), {
+      isOn: p => !state.seated.includes(p),
+      tip: (p, stands) => (stands ? `${p} is still standing. Click once ${p} has won a pot.` : `${p} has won a pot and sits. Click to stand ${p} up.`),
+      flip: p => {
         state.seated = state.seated.includes(p) ? state.seated.filter(x => x !== p) : [...state.seated, p];
-        paint();
         changed();
-      });
-      paint();
-      row.append(b);
-    }
+      },
+    });
     return el('div', { className: 'pfl-side-field' },
       tipped(el('span', { textContent: 'Still standing' }), 'Everyone who has not won a pot yet this round. Click a seat to change it.'), row);
   }
 
   function heldTable() {
-    const row = el('div', { className: 'pfl-side-seats held' });
+    const row = el('div', { className: 'pfl-seats held' });
     for (const p of seats()) {
       const input = el('input', { type: 'number', min: '0', step: '1', value: state.held[p] || '', placeholder: '0' });
       input.setAttribute('aria-label', `Squids ${p} holds`);

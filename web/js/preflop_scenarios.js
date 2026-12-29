@@ -6,6 +6,7 @@
 import { positionsFor } from './seat_names.js';
 import { blindPosts } from './preflop_blinds.js';
 import { straddleConfig } from './preflop_straddle.js';
+import { coldCallConfig } from './preflop_cold_calls.js';
 import { stacksConfig } from './preflop_stacks.js';
 import { sizingConfig } from './preflop_sizing.js';
 import { STACK_OFF, icmConfig } from './preflop_icm.js';
@@ -33,6 +34,7 @@ export function scenarioConfig(s) {
     ...anteConfig(s.ante, s.anteBy),
     ...(icm ? { icm } : { ...splashConfig(s.splash), ...sideGameConfig(s.sideGame, positions) }),
     limp: !!s.limp,
+    ...coldCallConfig(positions, s),
     open_raises: sizes(s.opens),
     raise_mults: sizes(s.mult),
     ...sizingConfig(positions, s.positionSizes || {}, String(s.laterMult ?? ''), String(s.mult ?? ''), { ...s, limps: !!s.limp }),

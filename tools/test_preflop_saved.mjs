@@ -44,7 +44,7 @@ const view = path => {
 const ok = data => reply(200, data);
 const refused = (status, why) => ({ ok: false, status, headers: { get: () => 'text/plain' }, text: async () => why });
 function answer(path, body, expected) {
-  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : 63 });
+  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : 79 });
   if (path === 'status') {
     return ok(open ? { ...stamp(), state: open.state, iteration: open.iteration, published_iteration: open.iteration, hero: null, ...says() } : { session_id: 'none', revision: 0 });
   }
@@ -382,7 +382,10 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   await tick(els.limp, false); // the box for limpers keeps its 1
   await set(els.sideGame, 'seven_deuce');
   await set(els.splash, '5');
+  await set(els.coldCalls, 'pick');
+  for (const b of els.coldCallSeats.querySelectorAll('button').slice(0, 2)) await b.click();
   await keepScenario('my table');
+  assert.deepEqual(sent.no_cold_call_seats, [1, 2]);
   await set(els.splash, '6');
   assert.match(await again(p), /^Current game/, 'another splash pot is another game');
 

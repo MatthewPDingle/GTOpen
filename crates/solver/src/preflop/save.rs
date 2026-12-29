@@ -83,6 +83,11 @@ pub(super) const MAGIC_SIDE_GAME: &[u8] = b"GTOPREFLOPF\n";
 // certain, so it must refuse. Version 16, written "G". A superset of v15
 // (each earlier feature may be present or not).
 const MAGIC_TRUST: &[u8] = b"GTOPREFLOPG\n";
+// Seats without a cold call have a smaller tree: an older binary would drop
+// `no_cold_call_seats`, rebuild the whole one and misread the arenas, so it
+// must refuse. Version 17, written "H". A superset of v16 (each earlier
+// feature may be present or not).
+pub(super) const MAGIC_COLD_CALLS: &[u8] = b"GTOPREFLOPH\n";
 
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
@@ -291,7 +296,9 @@ impl PreflopSolver {
         // the adapting players in force; those the next round would drop stay out
         let free = (self.pf_free.as_deref())
             .filter(|f| rnr.is_some_and(|(_, h)| h == f.hero) && f.seats == self.trust_seats());
-        let magic = if rnr.is_some() {
+        let magic = if !self.cfg.no_cold_call_seats.is_empty() {
+            MAGIC_COLD_CALLS
+        } else if rnr.is_some() {
             MAGIC_TRUST
         } else if self.cfg.side_game.is_some() {
             MAGIC_SIDE_GAME
@@ -403,10 +410,13 @@ impl PreflopSolver {
             && magic != MAGIC_LEAF_ICM
             && magic != MAGIC_SIDE_GAME
             && magic != MAGIC_TRUST
+            && magic != MAGIC_COLD_CALLS
         {
             return Err("not a preflop game save".to_string());
         }
-        let trust = magic == MAGIC_TRUST;
+        let cold_calls = magic == MAGIC_COLD_CALLS;
+        // from v17 on a trust level is present or not, like the rest
+        let trust = magic == MAGIC_TRUST || cold_calls;
         // from v16 on a side game is present or not, like the rest
         let side_game = magic == MAGIC_SIDE_GAME || trust;
         // from v15 on the payout net is present or not, like the rest
@@ -456,7 +466,13 @@ impl PreflopSolver {
             return Err("preflop v4 save is missing its heads-up realization model".into());
         }
         let header: Header = serde_json::from_value(raw_header).map_err(|e| e.to_string())?;
-        if trust && header.trust.is_none() {
+        if cold_calls == header.config.no_cold_call_seats.is_empty() {
+            return Err(
+                "saves of a game with cold calls off require preflop v17 format and its seats"
+                    .into(),
+            );
+        }
+        if magic == MAGIC_TRUST && header.trust.is_none() {
             return Err("preflop v16 save is missing its trust level".into());
         }
         if !trust && side_game != header.config.side_game.is_some() {
@@ -624,6 +640,7 @@ mod tests {
             rake_threebet: false,
             realization: "raw".into(),
             call_only_seats: vec![],
+            no_cold_call_seats: vec![],
             open_raises_by_seat: None,
             fourbet_mults: None,
             fourbet_mults_by_seat: None,
