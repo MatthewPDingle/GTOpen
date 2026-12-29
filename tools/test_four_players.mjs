@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as tick } from 'node:timers/promises';
 import { api, ApiError, isMultiway, isThreeWay, spotPlayerCount, spotPlayers, setSpotPlayers, hasFourPlayers } from '../web/js/api.js';
 import { Browser } from '../web/js/browse.js';
-import { createFourSizing, fourDeadCards, fourEstimateText, fourTreeText, watchFourEstimate, renderFourResults } from '../web/js/four_players.js';
+import { createSeatSizing, fourDeadCards, fourEstimateText, fourTreeText, watchFourEstimate, renderFourResults } from '../web/js/four_players.js';
 import { icmFingerprint, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
 
 const seats = ['SB', 'BB', 'CO', 'BTN'];
@@ -38,7 +38,7 @@ assert.equal(fourDeadCards('As, X'), 'AsX', 'invalid cards must not disappear');
   const body = { querySelectorAll: () => [row('bet'), row('raise')], appendChild: r => copies.push(r) };
   const toggle = { checked: false, addEventListener(event, fn) { this[event] = fn; } };
   const names = [...seats];
-  const sizes = createFourSizing(body, toggle, () => names);
+  const sizes = createSeatSizing(body, toggle, () => names, 4);
   assert.deepEqual(sizes.read(), spot.sizes);
   assert.ok(copies.every(r => r.classList.hidden));
   toggle.checked = true;
