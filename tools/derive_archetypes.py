@@ -46,6 +46,14 @@ BLURB = {
 MOD_BLURB = {'station': 'STATION: folds to a flop bet under 45% of the time',
              'folder': 'FOLDER: folds to a flop bet over 65% of the time'}
 MIN_PLAYERS = 30
+# 3-bettors facing a 4-bet, (folds, spots) by type: the same hands, three or more
+# players, 80bb or more in play, the 4-bet at least twice the 3-bet and at most a
+# quarter of the stack (a bigger one is answered by the solver). A third of the
+# 4-bets of 2009 were smaller than that, few folded to them (8%), and the app's own
+# games never make one. Too rare for a number per player or per postflop modifier.
+FOLD_TO_4BET = {'Nit': (144, 324), 'Tight-passive': (74, 308), 'TAG': (756, 1514),
+                'Loose-passive fish': (103, 621), 'LAG': (171, 386), 'Whale': (18, 224),
+                'Maniac': (10, 64)}
 
 def r1(x, lo=0.0, hi=100.0):
     return None if x is None else round(min(hi, max(lo, x)), 1)
@@ -71,6 +79,8 @@ def entry(tname, t, mod=None):
     f3b = r1(t.get('fold_to_3bet') if t.get('fold_to_3bet') is not None else 55.0)
     squeeze = r1(t.get('squeeze') if t.get('squeeze') is not None else max(0.5, threebet * 0.6))
     fourbet = t.get('fourbet')
+    folds, spots = FOLD_TO_4BET[tname]
+    f4b = r1(100 * folds / spots)
     fc = t.get('fold_vs_raise_cold'); fl = t.get('fold_vs_raise_limped')
     fold_vr = fc if fc is not None else fl
     cont_vs_raise = None if fold_vr is None else r1(max(threebet, 100.0 - fold_vr))
@@ -84,6 +94,7 @@ def entry(tname, t, mod=None):
     stats = {
         'vpip': vpip, 'pfr': pfr, 'threebet': threebet, 'fold_to_3bet': f3b, 'squeeze': squeeze,
         'fourbet': r1(fourbet) if fourbet is not None else None,
+        'fold_to_4bet': f4b,
         'flatten': NAIVETE.get(tname, 0.4),
         'raise_size': 'max' if tname == 'Nit' else 'min',
         'cont_vs_raise': cont_vs_raise, 'cont_vs_raise_bands': bands, 'cont_squeeze': cont_squeeze,
@@ -105,7 +116,7 @@ def entry(tname, t, mod=None):
             f". Measured from {t['players']:,} real players / {t['hands']:,} hands of 25–50NL online cash, all table sizes "
             f"(HandHQ July 2009 via the U of Toronto PHH dataset). "
             f"First-in: raises {fmt(t.get('open_raise'))} / limps {fmt(t.get('open_limp'))}; vs limpers: iso-raises {fmt(t.get('iso_raise'))} / limps behind {fmt(t.get('limp_behind'))}; "
-            f"folds to a raise {fmt(fc)} cold / {fmt(fl)} after limping; folds to a 3-bet as the raiser {fmt(f3b)}; "
+            f"folds to a raise {fmt(fc)} cold / {fmt(fl)} after limping; folds to a 3-bet as the raiser {fmt(f3b)}, to a 4-bet as the 3-bettor {fmt(f4b)}; "
             f"c-bets the flop {fmt(t.get('cbet_flop'))} and folds to a flop bet {fmt(t.get('fold_vs_bet_flop'))}, of the bets of 2009; "
             f"to the smaller ones of today, about {FLOP_BET * 100:.0f}% of the pot, that is {fmt(pf['fold_to_bet'][0])}.")
     return {'name': name, 'stats': stats, 'postflop': pf, 'note': note,

@@ -5972,7 +5972,9 @@ fn hands_that_4bet() -> Vec<(usize, f64)> {
         .collect()
 }
 
-/// Named archetypes: (name, stats). Starting points, all editable.
+/// Named archetypes: (name, stats). Starting points, all editable. Fold to a
+/// 4-bet (`f4b`) is counted (docs/player_types.md), but for the Nit / OMC: they
+/// 3-bet 1% of hands, so there is little to give up.
 pub fn archetypes() -> Vec<(&'static str, HudStats)> {
     let mk = |vpip, pfr, threebet, f3b, f4b, squeeze, flatten, size: &str| HudStats {
         dataset: None,
@@ -6003,7 +6005,7 @@ pub fn archetypes() -> Vec<(&'static str, HudStats)> {
     vec![
         (
             "Whale (loose-passive)",
-            mk(60.0, 8.0, 2.0, 20.0, 10.0, 2.0, 0.75, "min"),
+            mk(60.0, 8.0, 2.0, 20.0, 9.0, 2.0, 0.75, "min"),
         ),
         (
             "Nit / OMC",
@@ -6013,9 +6015,9 @@ pub fn archetypes() -> Vec<(&'static str, HudStats)> {
             "Calling station",
             mk(45.0, 10.0, 3.0, 15.0, 17.0, 3.0, 0.6, "min"),
         ),
-        ("TAG", mk(24.0, 19.0, 7.0, 55.0, 51.0, 6.0, 0.1, "min")),
+        ("TAG", mk(24.0, 19.0, 7.0, 55.0, 50.0, 6.0, 0.1, "min")),
         ("LAG", mk(30.0, 25.0, 11.0, 45.0, 45.0, 9.0, 0.1, "min")),
-        ("Maniac", mk(55.0, 40.0, 20.0, 25.0, 17.0, 15.0, 0.5, "max")),
+        ("Maniac", mk(55.0, 40.0, 20.0, 25.0, 16.0, 15.0, 0.5, "max")),
         // CoinPoker micro-pool archetypes, measured 2026-07-20 from 10.6k
         // anonymized 6-max NLH hands (NL2-NL10): pool VPIP 29.4 / PFR 18.3 /
         // 3-bet 8.5, fold-to-3bet-as-raiser 47, squeeze 7.5, cont-vs-raise
@@ -6027,7 +6029,7 @@ pub fn archetypes() -> Vec<(&'static str, HudStats)> {
         ),
         (
             "CP Reg (raise-first)",
-            mkm(23.0, 19.0, 9.0, 47.0, 51.0, 6.0, 0.25, "min", 24.0, 28.0),
+            mkm(23.0, 19.0, 9.0, 47.0, 50.0, 6.0, 0.25, "min", 24.0, 28.0),
         ),
         (
             "CP Sticky Limper",

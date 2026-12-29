@@ -36,32 +36,37 @@ weigh more and the whales less.
 
 ### Fold to a 4-bet
 
-The [HandHQ pool tables](preflop_modeling_research.md#31-pool-and-type-tables)
-report folds to a 4-bet or later raise for **all players who had put money
-in voluntarily**. At 25–50NL they folded 26.6% of 53,123 decisions full ring
-and 34.9% of 60,792 decisions at 6-max. Those totals include callers and
-give no breakdown for 3-bettors by type.
+How often a player who 3-bet or squeezed gives up when someone raises again.
+Counted in two sets of real hands: 25–50NL of 2009 (HandHQ, 8.1 million hands)
+and CoinPoker NL10–NL100 of 2025 (3.2 million).
 
-New templates use these editable estimates for the share of a player's
-3-bets (including squeezes) folded to a 4-bet. The postflop station and
-folder variants use the same starting value.
+| | Nit | Tight-passive | TAG | Loose-passive fish | LAG | Whale | Maniac |
+|---|---|---|---|---|---|---|---|
+| 2009 | 44% | 24% | 50% | 17% | 44% | 8% | 16% |
+| spots | 324 | 308 | 1,514 | 621 | 386 | 224 | 64 |
+| CoinPoker, all sizes to 25% of the stack | 23% | 24% | 51% | 17% | 45% | 10% | 17% |
+| spots | 53 | 676 | 51,334 | 3,744 | 28,481 | 1,139 | 626 |
 
-| Nit | Tight-passive | TAG | Loose-passive fish | LAG | Whale | Maniac |
-|---|---|---|---|---|---|---|
-| 30% | 15% | 45% | 22% | 48% | 20% | 35% |
-
-Tight-passive players 3-bet a narrow range with few light hands. TAGs and
-LAGs have more room to fold. The whale and maniac estimates assume they
-continue more readily. The separate generated Nit / OMC 3-bets only 1%
-and starts at 10%. Treat these as assumptions for a study. The historical
-results below predate the separate response.
-
-Leave **fold to 4-bet %** blank to use the original response to a 3-bet,
-including any hand edits. Zero means no folds from the 3-betting range.
-With a value set, a player who already raised also uses this range against
-later raises. The strongest hands re-raise at the existing 4-bet rate,
-limited by the continuing range. Adaptive play can still take over on
-large bets. Saved players keep their original ranges until regenerated.
+- **What counts:** three or more players at the table, 80bb or more in play, and
+  a 4-bet of at least twice the 3-bet and at most a quarter of the stack.
+  Bigger ones and all-ins get far more folds (57% and 71% at CoinPoker), and
+  there the adaptive responses take over by default. In 2009 a third of the
+  4-bets were less than twice the 3-bet; only 8% folded to those, they are
+  left out, because the app's own games never make one.
+- The `Data ·` types hold the numbers of 2009, their station and folder
+  variants the number of the type. The [CoinPoker types](coinpoker_models.md)
+  hold their own. The Ignition pool has none: its answers to a re-raise were
+  measured hand by hand. The Nit / OMC template 3-bets 1% of hands and starts
+  at 10%, which is a guess.
+- **Which hands:** the ones that do best against the hands people 4-bet with
+  stay. A nit keeps QQ+ and most AKs and gives up JJ and TT; the CoinPoker
+  pool keeps AK, AQs and 88+, and gives up AQo, AJs and KQs. Known hole cards at Ignition say the same: AK goes
+  on about nine times in ten. The strongest hands raise again, as often as the
+  player 4-bets.
+- An empty box answers a 4-bet as a 3-bet, hand edits included: almost no
+  folds. Zero means no folds at all. With a number, the same range also answers
+  later raises. Saved players keep their ranges until they are generated again.
+  The results below are older than this number.
 
 Each type also ships with up to two **postflop modifiers**, split on the
 one postflop stat with the most exploit value and the least preflop
