@@ -2,8 +2,7 @@
 *.js text eol=lf
 *.mjs text eol=lf
 *.sh text eol=lf
-# Hand histories as the sites write them.
-tools/fixtures/** -text
+tools/fixtures/** text eol=lf
 
 # These artifacts are identified by byte hashes; checkout must preserve them.
 cache/contextual/*.json -text
