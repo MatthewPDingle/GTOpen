@@ -3063,7 +3063,13 @@ impl MwGpuSolver {
     }
 
     fn download_into(&self, s: &mut MwSolver, include_strat: bool) -> Result<(), String> {
-        s.adopt_locks(&self.locks, &self.lock_labels, self.use_iso);
+        // the card knows no player models, only the locks they stand for
+        s.adopt_locks(
+            &self.locks,
+            &self.lock_labels,
+            &Default::default(),
+            self.use_iso,
+        );
         // before the first write, so that it holds for a copy that fails too
         if self.twins.is_some() || self.folded.is_some() || !s.locks.is_empty() {
             s.mark_sym_dirty();

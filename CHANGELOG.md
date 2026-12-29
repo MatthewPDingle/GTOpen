@@ -2,11 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.122.5 - 2026-12-30
+## 1.123.1 - 2026-12-30
 
 - A big three-player solve on the graphics card could take up to four times the memory that Setup shows, and on a computer without that much the whole app could close and lose the solve. It now takes at most twice as much, and only where there is room. Elsewhere it solves in smaller numbers and stays at about what Setup shows.
 - PCFR+ takes half as much memory again. With three players the app now says so when it does not fit, as it already does with two and four.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.123.0 - 2026-12-30
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works with player models on in a three-player solve too: one, two or all three seats. Each model answers every size at its own price, and whoever has no model answers the models. The sizes in the solve are solved again beside the others so that the rows compare. A solve saved before this has to have its models put on again first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 569).
 
 ## 1.122.4 - 2026-12-30
 

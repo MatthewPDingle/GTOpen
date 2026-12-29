@@ -13,6 +13,11 @@
 //! * The player with the initiative can be all-in while the other two play on.
 //!   Nobody holds it then.
 //! * Players fold more while all three are in (`THREE_LEFT`).
+//!
+//! The stats behind the locks stay with the solve (`MwSolver::model_of`), for
+//! bets the tree does not have (`super::resize`).
+
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use serde::Serialize;
@@ -22,10 +27,11 @@ use super::{
     tree::{MwNode, KIND_ACTION, KIND_CHANCE, NP},
 };
 use crate::{
+    cards::card_from_str,
     contextual_postflop::{adjust_betting, BettingHistory},
     query::{
-        rake_to_target, PostflopPotType, PostflopStats, ProfileLockRow, ProfileLockSummary,
-        ProfileRootEvidence, ALL_IN_COUNTS, PROFILE_LABEL, RAISE_COUNTS,
+        rake_to_target, PathStep, PlayerModel, PostflopPotType, PostflopStats, ProfileLockRow,
+        ProfileLockSummary, ProfileRootEvidence, ALL_IN_COUNTS, PROFILE_LABEL, RAISE_COUNTS,
     },
     tree::{Action, SENTINEL},
     LockView,
@@ -138,40 +144,42 @@ impl MwSolver {
         pf_aggressor: Option<usize>,
         pot_type: Option<PostflopPotType>,
     ) -> Result<ProfileLockSummary, String> {
+        let model = PlayerModel {
+            stats: stats.clone(),
+            aggressor: pf_aggressor,
+            pot_type,
+        };
+        let root = Line::first(&model, self.spot.tree.root_street);
+        let summary = self.profile_from(villain, &model, root)?;
+        self.models[villain] = Some(Arc::new(model));
+        Ok(summary)
+    }
+
+    /// Lock every decision of `villain` to `model`. A branch can start after a
+    /// check, facing a bet, or on a later street: `start` is the way to its
+    /// root, as this player reads it (`line_to`).
+    pub(super) fn profile_from(
+        &mut self,
+        villain: usize,
+        model: &PlayerModel,
+        start: Line,
+    ) -> Result<ProfileLockSummary, String> {
         check_seat("villain", villain)?;
-        if let Some(p) = pf_aggressor {
-            check_seat("aggressor", p)?;
-        }
-        stats.validate()?;
+        check_model(model)?;
         if self.iteration == 0 {
             return Err("solve the spot first — the profile distorts the solved strategy".into());
         }
         let reach = &self.spot.weights[villain];
-        let root_mass: f32 = reach.iter().sum();
-        if root_mass <= 0.0 {
+        if reach.iter().sum::<f32>() <= 0.0 {
             return Err("villain range is empty".into());
         }
         // The walk reads the solve and the user's locks, never an older model
         // of this player: nothing goes before all of the new one is there.
-        let walk = ProfileWalk {
-            solver: self,
-            villain,
-            who: self.seat_name(villain),
-            stats,
-            eps: root_mass * 1e-6,
-            pot_type,
-        };
-        let root = Line {
-            dealt: Dealt::default(),
-            chance: 1.0,
-            history: BettingHistory::new(pf_aggressor, self.spot.tree.root_street),
-            size: 0.0,
-            own: false,
-        };
+        let walk = ProfileWalk::new(self, villain, model);
         let mut found = ProfileLocks::default();
-        walk.node(0, reach, root, &mut found);
+        walk.node(0, reach, start, &mut found);
 
-        let rows = found.rows(stats.contextual_betting.is_some());
+        let rows = found.rows(model.stats.contextual_betting.is_some());
         let locked = found.locks.len();
         // Once the others have answered a model, the same one comes out the
         // same but for the rounding (the averages were scaled meanwhile). That
@@ -205,6 +213,59 @@ impl MwSolver {
             root_evidence: found.root_evidence,
         })
     }
+
+    /// The model that holds decisions of player `p`. None without one, and in a
+    /// save from before its stats were in it.
+    pub(super) fn model_of(&self, p: usize) -> Option<&Arc<PlayerModel>> {
+        let on = self.profile_lock_counts()[p] > 0;
+        self.models[p].as_ref().filter(|_| on)
+    }
+
+    /// The way of `villain` down `path`, a line of this tree, for a branch that
+    /// begins there: the cards on it are part of the branch's board.
+    pub(super) fn line_to(
+        &self,
+        villain: usize,
+        model: &PlayerModel,
+        path: &[PathStep],
+    ) -> Result<Line, String> {
+        let tree = &self.spot.tree;
+        let walk = ProfileWalk::new(self, villain, model);
+        let mut line = Line::first(model, tree.root_street);
+        let mut node = &tree.nodes[0];
+        for step in path {
+            let child = match step {
+                PathStep::Action { index } => {
+                    let child = tree.child(node, *index);
+                    line = walk.play(line, node, &tree.node_actions(node)[*index], child);
+                    child
+                }
+                PathStep::Card { card } => {
+                    let c = card_from_str(card)?;
+                    line = walk.deal(line, node, c, 1);
+                    tree.child(node, c as usize)
+                }
+            };
+            node = &tree.nodes[child as usize];
+        }
+        Ok(Line {
+            dealt: Dealt::default(),
+            chance: 1.0,
+            ..line
+        })
+    }
+
+    /// What player `p` has in the pot with every chip in it.
+    fn all_in(&self, p: usize) -> f64 {
+        let tree = &self.spot.tree;
+        tree.root_put() + tree.config.stacks[p]
+    }
+
+    /// Whether `p` is in the hand at `node` with chips left. (Nodes keep the
+    /// money in as f32: nearer to all of it is not told.)
+    pub(super) fn can_act(&self, node: &MwNode, p: usize) -> bool {
+        node.live & (1 << p) != 0 && (node.put[p] as f64) < self.all_in(p) * (1.0 - 1e-6)
+    }
 }
 
 fn check_seat(what: &str, p: usize) -> Result<(), String> {
@@ -212,6 +273,14 @@ fn check_seat(what: &str, p: usize) -> Result<(), String> {
         return Err(format!("{what} must be 0, 1 or 2 (in acting order)"));
     }
     Ok(())
+}
+
+/// `PlayerModel::validate` for three players: any of them can have bet last.
+pub(super) fn check_model(model: &PlayerModel) -> Result<(), String> {
+    if let Some(p) = model.aggressor {
+        check_seat("aggressor", p)?;
+    }
+    model.stats.validate()
 }
 
 /// The walk behind [`MwSolver::lock_profile`]. It only reads the solve; the
@@ -228,7 +297,7 @@ struct ProfileWalk<'a> {
 
 /// The way to a node.
 #[derive(Clone, Copy)]
-struct Line {
+pub(super) struct Line {
     dealt: Dealt,
     /// How likely the dealt cards are for who holds two others, with the
     /// suits they stand for.
@@ -239,6 +308,19 @@ struct Line {
     size: f64,
     /// The villain has bet or raised on this street.
     own: bool,
+}
+
+impl Line {
+    /// Before anybody has acted in a spot that starts on `street`.
+    fn first(model: &PlayerModel, street: u8) -> Line {
+        Line {
+            dealt: Dealt::default(),
+            chance: 1.0,
+            history: BettingHistory::new(model.aggressor, street),
+            size: 0.0,
+            own: false,
+        }
+    }
 }
 
 /// What one locked node adds to a row of the summary: the mass that arrives,
@@ -308,7 +390,19 @@ impl ProfileLocks {
     }
 }
 
-impl ProfileWalk<'_> {
+impl<'a> ProfileWalk<'a> {
+    fn new(solver: &'a MwSolver, villain: usize, model: &'a PlayerModel) -> ProfileWalk<'a> {
+        let root_mass: f32 = solver.spot.weights[villain].iter().sum();
+        ProfileWalk {
+            solver,
+            villain,
+            who: solver.seat_name(villain),
+            stats: &model.stats,
+            eps: root_mass * 1e-6,
+            pot_type: model.pot_type,
+        }
+    }
+
     /// Every lock from node `idx` down, where the villain arrives with `reach`
     /// (that of the dealt board: with the odds of the cards in it, deep rivers
     /// would fall under `eps`). The cards of a street are walked side by side.
@@ -316,7 +410,7 @@ impl ProfileWalk<'_> {
         let spot = &*self.solver.spot;
         let node = &spot.tree.nodes[idx as usize];
         // Once the villain has folded or is all-in, the others play on without them.
-        if !self.can_act(node, self.villain) || reach.iter().sum::<f32>() < self.eps {
+        if !self.solver.can_act(node, self.villain) || reach.iter().sum::<f32>() < self.eps {
             return;
         }
         match node.kind {
@@ -374,18 +468,6 @@ impl ProfileWalk<'_> {
         }
     }
 
-    /// What player `p` has in the pot with every chip in it.
-    fn all_in(&self, p: usize) -> f64 {
-        let tree = &self.solver.spot.tree;
-        tree.root_put() + tree.config.stacks[p]
-    }
-
-    /// Whether `p` is in the hand at `node` with chips left. (Nodes keep the
-    /// money in as f32: nearer to all of it is not told.)
-    fn can_act(&self, node: &MwNode, p: usize) -> bool {
-        node.live & (1 << p) != 0 && (node.put[p] as f64) < self.all_in(p) * (1.0 - 1e-6)
-    }
-
     /// `line` after the player at `node` takes `act`, which leads to `child`.
     fn play(&self, line: Line, node: &MwNode, act: &Action, child: u32) -> Line {
         let actor = node.player as usize;
@@ -394,7 +476,7 @@ impl ProfileWalk<'_> {
             ..line
         };
         if act.is_aggressive() {
-            let cap = self.all_in(self.villain);
+            let cap = self.solver.all_in(self.villain);
             let put = self.solver.spot.tree.nodes[child as usize].put[actor] as f64;
             let risk = (put.min(cap) - (node.put[actor] as f64).min(cap)).max(0.0);
             if risk > 1e-9 {
@@ -416,7 +498,7 @@ impl ProfileWalk<'_> {
                 // checked by all who could, and that need not be two players
                 previous_checked_through: !history.bet_this_street && history.checked != 0,
                 // who is all-in bets no more: there is nobody to lead into
-                aggressor: history.aggressor.filter(|&p| self.can_act(node, p)),
+                aggressor: history.aggressor.filter(|&p| self.solver.can_act(node, p)),
                 ..history.next_street()
             },
             size: 0.0,
@@ -434,8 +516,8 @@ impl ProfileWalk<'_> {
         if line.own {
             size *= RAISE_COUNTS;
         }
-        let others = (0..NP).any(|p| p != self.villain && self.can_act(call, p));
-        if !others || !self.can_act(call, self.villain) {
+        let others = (0..NP).any(|p| p != self.villain && self.solver.can_act(call, p));
+        if !others || !self.solver.can_act(call, self.villain) {
             size *= ALL_IN_COUNTS;
         }
         if node.live.count_ones() as usize == NP {

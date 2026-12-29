@@ -238,3 +238,196 @@ async fn with_a_model_the_solves_own_size_is_level_with_itself() {
     assert_eq!((&own["ev"], &own["gap"]), (&st["ev"], &st["gap"]));
     assert_ne!(st["rows"][0]["ev"], st["ev"]);
 }
+
+/// A river for three with a bet of half the pot, solved, with a model on each
+/// of `models` (their seat and stats) and solved again.
+async fn three_with_models(app: &Router, models: &[(usize, Value)]) -> Value {
+    let spot = json!({
+        "board":"Ks8s4d2c7h", "ranges":["AA,TT,KQs,76s","QQ,JJ,AJs,98s","KK,99,AQs,87s"],
+        "starting_pot":30, "stacks":[75,60,90], "seats":["SB","BB","BTN"],
+        "sizes":[{"bet":"","raise":""},{"bet":"","raise":""},{"bet":"50","raise":"3x"}]
+    });
+    ok(app, "/api/mw/spot", spot).await;
+    let solve = json!({"engine":"cpu", "max_iterations":80});
+    ok(app, "/api/mw/solve", solve.clone()).await;
+    done(app, "/api/mw/status").await;
+    for (player, stats) in models {
+        let read = json!({"player":player,"stats":stats,"aggressor":0,"name":"A read"});
+        let on = ok(app, "/api/mw/profile_locks", read).await;
+        assert!(on["locked"].as_u64().unwrap() > 0, "{on}");
+    }
+    let root = ok(app, "/api/mw/node", json!({"path":[]})).await;
+    let early = json!({"solve":root["solve"],"path":[],"menus":["33"]});
+    let e = call(app, "/api/resize", early, StatusCode::BAD_REQUEST).await;
+    assert!(e.as_str().unwrap().contains("Solve again"), "{e}");
+    ok(app, "/api/mw/solve", solve).await;
+    done(app, "/api/mw/status").await;
+    ok(app, "/api/mw/node", json!({"path":[]})).await
+}
+
+fn folds() -> Value {
+    json!({"cbet":[40,35,30],"fold_to_bet":[70,72,74],"raise_bet":9,"donk":12})
+}
+
+fn calls() -> Value {
+    json!({"cbet":[45,41,33],"fold_to_bet":[18,16,14],"raise_bet":10,"donk":14,"stab":46})
+}
+
+/// One of three players has a model, or two have one each. The solve's own size
+/// and every menu are solved without it, and then answered with it on.
+#[tokio::test]
+async fn three_player_models_are_put_on_each_menu_and_answered() {
+    let _guard = mw::MW_TEST_LOCK.lock().await;
+    let state = Arc::new(AppState::default());
+    let app = routes().merge(mw::routes()).with_state(state.clone());
+    let one = vec![(1, folds())];
+    let two = vec![(1, folds()), (2, calls())];
+    let mut earned = Vec::new();
+    for models in [one, two] {
+        let root = three_with_models(&app, &models).await;
+        let on: Vec<usize> = models.iter().map(|m| m.0).collect();
+        // SB bets, BB answers, and BTN when BB has folded
+        let (bb, btn) = (json!([action(1)]), json!([action(1), action(0)]));
+        let mut parent = Vec::new();
+        for path in [&bb, &btn] {
+            parent.push(ok(&app, "/api/mw/node", json!({"path":path})).await);
+        }
+        assert_eq!(parent[0]["locked"], true);
+        assert_eq!(parent[1]["locked"], on.contains(&2));
+
+        // (the last one is a new size, so that its answer is what was done last)
+        let ask = json!({"solve":root["solve"],"path":[],"menus":["50","33","125"]});
+        let started = ok(&app, "/api/resize", ask).await;
+        assert_eq!(started["model"], true);
+        assert_eq!(started["player"], 0);
+        let st = done(&app, "/api/resize").await;
+        assert_eq!(st["model"], true);
+        assert_eq!(st["own_again"], false);
+        assert_eq!(st["answering"], true, "the answer to the model was solved");
+        let rows = st["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for r in rows {
+            let gap = r["gap"].as_f64().unwrap() / st["pot"].as_f64().unwrap() * 100.0;
+            assert!(gap <= TARGET + 1e-6, "{r}");
+            assert!(r["ev"].as_f64().unwrap().is_finite() && r["kept"] == true);
+        }
+        // a size is level with itself, which the loaded solve could not promise
+        for what in ["ev", "gap"] {
+            assert_eq!(rows[0][what], st[what]);
+        }
+        assert_eq!(rows[0]["freqs"], st["own"]["freqs"]);
+        assert_eq!(rows[0]["actions"], st["own"]["actions"]);
+        println!("models on {on:?}: {rows:#?}");
+        earned.push(rows[2]["ev"].as_f64().unwrap());
+
+        // what BB is told goes by the size of the bet
+        let mut told = Vec::new();
+        for row in 0..rows.len() {
+            for (path, seat) in [(&bb, 1), (&btn, 2)] {
+                let show = json!({"id":st["id"],"row":row,"path":path});
+                let v = ok(&app, "/api/resize/node", show).await;
+                assert_eq!(v["player"], seat);
+                assert_eq!(v["locked"], on.contains(&seat), "row {row}, player {seat}");
+            }
+            let job = lock_unpoisoned(&state.resize.job);
+            let Game::Three(r) = job.kept[row].as_deref().unwrap() else {
+                unreachable!()
+            };
+            assert!(!r.preparing_model());
+            let held = r.solver.profile_lock_counts();
+            for (p, held) in held.into_iter().enumerate() {
+                assert_eq!(held > 0, on.contains(&p), "row {row}, player {p}");
+            }
+            let to = [PathStep::Action { index: 1 }];
+            let at = solver::multiway::query::walk(&r.solver, &to).unwrap().0;
+            told.push(r.solver.lock_labels[&at].clone());
+            if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+                assert_eq!(r.solver.storage, Storage::F32);
+            }
+        }
+        println!("{told:?}");
+        assert!(told
+            .iter()
+            .all(|l| l.starts_with("profile: BB river fold ")));
+        assert!(told[0] != told[1] && told[1] != told[2] && told[0] != told[2]);
+
+        // the open solve is as it was, and an edit of it ends all this
+        for (path, was) in [&bb, &btn].into_iter().zip(&parent) {
+            assert_eq!(&ok(&app, "/api/mw/node", json!({"path":path})).await, was);
+        }
+        assert_eq!(ok(&app, "/api/mw/node", json!({"path":[]})).await, root);
+        assert!(state.resize.held_mb() > 0.0);
+        ok(&app, "/api/mw/locks/undo", json!({})).await;
+        assert_eq!(state.resize.held_mb(), 0.0);
+        assert_eq!(ok(&app, "/api/resize", Value::Null).await["id"], 0);
+    }
+    // a big bet earns more with a caller behind
+    assert!(earned[1] > earned[0], "{earned:?}");
+    mw::drop_session();
+}
+
+/// A model of who has folded is no reason to solve everything twice, and one
+/// with less memory than it wants is learned in 16 bits, as heads-up.
+#[tokio::test]
+async fn three_player_models_cost_what_they_are_used_for() {
+    let _guard = mw::MW_TEST_LOCK.lock().await;
+    let state = Arc::new(AppState::default());
+    let app = routes().merge(mw::routes()).with_state(state.clone());
+    let root = three_with_models(&app, &[(1, folds())]).await;
+    let source = || mw::resize_source(&state).unwrap().0;
+    let sizes = parse_sizes("33 125").unwrap();
+    let entries = |spot: &solver::multiway::MwSpot| spot.tree.data_size.iter().sum::<u64>();
+    let [with, without] = [vec![], vec![1, 0]].map(|path| {
+        let path: Vec<_> = path
+            .iter()
+            .map(|&index| PathStep::Action { index })
+            .collect();
+        Arc::new(mw::handler_lock(&source()).branch_at(&path).unwrap())
+    });
+    assert!(with.has_model() && !without.has_model());
+    let spot = with.spot(Some(&sizes), None).unwrap();
+    let need = |storage| (with.solve_bytes(&spot, storage) + spot.tree.bytes()) as f64 / 1e6;
+    let (tight, wide) = (need(Storage::Compressed), need(Storage::F32));
+    let decision = Decision::Three(with.clone());
+    assert_eq!(decision.about(), (0, 30.0, true));
+    let built = |room: f64| build(&decision, Some(&sizes), room);
+    if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+        for (room, storage) in [
+            (tight, Storage::Compressed),
+            (wide - 1e-6, Storage::Compressed),
+            (wide, Storage::F32),
+        ] {
+            let menu = built(room).unwrap();
+            assert!(menu.mb <= room);
+            let Game::Three(mut r) = (menu.start)() else {
+                unreachable!()
+            };
+            assert_eq!(r.solver.storage, storage);
+            // it can be read in either
+            assert!(r.preparing_model());
+            for _ in 0..20 {
+                r.solver.iterate();
+            }
+            assert!(r.apply_model().unwrap() && !r.preparing_model());
+        }
+        assert!(built(tight / 2.0).err().unwrap().contains("more memory"));
+    }
+    // both passes count for what may start by itself
+    assert_eq!(built(1e4).unwrap().work, entries(&spot) * 3 * 2);
+    let spot = without.spot(None, None).unwrap();
+    let decision = Decision::Three(without);
+    let built = build(&decision, None, 1e4).unwrap();
+    assert_eq!(built.work, entries(&spot) * 3);
+
+    let line = json!([action(1), action(0)]);
+    let ask = json!({"solve":root["solve"],"path":line,"menus":["3x"]});
+    let started = ok(&app, "/api/resize", ask).await;
+    let st = done(&app, "/api/resize").await;
+    assert_eq!(st["model"], false);
+    assert_eq!(st["answering"], false);
+    // so the menus are held against the loaded solve
+    assert_eq!(st["ev"], started["ev"]);
+    assert_eq!(st["own"], started["own"]);
+    assert_eq!(st["rows"].as_array().unwrap().len(), 1);
+    mw::drop_session();
+}
