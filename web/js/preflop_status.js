@@ -2,12 +2,14 @@
 // A running solve's iteration, time and gap are in the progress bar; a game's
 // size, memory and planned engine are in the size line above BUILD GAME; the
 // iteration on screen during a solve is in the preview banner. The chips add
-// only what none of those say: how a finished solve ended and its gap, and
-// the engine while a solve runs or when it is not the one the size line names.
+// only what none of those say: how a finished solve ended and its gap, the
+// engine while a solve runs or when it is not the one the size line names, and
+// about how long a running solve still takes.
 // The progress bar's own wording for a running, stopping and ended solve is
 // here too.
 import { publishedIteration, solveCompletionLabel } from './preflop_preview.js';
 import { planChip } from './preflop_memory.js';
+import { solveLeft, LEFT_TIP } from './time_left.js';
 
 const TARGET = '0.0050';
 
@@ -59,8 +61,8 @@ export function engineChip(st, formEngine = null) {
 }
 
 /** The chips for a status reply: [{label, tip}]. `positions` names the seats
- *  for the gap chip's tip. */
-export function statusChips(st, { positions = [], formEngine = null } = {}) {
+ *  for the gap chip's tip; `stopping` as for the progress bar. */
+export function statusChips(st, { positions = [], formEngine = null, stopping = isStopping(st) } = {}) {
   const chips = [];
   if (st.state !== 'running') {
     const iteration = st.iteration || 0;
@@ -92,5 +94,8 @@ export function statusChips(st, { positions = [], formEngine = null } = {}) {
   }
   const engine = engineChip(st, formEngine);
   if (engine) chips.push(engine);
+  // (not in the progress bar: on a phone that is full with the iteration, the time and the gap)
+  const left = solveLeft(st, stopping);
+  if (left) chips.push({ label: left, tip: LEFT_TIP });
   return chips;
 }

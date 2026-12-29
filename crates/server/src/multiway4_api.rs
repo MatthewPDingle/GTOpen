@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use solver::{
     cards::{card_from_str, card_to_string, cards_to_string, parse_cards},
-    check_plan::CheckPlan,
+    check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway4::{
         tree::Kind, Mw4NodeView, Mw4Progress, Mw4Solver, Mw4Spot, Mw4SpotConfig, Mw4TreeConfig, NP,
     },
@@ -36,7 +36,7 @@ use crate::{
         clean_seat_name, shared_sizes, ExploitRequest, LastWords, MwHistoryPoint, SizeRow,
         SolveRequest, MAX_NODES,
     },
-    panic_msg, replace_postflop, ApiError, AppState, NodeRequest,
+    panic_msg, replace_postflop, time_left, ApiError, AppState, NodeRequest,
 };
 
 mod checkpoint;
@@ -463,6 +463,11 @@ struct Status {
     evs: [f64; NP],
     elapsed_secs: f64,
     iters_per_sec: f64,
+    /// About how many seconds the running solve still takes (`time_left.rs`),
+    /// worked out when the status is read. None while nobody can say.
+    left_secs: Option<f64>,
+    #[serde(skip)]
+    run: time_left::Run,
     #[serde(skip)]
     clock: Option<(Instant, u32)>,
     history: Vec<MwHistoryPoint>,
@@ -493,6 +498,7 @@ impl Status {
             iteration: p.iteration,
             exploit_pct: p.exploit_pct_pot,
             elapsed_secs: self.elapsed_secs,
+            at: Instant::now(),
         });
     }
 
@@ -516,7 +522,7 @@ struct Session {
     game: tokio::sync::Mutex<Option<Game>>,
     status: Mutex<Status>,
     worker: Mutex<Option<JoinHandle<()>>>,
-    stop: AtomicBool,
+    stop: Arc<AtomicBool>,
     discard: AtomicBool,
 }
 
@@ -592,7 +598,7 @@ fn install(
         game: tokio::sync::Mutex::new(Some(game)),
         worker: Mutex::new(None),
         status: Mutex::new(st.clone()),
-        stop: AtomicBool::new(false),
+        stop: Arc::default(),
         discard: AtomicBool::new(false),
     }));
     st
@@ -645,6 +651,9 @@ async fn status() -> Json<Status> {
     // The first iteration on a turn may take many seconds. Status never
     // waits for the solver mutex, even during the last accuracy check.
     st.update_time();
+    if st.state == "running" {
+        st.left_secs = crate::multiway_api::time_left(&st.run, st.iteration, &st.history);
+    }
     Json(st)
 }
 
@@ -724,6 +733,9 @@ impl Session {
                 spot.algorithm = Some(algo.name().into());
             }
             st.clock = Some((Instant::now(), st.iteration));
+            let every = req.check_every.unwrap_or(POSTFLOP_EVERY);
+            let target = req.target_exploit_pct;
+            st.run = time_left::Run::new(target, req.max_iterations, every, &self.stop);
             st.solves = st.solves.saturating_add(1);
             st.error.clear();
             st.history.clear();

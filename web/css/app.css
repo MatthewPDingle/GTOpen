@@ -218,6 +218,10 @@ b { font-weight: inherit; }
 #spot-strip .ss-sizes { color: var(--ink-faint); }
 #spot-strip .ss-grow { flex: 1 1 auto; }
 #spot-strip .ss-stateline { display: flex; }
+/* a running solve has room for its longest line from the start: the strip must
+   not grow by a row, and push the page down, when it can say the time left */
+#spot-strip .ss-stateline:has([data-tone="live"]) { min-width: min(358px, 100%); margin-left: auto; justify-content: flex-end; }
+#spot-strip:has([data-tone="live"]) .ss-grow { display: none; }
 #spot-strip .ss-state {
   font-family: var(--font-data); font-size: 11px; letter-spacing: .03em;
   background: var(--panel2); color: var(--ink-dim);
@@ -334,6 +338,9 @@ b { font-weight: inherit; }
 .run-line { display: flex; align-items: center; justify-content: space-between; gap: 10px;
   min-height: 22px; margin-top: 10px; }
 .run-line .ctl-state { font-size: 11px; cursor: help; }
+.run-line .btn { flex: none; white-space: nowrap; }
+/* (the same: where that takes a second line, it is there from the start) */
+@media (max-width: 1140px) { .run-line:has([data-tone="live"]) { min-height: 32px; } }
 .solve-saves h3 {
   display: flex; align-items: center; gap: 8px; margin: 0;
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;

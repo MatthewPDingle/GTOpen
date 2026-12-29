@@ -19,7 +19,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** The first server that compares sizes (see version.js). */
-export const SIZES_LEVEL = 60;
+export const SIZES_LEVEL = 61;
 /** What the box compares until something else is typed, % of the pot. */
 export const USUAL = '25 33 50 75 125';
 /** Rest on a decision this long before the box starts by itself, and ask this

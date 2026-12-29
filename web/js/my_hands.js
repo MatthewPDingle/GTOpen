@@ -50,6 +50,7 @@ import {
   POTS, PARTS, FLOPS, STREETS, LOSSES, NOTES,
 } from './hand_filter.js';
 import { TAGS, NOTE_MAX, markOf, changed, isMarked, markWords } from './hand_mark.js';
+import { timeLeft } from './time_left.js';
 
 /** Said where a hand typed in has no ending. */
 const NO_END_TYPED = 'You did not say who won this hand. CHANGE THIS HAND adds it.';
@@ -265,14 +266,6 @@ export function busyText(run) {
   if (run.phase === 'pre') return 'checking hands · before the flop';
   if (run.sizing) return 'checking hands · sizing up the flops';
   return `checking hands · flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}`;
-}
-
-/** About how long is left, in words. */
-export function timeLeft(seconds) {
-  if (!(seconds > 0)) return '';
-  if (seconds < 90) return 'about a minute left';
-  if (seconds < 3600 * 1.5) return `about ${Math.round(seconds / 60)} min left`;
-  return `about ${(seconds / 3600).toFixed(1)} hours left`;
 }
 
 // ------------------------------------------------------------ ranges --
