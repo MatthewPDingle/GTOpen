@@ -23,7 +23,10 @@ POST `/api/locks/clear` (one undoable edit), `/api/save`|`load`, `/api/runouts`,
 finished report at any node — `a<i>` per action, `c` per any-card step). The
 web UI at :3737 drives all of it. `/api/stop` returns when the solve has ended;
 a stopped solve measures its exploitability once more, so `exploit_pct` and the
-last `history` point belong to the iteration it stopped at. `/api/node` answers
+last `history` point belong to the iteration it stopped at. `iters_per_sec` is
+the speed of the solve that runs or ran last, without the rounds a save or a
+warm start brought along; SPEED shows it when the solve is over
+(`node tools/test_solve_speed.mjs`). `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
@@ -173,7 +176,9 @@ uses Fold = 0.00. Heads-up, `Solver::given_up` reads the loss for that
 player's contribution in constant time, including on check-only lines.
 Show an EV only through `Solver::display_ev`, which also counts the
 [seven-deuce](#seven-deuce) prize a fold gives away. On the page
-`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows.
+`evMode(spot)` must know every setting `TreeConfig::chip_ev` knows. `extraLabel`
+beside it names such a setting where the pot and the stacks of a spot are
+named: the SPOT line, the form of a report and the heading of one (`moneyText`).
 With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
@@ -275,6 +280,13 @@ raise cap of a two-player spot is kept the same way, since Setup has no field
 for it. The ranges of a spot go in together (`putRanges`): with one that cannot be
 read Setup has none, not the ones of the spot before. Tests:
 `node tools/test_range_editor.mjs`, `node tools/test_open_in_browse.mjs`.
+
+After a page load Setup shows the spot the server holds, whoever built it: this
+browser, another one or a program (the last lines of app.js). So `spot_request`
+in the status names the settings a request left out (`MwSpotRequest::complete`
+with three players), and what a program may write in its own way is the same
+spot: a board with spaces or commas (`boardCards`), and sizes for a lead nobody
+can make. Test: `node tools/test_setup_follows.mjs`.
 
 ## Position names
 

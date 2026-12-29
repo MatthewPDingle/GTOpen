@@ -50,7 +50,7 @@ function setup(lab = []) {
   for (const el of field.querySelectorAll('input')) boxes.set(el.id, el);
   const postflopIcm = createPostflopIcm(field, {});
   const page = {
-    $, api: {}, toast: t => said.push(t), pioImport, isPioTree, isMultiway, cleanPositions, allinThresholdPercent, document,
+    $, api: {}, toast: t => said.push(t), pioImport, isPioTree, isMultiway, cleanPositions, allinThresholdPercent, document, boardCards: text => text.match(/../g) || [],
     state: { board: ['Ks', '7h', '2d'] }, rangesReady: Promise.resolve(), ranges: ['99', '88'], down: false, drawn: 0,
     postflopIcm, postflopSide: createPostflopSideGame(field, { names: () => ['OOP', 'IP'], payouts: () => postflopIcm.on }),
     editor: { applyText: async () => { page.typed = $('range-text').value; } }, pflSpots: () => lab, reportError: e => { throw e; },

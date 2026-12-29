@@ -2,14 +2,14 @@
 
 import { readSeatGame, readSeatLibrary, readSeatScenario, readSeatView } from './seat_names.js';
 
-/** Longest error detail the UI will show — the first line of an error body,
- *  clamped, never a whole HTML response. */
-const MAX_DETAIL = 180;
+/** Longest error detail the UI will show. GTOpen's own errors are a sentence
+ *  or two and end with what to do, so they are shown whole. Of an HTML error
+ *  page only the start of its first line is. */
+const MAX_DETAIL = 500;
+const MAX_PAGE_DETAIL = 180;
 
-/** Plain text out of a body that may be an HTML error page. */
+/** Plain text out of an HTML error page. */
 function stripMarkup(text) {
-  if (!text) return '';
-  if (!/<[a-z!/]/i.test(text)) return text;
   try {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     return doc.body ? (doc.body.textContent || '') : '';
@@ -20,13 +20,15 @@ function stripMarkup(text) {
 
 /** First non-empty line of an error body, whitespace collapsed and clamped. */
 function summarize(text) {
-  const first = stripMarkup(text)
+  const page = /<[a-z!/]/i.test(text || '');
+  const most = page ? MAX_PAGE_DETAIL : MAX_DETAIL;
+  const first = (page ? stripMarkup(text) : text || '')
     .split(/\r?\n/)
     .map(line => line.trim())
     .find(Boolean) || '';
   const clean = first.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  return clean.length > MAX_DETAIL ? `${clean.slice(0, MAX_DETAIL - 1).trimEnd()}…` : clean;
+  return clean.length > most ? `${clean.slice(0, most - 1).trimEnd()}…` : clean;
 }
 
 /** A failed API call: HTTP status (0 = no response) plus a clamped detail. */
@@ -248,6 +250,8 @@ export const api = {
   reportsQueue: body => req('POST', '/api/reports/queue', body),
   reportsQueueRemove: id => req('POST', '/api/reports/queue/remove', { id }),
   reportsEstimate: body => req('POST', '/api/reports/estimate', body),
+  // what of a run does not fit on the graphics card (server level 57)
+  reportsCard: body => req('POST', '/api/reports/card', body),
   reportsStatus: () => req('GET', '/api/reports/status'),
   /** Stops the report of that name, and not one that has begun since. */
   reportsStop: name => req('POST', '/api/reports/stop', { name }),
@@ -282,10 +286,11 @@ export const api = {
 };
 
 let toastTimer = null;
+/** A short message at the bottom. It stays for as long as it takes to read. */
 export function toast(msg, isError = false) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.className = isError ? 'show error' : 'show';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, isError ? 5000 : 2500);
+  toastTimer = setTimeout(() => { el.className = ''; }, Math.max(isError ? 5000 : 2500, 60 * String(msg).length));
 }

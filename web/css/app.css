@@ -902,6 +902,7 @@ textarea {
 #rep-progress { overflow-wrap: anywhere; }
 .rep-spot { font: 11px var(--font-data); color: var(--ink); margin: 2px 0 8px; overflow-wrap: anywhere; }
 .rep-estimate { font-size: 11px; color: var(--ink-dim); margin: 2px 0 8px; cursor: help; }
+.rep-card-warn { font-size: 11px; color: #e0b84a; margin: 2px 0 8px; cursor: help; overflow-wrap: anywhere; }
 .rep-queue { font-size: 11px; margin-top: 8px; }
 .rep-queue-title { color: var(--ink-dim); font: 600 10px var(--font-disp); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
 .rep-queue-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
@@ -927,6 +928,11 @@ textarea {
 .rep-display button { padding: 7px 14px; }
 #rep-controls { padding: 8px 0 10px; border-top: 1px solid var(--line); gap: 8px 16px; align-items: center; }
 .rep-order-controls, .rep-filter-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 480px) {
+  /* a phone: Group by on a line of its own, Sort and its arrow below it */
+  .rep-order-controls { flex-wrap: wrap; }
+  .rep-order-controls > .rep-sort-label:has(#rep-group) { flex-basis: 100%; }
+}
 .rep-filter-controls { font-size: 11px; }
 .rep-filter-controls > span { white-space: nowrap; }
 #rep-tex { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
@@ -1106,6 +1112,9 @@ textarea {
 @media (max-width: 1100px) {
   .reports-layout, .reports-layout.side-hidden { grid-template-columns: 1fr; }
   .rep-sidebar { position: static; max-height: 350px; }
+  /* with the form open its buttons, the running report and the queue would end up under the report below */
+  .rep-sidebar:has(> .rep-create[open]) { max-height: none; }
+  .rep-sidebar:has(> .rep-create[open]) #rep-library { max-height: 200px; }
   .rep-rail { position: static; width: auto; flex-direction: row; justify-content: center; padding: 6px 0; }
   .rep-rail span { writing-mode: horizontal-tb; }
   #rep-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -1329,6 +1338,8 @@ textarea {
 .cmp.four .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .cmp.four .cmp-row .cb { height: 4px; order: 2; }
 .cmp.four .cmp-row .cn { white-space: normal; }
+/* another solve is open and its first decision is still being read */
+#view-browse.unread :is(#history-wrap, #browse-matrix, #matrix-legend, .browse-right) { visibility: hidden; }
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }
@@ -1483,6 +1494,8 @@ button.lb-go:hover { background: var(--panel2); }
 .lock-panel:not(.collapsed) .lock-caret { transform: rotate(90deg); }
 .lock-panel.collapsed .lock-head { margin-bottom: 0; }
 .lock-panel.collapsed .lk-for, .lock-panel.collapsed .lock-body { display: none; }
+/* a hand keeps its small letter: K7s, not K7S */
+.lock-picked { text-transform: none; }
 .lock-panel:not(.collapsed) .lock-picked { display: none; }
 .lock-history { margin-left: auto; display: flex; gap: 4px; }
 .lock-history .lock-step { font-family: var(--font-body); font-weight: 600; text-transform: none; letter-spacing: .02em; }

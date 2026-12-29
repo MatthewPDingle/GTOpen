@@ -149,7 +149,7 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Against a player model** runs the report against a player model, with the same trust dial.
 - **Find the best bet size** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
 - **As CSV.** Save the flops or the hand classes at the node you are reading for a spreadsheet.
-- **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take.
+- **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take and warns when some of its flops do not fit on the graphics card.
 
 ![Postflop Reports, Why view: what the bets gain and cost by hand class over the 47 flops](docs/screenshots/reports-why.png)
 

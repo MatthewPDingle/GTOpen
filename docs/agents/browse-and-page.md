@@ -145,8 +145,15 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   go by it. For the opening one copy may come somewhat sooner
   (`CopyPace::due_to_read` in [solving.md](solving.md)).
 - Four players have no `shown_pct`, nor has a server before level 53. The page
-  is then as it was: nothing opens, nothing is read meanwhile, no line, and the
-  end of a solve is read with the grid dimmed.
+  is then as it was: nothing opens, nothing is read again meanwhile, and the end
+  of a solve is read with the grid dimmed. The line over the grid only says that
+  the numbers are from an earlier round.
+- REBUILD & SOLVE is in the top bar, so Browse can be open when another tree is
+  built. What is drawn of the solve before then goes out of sight (`unread`, set
+  by `reset()`), and the first decision of the new tree is read once the solve
+  has started (`buildTree({ solving: true })`): one that starts during a read
+  waits for it, which can take as long as a round. The same for a save that is
+  opened. Test: `node tools/test_browse_reset.mjs`.
 - The line over the grid (`liveNote`) names the accuracy of the numbers ON
   SCREEN: `shown_pct` of the last status before they were read
   (`live.shown`). Where the solve is by now stands beside it when that is far
@@ -194,3 +201,19 @@ best size is at an edge, so the result can show with the bar near 60%. The box
 and the sweep's Reports view name the players by seat (BB, BTN) when the
 sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
 the bettor's name ("Find best size JsTh6d BB").
+
+## Files of the page, site data and messages
+
+- A browser that is set to keep no site data refuses `localStorage` itself.
+  `web/js/site_data.js`, a plain script in `<head>`, then puts a stand-in there
+  that lasts until a refresh. `node tools/test_storage_off.mjs` fails when the
+  page uses a method the stand-in does not have. Writing can still fail in any
+  browser, when the storage is full (`node tools/test_storage_full.mjs`).
+- The files of the page go out with a mark (an ETag) and without their date
+  (`crates/server/src/page_files.rs`). By date a browser was told "you have it"
+  for every file that is not newer, also for those of another GTOpen on the same
+  address, an older one in a folder of its own, and the page was a mix of both.
+- An error of the server is shown whole, so it can end with what to do
+  (`summarize` in `web/js/api.js`: 500 characters, and 180 of an HTML page that
+  something in between sent). A message stays for as long as it takes to read
+  (`toast`). Test: `node tools/test_error_text.mjs`.
