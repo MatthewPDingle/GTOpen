@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.110.0 - 2026-12-29
+## 1.112.0 - 2026-12-29
 
 - WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
 - Point at a hand for the numbers. For each way it can go you see how often it happens, what the bet makes, what a check would have made against the same hands, and what that adds. Below that it says how often you are ahead, or how often a better hand folds, and what the others mostly have. The HANDS tab shows this for every combo, and the WHY tab has one line per kind of hand.
@@ -12,6 +12,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Turns and rivers take a second or two. A big flop can take up to a minute the first time, and coming back to it is instant. On the very biggest flops, where Browse has no EVs either, WHY works from the turn on.
 - My Hands has WHY for flops of two players only, as before. Four players have no WHY yet.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 504).
+
+## 1.109.3 - 2026-12-29
+
+- In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who fixed it (pull request 508).
 
 ## 1.109.2 - 2026-12-29
 
