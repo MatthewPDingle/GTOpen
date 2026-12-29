@@ -140,10 +140,9 @@ fn choose(
     let need = host_mb(&least.size, 4.0);
     if need > cap_mb {
         return Err(format!(
-            "This flop needs about {:.1} GB of memory, and {:.1} GB are free for it.",
-            // Round apart so even a small shortfall is visible.
-            (need / 100.0).ceil() / 10.0,
-            (cap_mb / 100.0).floor() / 10.0
+            "This flop needs about {} of memory, and {} are free for it. Close other programs, then check this flop again.",
+            gb_needed(need),
+            gb_free(cap_mb)
         ));
     }
     Ok(least)
