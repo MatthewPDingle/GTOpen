@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size and other bet sizes boxes, tips for a mouse and a finger, text on the hand grids, screen sizes, the tab the page opens on and what stands where there is nothing to show yet. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare and Runouts tabs, copying a range, undo in Setup's range grid, the keys that walk a line, the best size and other bet sizes boxes, tips for a mouse and a finger, text on the hand grids, screen sizes, the tab the page opens on and what stands where there is nothing to show yet. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -17,6 +17,54 @@ point to preview, click to keep), and the numbers stay the whole ranges'
 whatever filters are on. For [payouts or side games](postflop.md#browse-ev-with-payouts-or-a-side-game),
 `web/js/postflop_ev.js` reads the built spot, even if SETUP has changed.
 Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
+
+## Runouts tab
+
+Browse's RUNOUTS tab (`web/js/hand_runouts.js`; POST `/api/hand_runouts`,
+worked out in `crates/solver/src/hand_runouts.rs`): one combo on every turn
+(rows) and river (columns) that can still come, or on every river once the turn
+is out. A cell has the colour of the hand's most common line there, its tip the
+numbers. (The user's choice, 2026-12-29: a second view that painted the chips the
+hand puts in was left out, because the tip has them.) The tab is there for a
+pinned hand of a two-player spot until the river is out, on a server of level 65 (`runoutsShow` in `browse.js`), and asks
+for nothing until it is opened. It is not there while other bet sizes are on
+screen: the map is of the loaded solve. A press on a combo's tile in HANDS opens
+it too; a finger has to press the hand's name, a tap on a coloured block gives
+its numbers.
+
+- The line goes action by action: what the hand does most often, then the other
+  player's most common answer, with the range that player can have on that
+  runout. It is NOT the most common of all complete lines. On the bench flop,
+  at the second player's bet after a check, that is "bet, fold" on every runout
+  for four of the five hands tried: a map of one colour. So a fold of the other
+  player does not count while a card is still to come either: the line goes on
+  with the most common way to stay in (the fold is taken when there is none),
+  and the key says so above the lines. The hand's own fold ends the line.
+  `line_prob` is the exact chance of that one line, so it can be small.
+- `put_in` is Browse's `put` at the end of the hand, averaged over everything
+  that can happen on that runout, folds included. A last bet nobody calls
+  counts, as in "in" above the grid. `added_put_in` is the part that comes after
+  the spot.
+- The lines are written once, in `legend`; the cells hold their places there
+  (about 70 KB for 47 x 47). `steps` is a line as a path, null for a card. A
+  click follows it to the last thing the hand decides after its last card.
+- Suit twins are filled in first (`ensure_symmetric`), locks are followed and a
+  decision nobody has solved is played evenly, as everywhere in Browse.
+- A line has the colour of what the hand does last, the next line that ends so
+  the next shade (`SHADES`), and the lines past eight share a hatched grey. A
+  call is yellow: Browse has one green for check and call, which never meet at
+  one decision but do here. Check new shades for readers who mix up red and
+  green.
+- While another map is on its way the old one stays, faded and out of reach:
+  without it the page got shorter for a moment and jumped. A finger's first tap
+  tells, on a card in the panel, the second one goes. After a tap a browser may
+  put its mouse back where it was, so leaving the map counts for a mouse only.
+- Tests: `cargo test --release -p solver --lib hand_runouts`, `cargo test
+  --release -p server hand_runouts`, `node tools/test_hand_runouts.mjs`. The
+  ignored test `speed` in `hand_runouts.rs` measures a map on the bench flop.
+  Most of the time goes into river decisions (`take`): keep that loop one the
+  compiler does eight hands at a time, and its buffers the row's own (`Spare`
+  says why).
 
 ## Copy range
 

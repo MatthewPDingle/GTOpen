@@ -502,9 +502,6 @@ same exploitability, before keeping any of them.
   and it solves on the processor.
 - **Solve further from a node.** Carry on solving only below the node on
   screen, to a tighter target, without touching the play above it.
-- **One hand on every runout.** For a hand picked in the grid, a map of
-  turn card by river card that shows its most common line on each
-  runout, and a second view of how much it puts in.
 - **A lock described in words.** "Folds 60% to this bet, weakest hands
   first" becomes a proposed lock the user can edit before locking. The
   model only writes a small description of the lock; the server checks
