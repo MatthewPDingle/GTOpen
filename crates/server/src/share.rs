@@ -861,7 +861,8 @@ fn pool_solve(inputs: &datagen::ExampleInputs, stop: &dyn Fn() -> bool) -> Solve
         }
     };
     #[cfg(feature = "card")]
-    if gpu_enabled() && solver::device::refused().is_none() {
+    if gpu_enabled() && solver::device::refused().is_none() && solver::gpu::vram_info_mb().is_some()
+    {
         // Other GTOpen programs on this card (a pool generator, a validator)
         // take turns, and so does this solve. The wait can be long, so look
         // again afterwards whether the user wants the solver.
@@ -919,7 +920,8 @@ fn pool_solve(inputs: &datagen::ExampleInputs, stop: &dyn Fn() -> bool) -> Solve
 
 fn engine() -> &'static str {
     #[cfg(feature = "card")]
-    if gpu_enabled() && solver::device::refused().is_none() {
+    if gpu_enabled() && solver::device::refused().is_none() && solver::gpu::vram_info_mb().is_some()
+    {
         return "gpu";
     }
     "cpu"

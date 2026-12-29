@@ -17,11 +17,12 @@ each feature as it is built. Both run the same server and page.
   16.2 s). The Mac app holds the program for Apple silicon and for Intel.
 - `web/`, the files at the top of `cache/`, `CHANGELOG.md` and the license: what
   Git tracks, never what else lies in a working copy.
-- On Windows NVIDIA's NVRTC, two DLLs that NVIDIA lets apps bring along
-  (Attachment A of its license, which is installed beside them). Nothing else of
-  CUDA is needed, only the driver. The version is pinned in `installer/nvrtc.txt`:
-  12.6 does not know the RTX 50 cards, 12.9 asks for a newer driver than 12.8
-  (570, January 2025).
+- Windows ships PTX in `cache/card-programs`. `installer/build.py` uses
+  NVRTC 12.4 for compute_61 and compute_75 and 12.8 for compute_120 (RTX 50).
+  Drivers from 2024 can read the older PTX. The driver selects machine code
+  from the newest compatible PTX. The compiler DLLs stay on the build machine.
+  Add new kernels to `gpu/programs.rs` and run `cargo test -p solver --lib
+  --features gpu gpu::programs::` before packaging.
 - Nothing for AMD cards yet: the Windows servers are built with `gpu` alone. Built
   with `gpu,rocm` they would use whichever card is there, and AMD's driver brings
   all that is needed ([solving.md](solving.md#amd-cards)). Then every NVIDIA

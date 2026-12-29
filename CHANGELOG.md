@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.121.2 - 2026-12-30
+
+- The Windows installer now includes precompiled NVIDIA programs so cards from the GTX 10 through RTX 40 series can use older drivers.
+
 ## 1.121.1 - 2026-12-29
 
 - GTOpen is a much smaller download: the Windows and Mac installers should shrink to about half from the next weekly release, and a fresh copy from GitHub needs about half as much. The learned flop values of the Preflop Lab no longer carry the parts that never did anything. Every number they give is the same as before.

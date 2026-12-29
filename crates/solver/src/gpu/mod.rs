@@ -2984,6 +2984,9 @@ impl Drop for GpuSolver {
     }
 }
 
+#[cfg(feature = "gpu")]
+pub mod programs;
+
 #[cfg(all(feature = "gpu", windows))]
 const NVRTC_MISSING_ERR: &str = concat!(
     "CUDA NVRTC library (nvrtc64_120_0.dll) not found; ",
@@ -3021,7 +3024,7 @@ pub fn ensure_cuda() -> Result<(), String> {
         if !cuda_driver_available() {
             return Err("no NVIDIA GPU found".into());
         }
-        if !nvrtc_available() {
+        if !programs::available() && !nvrtc_available() {
             return Err(NVRTC_MISSING_ERR.into());
         }
     }
@@ -3032,7 +3035,7 @@ pub fn ensure_cuda() -> Result<(), String> {
 /// driver is there. What the app then tells the user to do.
 pub fn only_nvrtc_missing() -> bool {
     #[cfg(feature = "gpu")]
-    return !nvrtc_available() && cuda_driver_available();
+    return !programs::available() && !nvrtc_available() && cuda_driver_available();
     #[cfg(not(feature = "gpu"))]
     false
 }
