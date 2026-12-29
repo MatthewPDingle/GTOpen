@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.109.1 - 2026-12-29
+
+- Three and four players: when you press STOP on a large flop, there may be no time to measure the accuracy once more. A save made then no longer comes with the accuracy from just before, which was not quite that of the play in it. It says none, and SOLVE measures it again. Thanks to gag0712, who sent this (pull request 490).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.109.0 - 2026-12-29
 
 - My Hands: a new view, OPPONENTS. It counts what everybody else at your tables did, the way a tracker does, beside your own numbers in the same hands: VPIP, PFR, raises and limps first in, 3-bets, folds to a raise, to a 3-bet and to a 4-bet, c-bets, folds on every street, and how often they fold to small, middle and big bets.
