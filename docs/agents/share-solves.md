@@ -34,7 +34,8 @@ locks, trust dial, fits or ICM), with bet sizes the pool's check knows
 (`OWN_MAX_EXPLOIT`), and its ranges are a kept Lab situation's: the server
 keeps what `/api/preflop/export` handed out while the switch is on
 (`note_export`, `PreflopSolver::share_situation`: a plain Lab solve only, 50
-rounds or more) and matches class weights, pot and stack
+rounds or more; `is_plain_solve`: no lock, and none taken off since it was last
+solved) and matches class weights, pot and stack
 (`Situation::matches`), so typed, pasted or edited ranges and the charts
 never match, which is how the dataset's promise (no outside ranges) holds.
 My Hands names its Lab export in `job.lab` (set by CHECK; `nameLab` in

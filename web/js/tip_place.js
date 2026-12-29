@@ -79,6 +79,18 @@ const rectOf = el => {
 const shown = el => !!el && el.getClientRects().length > 0;
 
 /**
+ * Three combo tiles side by side can be too narrow for their numbers on a
+ * phone, and the last one, the EV, is cut off: two in a row then. `tipEl` is
+ * filled and visible, and not placed yet.
+ */
+export function fitTiles(tipEl) {
+  const tiles = tipEl.querySelector('.hand-tiles.cols3');
+  if (!tiles) return;
+  const cut = [...tiles.querySelectorAll('.hth, .hand-line')].some(line => line.scrollWidth > line.clientWidth + 1);
+  if (cut) tiles.classList.remove('cols3');
+}
+
+/**
  * Place `tipEl` (position: fixed, already filled and visible so it has a
  * size) for the grid cell `cellEl`. Returns false when the cell is not in a
  * hand grid, so the caller can fall back to its own placing.
@@ -102,7 +114,12 @@ export function placeGridTip(cellEl, tipEl, opts = {}) {
   };
   // a window too short to hold the tip between the grid's top and its own
   // bottom edge: let the tip rise above the grid rather than leave the screen
-  if (bounds.bottom - bounds.top < tipEl.offsetHeight) bounds.top = Math.max(bars, bounds.bottom - tipEl.offsetHeight);
+  const tall = tipEl.offsetHeight, fits = () => bounds.bottom - bounds.top >= tall;
+  if (!fits()) bounds.top = Math.max(bars, bounds.bottom - tall);
+  // a phone, where a long tip (WHY) needs still more: down past the grid's
+  // panel first, then up over the bars, which the next tap shows again
+  if (!fits()) bounds.bottom = Math.max(bounds.bottom, Math.min(window.innerHeight - edge, bounds.top + tall));
+  if (!fits()) bounds.top = Math.max(edge, bounds.bottom - tall);
   const avoid = [];
   for (const c of grid.querySelectorAll('.cell')) {
     if (c !== cellEl && !c.classList.contains('empty')) avoid.push(rectOf(c));

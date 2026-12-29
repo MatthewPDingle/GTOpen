@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, tips for a mouse and a finger, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -89,7 +89,31 @@ Preflop Lab cell tip) are placed by `web/js/tip_place.js`
 (`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over
 the panel beside it; never on the hovered hand; on a side that covers no hand
 of the range when there is one (`.cell.empty` is free space), else on the
-usual side (Browse right, Lab below) unless another covers two hands less.
+usual side (Browse right, Lab below) unless another covers two hands less. On a
+phone a long one (WHY) may go on past the panel's end, and over the bars at the
+top last.
+
+## Tips and a finger
+
+A finger cannot point, so a tap opens a tip (`web/js/tooltip.js`,
+`node tools/test_tap_tips.mjs`): that of a `.info-dot` or a `data-tip-click`
+control, and that of anything that is not a control itself, a number, a word or
+the heading of a column. `TAP_DOES` lists what a tap is for already: buttons,
+fields, rows that open, the boxes of the line over a grid, the range editors.
+Those do their job and show no tip. The next touch or a scroll closes it, and a
+tap on the tip itself goes no further. A browser sends the mouse's events too
+after a tap; they are not taken for a hover.
+
+- The Preflop Lab's chart: where a tap picks a hand for a lock (the cell then has
+  `role="button"`) no tip opens: it would lie over the hands to pick next. The
+  line under the chart gives the exact numbers of the hand picked last instead
+  (`web/js/hand_line.js`). While a solve runs, and on the ready-made charts, a tap
+  picks nothing and opens the tip.
+- Browse: a tap on a hand picks it and opens its popup, and the same hand again
+  closes it (`watchFinger` in `browse.js`). With the lock box open the taps only
+  pick: the popup would lie over the hands that come next.
+- A press on a hand draws its bars anew. A browser ends a tap whose element is
+  gone, so `.cell .bars` takes no pointer events.
 
 ## Text on the hand grids
 
@@ -115,6 +139,39 @@ in `app.css` (1600px); a wider rule needs that number raised, and the test
 says so. Normal phones keep `width=device-width`; desktop browsers ignore the
 tag. When the screen changes under an open page (the phone is unfolded), the
 tag names the fitting scale once so the browser zooms out to the whole page.
+
+## Phones and small windows
+
+A phone gets the page at its own width, and a laptop or half a big screen has
+1,000 to 1,400 px. From 320 to 1,500 px nothing may stand outside the window, be
+cut off or lie on other text: one row that does not wrap makes the whole page
+wide, and on a phone small. Above 1,500 px these rules change nothing.
+
+- Look at a new row, button or longer text at 320, 390, 768, 981, 1,100, 1,280
+  and 1,440 px in every state it has, opened fresh and made narrow from a wide
+  window. `pixel_grid.js` writes the width of a hand grid in pixels, and a grid
+  column of `1fr` stays that wide when the window gets narrower:
+  `minmax(0, 1fr)`.
+- `node tools/test_widths.mjs` reads the rules of `app.css` that keep it so. It
+  does not see the page.
+- The right end of the top bar holds the most: the solve button (longest:
+  REBUILD & SOLVE) or STOP, the state (longest: a My Hands check), SHARE SOLVES,
+  the note to restart and the version. Up to 1,270 px it takes two short lines
+  inside the bar's 46 px, up to 1,410 px while the note shows, up to 1,500 px with
+  a check beside a solve button. Look at its height too: a third line cuts STOP
+  off without making the page wider.
+- The list of My Hands needs up to 960 px, so up to 1,260 px the sessions stand
+  in a row above it.
+- A cell of a hand grid is under 30 px on a phone, so its text has sizes of its
+  own at 640 px and less. A word of WHY stands in a cell whole, in its short form
+  or not at all (`cellWord` in `browse.js`), in every window up to 1,500 px.
+- The tiles of a hand's combos stand two in a row on a phone and take the compact
+  names of the actions (`tileAction`); so do three in a row in a panel under
+  570 px. The popup's go from three to two in a row when their numbers would be
+  cut (`fitTiles` in `tip_place.js`). A new column on a tile needs a look at a
+  hand of 12 combos at 390 and 360 px: the last one, the EV, goes first.
+- A menu under a button opens to the side that has room (`toRoom` in
+  `range_copy.js`).
 
 ## The page opens on the Preflop Lab
 
