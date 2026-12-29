@@ -5861,6 +5861,23 @@ enum GpuRun {
     Failed(String),
 }
 
+// The two single-precision best responses can cancel just below zero.
+// Callers use negative percentages for STOP. Only absorb roundoff within
+// one millionth of the pot; reject larger errors before publishing a result.
+#[cfg(any(feature = "card", test))]
+fn card_accuracy_pct(pct: f64) -> Option<f64> {
+    (pct.is_finite() && pct >= -0.0001).then(|| pct.max(0.0))
+}
+
+#[test]
+fn card_accuracy_roundoff_is_not_stop() {
+    assert_eq!(card_accuracy_pct(-0.00001), Some(0.0));
+    assert_eq!(card_accuracy_pct(0.02), Some(0.02));
+    assert_eq!(card_accuracy_pct(-0.01), None);
+    assert_eq!(card_accuracy_pct(-1.0), None);
+    assert_eq!(card_accuracy_pct(f64::NAN), None);
+}
+
 /// Run an existing `GpuSolver` for up to `max_iterations` additional rounds or
 /// until exploitability reaches `target` (% pot), without syncing or dropping
 /// the device engine.
@@ -5894,7 +5911,10 @@ fn gpu_run_loop(
                     ))
                 }
             };
-            let pct = e / pot * 100.0;
+            let raw = e / pot * 100.0;
+            let Some(pct) = card_accuracy_pct(raw) else {
+                return GpuRun::Failed(format!("invalid card accuracy: {raw}% of the pot"));
+            };
             seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return GpuRun::Done(gpu.iteration, pct);
@@ -6059,6 +6079,8 @@ fn report_solve_cpu(
         let it = solver.iteration - base;
         if it.is_multiple_of(20) || it >= max_iterations {
             let pct = solver.exploitability() / pot * 100.0;
+            // Nothing left to gain can round to a hair under zero here too.
+            let pct = if pct < 0.0 { 0.0 } else { pct };
             seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return (solver.iteration, pct, "cpu");
