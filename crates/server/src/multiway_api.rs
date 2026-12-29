@@ -26,7 +26,7 @@ use solver::{
     check_plan::{CheckPlan, POSTFLOP_EVERY},
     multiway::{
         profile::MwLocksView,
-        query::{exploit_view, node_view, MwNodeView},
+        query::{exploit_view, node_view, strategy_view, MwNodeView},
         tree::MwTreeConfig,
         MwSolver, MwSpot, MwSpotConfig, NP,
     },
@@ -1446,12 +1446,25 @@ struct NodeRequest {
     path: Vec<PathStep>,
 }
 
-async fn node(Json(req): Json<NodeRequest>) -> Result<Json<MwNodeView>, ApiError> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeViewRequest {
+    path: Vec<PathStep>,
+    /// Leave out the equities and EVs, which take nearly all of the time.
+    #[serde(default)]
+    strategy_only: bool,
+}
+
+async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<MwNodeView>, ApiError> {
     let solver = session_solver()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
-        node_view(&s, &req.path)
+        if req.strategy_only {
+            strategy_view(&s, &req.path)
+        } else {
+            node_view(&s, &req.path)
+        }
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -2911,8 +2924,20 @@ mod lock_api_tests {
         assert_eq!(list.locks.len(), 2);
         assert_eq!(list.locks[1].player, 2);
 
-        let Json(nv) = node(Json(NodeRequest { path: vec![] })).await.unwrap();
+        let Json(nv) = node(Json(NodeViewRequest {
+            path: vec![],
+            strategy_only: false,
+        }))
+        .await
+        .unwrap();
         assert!(nv.locked);
+        let light = serde_json::json!({"path": [], "strategy_only": true});
+        let Json(bare) = node(Json(serde_json::from_value(light).unwrap()))
+            .await
+            .unwrap();
+        assert!(bare.locked);
+        let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
+        assert!(ev(&nv) && !ev(&bare), "the strategy alone has no EVs");
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();
