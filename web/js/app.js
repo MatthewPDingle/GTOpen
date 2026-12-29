@@ -9,7 +9,7 @@ import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.j
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
-import { findLabExport, labBrowseContext } from './lab_context.js';
+import { cents, findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
@@ -355,11 +355,11 @@ $('preset-select').addEventListener('change', async () => {
 });
 
 /** Fingerprint of the SETUP fields a Preflop Lab export pins down (ranges,
- *  pot, stack) — compared at build time so a build that no longer matches the
+ *  pot, stacks) — compared at build time so a build that no longer matches the
  *  export doesn't inherit its ribbon/positions/villain profiles. */
 function preflopKey() {
-  return JSON.stringify([editor.textFor(0), editor.textFor(1),
-    +$('cfg-pot').value, +$('cfg-stack').value]);
+  return JSON.stringify([Array.from({ length: setupPlayers }, (_, i) => rangeFor(i)),
+    +$('cfg-pot').value, setupPlayers > 2 ? stacks() : +$('cfg-stack').value]);
 }
 
 /** The ranges of a spot into the editor, the first one into slot `first`. With
@@ -396,7 +396,7 @@ function setupTextOf(text) {
 let labCheckedFor = null;
 async function restoreLabContext() {
   const fp = state.builtFingerprint, req = state.builtSpot;
-  if (!state.built || !fp || !req || isMultiway(req) || browser.preflop || labCheckedFor === fp) return;
+  if (!state.built || !fp || !req || browser.preflop || labCheckedFor === fp) return;
   labCheckedFor = fp;
   const ex = await findLabExport(pflSpots(), req, setupTextOf).catch(() => null);
   if (!ex || browser.preflop || state.builtFingerprint !== fp) return;
@@ -440,11 +440,10 @@ async function applyExportedSpot(ex) {
 async function applyExportedThreeWay(ex) {
   pio.hideNotes();
   setSetupPlayers(3);
-  const num = x => +(+x).toFixed(2);
-  $('cfg-pot').value = num(ex.pot_bb);
+  $('cfg-pot').value = cents(ex.pot_bb);
   ex.positions.forEach((pos, i) => {
     $(`cfg-seat-${i}`).value = cleanName(pos) || SEAT_DEFAULTS[i];
-    $(`cfg-stack-${i}`).value = num(ex.stacks_bb[i]);
+    $(`cfg-stack-${i}`).value = cents(ex.stacks_bb[i]);
   });
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
@@ -454,6 +453,8 @@ async function applyExportedThreeWay(ex) {
   syncSeatNames();
   selectRangeTab(THREE_SLOT);
   $('setup-preflop-preview')?.classList.add('hidden');
+  state.pendingPreflop = ex;
+  state.pendingPreflopKey = preflopKey();
   showTab('setup');
   refreshSession();
 }
@@ -1315,7 +1316,7 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
     // build with edited ranges/pot/stack is a different spot: drop the stale
     // lab context (ribbon, villain profiles) for good. The position names
     // are SETUP's own fields now, so they stay until they are changed there.
-    if (!multi && state.pendingPreflop && preflopKey() !== state.pendingPreflopKey) {
+    if (state.pendingPreflop && preflopKey() !== state.pendingPreflopKey) {
       state.pendingPreflop = null;
       state.pendingPreflopKey = null;
     }
@@ -1323,7 +1324,7 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
     browser.setPositions(multi ? null : positionNames());
     // (With no export on the page, e.g. after a refresh, the status poll
     // below looks the spot up among the exports this browser kept.)
-    browser.preflop = !multi && state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
+    browser.preflop = state.pendingPreflop ? labBrowseContext(state.pendingPreflop) : null;
     labCheckedFor = null;
     try { localStorage.setItem(multi ? `gtopen-last-spot-${cfg.ranges.length}` : 'gtopen-last-spot', JSON.stringify(cfg)); } catch { /* storage full: the tree is built all the same */ }
     // the server reset its status to "ready" (iteration 0, no history): resync
@@ -2240,13 +2241,11 @@ const reports = initReports({
   currentSpot: opts => (setupPlayers > 2 ? null : currentSpotRequest(opts)),
   villains: () => {
     const pf = browser.preflop;
-    if (!pf || !pf.villains) return null;
-    for (const [side, p] of [['oop', 0], ['ip', 1]]) {
-      const v = pf.villains[side];
-      if (v) return { player: p, name: v.name, stats: v.stats, aggressor: pf.aggressor,
-        pot_type: pf.pot_type ?? null };
-    }
-    return null;
+    // reports are for two players: the models of three belong to another spot
+    const p = pf?.villains?.length === 2 ? pf.villains.findIndex(Boolean) : -1;
+    if (p < 0) return null;
+    const { name, stats } = pf.villains[p];
+    return { player: p, name, stats, aggressor: pf.aggressor, pot_type: pf.pot_type ?? null };
   },
   openInBrowse: openReportSpot,
   // a card of a turn or river report: the open solve at that line

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.104.0 - 2026-12-29
+
+- Browse, three players: "Play as model". Give players a type in the Preflop Lab, such as a nit or a whale, solve, and send a flop that three players see to postflop. In Browse, press the button with the player's name, for one, two or all three of them. They then play every decision after the flop as their type does. RE-SOLVE finds how the others should play against them, and EXPLOIT shows the best reply at once.
+- A model folds more while all three players are still in, as real players do: in 8 million online hands they folded to a bet of about half the pot 64 to 75% of the time then, against 44 to 54% with two players left.
+- SAVE keeps the models that are on. A three-player solve saved from now on does not open in an older GTOpen; older saves open as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 478).
+
 ## 1.103.0 - 2026-12-29
 
 - Browse, two players: "Solve further", under the actions. Go to a turn, a river or any decision you want to study in depth and press SOLVE. Only what comes after that point is solved on, until it is very accurate. On a turn that is mostly a matter of a second, where the whole flop would take minutes.

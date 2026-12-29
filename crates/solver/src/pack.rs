@@ -22,13 +22,13 @@
 //!   the pot 1.25 times the rounds of the solve itself and never worse than at
 //!   the start, against 1.4 times and up to 3.7 times worse on the way.
 //!
-//! Less than half a step is no step. For two players the file also says how
+//! Less than half a step is no step. The file also says how
 //! many octaves below that such a share lies (`trace`), and its strategy sum
 //! starts from the middle of the octave. The play is the same without it, but a
 //! player model multiplies the shares it finds (`rake_to_target`): a hand that
 //! folds once in 10,000 times can be made to fold, one that never does cannot.
-//! Files for three players are without it (`Shared::traces`): they have no such
-//! models. So are those of the fork that had small saves first.
+//! Files for three players are without it (`Holds::traces`) up to 1.103, when
+//! they had no such models. So are those of the fork that had small saves first.
 //!
 //! Only the branches the solver walks are written; the suits that mirror
 //! them are filled in when they are looked at, as after a solve.
