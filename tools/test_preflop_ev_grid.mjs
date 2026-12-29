@@ -175,8 +175,10 @@ async function lab(t, { level = 56, cfg = {}, intercept = () => {} } = {}) {
     seen: cell(h).querySelector('.bars').style.opacity, tip: cell(h).dataset.tip, html: cell(h).dataset.tipHtml });
   const legend = () => words(els.legend), note = () => words(document.getElementById('pfl-evnote'));
   const chips = n => els.ribbon.querySelectorAll('.hist-seg')[n].querySelectorAll('.hist-chip');
-  await until('the chart', () => /SB to act/.test(els.nodeTitle.textContent));
-  return { page, els, game, asked, errors, seg, strategy, ev, look, legend, note, chips };
+  /** Whose decision the ribbon marks as the one on screen. */
+  const acting = () => [...els.ribbon.querySelectorAll('.hist-seg')].find(seg => seg.classList.contains('current'))?.querySelector('span')?.textContent.replace(/^\W+/, ''); // without a lock's badge
+  await until('the chart', () => acting() === 'SB' && !els.grid.classList.contains('hidden'));
+  return { page, acting, els, game, asked, errors, seg, strategy, ev, look, legend, note, chips };
 }
 
 test('EV is asked for only when it is switched on, and painted over the strategy', async t => {
@@ -211,11 +213,12 @@ test('EV is asked for only when it is switched on, and painted over the strategy
 });
 
 test('EV stays on along the line, asks for each decision once and leaves flops alone', async t => {
-  const { els, asked, seg, ev, look, legend, chips } = await lab(t);
+  const { acting, els, asked, seg, ev, look, legend, chips } = await lab(t);
   await ev.click();
   await until('SB', () => look(AA).text === '+4.0');
+  assert.equal(els.nodeTitle.textContent, '', 'the ribbon says who acts and what they face');
   await chips(0)[1].click(); // SB raises
-  await until('BB', () => /BB to act/.test(els.nodeTitle.textContent) && look(5).text === '0.0' && look(AA).text === '+5.0');
+  await until('BB', () => acting() === 'BB' && look(5).text === '0.0' && look(AA).text === '+5.0');
   assert.deepEqual(asked, [[], [1]]);
   assert.equal(look(KK).text, '+0.7', 'less than the blind is lost: better than a fold');
   assert.match(look(AA).tip, /^AA: \+5\.00 bb\nFold: 0\.00 bb/);
@@ -225,14 +228,15 @@ test('EV stays on along the line, asks for each decision once and leaves flops a
   assert.match(look(AA).bars, /#f28c26/);
   assert.match(legend(), /range at the flop/);
   await els.ribbon.querySelectorAll('.hist-seg')[0].click();
-  await until('SB again', () => /SB to act/.test(els.nodeTitle.textContent) && look(5).text === '0.0');
+  await until('SB again', () => acting() === 'SB' && look(5).text === '0.0');
+  assert.equal(els.nodeTitle.textContent, '', 'the flop\'s words are gone');
   assert.ok(!seg.classList.contains('hidden'));
   assert.deepEqual(asked, [[], [1]], 'nothing is asked twice');
 });
 
 test('an answer that comes late is not painted on another decision, and only one question is out at a time', async t => {
   const hold = [];
-  const { els, asked, strategy, ev, look, legend, note, chips } = await lab(t, { intercept: async ({ route }) => {
+  const { acting, els, asked, strategy, ev, look, legend, note, chips } = await lab(t, { intercept: async ({ route }) => {
     if (route === 'action-evs') await new Promise(done => hold.push(done));
   } });
   await ev.click();
@@ -242,7 +246,7 @@ test('an answer that comes late is not painted on another decision, and only one
   assert.deepEqual([look(AA).text, look(AA).bars], ['', ''], 'no numbers and no strategy colors meanwhile');
   assert.match(look(AA).tip, /Fold {2}60\.0%/, 'the frequencies stay in the tip');
   await chips(0)[1].click();
-  await until('BB', () => /BB to act/.test(els.nodeTitle.textContent));
+  await until('BB', () => acting() === 'BB');
   assert.deepEqual(asked, [[]], 'the second question waits for the first');
   hold[0]();
   await until('the second question', () => hold.length === 2);

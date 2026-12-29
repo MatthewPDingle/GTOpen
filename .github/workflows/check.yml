@@ -46,6 +46,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           toolchain: ${{ matrix.toolchain }}
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: linux-check-${{ matrix.toolchain }}
@@ -56,6 +57,14 @@ jobs:
       # compiles on a GPU-less runner and still catches breakage Windows users hit.
       - name: Check the gpu feature
         run: cargo check -p solver -p server --all-targets --features gpu --locked
+      # A Mac's GPU: checked for a Mac, without one. Only the C parts would need
+      # Apple's compiler, and a check does not use what comes out of them.
+      - name: Check the metal feature
+        env:
+          CC_aarch64_apple_darwin: "true"
+          AR_aarch64_apple_darwin: "true"
+          RUSTFLAGS: ""
+        run: cargo check -p solver -p server --all-targets --features metal --target aarch64-apple-darwin --locked
 
   clippy:
     name: cargo clippy

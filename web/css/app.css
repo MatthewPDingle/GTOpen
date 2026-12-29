@@ -700,7 +700,7 @@ textarea {
 /* the menu of "copy range": a range and its combos on each line */
 .copy-menu { white-space: nowrap; }
 .view-menu.flip { right: auto; left: 0; }   /* where there is no room to the left */
-/* on the title's line in the Preflop Lab, no higher than the title */
+/* small beside STRATEGY / EV in the Preflop Lab */
 .pfl-nodehead .view-menu-btn { padding: 2px 9px; font-size: 10px; }
 .copy-menu .seg { margin: 4px 6px 2px; }
 .copy-menu .seg button { flex: 1; }
@@ -1868,11 +1868,6 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-ribbon .hist-chip.has-frequency { gap: 8px; }
 .pfl-nodehead { display: flex; justify-content: space-between; align-items: baseline; margin: 4px 0; }
 #pfl-nodetitle { font-size: 13px; color: var(--ink); font-weight: 600; }
-#pfl-seats { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 10px; }
-.pfl-seat { font-size: 10px; padding: 2px 7px; border-radius: 3px;
-  background: var(--panel2); color: var(--ink-dim); border: 1px solid var(--line2); }
-.pfl-seat.dead { opacity: .35; text-decoration: line-through; }
-.pfl-seat.cur { border-color: var(--accent); color: var(--ink); }
 /* sized like the Browse matrix panel (cells ~70px on a 1600px window) */
 .pfl-chart {
   display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px;
@@ -2061,6 +2056,7 @@ button.lb-go:hover { background: var(--panel2); }
 .pfl-ev-scale b { position: absolute; top: 14px; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
 #pfl-valueseg button { padding: 4px 12px; }
 #pfl-evnote { font-size: 11px; }
+#pfl-evnote:empty { margin-left: -8px; } /* no gap for it; hiding it would silence its first words */
 #pfl-rangeseg:empty { display: none; }
 #pfl-export { width: 100%; }
 /* Pre-solved GTO charts as the range source: a seat without a chart is folded
@@ -2131,10 +2127,12 @@ button.lb-go:hover { background: var(--panel2); }
 /* Early strategy snapshots retain visible provenance through preflop export. */
 .pfl-preview-note { margin: 6px 0; padding: 7px 9px; border-left: 3px solid #bd9851; background: #bd985112; color: #dac89e; font-size: 11px; line-height: 1.4; }
 #pfl-publication { margin: 4px 0 6px; padding: 5px 8px; }
-.pfl-main > .pfl-nodehead { gap: 8px; flex-wrap: wrap; align-items: center; }
-/* title, then the study link; the evidence link keeps the right end of the row */
+.pfl-main > .pfl-nodehead { gap: 6px 8px; flex-wrap: wrap; align-items: center; justify-content: flex-start; margin: 6px 0; }
+.pfl-nodehead > .pfl-gridbar { margin: 0; }
+/* what the grid shows, the title when it has words, the study link; evidence and copy range keep the right end */
 .pfl-main #pfl-nodetitle { flex: 0 1 auto; }
-.pfl-main #pfl-node-evidence { flex: none; margin-left: auto; }
+.pfl-main #pfl-nodetitle:empty { display: none; }
+.pfl-nodetools { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
 /* The node's evidence, shrunk to a link: its tooltip holds the text. */
 .model-evidence-link { padding: 2px 4px; border: 0; border-radius: 3px; background: none; cursor: help;
   font: inherit; font-size: 11px; color: var(--ink-faint); text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -2171,13 +2169,13 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 
 /* Flag rare branches without adding a separate study workflow. */
 /* A line the solution (almost) never plays is not solved (web/js/preflop_reach.js). */
-/* A warning icon before the node title; its tooltip holds the explanation. */
+/* A warning icon above the chart; its tooltip holds the explanation. */
 .pfl-reach-warning { display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: help; color: #c9b27a; }
 .pfl-reach-warning.unsolved { color: #e0a43a; }
 .pfl-reach-warning:hover { background: #e0a43a26; }
 .pfl-reach-warning:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-/* "How to study this line": a link beside the title opens the by-hand steps under it. */
+/* "How to study this line": a link beside the warning icon opens the by-hand steps under it. */
 .pfl-study-open { flex: none; padding: 2px 7px; border: 1px solid #74603d; border-radius: 3px; background: #e0a43a14;
   color: #efca80; font: inherit; font-size: 11px; cursor: pointer; }
 .pfl-study-open:hover, .pfl-study-open[aria-expanded="true"] { background: #e0a43a2e; }
@@ -2271,8 +2269,8 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 }
 .four-dead { margin-top: 10px; }
 .four-dead input { flex: 1; min-width: 0; }
-.four-size-toggle { margin: 0 0 7px; }
-.sizes-table .four-seat-row td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.own-size-toggle { margin: 0 0 7px; }
+.sizes-table .own-size-row td:first-child { white-space: normal; overflow-wrap: anywhere; }
 #four-estimate {
   margin-top: 12px; padding: 8px 10px; border-left: 2px solid var(--accent);
   background: var(--bg2); color: var(--ink); line-height: 1.5; font-size: 12px; overflow-wrap: anywhere;

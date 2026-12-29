@@ -83,7 +83,7 @@ For a manual CPU build, run `cargo build --release -p server`, then `./target/re
 
 #### macOS
 
-Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
+Follow the Linux steps. On Apple silicon (M1 or newer, macOS 13 or newer) `./start.sh` builds GTOpen so that it solves two-player turns and flops on the Mac's own GPU; everything else, and an Intel Mac, solves on the CPU. [What runs where](docs/metal.md).
 
 ### Memory
 
@@ -143,7 +143,7 @@ Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied 
 
 - **Sizes** are per player and per street: bets as % of pot, raises as % of pot or a multiple, a geometric size (the same share of the pot on every street that is left, all-in on the river), donk bets for the out-of-position player, an all-in threshold and an optional all-in everywhere.
 - **Solve** runs to an exploitability target in % of pot (0.3 by default) and plots the convergence. Solves can be stopped, resumed and saved.
-- **Three players (beta).** One range and one stack per seat, side pots and ICM, a raise cap, and one bet menu and one raise menu shared by the three seats. The solve runs on the GPU when the tree fits, a part at a time when it nearly fits, and on the CPU otherwise.
+- **Three players (beta).** One range and one stack per seat, side pots and ICM, a raise cap, and bet and raise sizes that the three seats share or that each seat has for itself. The solve runs on the GPU when the tree fits, a part at a time when it nearly fits, and on the CPU otherwise.
 - **Four players (beta).** The same form with a fourth range and stack, solved on the CPU. Rivers take seconds and turns seconds to minutes. A flop grows quickly with the stacks and the number of sizes: the page shows the memory it needs before you solve.
 
 ![Setup/Solve Postflop with Players on 3: three ranges, a stack per seat and one size menu](docs/screenshots/three-way.png)

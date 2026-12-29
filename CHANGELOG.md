@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.113.0 - 2026-12-29
+## 1.117.0 - 2026-12-29
 
 - Three players: flop reports work. Set up a three-player spot, open REPORTS and press RUN REPORT. The report solves the spot on many flops, in the queue like any other, and shows for each flop and each kind of flop how often every action is played and the EV and equity of all three players. You can walk the hand action by action, onto the turn and river too, and open any flop in Browse.
 - Hand classes, Textures, Turn cards, In short and Compare work with three as well. A player who has folded shows a dash. A three-player report is compared with another three-player report.
@@ -10,6 +10,49 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Still for two players only: find the best bet size, player models and WHY.
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.115.3 - 2026-12-29
+
+- Preflop Lab: the two lines between the action strip and the chart are gone ("UTG to act, first to act" and the box for each seat), because the strip already shows who acts and what they face. Evidence and copy range now sit beside STRATEGY / EV, so the chart starts higher up. At the flop, and when everyone folds, that row still shows the players and the pot.
+
+## 1.115.2 - 2026-12-29
+
+- Setup: when undo brings back a range from before the solve you opened, a line under the grid says so. Building a tree for another number of players no longer takes that line away. It goes when you build a tree with that range.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found and fixed it (pull request 525).
+
+## 1.115.1 - 2026-12-29
+
+- My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
+## 1.115.0 - 2026-12-29
+
+- Three players: each player can have their own bet and raise sizes after the flop. On Setup/Solve Postflop with Players on 3, tick "Separate sizes for each player" under Bet sizing: every player then gets a Bet row and a Raise row with their seat's name, as with two players. They start as a copy of the shared sizes, so you only change what differs. Leave a box empty and that player never bets, or never raises, on that street (unless "add all-in" is ticked).
+- One set of sizes for all three stays the default, and gives the same tree as before. Giving a player fewer sizes makes the solve smaller.
+- Max raises, the all-in threshold and "add all-in" still count for all three players.
+- Your older three-player saves open as before. An older GTOpen cannot open a save where the players have different sizes.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 499).
+
+## 1.114.3 - 2026-12-29
+
+- My Hands: a flop that just does not fit in memory no longer says "needs about 9 GB of memory, and 9 GB are free". The amounts are in tenths of a GB now, so you see what is missing. The same goes for flops too big for the graphics card.
+- For a flop with three players the message also says what to do: close other programs, then check the flop again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found it and fixed it for three players (pull request 527).
+
+## 1.114.2 - 2026-12-29
+
+- Turn and river reports: take off your last lock or player model, make a report before solving again, and it now says "locks removed". Before, it looked like GTO play while it still showed the answer to the lock, and it took the place of your real GTO report in the library. The new one is kept beside it.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found it and built this (pull request 524).
+
+## 1.114.1 - 2026-12-29
+
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
+
+## 1.114.0 - 2026-12-29
+
+- Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
+- For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
+- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor.
+- This arrives the next time you start GTOpen on such a Mac (it rebuilds itself). Thanks to gag0712, who built it (pull request 507).
 
 ## 1.112.0 - 2026-12-29
 

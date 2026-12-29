@@ -17,20 +17,21 @@ export function fourDeadCards(value) {
     (_, rank, suit) => rank.toUpperCase() + suit.toLowerCase());
 }
 
-/** The same menu for all four by default. A native checkpoint may already
- *  give every seat its own sizes. Keep both drafts when switching modes. */
-export function createFourSizing(body, toggle, names) {
+/** The bet sizes of three or four players (`n`): the same menu for all by
+ *  default. A native checkpoint may already give every seat its own sizes.
+ *  Keep both drafts when switching modes. */
+export function createSeatSizing(body, toggle, names, n) {
   const menu = rows => ({ rows, fields: rows.flatMap(r => [...r.querySelectorAll('input')]) });
-  const shared = menu([...body.querySelectorAll('tr.only-4')]);
-  const seats = Array.from({ length: 4 }, (_, i) => {
+  const shared = menu([...body.querySelectorAll(`tr.only-${n}`)]);
+  const seats = Array.from({ length: n }, (_, i) => {
     const rows = shared.rows.map(row => {
       const copy = row.cloneNode(true);
-      copy.classList.add('four-seat-row');
+      copy.classList.add('own-size-row');
       body.appendChild(copy);
       return copy;
     });
     const m = menu(rows);
-    for (const field of m.fields) field.dataset.who = `four-${i}`;
+    for (const field of m.fields) field.dataset.who = `seat-${i}-of-${n}`;
     return m;
   });
   const read = m => {
@@ -45,7 +46,11 @@ export function createFourSizing(body, toggle, names) {
     const labels = names();
     seats.forEach((m, i) => {
       m.rows.forEach((row, k) => {
-        row.firstElementChild.textContent = labels[i] + (k === 0 ? ' bet' : ' raise');
+        const cell = row.firstElementChild;
+        cell.textContent = labels[i] + (k === 0 ? ' bet' : ' raise');
+        // the tip of the shared row is about "any player"
+        const tip = shared.rows[k].firstElementChild.dataset?.tip;
+        if (tip) cell.dataset.tip = tip.replace('any player', labels[i]);
       });
       for (const field of m.fields) {
         const street = ['Flop', 'Turn', 'River'][field.dataset.street];

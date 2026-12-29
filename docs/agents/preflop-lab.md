@@ -267,6 +267,14 @@ squeezes enabled. Older engines silently discard the new range on `table`, so
 the page gates it. Run `preflop_fold_to_4bet` with and without the `gpu` feature
 and `node tools/test_model_editor.mjs`.
 
+### The row above the chart
+
+One row holds what the grid shows, the "not solved" warning with its steps, the
+locks, Evidence and copy range. It says nothing about who acts or what they
+face: the ribbon does (the user's wish, 2026-12-29, when "UTG to act" and a box
+per seat went). `#pfl-nodetitle` has words only for what the ribbon cannot say:
+a flop's players, pots and SPR, who wins when everyone folds, an error.
+
 ### EV view of the grid
 
 The Strategy | EV switch above the grid. `web/js/preflop_ev_grid.js` holds all of

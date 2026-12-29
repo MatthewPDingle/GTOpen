@@ -61,6 +61,7 @@ const sent = [], nothing = () => {};
 const page = {
   localStorage: { getItem: () => null, setItem() { throw new Error('The quota has been exceeded.'); } },
   $: () => ({ classList: { contains: () => false } }), state: {}, browser: { reset() {}, setPositions() {} }, editor: { settle() {} }, pflSpots: () => [],
+  firstSlot: () => 0, spotPlayerCount: () => 2,
   api: { buildSpot: async () => ({}) }, currentSpotRequest: () => ({ range_oop: 'AA', range_ip: 'KK' }), labCheckedFor: null, positionsReady: null,
   applyExportedSpot: ex => { sent.push(ex.name); }, applyExportedThreeWay: ex => { sent.push(ex.name); },
 };

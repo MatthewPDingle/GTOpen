@@ -1,12 +1,13 @@
-//! A lock that is set while a graphics card solves: the accuracy on show
-//! counts it, however late it comes. (Needs a card.)
+//! A lock that is set while a graphics card solves, NVIDIA's or a Mac's: the
+//! accuracy on show counts it, however late it comes. (Needs one of them;
+//! metal_tests.rs uses the spot and the helpers here.)
 use super::*;
 use solver::{warm::WARM_CLOCK, LockMode};
 
 const OOP: &str = "TT,99,88,77,AKs,AQs,AJs,KQs,QJs,JTs,T9s,98s,87s,AKo,AQo,KQo";
 const IP: &str = "QQ,JJ,TT,99,88,AKs,AQs,AJs,KQs,QJs,JTs,T9s,98s,87s,AKo,AQo,KQo";
 
-fn request(board: &str) -> SpotRequest {
+pub(crate) fn request(board: &str) -> SpotRequest {
     let street = || SizesRequest {
         bet: "50".into(),
         raise: "60".into(),
@@ -32,14 +33,14 @@ fn request(board: &str) -> SpotRequest {
     }
 }
 
-async fn build(state: &Arc<AppState>, board: &str) -> Arc<Mutex<Solver>> {
+pub(crate) async fn build(state: &Arc<AppState>, board: &str) -> Arc<Mutex<Solver>> {
     let req = request(board);
     let _ = build_spot(State(state.clone()), Json(req)).await.unwrap();
     let guard = lock_unpoisoned(&state.session);
     guard.as_ref().unwrap().solver.clone()
 }
 
-async fn start(state: &Arc<AppState>, target: f64, rounds: u32) {
+pub(crate) async fn start(state: &Arc<AppState>, target: f64, rounds: u32) {
     let req = SolveRequest {
         max_iterations: rounds,
         target_exploit_pct: target,
@@ -51,15 +52,15 @@ async fn start(state: &Arc<AppState>, target: f64, rounds: u32) {
     let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
 }
 
-fn status(state: &Arc<AppState>) -> StatusInfo {
+pub(crate) fn status(state: &Arc<AppState>) -> StatusInfo {
     lock_unpoisoned(&state.status).clone()
 }
 
-async fn pause() {
+pub(crate) async fn pause() {
     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
 }
 
-async fn end(state: &Arc<AppState>) -> StatusInfo {
+pub(crate) async fn end(state: &Arc<AppState>) -> StatusInfo {
     while status(state).state == "running" {
         pause().await;
     }
@@ -67,7 +68,7 @@ async fn end(state: &Arc<AppState>) -> StatusInfo {
 }
 
 /// The accuracy on show is that of the strategies the solve left.
-fn assert_shown_is_real(solver: &Arc<Mutex<Solver>>, st: &StatusInfo) {
+pub(crate) fn assert_shown_is_real(solver: &Arc<Mutex<Solver>>, st: &StatusInfo) {
     let s = lock_unpoisoned(solver);
     assert_eq!(s.iteration, st.iteration);
     let real = s.exploitability() / 60.0 * 100.0;
@@ -78,7 +79,7 @@ fn assert_shown_is_real(solver: &Arc<Mutex<Solver>>, st: &StatusInfo) {
     );
 }
 
-fn bets_little(solver: &Arc<Mutex<Solver>>) {
+pub(crate) fn bets_little(solver: &Arc<Mutex<Solver>>) {
     let freqs = vec![0.9, 0.1];
     lock_unpoisoned(solver)
         .lock_node(&[], LockMode::Range { freqs }, "x".into())
@@ -220,7 +221,7 @@ async fn stop_right_after(
         stop.store(true, Ordering::Relaxed);
     }
     let st = end(&state).await;
-    assert!(st.gpu && st.state == "stopped", "{}", st.gpu_note);
+    assert_eq!(st.state, "stopped", "{}", st.gpu_note);
     let far = learned(&solver);
     assert!(far > 0.3, "the first decision is played at random ({far})");
     assert!(lock_unpoisoned(&solver).iteration > 0);
@@ -233,16 +234,21 @@ async fn a_player_model_right_before_stop_keeps_the_solve() {
         s.lock_profile(1, &station(), Some(1)).unwrap();
     })
     .await;
+    assert!(st.gpu, "{}", st.gpu_note);
     assert_shown_is_real(&solver, &st);
 }
 
+/// (A Mac's GPU leaves such a solve to the processor.)
+#[cfg(feature = "gpu")]
 #[tokio::test]
 async fn a_trust_level_right_before_stop_keeps_the_solve() {
     let (solver, st) = stop_right_after(true, |s| s.set_trust(Some(0.5)).unwrap()).await;
+    assert!(st.gpu, "{}", st.gpu_note);
     assert_shown_is_real(&solver, &st);
 }
 
-/// (The accuracy is measured before the fit becomes a lock.)
+/// (A card measures the accuracy before the fit becomes a lock; a Mac's GPU
+/// leaves the solve to the processor.)
 #[tokio::test]
 async fn a_least_ev_loss_lock_right_before_stop_keeps_the_solve() {
     let _ = stop_right_after(false, |s| {
