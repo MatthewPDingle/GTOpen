@@ -221,6 +221,28 @@ fn low_memory_options(
     }
 }
 
+/// What [`GpuSolver::new_auto`] tries when the normal layout does not fit, in
+/// order: the numbers on the device, and the most first-layer cards a group
+/// may have. `small`: small numbers hold the solve. `grouped`: it may run in
+/// groups.
+fn auto_steps(
+    small: bool,
+    grouped: bool,
+) -> impl Iterator<Item = (Option<RiverMode>, Option<usize>)> {
+    let whole = Some(0);
+    let fewest = if grouped { None } else { whole };
+    [
+        (true, None, whole),
+        (small, Some(RiverMode::Exact16), fewest),
+        (grouped, None, fewest),
+        (small, Some(RiverMode::I8RegretU16Strat), fewest),
+        (small, Some(RiverMode::CompactU8Sqrt), fewest),
+    ]
+    .into_iter()
+    .filter(|step| step.0)
+    .map(|step| (step.1, step.2))
+}
+
 /// Whether `solver` can be solved in small numbers: its host arenas are the
 /// 16-bit ones that go to the card as they are, and no hand starts with more
 /// weight than a 16-bit reach holds.
@@ -244,6 +266,67 @@ pub fn estimate_low_memory_bytes(
         ..low_memory_options(None, Some(1))
     };
     estimate_hu_layout(spot, use_iso, &o).bytes.total()
+}
+
+/// [`estimate_low_memory_bytes`] for a solve that starts with play locked in
+/// it. That runs whole only, so it takes more. `read`: the player whose free
+/// play "trust the read" keeps beside the locked one. The locks themselves are
+/// not counted. CPU only: builds the plan, no CUDA.
+pub fn estimate_locked_bytes(
+    spot: &crate::game::Spot,
+    use_iso: bool,
+    storage: crate::store::Storage,
+    read: Option<usize>,
+) -> u64 {
+    let f32_store = storage == crate::store::Storage::F32;
+    let o = HuGpuOptions {
+        small: (!f32_store).then_some(RiverMode::CompactU8Sqrt),
+        // taken wherever they fit without the read player's copies
+        full_arenas: Some(f32_store && read.is_some()),
+        ..low_memory_options(None, Some(0))
+    };
+    whole_layout(spot, use_iso, &o, f32_store, read).total()
+}
+
+/// Device bytes of `spot` in the normal layout once [`GpuSolver::update_locks`]
+/// has added what "trust the read" keeps of player `read`. No budget is checked
+/// there: it goes into whatever memory is free, so the 512 MiB are not among
+/// them. The locks are not counted. CPU only: builds the plan, no CUDA.
+pub fn estimate_read_bytes(
+    spot: &crate::game::Spot,
+    use_iso: bool,
+    storage: crate::store::Storage,
+    read: usize,
+) -> u64 {
+    let f32_store = storage == crate::store::Storage::F32;
+    let o = HuGpuOptions {
+        terminal_scratch: Some(false),
+        full_arenas: Some(f32_store),
+        max_cards_per_group: Some(0),
+        ..Default::default()
+    };
+    whole_layout(spot, use_iso, &o, f32_store, Some(read)).total() - HEADROOM
+}
+
+/// What `spot` takes whole, laid out as `o` says, with the copies of "trust
+/// the read" for player `read`.
+fn whole_layout(
+    spot: &crate::game::Spot,
+    use_iso: bool,
+    o: &HuGpuOptions,
+    f32_store: bool,
+    read: Option<usize>,
+) -> HuGpuBytes {
+    let options = PlanOptions {
+        terminal_scratch: o.terminal_scratch == Some(true),
+        small: o.small_for(spot.tree.root_street),
+        clusters: None,
+    };
+    let plan = GpuPlan::build_with(spot, use_iso, &options);
+    match choose_layout(spot, &plan, o, u64::MAX, f32_store, false, read, None, 0) {
+        Ok(c) => c.bytes,
+        Err(n) => n.bytes,
+    }
 }
 
 /// The smallest budget [`GpuSolver::new_with_budget`] accepts for `spot`. For
@@ -952,20 +1035,10 @@ impl GpuSolver {
         if let Ok(gpu) = Self::normal(solver, budget_bytes, ready) {
             return Ok(gpu);
         }
-        let whole = Some(0);
         let grouped =
             solver.locks.is_empty() && !solver.has_fits() && solver.rnr_active().is_none();
-        let fewest = if grouped { None } else { whole };
-        let small = small_numbers_hold(solver);
-        let steps = [
-            (true, None, whole),
-            (small, Some(RiverMode::Exact16), fewest),
-            (grouped, None, fewest),
-            (small, Some(RiverMode::I8RegretU16Strat), fewest),
-            (small, Some(RiverMode::CompactU8Sqrt), fewest),
-        ];
         let mut refused = String::new();
-        for (_, small, cards) in steps.into_iter().filter(|step| step.0) {
+        for (small, cards) in auto_steps(small_numbers_hold(solver), grouped) {
             let o = HuGpuOptions {
                 small,
                 ..low_memory_options(Some(budget_bytes), cards)
@@ -3883,6 +3956,125 @@ mod tests {
                 assert!(fits(need), "{board}");
                 assert!(!fits(need - 1), "{board}");
             }
+        }
+    }
+
+    /// A few rounds, then a player model for the second player. What its locks
+    /// take on the card is returned.
+    fn lock_model(s: &mut Solver) -> u64 {
+        let folder = crate::query::PostflopStats {
+            contextual_betting: None,
+            cbet: [60.0, 55.0, 50.0],
+            fold_to_bet: [70.0, 70.0, 75.0],
+            fold_to_pot: None,
+            raise_bet: 0.0,
+            donk: 30.0,
+            lead: None,
+            stab: None,
+            bet_size: "min".into(),
+            bet_pct: None,
+        };
+        s.iterate();
+        s.iterate();
+        s.lock_profile(1, &folder, None).unwrap();
+        payload_bytes(s) - PAYLOAD_PLACEHOLDER
+    }
+
+    /// Whether `new_auto` finds room for `s` in `budget` once the normal
+    /// layout was refused: the checks of `with_options`, without the card.
+    fn low_memory_admits(s: &Solver, budget: u64) -> bool {
+        let locked = !s.locks.is_empty();
+        auto_steps(small_numbers_hold(s), !locked).any(|(small, cards)| {
+            let o = HuGpuOptions {
+                small,
+                ..low_memory_options(Some(budget), cards)
+            };
+            let options = PlanOptions {
+                terminal_scratch: true,
+                small: o.small_for(s.spot.tree.root_street),
+                clusters: None,
+            };
+            choose_layout(
+                &s.spot,
+                &GpuPlan::build_with(&s.spot, s.use_isomorphism, &options),
+                &o,
+                budget,
+                s.storage == crate::store::Storage::F32,
+                false,
+                s.rnr_active().map(|r| r.villain),
+                locked.then_some("node locks"),
+                payload_bytes(s) - PAYLOAD_PLACEHOLDER,
+            )
+            .is_ok()
+        })
+    }
+
+    /// `estimate_low_memory_bytes` and `estimate_locked_bytes` are the edge of
+    /// what `new_auto` takes, the second one without the locks (no CUDA: the
+    /// checks run before the card is touched).
+    #[test]
+    fn low_memory_estimates_are_the_least_budget_admitted() {
+        use crate::store::Storage;
+        for (board, storage) in [
+            ("KsQs2d", Storage::Compressed),
+            ("KsQs2dJd", Storage::Compressed),
+            ("KsQs2d", Storage::F32),
+        ] {
+            let spot = scratch_solver(board, 0.05).spot.clone();
+            let mut s = Solver::with_storage(spot.clone(), storage);
+            let edge = |s: &Solver, need: u64, what: &str| {
+                assert!(low_memory_admits(s, need), "{board} {storage:?} {what}");
+                let less = low_memory_admits(s, need - 1);
+                assert!(!less, "{board} {storage:?} {what}");
+            };
+            edge(&s, estimate_low_memory_bytes(&spot, true, storage), "free");
+            let need = |read| estimate_locked_bytes(&spot, true, storage, read);
+            let locks = lock_model(&mut s);
+            edge(&s, need(None) + locks, "a player model");
+            s.set_trust(Some(0.5)).unwrap();
+            edge(&s, need(Some(1)) + locks, "trust the read");
+        }
+    }
+
+    /// `estimate_read_bytes`: the normal layout, and the copies `update_locks`
+    /// makes of the read player's arenas and reaches.
+    #[test]
+    fn read_estimate_counts_the_copies_of_the_read_player() {
+        use crate::store::Storage;
+        let spot = scratch_solver("KsQs2d", 0.0).spot.clone();
+        for (storage, full) in [(Storage::F32, true), (Storage::Compressed, false)] {
+            let normal = HuGpuOptions {
+                terminal_scratch: Some(false),
+                full_arenas: Some(full),
+                ..Default::default()
+            };
+            let alone = estimate_hu_bytes(&spot, true, &normal).total() - HEADROOM;
+            let options = PlanOptions::default();
+            assert!(!options.terminal_scratch);
+            let mut plan = GpuPlan::build_with(&spot, true, &options);
+            if full {
+                plan.use_full_action_arenas(&spot);
+            }
+            let copies = plan.arena_words(1, 0) + plan.arena_words(1, 1) + plan.reach_words(1);
+            let need = estimate_read_bytes(&spot, true, storage, 1);
+            assert_eq!(need, alone + copies as u64 * 4, "{storage:?}");
+        }
+    }
+
+    /// The same on the card: what a normal solve holds after `update_locks`.
+    #[test]
+    fn read_estimate_matches_allocation() {
+        use crate::store::Storage;
+        let spot = scratch_solver("KsQs2d", 0.0).spot.clone();
+        for storage in [Storage::F32, Storage::Compressed] {
+            let mut s = Solver::with_storage(spot.clone(), storage);
+            let mut g = GpuSolver::new_with_budget(&s, u64::MAX).expect("test requires CUDA");
+            let locks = lock_model(&mut s);
+            s.set_trust(Some(0.5)).unwrap();
+            g.update_locks(&s).unwrap();
+            let held = g.device_bytes().total() - HEADROOM;
+            let need = estimate_read_bytes(&spot, true, storage, 1);
+            assert_eq!(held, need + locks, "{storage:?}");
         }
     }
 

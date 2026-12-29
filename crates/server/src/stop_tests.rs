@@ -46,6 +46,30 @@ async fn solve_until(state: &Arc<AppState>, iterations: u32) {
     }
 }
 
+/// SPEED is for the rounds of this solve, not for those a save brought along.
+#[tokio::test]
+async fn the_speed_leaves_out_the_rounds_of_the_solve_before() {
+    let (state, solver) = session();
+    lock_unpoisoned(&solver).iteration = 1_000_000;
+    let req = SolveRequest {
+        max_iterations: 10,
+        target_exploit_pct: 0.0,
+        check_every: Some(10),
+        algorithm: None,
+        trust: None,
+        sweep: None,
+    };
+    let _ = start_solve(State(state.clone()), Json(req)).await.unwrap();
+    while lock_unpoisoned(&state.status).state == "running" {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let st = lock_unpoisoned(&state.status).clone();
+    assert_eq!((&st.state[..], st.iteration), ("done", 1_000_010));
+    // (the clock of `elapsed_secs` starts a moment earlier)
+    let rounds = st.iters_per_sec * st.elapsed_secs;
+    assert!((9.9..100_000.0).contains(&rounds), "{rounds} rounds");
+}
+
 #[tokio::test]
 async fn stop_measures_what_the_solve_leaves() {
     let (state, solver) = session();
