@@ -98,8 +98,8 @@ solving: `pct`, `hands` (why the hands here are leftovers, or empty) and the
 `state` of the solve it belongs to, as in `/api/node`. `pct` is null while
 other work runs. `Look` measures in parts and lets go of the session between
 them, so Browse goes on; it ends when the browser hangs up or the solve
-changes. It costs about 10 ms on a turn, 2 to 5 s on a flop of 3.5 million
-nodes with four threads.
+changes. With four threads it takes about 10 ms on a turn and 1 to 2 s on a
+flop of 3.5 million nodes.
 
 `server/src/subgame_api.rs` uses the session's one worker and stop flag.
 The RAM check includes working data and mirrors. The card checks its plan
