@@ -1361,8 +1361,18 @@ mod tests {
         for &idx in s.locks.keys() {
             mask[idx as usize] = false;
         }
-        let game = Subgame::new(&mut s, &root, u64::MAX).unwrap();
+        let mut game = Subgame::new(&mut s, &root, u64::MAX).unwrap();
         assert_eq!(game.work.locks.len(), 3);
+        // from nothing too, the locks stand and what they hold is not written
+        game.clean = true;
+        let r = game
+            .solve(500, 0.05, Engine::Cpu, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        assert!(r.measurement.subtree_exploit_pct <= 0.05);
+        let undo = r.apply(&mut s).unwrap().unwrap();
+        identical_outside(&before, &s, &mask);
+        undo.restore(&mut s).unwrap();
+        identical_outside(&before, &s, &[]);
         let (m, undo) = refine(&mut s, &root, Engine::Cpu);
         assert!(m.subtree_exploit_pct <= 0.05);
         assert!((m.subtree_exploit_pct - independent_gap(&s, &root)).abs() < 1e-4);
