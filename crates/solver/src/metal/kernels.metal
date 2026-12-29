@@ -114,6 +114,11 @@ kernel void down_action(NODE_ARGS)
         }
         return;
     }
+    if (na == 1) { // one action: always played, nothing stored
+        device float* child = reach + (ulong)rsrc[kids[0]] * nh;
+        for (uint i = tid; i < nh; i += tn) child[i] = parent[i];
+        return;
+    }
     const float even = 1.f / (float)na;
     for (uint i = tid; i < nh; i += tn) {
         float sum = 0.f;
@@ -292,6 +297,15 @@ kernel void up_sum(NODE_ARGS)
     }
 }
 
+// A node with one action is worth what its child is worth. It has no entries in
+// the arenas, so nothing there may be read or written for it.
+static void single_value(constant Tables& t, uint kid, uint nh, device float* out,
+    uint tid, uint tn)
+{
+    device const float* value = t.cfv + (ulong)t.cfv_slot[kid] * t.nh_max;
+    for (uint i = tid; i < nh; i += tn) out[i] = value[i];
+}
+
 // A locked node plays its fixed strategy and learns nothing; a best response
 // cannot leave it either.
 static void locked_value(constant Tables& t, device const float* fixed,
@@ -320,6 +334,10 @@ kernel void up_learn(NODE_ARGS)
     device float* out = t.cfv + (ulong)t.cfv_slot[n] * t.nh_max;
     if (t.lock_off[n] >= 0) {
         locked_value(t, t.lock_sigma + t.lock_off[n], kids, na, nh, out, tid, tn);
+        return;
+    }
+    if (na == 1) {
+        single_value(t, kids[0], nh, out, tid, tn);
         return;
     }
     const float even = 1.f / (float)na;
@@ -354,6 +372,10 @@ kernel void up_eval(NODE_ARGS)
     device float* out = t.cfv + (ulong)t.cfv_slot[n] * t.nh_max;
     if (t.lock_off[n] >= 0) {
         locked_value(t, t.lock_sigma + t.lock_off[n], kids, na, nh, out, tid, tn);
+        return;
+    }
+    if (na == 1) {
+        single_value(t, kids[0], nh, out, tid, tn);
         return;
     }
     const float even = 1.f / (float)na;

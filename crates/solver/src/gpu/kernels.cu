@@ -120,6 +120,23 @@ extern "C" __global__ void down_action(
     int nh_a = actor == 0 ? nh0 : nh1;
     if (nh_a <= 0) return;
     const int na = node_na[n];
+    if (na == 1) {
+        u32 cs = node_children_start[n];
+        float* reach_a = actor == 0 ? reach0 : reach1;
+        const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
+        const float* parent_reach = reach_a + (u64)rsrc_a[n] * nh_a;
+        u32 dst_slot = rsrc_a[children[cs]];
+        long long loff = lock_off[n];
+        if (loff >= 0) {
+            const float* sig = lock_sigma + loff;
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                reach_a[(u64)dst_slot * nh_a + i] = parent_reach[i] * sig[i];
+        } else {
+            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
+                reach_a[(u64)dst_slot * nh_a + i] = parent_reach[i];
+        }
+        return;
+    }
     if (na == 2) down_action_impl<2>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 3) down_action_impl<3>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
     else if (na == 4) down_action_impl<4>(n, actor, nh_a, node_na, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, lock_off, lock_sigma, reach0, reach1);
@@ -530,6 +547,23 @@ extern "C" __global__ void up_action(
     if (blockIdx.x >= (u32)count) return;
     u32 n = nodes[start + blockIdx.x];
     const int na = node_na[n];
+    if (na == 1) {
+        u32 cs = node_children_start[n];
+        u32 cslot0 = cfv_slot[children[cs]];
+        float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+        if (node_player[n] == p) {
+            long long loff = lock_off[n];
+            if (loff >= 0) {
+                const float* sig = lock_sigma + loff;
+                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
+                return;
+            }
+        }
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+        return;
+    }
     // Compile-time common action counts keep working arrays in registers.
     // The generic implementation retains arbitrary action-menu support.
     if (na == 2) up_action_impl<2>(n, p, node_player, node_na, node_data_off, node_children_start, children, regrets_p, strat_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, nh_p, nh_max);
@@ -570,6 +604,21 @@ extern "C" __global__ void up_action_eval(
     int na = node_na[n];
     u32 cs = node_children_start[n];
     float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    if (na == 1) {
+        u32 cslot0 = cfv_slot[children[cs]];
+        if (node_player[n] == p) {
+            long long loff = lock_off[n];
+            if (loff >= 0) {
+                const float* sig = lock_sigma + loff;
+                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
+                return;
+            }
+        }
+        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+        return;
+    }
     bool small = na > 0 && na <= 8;
     if (small) {
         for (int a = threadIdx.x; a < na; a += blockDim.x) {
@@ -676,7 +725,7 @@ extern "C" __global__ void fit_apply(
     u32 n = fit_node[k];
     float* F = fit + (u64)k * FIT_STRIDE;
     int na = node_na[n];
-    if (na > FIT_NA) return;
+    if (na <= 1 || na > FIT_NA) return;
     u64 doff = node_data_off[n];
     u32 cs = node_children_start[n];
     const float* rp = reach_p_buf + (u64)rsrc_p[n] * nh_p;

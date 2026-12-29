@@ -11,6 +11,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 543).
 
+## 1.119.1 - 2026-12-29
+
+- Two-player solves after the flop take a little less memory, with the same answers. GTOpen no longer keeps numbers for a "decision" where a player can only check. A big flop needs 1 to 3% less memory and, on the processor, about 5% less time. Spots where the turn and river can only be checked shrink much more.
+- Where nobody can bet on a street, Browse goes straight to the next card instead of showing Check, Check.
+- Solves you saved before open and go on as they were. An older GTOpen cannot open solves saved by this version, and says so.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to loremcdmx, who built it (pull request 530).
+
 ## 1.119.0 - 2026-12-29
 
 - Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works in more spots. With three players, side pots and prizes included. After you locked hands: every lock stays as you set it, so the size a lock belongs to has to be in each menu (50+33). And with a player model on, two players only: the model answers each size at its own price, with Trust the read as you set it, and the sizes in the solve are solved again beside the others so that the rows compare. With three players, take the models off first.

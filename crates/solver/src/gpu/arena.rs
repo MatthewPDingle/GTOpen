@@ -5,7 +5,7 @@ use crate::device::driver::{CudaSlice, CudaStream};
 use rayon::prelude::*;
 
 use super::{e, plan::GpuPlan, small::SmallLayout, write_arena};
-use crate::{cfr::Solver, store::Store, tree::KIND_ACTION};
+use crate::{cfr::Solver, store::Store};
 
 struct ActiveBlock {
     node: u32,
@@ -118,9 +118,7 @@ impl ArenaLayout {
         let len = plan.arena_elements[p];
         let compact = len != solver.spot.tree.data_size[p] as usize
             || solver.spot.tree.nodes.iter().enumerate().any(|(i, n)| {
-                n.kind == KIND_ACTION
-                    && n.player as usize == p
-                    && plan.node_data_off[i] != n.data_offset
+                n.has_data() && n.player as usize == p && plan.node_data_off[i] != n.data_offset
             });
         let mut layout = Self {
             compact,
@@ -136,7 +134,7 @@ impl ArenaLayout {
             let nh = solver.spot.hands[p].len();
             let mut max_inactive = 0;
             for (i, node) in solver.spot.tree.nodes.iter().enumerate() {
-                if node.kind != KIND_ACTION || node.player as usize != p {
+                if !node.has_data() || node.player as usize != p {
                     continue;
                 }
                 let count = node.num_children as usize * nh;
@@ -266,7 +264,7 @@ impl ArenaLayout {
                 .par_iter()
                 .enumerate()
                 .for_each(|(i, node)| {
-                    if node.kind == KIND_ACTION && node.player as usize == p {
+                    if node.has_data() && node.player as usize == p {
                         let len = node.num_children as usize * nh;
                         unsafe {
                             store.read_f32(
@@ -392,7 +390,7 @@ impl ArenaLayout {
             }
             let nh = solver.spot.hands[p].len();
             for (i, node) in solver.spot.tree.nodes.iter().enumerate() {
-                if node.kind == KIND_ACTION && node.player as usize == p {
+                if node.has_data() && node.player as usize == p {
                     let len = node.num_children as usize * nh;
                     let off = node.data_offset as usize;
                     unsafe {

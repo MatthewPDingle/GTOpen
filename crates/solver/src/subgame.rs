@@ -92,12 +92,14 @@ impl Span {
         for n in &tree.nodes[nodes.clone()] {
             children += n.num_children as usize;
             if n.kind == KIND_ACTION {
-                let p = n.player as usize;
-                if size[p] == 0 {
-                    start[p] = n.data_offset as usize;
+                if n.has_data() {
+                    let p = n.player as usize;
+                    if size[p] == 0 {
+                        start[p] = n.data_offset as usize;
+                    }
+                    debug_assert_eq!(start[p] as u64 + size[p], n.data_offset);
+                    size[p] += n.num_children as u64 * spot.hands[p].len() as u64;
                 }
-                debug_assert_eq!(start[p] as u64 + size[p], n.data_offset);
-                size[p] += n.num_children as u64 * spot.hands[p].len() as u64;
                 actions += n.num_children as usize;
             }
         }
@@ -136,7 +138,9 @@ impl Span {
                 let first = n.actions_start as usize;
                 n.actions_start = actions.len() as u32;
                 actions.extend_from_slice(&parent.actions[first..][..count]);
-                n.data_offset -= self.start[n.player as usize] as u64;
+                if n.has_data() {
+                    n.data_offset -= self.start[n.player as usize] as u64;
+                }
             }
         }
         Tree {
@@ -356,7 +360,7 @@ impl Mirror<'_> {
         let a = &tree.nodes[src];
         let b = &self.parent.tree.nodes[dst];
         let rel = dst - out.span.nodes.start;
-        if a.kind == KIND_ACTION && !self.work.locks.contains_key(&(src as u32)) {
+        if a.has_data() && !self.work.locks.contains_key(&(src as u32)) {
             let p = a.player as usize;
             let map = &self.parent.hand_perm[p][self.k];
             let copy = |s: &Store, d: &mut Store| {
@@ -509,7 +513,7 @@ fn line_at(parent: &Solver, path: &[PathStep]) -> Result<(Vec<PathStep>, Walk), 
         return Err("a terminal node has no play to refine".into());
     }
     if parent.action_free_runout(root) {
-        return Err("no decisions remain after an all-in call".into());
+        return Err("no decisions remain from here on".into());
     }
     // A nonempty range on each side does not imply a compatible deal.
     // Look for a witness directly, without cancellation in blocker sums.
@@ -907,6 +911,9 @@ impl Refinement {
             let i = idx as usize;
             let j = game.span.nodes.start + i;
             let n = &game.work.spot.tree.nodes[i];
+            if !n.has_data() {
+                continue;
+            }
             let p = n.player as usize;
             let copy = |s: &Store, d: &mut Store| {
                 mapped(
@@ -1064,7 +1071,7 @@ mod tests {
         assert_eq!(before.has_preds(), after.has_preds());
         let mut compared = 0;
         for (i, n) in before.spot.tree.nodes.iter().enumerate() {
-            if n.kind != KIND_ACTION || except.get(i) == Some(&true) {
+            if !n.has_data() || except.get(i) == Some(&true) {
                 continue;
             }
             let p = n.player as usize;
@@ -1689,7 +1696,7 @@ mod tests {
         assert!(Subgame::new(&mut s, &[a(1), a(1)], u64::MAX)
             .err()
             .unwrap()
-            .contains("all-in"));
+            .contains("no decisions remain"));
         identical_outside(&before, &s, &[]);
     }
 

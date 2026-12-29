@@ -194,6 +194,16 @@ pub struct TreeConfig {
     /// numbering still matches the arenas on disk.
     #[serde(default)]
     pub carry_aggressor_through_checks: Option<bool>,
+    /// Arena/tree layout switch for save compatibility. Before this change,
+    /// single-action nodes (a forced check when OOP has no donk sizes, or a
+    /// check-down street) still reserved a row of regrets and strategy sums in
+    /// the arenas, and check-down remaining streets still built Check -> Check
+    /// action pairs under every runout card. New builds record `Some(false)`
+    /// (zero arena rows for single-action nodes, and check-down remaining
+    /// streets built as runout chains); saves from before load with `Some(true)`
+    /// so their stored arena offsets and `shape` continue to match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_action_rows: Option<bool>,
     /// Tournament payouts: terminals pay each player's ICM prize-equity
     /// change instead of chips (see `icm::postflop`). The tree is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +259,7 @@ impl Default for TreeConfig {
             add_allin: false,
             max_raises: default_max_raises(),
             carry_aggressor_through_checks: None,
+            single_action_rows: None,
             icm: None,
             side_gains: None,
             seven_deuce: None,
@@ -312,6 +323,10 @@ pub const KIND_CHANCE: u8 = 1;
 pub const KIND_TERM_FOLD: u8 = 2;
 pub const KIND_TERM_SHOWDOWN: u8 = 3;
 
+/// Sentinel `Node::data_offset` for action nodes with no regret/strategy rows
+/// (single-action decisions such as forced checks).
+pub const NO_DATA: u64 = u64::MAX;
+
 /// Compact node. Children / actions live in shared arenas in `Tree`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Node {
@@ -325,7 +340,8 @@ pub struct Node {
     pub children_start: u32,
     /// Action nodes: index into `Tree::actions` (num_children entries).
     pub actions_start: u32,
-    /// Action nodes: offset (in f32 elements) into the regret/strategy arenas.
+    /// Action nodes: offset (in f32 elements) into the regret/strategy arenas,
+    /// or [`NO_DATA`] when the node has only one action and stores no rows.
     pub data_offset: u64,
     /// Total contribution of each player when this node is reached.
     pub put: [f64; 2],
@@ -334,6 +350,14 @@ pub struct Node {
     pub t_win: f64,
     pub t_lose: f64,
     pub t_tie: f64,
+}
+
+impl Node {
+    /// Whether this node owns regret and strategy rows in the solver arenas.
+    #[inline]
+    pub fn has_data(&self) -> bool {
+        self.kind == KIND_ACTION && self.data_offset != NO_DATA
+    }
 }
 
 impl Tree {
@@ -919,8 +943,14 @@ impl<'a> TreeBuilder<'a> {
         self.actions.extend(actions.iter().copied());
 
         let me = st.to_act as usize;
-        let data_offset = self.data_size[me];
-        self.data_size[me] += (n as u64) * self.num_hands[me];
+        let keep_single = self.config.single_action_rows.unwrap_or(false);
+        let data_offset = if n > 1 || keep_single {
+            let off = self.data_size[me];
+            self.data_size[me] += (n as u64) * self.num_hands[me];
+            off
+        } else {
+            NO_DATA
+        };
 
         // Reserve the node before children so parents precede children.
         let node_idx = self.push_node(Node {
@@ -1011,6 +1041,57 @@ impl<'a> TreeBuilder<'a> {
         self.street_end(st.street, st.put, aggressor, false)
     }
 
+    /// Whether either player has any betting option on `start_street..=2`.
+    /// When false, every remaining street would only check down to showdown
+    /// with no real decisions, so `street_end` can build an action-free runout.
+    fn any_bet_possible_from(
+        &self,
+        start_street: u8,
+        put: [f64; 2],
+        mut aggressor: Option<u8>,
+    ) -> bool {
+        let half = self.config.starting_pot / 2.0;
+        let stack = (self.config.effective_stack - (put[0] - half))
+            .min(self.config.effective_stack - (put[1] - half));
+        if stack <= 1e-9 {
+            return false;
+        }
+        let pot = put[0] + put[1];
+        let has_bet = |list: &[BetSize], street: u8| {
+            list.iter().any(|size| match *size {
+                BetSize::PotPct(p) => p / 100.0 * pot > 1e-9,
+                BetSize::PrevMult(_) => false,
+                BetSize::AllIn => true,
+                BetSize::Geometric(n, most) => {
+                    geometric_to(n, most, street, 0.0, pot, stack) > 1e-9
+                }
+                BetSize::AllInUpTo(p) => allin_within(stack, p, pot),
+            })
+        };
+        for street in start_street..=2 {
+            let donking = street > self.first_street && aggressor == Some(IP);
+            let oop_sizing = self.sizing(OOP, street);
+            let oop_list = if donking {
+                &oop_sizing.donk
+            } else {
+                &oop_sizing.bet
+            };
+            if has_bet(oop_list, street)
+                || (self.config.add_allin && (!oop_list.is_empty() || !donking))
+            {
+                return true;
+            }
+            let ip_list = &self.sizing(IP, street).bet;
+            if has_bet(ip_list, street) || self.config.add_allin {
+                return true;
+            }
+            if !self.config.carry_aggressor_through_checks.unwrap_or(false) {
+                aggressor = None;
+            }
+        }
+        false
+    }
+
     /// Street is over: showdown, all-in runout, or next street chance node.
     fn street_end(
         &mut self,
@@ -1022,7 +1103,8 @@ impl<'a> TreeBuilder<'a> {
         if street == 2 {
             return Ok(self.showdown_node(2, put));
         }
-        if allin {
+        let keep_single = self.config.single_action_rows.unwrap_or(false);
+        if allin || (!keep_single && !self.any_bet_possible_from(street + 1, put, aggressor)) {
             // Runout: chance chain with no action until showdown.
             return self.runout_chance(street, put);
         }
