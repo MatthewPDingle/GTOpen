@@ -1170,7 +1170,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       [facts.context, modelLabel(rep.villain?.name), `${rep.flops.length} flops`, reportTimestamp(rep.created)]
         .filter(Boolean).join(' · ');
     if (three() && S.display === 'why') S.display = 'chart';
-    const menu = rows => (rows || []).map((s, i) => `${['F', 'T', 'R'][i]} ${s.bet}${s.raise ? ' / r' + s.raise : ''}`).join(' · ');
+    const menu = rows => (rows || []).map((s, i) => `${['F', 'T', 'R'][i]} ${s.bet || '—'}${s.raise ? ' / r' + s.raise : ''}`).join(' · ');
     const sz = !three() ? menu(rep.spot.oop) : !menusDiffer(rep.spot) ? menu(rep.spot.sizes)
       : seatMenus(rep.spot).map((rows, p) => `${posName(p)} ${menu(rows)}`).join(', ');
     const stacks = !three() ? rep.spot.effective_stack : new Set(rep.spot.stacks).size === 1 ? rep.spot.stacks[0] : rep.spot.stacks.join(' / ');

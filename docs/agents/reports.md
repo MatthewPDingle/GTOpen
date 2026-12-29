@@ -264,6 +264,10 @@ both share (`LineAcc<N>`).
   players: from 2% equity on), and the average leaves out flops without.
 - The file is written after every flop (two players: every eighth), since one
   flop can take minutes, and the open report follows it.
+- Sizes per player (`seat_sizes`) work too. The settings line, Compare and the
+  library name them by seat (`seat_sizes.js`).
+- In a CSV file every player has columns of their own. A flop's weight is that of
+  a player who is still in the hand: one who folded has none.
 - Refused with 400: `sweep`, `villain`, `why`. The page greys them, and
   Standard report sizes too: that menu makes about 23 GB of solver data at 100
   big blinds, so a three-player report uses SETUP's sizes.
@@ -274,8 +278,6 @@ both share (`LineAcc<N>`).
 - Reading a flop out is mostly the three-way equities. On a busy M1 Max with
   three threads: about 4 s for a small spot, 6 minutes for a 5.5 GB flop, where
   one round with its accuracy check took nearly 10.
-- The card part is compiled but was not run when this was written (a Mac
-  without a card): time it on the owner's computer.
 - Tests: `cargo test --release -p solver --lib multiway::report_tests`,
   `cargo test --release -p solver --test report_lines`,
   `cargo test --release -p server --test three_player_reports`,

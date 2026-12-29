@@ -5,11 +5,11 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 ## 1.117.0 - 2026-12-29
 
 - Three players: flop reports work. Set up a three-player spot, open REPORTS and press RUN REPORT. The report solves the spot on many flops, in the queue like any other, and shows for each flop and each kind of flop how often every action is played and the EV and equity of all three players. You can walk the hand action by action, onto the turn and river too, and open any flop in Browse.
-- Hand classes, Textures, Turn cards, In short and Compare work with three as well. A player who has folded shows a dash. A three-player report is compared with another three-player report.
-- It uses the bet sizes from SETUP: the standard report sizes make a three-player game too big for most computers. Keep the sizes few. Three players take much longer than two, above all without an NVIDIA card. Once the first flop is done the page says how much time is left, and STOP keeps the finished flops.
+- Hand classes, Textures, Turn cards, In short, Compare and the CSV files work with three as well. A player who has folded shows a dash. A three-player report is compared with another three-player report.
+- It uses the bet sizes from SETUP, also when each player has their own: the standard report sizes make a three-player game too big for most computers. Keep the sizes few. Three players take much longer than two, above all without an NVIDIA card. Once the first flop is done the page says how much time is left, and STOP keeps the finished flops.
 - Still for two players only: find the best bet size, player models and WHY.
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 543).
 
 ## 1.116.0 - 2026-12-29
 
