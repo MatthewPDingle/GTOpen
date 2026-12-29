@@ -38,6 +38,7 @@ import { estimateView } from './preflop_memory.js';
 import { SITE_SCENARIOS } from './preflop_sites.js';
 import { adaptiveFrom } from './model_defaults.js';
 import { statusChips as chipsFor, isStopping, runningLabel, endedLabel } from './preflop_status.js';
+import { actionKeys, pressed, walkByKeys } from './line_keys.js';
 
 // Same key as the Browse matrix (browse.js): fold blue, check/call green,
 // raises in the postflop bet reds — small / medium / large by size rank,
@@ -1053,6 +1054,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       switching = true;
       stopPolling(pollEpoch);
       ++refreshSeq;
+      walk.forget();
       lockBox.suspend();
       knownEmpty = false; // a lost reply can still mean the swap took place
       return await install(stamp || (legacy ? undefined : 'empty'));
@@ -1628,7 +1630,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.ribbon.addEventListener('scroll', updateRibbonScroll, { passive: true });
   // A click must not leave focus on the strip: the next key press of any kind would then draw its
   // focus outline around the whole ribbon, a second border outside the spot being viewed. Focus from
-  // the keyboard stays (the arrow keys scroll a long line).
+  // the keyboard stays (the arrow keys go along the line, and the strip follows).
   els.ribbon.addEventListener('mousedown', () => setTimeout(() => {
     if (document.activeElement === els.ribbon) els.ribbon.blur();
   }, 0));
@@ -1647,6 +1649,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function clearRightPanel() {
     ++refreshSeq;
+    walk.forget();
     lockBox.hide();
     previewBanner.classList.add('hidden');
     reachWarning.className = 'pfl-reach-warning hidden';
@@ -1665,6 +1668,45 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   }
 
   let refreshSeq = 0;
+
+  // The keys that walk the line, as in Browse (line_keys.js). `onScreen` is what the strip shows: when that
+  // is not what was asked for last, a decision is still on its way.
+  let onScreen = {};
+  const walk = walkByKeys({
+    shown: () => !!S.view && !!S.lineHist && !switching && els.ribbon.getClientRects().length > 0,
+    busy: () => onScreen.seq !== refreshSeq || onScreen.cursor !== S.cursor || onScreen.line !== S.lineP,
+    press: walkKey,
+  });
+  /** What a key does here, false when it does nothing. */
+  function walkKey(key) {
+    const at = S.cursor.length, h = S.lineHist[at];
+    // a seat the ready-made charts fold by itself has no decision to stop at
+    const next = (d, by) => { while (S.lineHist[d]?.forced) d += by; return d; };
+    let to;
+    if (key === 'Backspace' || key === 'ArrowLeft') to = next(at - 1, -1);
+    else if (key === 'ArrowRight') to = next(at + 1, 1);
+    else {
+      const k = h?.kind === 'action' ? actionKeys(h.actions).indexOf(key) : -1;
+      if (k < 0) return false;
+      if (h.chosen === k) to = next(at + 1, 1); // it is on the line: go along it
+      else {
+        S.lineP = [...S.lineP.slice(0, at), k];
+        to = at + 1;
+      }
+    }
+    if (to < 0 || to > S.lineP.length) return false;
+    S.cursor = S.lineP.slice(0, to);
+    refresh();
+    return true;
+  }
+  /** Draw what was read, then press the keys that waited for it. */
+  function drawNode() {
+    renderRibbon();
+    renderNode();
+    onScreen = { seq: refreshSeq, cursor: S.cursor, line: S.lineP };
+    walk.ready();
+  }
+
   // A status without a state has no game behind it.
   const lostTo = st => (st?.state ? 'other' : 'gone');
 
@@ -1771,8 +1813,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.lineHist = lineView ? formatPreflopView(lineView, JSON.parse(S.builtCfg || '{}')).history : S.view.history;
       lockBox.show(S.view, S.lineP, S.lineHist, actionColors(S.view.actions), list);
     } catch (e) { nodeFailed(seq, e); return; }
-    renderRibbon();
-    renderNode();
+    drawNode();
   }
 
   /** How the results name a seat: a straddling seat reads "UTG (str)".
@@ -1857,7 +1898,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       seg.appendChild(head);
       seg.dataset.tip = d === cursor
         ? ''
-        : 'Click to view this point (the line is kept).';
+        : 'Click to view this point (the line is kept). The keys ← and → go along the line.';
       if (unsolved) seg.dataset.tip = (seg.dataset.tip ? seg.dataset.tip + ' ' : '') +
         'Not solved: the line that leads here is one the solution almost never plays.';
       if (h.forced) {
@@ -1869,6 +1910,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         if (d !== cursor) { S.cursor = path; refresh(); }
       });
       if (h.kind === 'action') {
+        const keys = d === cursor && !h.forced ? actionKeys(h.actions) : [];
         h.actions.forEach((a, k) => {
           const chip = document.createElement('div');
           const rare = !canon.on && !h.strategy_note && !(a.freq >= RARE_STEP);
@@ -1890,6 +1932,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           else if (a.freq === 0) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
           else if (rare) chip.dataset.tip += ` The solution has all but dropped this action, so the spots after it are not solved. To study them, take this action and click "${HOW_LABEL}" beside the title.`;
           if (a.sizingHint) chip.dataset.tip += ` ${a.sizingHint}`;
+          if (keys[k]) chip.dataset.tip += ` Its key is ${keys[k]}.`;
           chip.addEventListener('click', (e) => {
             e.stopPropagation();
             if (seq !== refreshSeq || switching) return;
@@ -3163,7 +3206,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         e.preventDefault();
         strokeStart = true;
         paintClass(+cell.dataset.idx);
-      } else if (e.key === 'c' || e.key === 'C') {
+      } else if (pressed(e) === 'C') {
         pickUpHand(+cell.dataset.idx);
       } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
         e.preventDefault();
@@ -4082,8 +4125,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.view = formatPreflopView(view, cfg);
       S.lineHist = formatPreflopView(lineView, cfg).history;
     } catch (e) { nodeFailed(seq, e); return; }
-    renderRibbon();
-    renderNode();
+    drawNode();
   }
 
   function setSource(on) {

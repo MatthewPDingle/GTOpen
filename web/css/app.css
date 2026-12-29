@@ -919,6 +919,9 @@ textarea {
 #rep-context { margin: 6px 0 10px; color: var(--ink-dim); font-size: 12px; }
 .rep-settings { color: var(--ink-faint); margin-bottom: 10px; }
 .rep-settings summary { cursor: pointer; font-size: 11px; }
+/* over the free end of that line, so nothing below moves for it */
+.rep-settings-line { position: relative; }
+#rep-csv { position: absolute; top: -2px; right: 0; }
 #rep-subtitle { padding: 8px 0; line-height: 1.6; }
 .rep-display { margin: 8px 0; width: max-content; max-width: 100%; }
 .rep-display button { padding: 7px 14px; }
@@ -1441,13 +1444,20 @@ button.lb-go:hover { background: var(--panel2); }
   font-size: 10px; letter-spacing: .14em; color: #f5c542; border: 1px solid rgba(245,197,66,.6);
 }
 .hist-lock { font-style: normal; font-size: 9px; margin-left: 4px; }
-/* the arrow on an action tile: follow the action instead of filtering by it */
+/* the arrow on an action tile, with its key: follow the action instead of filtering by it. It and the tag
+   of a chosen tile float, so that a long name goes round them */
 .at-go {
-  position: absolute; top: 4px; right: 4px; width: 18px; height: 18px;
+  float: right; box-sizing: border-box; min-width: 18px; height: 18px; margin: -5px -7px 0 2px; padding: 0 2px;
   border-radius: 3px; background: rgba(0,0,0,.3); color: #fff;
-  font-size: 15px; line-height: 16px; text-align: center;
+  font-size: 15px; line-height: 16px; text-align: center; white-space: nowrap;
 }
+.at-go kbd { font: 500 10px var(--font-data); margin-right: 1px; opacity: .8; vertical-align: 1px; }
 .at-go:hover, .at-go:focus-visible { background: rgba(0,0,0,.6); outline: 1px solid #fff; }
+.at-badge {
+  float: right; margin: -2px 2px 3px 4px; padding: 2px 4px; border-radius: 2px; text-shadow: none;
+  background: #fff; color: #111; font: 9px/1 var(--font-disp); letter-spacing: .08em;
+}
+@media (hover: none) { .at-go kbd, .with-keyboard { display: none; } } /* a phone */
 
 /* node-lock panel */
 .lock-panel { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
@@ -1653,13 +1663,13 @@ button.lb-go:hover { background: var(--panel2); }
 }
 /* The bars can cover an inset outline. Draw over them, including at the
    outside edges of the grid. A keyboard pick keeps both rings. */
-#pfl-grid .cell.picked, #pfl-grid.pfl-pickable .cell:focus-visible { outline: none; }
-#pfl-grid .cell.picked::before, #pfl-grid.pfl-pickable .cell:focus-visible::before {
+#pfl-grid .cell.picked, #pfl-grid.pfl-pickable.keys .cell:focus { outline: none; }
+#pfl-grid .cell.picked::before, #pfl-grid.pfl-pickable.keys .cell:focus::before {
   content: ''; pointer-events: none; position: absolute; inset: 0; z-index: 1;
   border: 2px solid #f5c542;
 }
-#pfl-grid.pfl-pickable .cell:focus-visible:not(.picked)::before { border-color: white; }
-#pfl-grid.pfl-pickable .cell.picked:focus-visible::before { box-shadow: inset 0 0 0 1px white; }
+#pfl-grid.pfl-pickable.keys .cell:focus:not(.picked)::before { border-color: white; }
+#pfl-grid.pfl-pickable.keys .cell.picked:focus::before { box-shadow: inset 0 0 0 1px white; }
 #pfl-grid .cell.pfl-hand-locked::after {
   content: ''; position: absolute; top: 0; right: 0;
   border-top: 9px solid #f5c542; border-left: 9px solid transparent;
