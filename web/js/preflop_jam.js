@@ -42,6 +42,3 @@ export function scenarioJamPct(scenario) {
   if (scenario?.jamPct === undefined) return JAM_PCT_BEFORE;
   return jamPct(scenario.jamPct) ?? '';
 }
-
-/** Whether a saved scenario's rule is the form's (`cur` is the form). */
-export const sameJam = (scenario, cur) => scenarioJamPct(scenario) === scenarioJamPct(cur);

@@ -2729,7 +2729,8 @@ export class Browser {
     const cell = this.cells?.[0], sub = cell?.querySelector?.('.sub');
     if (!sub || !cell.clientWidth || !matchMedia('(max-width: 1500px)').matches) return Infinity;
     const { fontSize, paddingLeft } = getComputedStyle(sub);
-    return Math.floor((cell.clientWidth - parseFloat(paddingLeft)) / (0.6 * parseFloat(fontSize)));
+    // 0.48: the width of a letter in the font of these words (app.css)
+    return Math.floor((cell.clientWidth - parseFloat(paddingLeft)) / (0.48 * parseFloat(fontSize)));
   }
 
   /** "working out…" with a bar: under the grid and in the WHY tab. */
@@ -2889,13 +2890,14 @@ export class Browser {
         (range ? `<div class="why-sub why-range"><b>Range ${v.act}.</b> ${esc(rangeBetText(range, who, v))}</div>` : '')
       : `<div class="why-sub">${whoEsc} hardly ever ${v.does} this size here.</div>`;
     set(`<div class="why-wrap"><div class="why-head"><b>WHY ${whoEsc} ${v.head} HERE</b>` +
-      `<span>what each kind of hand gains by ${v.doing} instead of ${v.basing}</span>` +
+      // the "?" stays on the line of the last word
+      `<span>what each kind of hand gains by ${v.doing} instead of <span class="why-end">${v.basing} ` +
       `<button type="button" class="info-dot" data-tip-click data-tip="The split is exact: for every hand the gains and costs add up to what ${v.doing} earns it more than ${v.basing}, ` +
       `with the hand playing its best after either. A hand that does both earns the same either way: balance sets how often it ${v.does}. ` +
       `A kind of hand with fewer than two combos here gets no line.` +
       (why.aside ? ` ${whoEsc} hardly ever ${why.baseSolved && why.baseShare < 0.05 ? `${v.base}s` : `${v.does} this size`} here, so the solve never learned the play after it. ` +
         `WHY worked that play out on the side to get these numbers. Your solve is as it was.` : '') +
-      `">?</button></div>` +
+      `">?</button></span></span></div>` +
       all + rows + `</div>`);
   }
 

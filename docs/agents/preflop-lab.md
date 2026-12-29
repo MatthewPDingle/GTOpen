@@ -40,6 +40,19 @@ game). Config shape (see `PreflopConfig` in
   their rake: when one does, change its rows and say so in the change log.
   A table's own rules (an ante, a forced straddle) are best read off a
   screenshot of the lobby or table, not an old hand history.
+- Which scenario a game comes from (`syncScenarioSelection`, after a refresh and
+  LOAD): a game does not keep the name, and its settings come back written out (a
+  stack for every seat, the sizes an empty box stood for). So the games are
+  compared that two scenarios build (`scenarioGame` in
+  `web/js/preflop_scenarios.js`), not what is in their boxes. A new box of the form
+  goes into `scenarioConfig` as into `config()`. Some sites have tables with the
+  same numbers: then the list names the one picked or saved last on this browser
+  (`gtopen-pfl-scenario` in localStorage). A game with older flop values
+  reads "Older flop values: <scenario>" there, as an entry of its own: picking the
+  scenario is how to get today's values, and a list fires nothing for the entry
+  that is chosen already. `node tools/test_preflop_saved.mjs`
+  builds, saves and opens every built-in one, `node tools/test_preflop_scenarios.mjs`
+  has the rule.
 - Rake type (the form's "Rake type", `web/js/preflop_rake.js`,
   `node tools/test_preflop_rake.mjs`): No Flop, No Drop is the default
   (`no_flop_no_drop: true`); Full is `no_flop_no_drop: false` and rakes every
@@ -370,6 +383,17 @@ The pre-solved GTO charts and decisions with no strategy have no lock editor.
   includes HERO's temporary freezes. The save indicator and the lock list
   each belong to their own revision, even when a model reset leaves zero
   iterations.
+- SAVED OR NOT is the server's word (`crates/server/src/preflop_saved.rs`, server
+  level 63): `status` and `session` have `saved`, the name of the save that holds
+  the game exactly as it is now, or null. It goes by the revision, which every
+  solve, lock and change of the table moves on, not by the number of iterations: a
+  solve after a lock can end at the round the save was made at. And it goes by the
+  size and time of the file, so a save that was deleted or written over names no
+  game. `save` returns the name as the list has it ("a" over "A" is one file on
+  macOS and Windows). `status.opened` is true from `load` to the next solve. The
+  page takes the name from every status (`takeSaved`). It does not poll while
+  nothing runs, so it asks once when the user comes back to it (`lookAgain`).
+  Without the field (an older server) it goes by what it did itself.
   `locks_moved` keeps OLD SOLVE
   visible until a new answer is published. Strip comparisons use the line
   visible before the first pending edit and last only on this page.
