@@ -34,11 +34,13 @@ assert.equal(ask(run(0.2, 'done'), { busy: true }), 'never');
 // a new solve carries the last one's exploit_pct until its first check
 assert.equal(shownPct({ state: 'running', exploit_pct: 0.2, shown_pct: null, history: [] }), null);
 assert.equal(shownPct(null), null);
-// an older server does not say how accurate what it would hand out is, nor do four players: as before, nothing opens and no line stands there
+// an older server does not say how accurate what it would hand out is, nor do four players: as before, nothing opens
 const older = (pct, state = 'running') => ({ state, exploit_pct: pct, history: [{ iteration: 10, exploit_pct: pct }] });
 assert.equal(shownPct(older(1)), null);
 assert.deepEqual([ask(older(1)), ask(older(0.2, 'done'))], ['wait', 'never']);
-assert.equal(liveNote(older(1), 0.3, null) + liveNote(older(0.2, 'done'), 0.3, null, true), '');
+// four players: after REBUILD & SOLVE every hand still plays all its actions alike, and that stays up until the end
+assert.equal(liveNote(older(1), 0.3, null), 'The solve goes on. These numbers are from an earlier round and can still change; the final ones show when it is over.');
+assert.equal(liveNote(older(0.2, 'done'), 0.3, null, true), '');
 
 assert.equal(pctText(0.843), '0.84%');
 assert.equal(pctText(3.27), '3.3%');
@@ -92,7 +94,7 @@ const node = freq => ({
 });
 globalThis.document = {
   activeElement: null, scrollingElement: { scrollTop: 420, scrollLeft: 0 },
-  getElementById: () => ({ classList: { contains: () => true } }),
+  getElementById: () => ({ classList: { contains: () => true, add() {}, remove() {} } }),
 };
 const calls = [];
 const server = { node: () => node(0.7), status: { state: 'running', solves: 1 } };

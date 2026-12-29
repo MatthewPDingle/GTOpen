@@ -2,6 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.94.1 - 2026-12-29
+
+- Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
+- A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
+- Browse: after REBUILD & SOLVE the old spot is gone at once, and the new one shows as soon as it can be read. The old one used to stay on screen until the first accuracy check, and with four players until the solve was over.
+- Browse with four players: while the solve goes on, a line over the grid says that the numbers are from an earlier round.
+- The page opens after you switch between this GTOpen and an older one in another folder. The browser could mix the files of both, and the page then stayed half empty.
+- The page also works in a browser that is set to keep no site data. The scenario list and the cards in Setup stayed empty there, and buttons did nothing. What the page remembers then lasts until you refresh it.
+- An error message is shown in full. Long ones were cut short, often just before the part that says what to do. Every message now stays up for as long as it takes to read.
+- SPEED in Setup shows a number for every solve. It stayed empty for one that is done within a second, such as a river, and after a refresh of the page.
+- The SPOT line and the heading of a report say "tournament payouts" (and "and bounties") or "side game" when a spot was solved with them. Such a solve looked like one of a plain cash game.
+- Browse, node locking: the closed box says "K7s picked", not "K7S PICKED".
+- Postflop Reports on a phone: the button that turns the sort order around was partly outside the screen and made the page wider than the phone. It is back beside the sort menu.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 441).
+
 ## 1.94.0 - 2026-12-29
 
 - Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.

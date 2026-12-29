@@ -18,7 +18,8 @@ import { initBrowseBestSize } from './best_size.js';
 import { initTrust } from './trust.js';
 import { allinThresholdPercent, allinThresholdRequest } from './threshold.js';
 import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
-import { createPostflopSideGame, prizeLabel, sideFingerprint } from './postflop_side_game.js';
+import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js';
+import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
 import { writtenOver } from './file_name.js';
 import { initVersion } from './version.js';
@@ -433,6 +434,10 @@ async function applyExportedThreeWay(ex) {
   refreshSession();
 }
 
+/** The cards of a spot's board. A program may write them with spaces, commas
+ *  or in other letters ("Ks, 7H 2d"): the server takes all of these. */
+const boardCards = text => fourDeadCards(text || '').match(/.{2}/g) || [];
+
 /** Restore the fields that belong only to this player count. */
 function fillSeatFields(spot) {
   const n = spotPlayerCount(spot);
@@ -498,7 +503,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   syncSeatNames();
@@ -533,7 +538,7 @@ async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   postflopIcm.set(spot.icm || null);
   postflopSide.set(spot);
   if (spot.board) {
-    state.board = spot.board.match(/.{2}/g) || state.board;
+    state.board = boardCards(spot.board);
     renderBoardInput(); renderDeckPicker();
   }
   for (const who of ['oop', 'ip']) {
@@ -825,9 +830,10 @@ function spotFingerprint(req) {
   const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
   const sizes = a => (a || []).map(s =>
     [(s.bet || '').trim(), (s.raise || '').trim(), (s.donk || '').trim()]);
+  const board = boardCards(req.board).join('');
   if (isMultiway(req)) {
     return JSON.stringify([
-      req.ranges.length, req.board, req.dead || '', req.ranges,
+      req.ranges.length, board, req.dead || '', req.ranges,
       num(req.starting_pot), (req.stacks || []).map(num),
       num(req.rake_pct || 0), num(req.rake_cap || 0),
       num(req.allin_threshold), !!req.add_allin, +req.max_raises,
@@ -836,13 +842,16 @@ function spotFingerprint(req) {
       icmFingerprint(req.icm), sideFingerprint(req),
     ]);
   }
+  // The tree has no lead on the flop and none for IP. SETUP has no field for
+  // them, so a request that names sizes there is still what SETUP shows.
+  const leads = (rows, some) => rows.map(([bet, raise, donk], st) => [bet, raise, some && st ? donk : '']);
   return JSON.stringify([
-    req.board, req.range_oop, req.range_ip,
+    board, req.range_oop, req.range_ip,
     num(req.starting_pot), num(req.effective_stack),
     num(req.rake_pct), num(req.rake_cap),
     num(allinThresholdPercent(req.allin_threshold)),
     !!req.add_allin, +req.max_raises,
-    sizes(req.oop), sizes(req.ip),
+    leads(sizes(req.oop), true), leads(sizes(req.ip), false),
     icmFingerprint(req.icm), sideFingerprint(req),
   ]);
 }
@@ -974,7 +983,7 @@ function sizeSummary(spot) {
 function renderStripBoard(board) {
   const el = $('ss-board');
   el.replaceChildren();
-  const cards = (board || '').match(/.{2}/g) || [];
+  const cards = boardCards(board);
   if (!cards.length) {
     el.textContent = 'no board';
     return;
@@ -1003,7 +1012,7 @@ function renderStrip() {
   if (+spot.rake_pct > 0) {
     money.push(`rake ${+spot.rake_pct}%${+spot.rake_cap > 0 ? ` cap ${+spot.rake_cap}` : ''}`);
   }
-  if (prizeLabel(spot)) money.push(prizeLabel(spot));
+  if (extraLabel(spot)) money.push(extraLabel(spot));
   if (spot.dead) money.push(`dead ${spot.dead}`);
   $('ss-money').textContent = money.join(' · ');
   $('ss-sizes').textContent = sizeSummary(spot);
@@ -1195,8 +1204,10 @@ window.addEventListener('mouseup', scheduleSessionRefresh);
  *  reports' OPEN IN BROWSE build-then-solve. */
 /** `sure`: do not ask before discarding what is open (the caller's earlier
  *  build asked). `quiet`: a build the server refuses returns null and shows
- *  no error (the caller has another spot to try), and no toast on success. */
-async function buildTree({ quiet = false, sure = false } = {}) {
+ *  no error (the caller has another spot to try), and no toast on success.
+ *  `solving`: a solve follows, and the caller reads Browse once it has started
+ *  (the solve would wait for that read, which can take as long as a round). */
+async function buildTree({ quiet = false, sure = false, solving = false } = {}) {
   if (state.building || state.loading) return false;
   await positionsReady; // whether the request may carry the position names
   const cfg = currentSpotRequest();
@@ -1283,6 +1294,8 @@ async function buildTree({ quiet = false, sure = false } = {}) {
     refreshSession();
     updateIps({ state: 'ready' }); // not left to the status: SOLVE can start before it is back, and it is dropped then
     pollStatus();
+    // an open Browse page still shows a decision of the tree that is gone
+    if (!solving && $('view-browse').classList.contains('active')) browser.refresh();
     if (!quiet) toast('tree built');
     // building used to jump to the Solve tab; SOLVE is now on this page, so
     // only make sure it is in view (and leave Browse or Reports alone)
@@ -1331,9 +1344,8 @@ async function startSolve() {
   // SOLVE rebuilds first — buildTree carries the discard confirms — and a
   // refused or failed build aborts the solve.
   const cur = currentSpotRequest({ quiet: true });
-  if (!state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint) {
-    if (!await buildTree()) return;
-  }
+  const rebuild = !state.built || !cur || spotFingerprint(cur) !== state.builtFingerprint;
+  if (rebuild && !await buildTree({ solving: true })) return;
   try {
     await api.solve({
       max_iterations: +$('run-iters').value,
@@ -1355,6 +1367,8 @@ async function startSolve() {
   } catch (e) {
     reportError(e, startSolve);
   }
+  // SOLVE in the top bar, with Browse open: that is a decision of the tree that is gone
+  if (rebuild && $('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-solve').addEventListener('click', startSolve);
 
@@ -1415,18 +1429,22 @@ function maybeOpenBrowse(st) {
 function updateIps(st) {
   const el = $('ips-now');
   if (!el) return;
+  const text = rate => (rate >= 10 ? rate.toFixed(0) : rate.toFixed(1));
   if (st.state !== 'running') {
     ipsPrev = null; ipsEma = null;
-    // a finished solve keeps its last speed on show; a tree that has not been
-    // solved (just built or loaded) has none, so do not leave the old one up
+    // a tree that has not been solved (just built or loaded) has no speed, so
+    // do not leave the old one up
     if (!st.iteration || !(st.elapsed_secs > 0)) el.textContent = '—';
+    // the server's own count over the solve: a river is done before the page
+    // has looked twice, and a page that was opened later has not looked at all
+    else if (st.iters_per_sec > 0) el.textContent = text(st.iters_per_sec);
     return;
   }
   const now = performance.now();
   if (ipsPrev && st.iteration > ipsPrev.iter) {
     const inst = (st.iteration - ipsPrev.iter) / ((now - ipsPrev.t) / 1000);
     ipsEma = ipsEma == null ? inst : 0.7 * ipsEma + 0.3 * inst;
-    el.textContent = ipsEma >= 10 ? ipsEma.toFixed(0) : ipsEma.toFixed(1);
+    el.textContent = text(ipsEma);
   }
   if (!ipsPrev || st.iteration !== ipsPrev.iter) ipsPrev = { iter: st.iteration, t: now };
 }
@@ -2066,7 +2084,7 @@ async function openReportSpot(spot, board, steps = []) {
   toast(`report spot loaded on ${board} — building…`);
   // await the build directly (polling a client flag raced against in-flight
   // builds), then solve, then land in Browse
-  if (!await buildTree()) return;
+  if (!await buildTree({ solving: true })) return;
   startSolve();
   // land at the report's line on this flop (its action steps up to the
   // first card; the tree is browsable mid-solve)
@@ -2099,7 +2117,7 @@ async function handSpot({ spot, board, menus = [], steps = [], player, cell }) {
     const last = i === tries.length - 1;
     // a wider tree the server refuses (not enough memory) is no error: the
     // next one down is tried; only the first build asks before it discards
-    const ok = await buildTree({ quiet: !last, sure: i > 0 });
+    const ok = await buildTree({ quiet: !last, sure: i > 0, solving: true });
     if (ok === false) return;
     built = ok && (last || roomFor(state.treeInfo));
   }
@@ -2201,7 +2219,8 @@ if (lastSpot3) fillSeatFields(lastSpot3);
 if (lastSpot4) fillSeatFields(lastSpot4);
 if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
 
-// On refresh the loaded spot wins over local preferences, even mid-solve.
+// On refresh the loaded spot wins over local preferences, even mid-solve and
+// whoever built it: this browser, another one or a program.
 (async () => {
   let want = await api.detectSpot(await serverLevel);
   $('players-four').disabled = !hasFourPlayers();
@@ -2209,9 +2228,9 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
   const st = await api.status().catch(() => null);
   if (want === 2 && !st?.tree) want = lastPlayers === 4 && !hasFourPlayers() ? 2 : lastPlayers;
   if (want !== setupPlayers) setSetupPlayers(want);
+  const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
   if (want > 2) {
     const saved = want === 4 ? lastSpot4 : lastSpot3;
-    const held = st?.tree && spotPlayerCount(st.spot_request) === want ? st.spot_request : null;
     await rangesReady.catch(() => {});
     if (held || saved) {
       const ranges = want === 4 || (!!held && spotFingerprint(held) !== spotFingerprint(saved));
@@ -2219,12 +2238,14 @@ if (lastSpot) applySpotToSetup(lastSpot, { ranges: false }).catch(() => {});
       if (held && want === 4 && st.algorithm) $('run-four-algo').value = st.algorithm;
     } else if (want === 4) await fillFourRanges().catch(reportError);
   }
-  // the server's names for the two-player spot it holds win over the ones
-  // this browser remembered (they may have been typed somewhere else)
   await positionsReady;
-  const held2 = st?.spot_request && !isMultiway(st.spot_request) ? st.spot_request : null;
-  if (serverKeepsPositions && held2 && spotFingerprint(held2) === spotFingerprint(lastSpot)) {
-    setPositionFields(held2.positions);
+  if (want === 2 && held && spotFingerprint(held) !== spotFingerprint(lastSpot)) {
+    await rangesReady.catch(() => {}); // the starting ranges must not land on top
+    await applySpotToSetup(held).catch(e => reportError(e, null, 'SETUP not updated'));
+  } else if (want === 2 && held && serverKeepsPositions) {
+    // the server's names for the spot win over the ones this browser
+    // remembered (they may have been typed somewhere else)
+    setPositionFields(held.positions);
   }
   refreshSession();
   // initial status poll (startPolling reads at once)
