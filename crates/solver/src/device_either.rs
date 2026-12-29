@@ -59,7 +59,11 @@ pub mod nvrtc {
         Amd(amd::Ptx),
     }
 
-    either_error!(CompileError, String, amd::CompileError);
+    either_error!(
+        CompileError,
+        crate::gpu::programs::CompileError,
+        amd::CompileError
+    );
 
     pub fn compile_ptx_with_opts<S: AsRef<str>>(
         source: S,

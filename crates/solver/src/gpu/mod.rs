@@ -3025,13 +3025,18 @@ pub fn ensure_cuda() -> Result<(), String> {
             return Err("no NVIDIA GPU found".into());
         }
         if !programs::available() && !nvrtc_available() {
-            return Err(NVRTC_MISSING_ERR.into());
+            return Err(programs::missing().into());
         }
     }
     Ok(())
 }
 
-/// The card cannot be used only because NVRTC is not installed: NVIDIA's
+/// What the user of an installed GTOpen can do when its card programs are
+/// missing or damaged. (A copy built from the source needs NVRTC instead.)
+pub const INSTALL_AGAIN: &str = "GTOpen's files for this NVIDIA card are missing or damaged: \
+     installing GTOpen again repairs them (cards older than the GTX 750 cannot be used)";
+
+/// The card cannot be used only because nothing makes its programs: NVIDIA's
 /// driver is there. What the app then tells the user to do.
 pub fn only_nvrtc_missing() -> bool {
     #[cfg(feature = "gpu")]

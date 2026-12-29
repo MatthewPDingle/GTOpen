@@ -64,9 +64,11 @@ def copy_shipped_files(to):
 # each compiles for: cards of a family use the newest file that is not newer
 # than themselves. The older compiler says the same as the newest one for the
 # cards both know, in a form that drivers from 2024 take; the cards
-# from 120 on (RTX 50 series) need the newer one. See docs/agents/releases.md.
+# from 120 on (RTX 50 series) need the newer one. 50 is for the GTX 750 and
+# 900 series, 61 for the GTX 10 series, 75 for the GTX 16 and the RTX 20 to 40
+# series. See docs/agents/releases.md.
 NVRTC = [
-    ('12.4.127', 'a961b2f1d5f17b14867c619ceb99ef6fcec12e46612711bcec78eb05068a60ec', (61, 75)),
+    ('12.4.127', 'a961b2f1d5f17b14867c619ceb99ef6fcec12e46612711bcec78eb05068a60ec', (50, 61, 75)),
     ('12.8.93', '7a4b6b2904850fe78e0bd179c4b655c404d4bb799ef03ddc60804247099ae909', (120,)),
 ]
 

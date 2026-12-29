@@ -17,12 +17,16 @@ each feature as it is built. Both run the same server and page.
   16.2 s). The Mac app holds the program for Apple silicon and for Intel.
 - `web/`, the files at the top of `cache/`, `CHANGELOG.md` and the license: what
   Git tracks, never what else lies in a working copy.
-- Windows ships PTX in `cache/card-programs`. `installer/build.py` uses
-  NVRTC 12.4 for compute_61 and compute_75 and 12.8 for compute_120 (RTX 50).
-  Drivers from 2024 can read the older PTX. The driver selects machine code
-  from the newest compatible PTX. The compiler DLLs stay on the build machine.
-  Add new kernels to `gpu/programs.rs` and run `cargo test -p solver --lib
-  --features gpu gpu::programs::` before packaging.
+- On Windows, `cache/card-programs`: the programs the NVIDIA card runs, compiled
+  (PTX). `installer/build.py` makes them with NVIDIA's compiler (NVRTC) 12.4 for
+  the families 50 (GTX 750 and 900), 61 (GTX 10) and 75 (GTX 16, RTX 20 to 40)
+  and 12.8 for 120 (RTX 50); a card uses the newest that is not newer than
+  itself. PTX from 12.4 is read by drivers from early 2024. The compiler itself
+  does not ship. A new `.cu` file goes into the list in `gpu/programs.rs` (a test
+  that GitHub runs on every pull request asks for it), and it is compiled with no
+  option but the family: one with options of its own is not taken from the files.
+  To try an installed copy's way in a checkout: `GTOPEN_FILES` on a package's
+  folder and `SOLVER_NVRTC=0`, which leaves NVRTC out.
 - Nothing for AMD cards yet: the Windows servers are built with `gpu` alone. Built
   with `gpu,rocm` they would use whichever card is there, and AMD's driver brings
   all that is needed ([solving.md](solving.md#amd-cards)). Then every NVIDIA

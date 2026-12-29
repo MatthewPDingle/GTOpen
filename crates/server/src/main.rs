@@ -559,7 +559,7 @@ enum PfCard {
     Missing,
     /// NVIDIA's driver is there, its runtime compiler (NVRTC) is not.
     NoLibrary,
-    /// An AMD card that cannot be used, and why.
+    /// A card that is there but cannot be used, and why.
     Refused(String),
     /// What a solve may use right now and the card's size (MB).
     Ready { budget_mb: u64, total_mb: u64 },
@@ -587,7 +587,13 @@ fn pf_card() -> PfCard {
                 budget_mb: gpu_budget().0,
                 total_mb,
             },
-            None if solver::gpu::only_nvrtc_missing() => PfCard::NoLibrary,
+            None if solver::gpu::only_nvrtc_missing() => {
+                if solver::files::installed() {
+                    PfCard::Refused(solver::gpu::INSTALL_AGAIN.into())
+                } else {
+                    PfCard::NoLibrary
+                }
+            }
             None => PfCard::Missing,
         }
     }

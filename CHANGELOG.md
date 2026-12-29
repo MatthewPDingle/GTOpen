@@ -4,7 +4,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.121.2 - 2026-12-30
 
-- The Windows installer now includes precompiled NVIDIA programs so cards from the GTX 10 through RTX 40 series can use older drivers.
+- The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.
+- The installed GTOpen should work with older NVIDIA drivers on every card up to the RTX 40 series: from early 2024 on, where it used to take one from 2025. An RTX 50 card needs one from 2025 as before. If your card was left out because of its driver, tell us how it goes.
+- The first solve after you open the installed GTOpen starts a little sooner.
+- If the installed GTOpen's files for the card are missing or damaged, it says so and what helps: installing it again.
+- SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
+- Thanks to gag0712, who built it (pull request 564).
 
 ## 1.121.1 - 2026-12-29
 
