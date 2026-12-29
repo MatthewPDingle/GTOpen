@@ -144,12 +144,12 @@ fn split(
             let line = [&req.path[..], &[PathStep::Action { index }]].concat();
             if let Some(rare) = s.rare_step(&line).map_err(bad_request)? {
                 return Err(bad_request(format!(
-                    "Nothing after \"{}\" on the {} is solved: {} takes it only {:.1}% of the time. \
+                    "Nothing after \"{}\" on the {} is solved: {} takes it {} of the time. \
                      With three players WHY cannot explain what comes after it yet.",
                     rare.action,
                     ["flop", "turn", "river"][rare.street as usize],
                     s.seat_name(rare.player as usize),
-                    rare.share * 100.0
+                    crate::why::how_seldom(rare.share)
                 )));
             }
         }

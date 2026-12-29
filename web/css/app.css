@@ -2165,12 +2165,12 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 
 /* Flag rare branches without adding a separate study workflow. */
 /* A line the solution (almost) never plays is not solved (web/js/preflop_reach.js). */
-/* A warning icon above the chart; its tooltip holds the explanation. */
-.pfl-reach-warning { display: inline-flex; align-items: center; justify-content: center; flex: none;
+/* A warning icon above the chart, and in Browse's "Solve further" row; its tooltip holds the explanation. */
+.pfl-reach-warning, .sg-hands { display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 22px; height: 22px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: help; color: #c9b27a; }
-.pfl-reach-warning.unsolved { color: #e0a43a; }
-.pfl-reach-warning:hover { background: #e0a43a26; }
-.pfl-reach-warning:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.pfl-reach-warning.unsolved, .sg-hands { color: #e0a43a; }
+.pfl-reach-warning:hover, .sg-hands:hover { background: #e0a43a26; }
+.pfl-reach-warning:focus-visible, .sg-hands:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 /* "How to study this line": a link beside the warning icon opens the by-hand steps under it. */
 .pfl-study-open { flex: none; padding: 2px 7px; border: 1px solid #74603d; border-radius: 3px; background: #e0a43a14;
   color: #efca80; font: inherit; font-size: 11px; cursor: pointer; }
