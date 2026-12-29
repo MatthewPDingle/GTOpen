@@ -1124,6 +1124,8 @@ impl Arena {
 /// Fan subtrees across threads down to this depth; below it recursion is
 /// sequential (tasks get too small to be worth scheduling).
 const PAR_DEPTH: u32 = 7;
+/// Why a question about values has no answer when a stop cut it short.
+const STOPPED: &str = "stopped before the values were worked out";
 /// Regret-based pruning (Brown & Sandholm lineage): zero-mass actions'
 /// subtrees are skipped. The traverser's own dead actions still get a full
 /// refresh pass every PRUNE_REFRESH iterations so they can revive (DCFR's
@@ -1203,6 +1205,9 @@ pub struct PreflopSolver {
     /// within a fraction of an iteration instead of after a whole one.
     /// Once observed, the rest of that pass writes nothing (see `traverse`).
     stop_flag: Option<Arc<AtomicBool>>,
+    /// While a chart's EVs are worked out (`chart_evs`): says when something else
+    /// waits for the game. True stops the work like the stop flag does.
+    ev_waiter: Option<fn() -> bool>,
     /// Reuses inference across identical contexts without a 169-vector per node.
     /// Hard cap is 16,384 entries (33 MB vector payload); overflow stays correct
     /// by computing an uncached prediction. Old profiles allocate no entries.
@@ -1453,6 +1458,7 @@ impl PreflopSolver {
             icm: None,
             seven_deuce: None,
             stop_flag: None,
+            ev_waiter: None,
             contextual_cache: Default::default(),
             trust: None,
             pf_free: None,
@@ -3353,9 +3359,11 @@ impl PreflopSolver {
 
     #[inline]
     fn stop_requested(&self) -> bool {
-        self.stop_flag
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Relaxed))
+        self.ev_waiter.is_some_and(|wanted| wanted())
+            || self
+                .stop_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     pub fn iterate(&mut self) {
@@ -6512,6 +6520,37 @@ impl PreflopSolver {
         self.decision_values(node, &reaches, &mass, br_mode)
     }
 
+    /// What giving the hand up at `path`'s decision leaves each class, on the
+    /// scale of `values` (its `action_values`): the zero for a player who
+    /// reads them from the decision on. That is the fold where there is one. A
+    /// seat that can check for free gives up what it has put in. With payouts
+    /// or a side game that costs what the seat then ends with: nobody puts
+    /// more in, and each of the others takes the pot alike often, as Browse
+    /// counts it after the flop.
+    pub fn give_up_values(
+        &self,
+        path: &[usize],
+        values: &[Option<f32>],
+    ) -> Result<Vec<Option<f32>>, String> {
+        let (node, reaches) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        let p = nd.actor as usize;
+        let find = |node: usize, kind: &str| {
+            let actions = &self.nodes[node].actions;
+            actions.iter().position(|a| a.kind == kind)
+        };
+        if let Some(fold) = find(node, "fold") {
+            return Ok(values[fold * NUM_CLASSES..][..NUM_CLASSES].to_vec());
+        }
+        let mut end = node;
+        while let Some(a) = find(end, "check").or_else(|| find(end, "fold")) {
+            end = self.child(end, a);
+        }
+        let left = self.icm_pot_lost(end, p).unwrap_or(-nd.invested[p] as f32);
+        let paid = self.seven_deuce_given_up(end, p, &reaches);
+        Ok(paid.iter().map(|paid| Some(left - paid)).collect())
+    }
+
     const MIN_EV_MASS: f64 = 1e-12;
 
     // The reach mass of the other seats each class's value is scaled by
@@ -6555,7 +6594,7 @@ impl PreflopSolver {
                     },
                     0,
                 )
-                .ok_or("stopped before the values were worked out")?
+                .ok_or(STOPPED)?
                 .br
                 .expect("requested best-reply values");
             for h in 0..NUM_CLASSES {
