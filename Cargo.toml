@@ -6,7 +6,6 @@ members = ["crates/solver", "crates/server", "crates/desktop"]
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = "symbols"
 
 [profile.release.package."*"]
 opt-level = 3
