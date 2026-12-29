@@ -1,5 +1,7 @@
 # GTOpen
 
+**[gtopen.org](https://gtopen.org)**: a tour with pictures and a solved flop to try in your browser.
+
 An open-source GTO solver for no-limit hold'em that runs on your own machine. It solves heads-up postflop trees exactly, with node locking, aggregate flop reports, turn and river reports and a view that shows why each hand bets. It solves preflop for 2 to 9 players with rake, antes, straddles and ICM, and it checks the hands you played against the solve. Player models built from online hand histories cover the exploitative side.
 
 ![Browse: the button's strategy on Q♠T♥6♥ after the big blind checks, with the popup of 75s showing how often each combo takes each action and its EV](docs/screenshots/browse.png)
