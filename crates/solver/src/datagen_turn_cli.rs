@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use solver::{
     datagen::{self, ExampleInputs, JobHeader},
     datagen_mix::Book,
-    datagen_turn::{self, Deal, TurnInputs, TurnRecord},
+    datagen_turn::{self, Deal, TurnGap, TurnInputs, TurnRecord},
     Solver, Spot,
 };
 
@@ -23,11 +23,13 @@ use crate::{solve_quiet, WhenFull};
 /// average (a fraction of the pot, hands weighted by the ranges).
 const MAX_MEAN_TURN: f64 = 0.01;
 /// And this much of a range may be more than [`datagen_turn::FAR_OFF`] apart.
-/// There is no limit for a single hand: two versions of GTOpen solve at another
-/// pace and stop at other, equally good answers, in which one rare hand can be
-/// a fifth of the pot apart. That happens in 1 spot of 90, and it turned good
-/// uploads of 30 jobs down. In 800 spots no range was more than 4% far off.
+/// There is no limit for a single hand: a rare one is so small a part of a
+/// range that two good solves can price it a fifth of the pot apart.
 const MAX_FAR_TURN: f64 = 0.10;
+/// Closer than this on average, a re-solve clearly went the way the upload's
+/// did. Otherwise the spot is solved once more at the pace of the versions
+/// before 1.86.1 ([`solver::Algorithm::published`]), see [`gaps_to_uploads`].
+const SAME_WAY: f64 = 0.001;
 /// The ranges a flop solve leads to may differ from the upload by this much
 /// ([`datagen_turn::range_distance`]): half of a deal's ranges by less than
 /// the first, every one by less than the second.
@@ -170,6 +172,45 @@ fn solve_turns(
             .map(|s| solve_turn(s, target, max_iters, env, false))
             .collect()
     }
+}
+
+/// How far uploaded turn spots are from a re-solve. Versions of GTOpen solve
+/// at one of two paces and stop at other, equally good answers, which for one
+/// spot in several hundred are as far apart as a wrong solve would be. So a spot
+/// that does not come out close is solved at the older pace too, and the
+/// closer of the two counts.
+fn gaps_to_uploads(
+    uploads: &[&TurnRecord],
+    target: f64,
+    max_iters: u32,
+    env: &EnvOpts,
+) -> Result<Vec<TurnGap>, String> {
+    let solve = |which: &[&TurnRecord], env: &EnvOpts| -> Result<Vec<TurnGap>, String> {
+        let spots: Vec<TurnInputs> = which.iter().map(|r| r.inputs.clone()).collect();
+        let mine = solve_turns(&spots, target, max_iters, env)?;
+        Ok(which
+            .iter()
+            .zip(&mine)
+            .map(|(r, m)| datagen_turn::compare_turn_values(&r.inputs.range, &m.values, &r.values))
+            .collect())
+    };
+    let mut gaps = solve(uploads, env)?;
+    let apart: Vec<usize> = (0..gaps.len())
+        .filter(|&i| gaps[i].mean > SAME_WAY)
+        .collect();
+    let older = EnvOpts {
+        algo: env.algo.published(),
+        ..*env
+    };
+    if older.algo != env.algo {
+        let again: Vec<&TurnRecord> = apart.iter().map(|&i| uploads[i]).collect();
+        for (&i, gap) in apart.iter().zip(solve(&again, &older)?) {
+            if gap.mean < gaps[i].mean {
+                gaps[i] = gap;
+            }
+        }
+    }
+    Ok(gaps)
 }
 
 /// Solve a whole job of the turn mix `mix` into
@@ -505,17 +546,10 @@ pub fn verify_turn(file: &str, o: &Opts, env: &EnvOpts) -> ! {
                         picks.push(i);
                     }
                 }
-                let again: Vec<TurnInputs> =
-                    picks.iter().map(|&i| records[i].inputs.clone()).collect();
-                match solve_turns(&again, h.target_pct, h.max_iterations, env) {
-                    Ok(mine) => {
-                        for (&i, m) in picks.iter().zip(&mine) {
-                            let r = &records[i];
-                            let gap = datagen_turn::compare_turn_values(
-                                &r.inputs.range,
-                                &m.values,
-                                &r.values,
-                            );
+                let again: Vec<&TurnRecord> = picks.iter().map(|&i| &records[i]).collect();
+                match gaps_to_uploads(&again, h.target_pct, h.max_iterations, env) {
+                    Ok(gaps) => {
+                        for (&i, gap) in picks.iter().zip(&gaps) {
                             if gap.mean > MAX_MEAN_TURN || gap.far > MAX_FAR_TURN {
                                 errors.push(format!(
                                     "example {i}: re-solve differs (mean {:.4} pot, {:.1}% of a range far off)",

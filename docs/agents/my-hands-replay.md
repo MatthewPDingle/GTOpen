@@ -158,7 +158,10 @@ so the sum says nothing about one range), the equity is against
 both ranges and the row names both, a bluff has to get two folds and
 `d.folds[a]` is how often both do, a hand with no pair counts as a bluff
 under a third of the equity, and EQR claims "no betting left" only on the
-river with nobody behind (`moneyAt(...).behind`).
+river with nobody behind (`moneyAt(...).behind`) and no opponent all-in for
+less (`sidePot`): equity against both players does not price the side pot,
+so EQR is over 100% before rake and has a tip of its own (`TIPS.eqrSide`).
+Before the river the betting to come stays the reason given.
 
 ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
 all-in the solve makes 0% of the time: "I still would have liked to see my

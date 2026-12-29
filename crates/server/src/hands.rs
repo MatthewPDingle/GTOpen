@@ -1153,26 +1153,34 @@ const CARD_FLOOR_MB: u64 = 2_000;
 /// plenty of room: when it still fails, the card is at fault, not the flop.
 const ROOMY: f64 = 0.6;
 
+/// Memory a flop needs, in tenths of a GB. It is rounded up and `gb_free`
+/// down, so a flop that just does not fit never reads "needs 9 GB, 9 GB free".
+fn gb_needed(mb: f64) -> String {
+    format!("{:.1} GB", (mb / 100.0).ceil() / 10.0)
+}
+
+/// Memory that is free, the other half of `gb_needed`.
+fn gb_free(mb: f64) -> String {
+    format!("{:.1} GB", (mb / 100.0).floor() / 10.0)
+}
+
 /// `gpu_only`, and the card did not solve a flop of about `need_mb`: is it
 /// the flop (too big for what is free on the card now: leave it out, the run
 /// goes on) or the card (full, or its driver has stopped: end the run and
 /// say so)? A run that went on with a card that cannot be used would leave
 /// out every flop.
 fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
-    let gb = |mb: f64| {
-        if mb < 950.0 {
-            format!("{:.1} GB", mb / 1000.0)
-        } else {
-            format!("{:.0} GB", mb / 1000.0)
-        }
-    };
     let Some((free, total)) = card else {
         return JobErr::NoCard(match card_trouble() {
             Some(why) => format!("The graphics card cannot be used: {why}."),
             None => "No graphics card is answering.".into(),
         });
     };
-    let room = format!("{} of its {} are free", gb(free as f64), gb(total as f64));
+    let room = format!(
+        "{} of its {:.0} GB are free",
+        gb_free(free as f64),
+        total as f64 / 1000.0
+    );
     if free < CARD_FLOOR_MB {
         return JobErr::NoCard(format!(
             "The graphics card has no room for a flop ({room})."
@@ -1181,12 +1189,12 @@ fn card_verdict(need_mb: f64, card: Option<(u64, u64)>, why: &str) -> JobErr {
     if need_mb < ROOMY * free as f64 {
         return JobErr::NoCard(format!(
             "The graphics card could not take a flop of about {} ({room}; {why}).",
-            gb(need_mb)
+            gb_needed(need_mb)
         ));
     }
     JobErr::Left(format!(
         "This flop needs about {} on the graphics card, and {room}.",
-        gb(need_mb)
+        gb_needed(need_mb)
     ))
 }
 
@@ -2668,8 +2676,15 @@ mod tests {
         match card_verdict(40_000.0, Some((30_000, 32_000)), "x") {
             JobErr::Left(why) => assert_eq!(
                 why,
-                "This flop needs about 40 GB on the graphics card, and 30 GB of its 32 GB are free."
+                "This flop needs about 40.0 GB on the graphics card, and 30.0 GB of its 32 GB are free."
             ),
+            _ => panic!("a flop bigger than the card is left out"),
+        }
+        // just too big: the two amounts never read the same
+        match card_verdict(30_040.0, Some((30_000, 32_000)), "x") {
+            JobErr::Left(why) => {
+                assert!(why.contains("30.1 GB") && why.contains("30.0 GB"), "{why}")
+            }
             _ => panic!("a flop bigger than the card is left out"),
         }
         // it would fit the card, but not what other programs leave free now
@@ -2694,7 +2709,7 @@ mod tests {
         match card_verdict(6_000.0, Some((22_000, 32_000)), "driver error") {
             JobErr::NoCard(why) => assert_eq!(
                 why,
-                "The graphics card could not take a flop of about 6 GB (22 GB of its 32 GB are free; driver error)."
+                "The graphics card could not take a flop of about 6.0 GB (22.0 GB of its 32 GB are free; driver error)."
             ),
             _ => panic!("a small flop that fails on a roomy card ends the run"),
         }

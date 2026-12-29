@@ -3992,6 +3992,39 @@ mod tests {
         );
     }
 
+    /// The players have different sizes, one of them no bets at all.
+    fn menu_per_seat() -> Arc<MwSpot> {
+        let mut c = spot("Ks9d4c7h", [60.0; 3], "50", "a", 0.0).config.clone();
+        for street in &mut c.tree.sizing[1] {
+            street.bet = parse_sizes("33 100").unwrap();
+            street.raise = parse_sizes("3x").unwrap();
+        }
+        for street in &mut c.tree.sizing[2] {
+            street.bet = Vec::new();
+        }
+        assert!(c.tree.shared_sizing().is_none());
+        Arc::new(MwSpot::new(c).unwrap())
+    }
+
+    #[test]
+    #[ignore = "needs a CUDA device"]
+    fn gpu_matches_cpu_menu_per_seat() {
+        check(menu_per_seat(), Algorithm::Dcfr, 8);
+    }
+
+    /// The memory figures follow each player's own sizes (no card needed).
+    #[test]
+    fn estimates_follow_the_sizes_of_each_seat() {
+        let of = |sp: &MwSpot| estimate_with_small(sp, Algorithm::Dcfr);
+        let apart = menu_per_seat();
+        let mut c = apart.config.clone();
+        c.tree.sizing[1][2].bet.pop();
+        let fewer = MwSpot::new(c).unwrap();
+        let (a, b) = (of(&apart), of(&fewer));
+        assert!(b.0 > 0 && b.2 > 0);
+        assert!(b.0 < a.0, "{b:?} against {a:?}");
+    }
+
     #[test]
     #[ignore = "needs a graphics card"]
     fn gpu_matches_cpu_icm_turn() {

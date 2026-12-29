@@ -1,7 +1,7 @@
 // App bootstrap: tabs, the Setup/Solve Postflop page, browser wiring.
 
 import { api, toast, normalizeError, spotPlayers, isThreeWay, spotPlayerCount, isMultiway, hasFourPlayers } from './api.js';
-import { createFourSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
+import { createSeatSizing, fourDeadCards, fourTreeText, watchFourEstimate, renderFourResults } from './four_players.js';
 import { RangeEditor } from './range_editor.js';
 import { initRangeCopy, toRoom } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
@@ -26,6 +26,7 @@ import { writtenOver } from './file_name.js';
 import { initUpdate, initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions, THREE_SEATS as SEAT_DEFAULTS } from './positions.js';
+import { SEAT_SIZES_LEVEL, menusDiffer, seatMenus, sizeFields } from './seat_sizes.js';
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
 import { solveLeft, LEFT_TIP } from './time_left.js';
@@ -52,6 +53,22 @@ const positionsReady = versionInfo.then(info => {
 const serverLevel = versionInfo.then(info => info?.server_level ?? 0);
 let serverShares = false;
 serverLevel.then(lv => { serverShares = lv >= SHARE_LEVEL; });
+const SEAT_SIZES_OLD = 'Separate sizes for three players need the newest GTOpen. Close GTOpen and start it again (it rebuilds itself), then refresh this page.';
+// A server that is older has no sizes per player: the box cannot be ticked
+// there. A spot from this browser may have ticked it, and then it can still be
+// unticked.
+let seatSizesOld = false;
+function lockSeatSizes() {
+  const box = $('three-seat-sizes');
+  box.disabled = seatSizesOld && !box.checked;
+}
+$('three-seat-sizes').addEventListener('change', lockSeatSizes);
+serverLevel.then(lv => {
+  seatSizesOld = lv < SEAT_SIZES_LEVEL;
+  if (!seatSizesOld) return;
+  $('three-seat-sizes').parentElement.dataset.tip = SEAT_SIZES_OLD;
+  lockSeatSizes();
+});
 initShare({
   els: {
     item: $('share-item'), label: $('share-label'), light: $('share-light'), note: $('share-note'),
@@ -199,7 +216,7 @@ function syncSeatNames() {
     const tab = document.querySelector(`.rtab[data-player="${firstSlot(setupPlayers) + i}"]`);
     if (tab && tab.textContent !== name) tab.textContent = name;
   });
-  if (setupPlayers === 4) fourSizing.showNames();
+  if (setupPlayers > 2) seatSizing[setupPlayers].showNames();
   postflopIcm.showNames();
   postflopSide.refresh();
 }
@@ -498,16 +515,14 @@ function fillSeatFields(spot) {
   if (n === 4) {
     $('cfg-dead').value = spot.dead || '';
     $('run-four-algo').value = spot.algorithm === 'pcfr+' ? 'pcfr+' : 'dcfr';
-    fourSizing.set(spot.sizes || []);
+    seatSizing[4].set(spot.sizes || []);
     return;
   }
-  (spot.sizes || []).forEach((sz, st) => {
-    for (const kind of ['bet', 'raise']) {
-      const input = document.querySelector(
-        `#sizes-body input[data-who="all"][data-kind="${kind}"][data-street="${st}"]`);
-      if (input && sz[kind] != null) input.value = sz[kind];
-    }
-  });
+  if (spot.seat_sizes || spot.sizes?.length) {
+    const menus = seatMenus(spot);
+    seatSizing[3].set(menusDiffer(spot) ? menus : menus[0]);
+    lockSeatSizes();
+  }
 }
 
 // A checkpoint can have exact combo weights or use a different shorthand.
@@ -624,27 +639,23 @@ const lastSpot4 = lastBuilt(4);
 // starting ranges: the last-built spot's when present — a rebuild after a
 // reload must solve what the user configured, not the demo — else demo
 // defaults so the app is usable immediately
-const rangesReady = editor.setWeightsFromText(lastSpot && lastSpot.range_oop ? lastSpot.range_oop :
-  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
-  { saved: !!lastSpot?.range_oop }
-).then(() => {
-  editor.setPlayer(1);
-  document.querySelectorAll('.rtab').forEach(x =>
-    x.classList.toggle('active', x.dataset.player === '1'));
-  return editor.setWeightsFromText(lastSpot && lastSpot.range_ip ? lastSpot.range_ip :
-    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
-    { saved: !!lastSpot?.range_ip });
-}).then(() => {
-  editor.setPlayer(0);
-  document.querySelectorAll('.rtab').forEach(x =>
-    x.classList.toggle('active', x.dataset.player === '0'));
-  // the three-player ranges: the last-built ones, else the demo defaults
-  return Promise.all([0, 1, 2].map(i =>
-    editor.setRangeText(THREE_SLOT + i, lastSpot3?.ranges?.[i] || THREE_RANGES[i], { saved: !!lastSpot3?.ranges?.[i] }).catch(() => {})));
-}).then(() => {
+const rangesReady = (async () => {
+  // Parse each spot as a unit. A broken range must not leave a mixture of
+  // saved and demo hands or prevent another table size from loading.
+  const failed = [];
+  const restore = (n, texts, saved) => putRanges(firstSlot(n), texts, { saved }).catch(error => failed.push({ n, error }));
+  await Promise.all([
+    restore(2, lastSpot ? [lastSpot.range_oop, lastSpot.range_ip] : [
+      '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
+      '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
+    ], !!lastSpot),
+    restore(3, lastSpot3 ? Array.from({ length: 3 }, (_, i) => lastSpot3.ranges?.[i]) : THREE_RANGES, !!lastSpot3),
+  ]);
+  // one message for all of them, because the error bar shows only the last one
+  if (failed.length) reportError(failed[0].error, null, `Could not restore the ranges for ${failed.map(f => f.n).sort().join(' and ')} players`);
   if (setupPlayers > 2 && editor.player < THREE_SLOT) selectRangeTab(firstSlot(setupPlayers));
   refreshSession();
-});
+})();
 
 // ---------------------------------------------------------------------------
 // Board picker
@@ -750,7 +761,12 @@ function buildSizesTable() {
   }
 }
 buildSizesTable();
-const fourSizing = createFourSizing($('sizes-body'), $('four-seat-sizes'), () => seatNames(4));
+const seatSizing = {
+  3: createSeatSizing($('sizes-body'), $('three-seat-sizes'), () => seatNames(3), 3),
+  4: createSeatSizing($('sizes-body'), $('four-seat-sizes'), () => seatNames(4), 4),
+};
+/** The size fields of a request for three or four players. */
+const multiwaySizes = () => (setupPlayers === 4 ? { sizes: seatSizing[4].read() } : sizeFields(seatSizing[3].read()));
 
 function collectSizes(who) {
   const out = [];
@@ -843,8 +859,7 @@ function currentSpotRequest({ quiet = false } = {}) {
       ranges: Array.from({ length: setupPlayers }, (_, i) => rangeFor(i)),
       starting_pot: +$('cfg-pot').value,
       stacks: stacks(),
-      sizes: setupPlayers === 4 ? fourSizing.read()
-        : collectSizes('all').map(({ bet, raise }) => ({ bet, raise })),
+      ...multiwaySizes(),
       rake_pct: +$('cfg-rake').value,
       rake_cap: +$('cfg-rakecap').value,
       max_raises: +seatField('maxraises').value,
@@ -896,7 +911,7 @@ function spotFingerprint(req) {
       num(req.starting_pot), (req.stacks || []).map(num),
       num(req.rake_pct || 0), num(req.rake_cap || 0),
       num(req.allin_threshold), !!req.add_allin, +req.max_raises,
-      Array.isArray(req.sizes?.[0]) ? req.sizes.map(sizes) : sizes(req.sizes),
+      seatMenus(req).map(sizes),
       cleanSeats(req.seats, req.ranges.length),
       icmFingerprint(req.icm), sideFingerprint(req),
     ]);
@@ -995,7 +1010,7 @@ function stripSource() {
     ...(setupPlayers > 2 ? {
       ranges: Array(setupPlayers).fill(''),
       stacks: stacks(),
-      sizes: setupPlayers === 4 ? fourSizing.read() : collectSizes('all'),
+      ...multiwaySizes(),
       max_raises: +seatField('maxraises').value,
       seats: seatNames(),
     } : {
@@ -1017,9 +1032,10 @@ function sizeSeq(rows, kind) {
 
 function sizeSummary(spot) {
   if (isMultiway(spot)) {
-    const separate = Array.isArray(spot.sizes?.[0]);
-    const bets = !separate && sizeSeq(spot.sizes, 'bet');
-    const raises = !separate && sizeSeq(spot.sizes, 'raise');
+    const separate = menusDiffer(spot);
+    const [menu] = seatMenus(spot);
+    const bets = !separate && sizeSeq(menu, 'bet');
+    const raises = !separate && sizeSeq(menu, 'raise');
     const n = +spot.max_raises;
     return [separate && 'sizes by seat', bets && `bet ${bets}`, raises && `raise ${raises}`,
       Number.isFinite(n) && `max ${n} raise${n === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
@@ -1291,6 +1307,7 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
   if (multi) {
     const empty = cfg.ranges.findIndex(r => !r);
     if (empty >= 0) { reportError(new Error(`${cfg.seats[empty]} range is empty`)); return false; }
+    if (cfg.seat_sizes && await serverLevel < SEAT_SIZES_LEVEL) { reportError(new Error(SEAT_SIZES_OLD)); return false; }
   } else {
     if (!cfg.range_oop) { reportError(new Error('OOP range is empty')); return false; }
     if (!cfg.range_ip) { reportError(new Error('IP range is empty')); return false; }
@@ -1341,7 +1358,8 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
     state.running = false; // the server reset its session to "ready"
     state.builtFingerprint = spotFingerprint(cfg); // what the tree now solves
     state.builtSpot = cfg;
-    editor.settle(); // a range that undo brought back belongs to this spot now
+    const players = spotPlayerCount(cfg);
+    editor.settle(firstSlot(players), players); // only the ranges used by this tree
     browser.reset(); // new tree: drop any stale browse line
     // Preflop context for Browse (position labels + ribbon prefix) comes from
     // the last Preflop Lab export — but only while SETUP still matches it. A
@@ -2137,9 +2155,9 @@ const preflopLab = initPreflopLab({
     build: $('pfl-build'), solve: $('pfl-solve'), stop: $('pfl-stopbtn'),
     prog: $('pfl-prog'),
     buildInfo: $('pfl-buildinfo'), status: $('pfl-status'),
-    ribbon: $('pfl-ribbon'), nodeTitle: $('pfl-nodetitle'),
+    ribbon: $('pfl-ribbon'), nodeTitle: $('pfl-nodetitle'), nodeEvidence: $('pfl-node-evidence'),
     ribbonLeft: $('pfl-ribbon-left'), ribbonRight: $('pfl-ribbon-right'),
-    seats: $('pfl-seats'), rangeSeg: $('pfl-rangeseg'), grid: $('pfl-grid'),
+    rangeSeg: $('pfl-rangeseg'), grid: $('pfl-grid'),
     lockPanel: $('pfl-lock-panel'), locks: $('pfl-locks'), stale: $('pfl-stale'),
     legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), empty: $('pfl-empty'), exportBtn: $('pfl-export'),
     source: $('pfl-source'), sourceHint: $('pfl-source-hint'), canonBox: $('pfl-canon'), canonGame: $('pfl-canon-game'),

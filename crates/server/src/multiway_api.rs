@@ -32,7 +32,7 @@ use solver::{
     },
     query::{ExploitView, LockMode, PathStep, PostflopPotType, PostflopStats},
     store::Storage,
-    tree::{parse_sizes, StreetSizing},
+    tree::{parse_sizes, BetSize, StreetSizing},
     LockHistoryView,
 };
 
@@ -242,8 +242,13 @@ pub struct MwSpotRequest {
     starting_pot: f64,
     stacks: [f64; NP],
     /// Flop, turn and river sizes (rows for streets before the board's are
-    /// ignored), shared by all three players.
-    sizes: Vec<SizeRow>,
+    /// ignored), shared by all three players. Left out when `seat_sizes` is
+    /// there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sizes: Option<Vec<SizeRow>>,
+    /// The same rows for each player on their own, in action order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seat_sizes: Option<[Vec<SizeRow>; NP]>,
     #[serde(default)]
     rake_pct: f64,
     #[serde(default)]
@@ -293,7 +298,10 @@ impl MwSpotRequest {
         self.max_raises.get_or_insert(tree.max_raises);
         self.allin_threshold
             .get_or_insert(tree.allin_threshold * 100.0);
-        self.sizes.resize_with(3, SizeRow::default);
+        let seats = self.seat_sizes.iter_mut().flatten();
+        for rows in self.sizes.iter_mut().chain(seats) {
+            rows.resize_with(3, SizeRow::default);
+        }
         self
     }
 }
@@ -301,18 +309,21 @@ impl MwSpotRequest {
 /// The request that rebuilds `config` (a loaded save fills the form from it).
 fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
     let t = &config.tree;
+    let rows = |streets: &[StreetSizing; 3]| -> Vec<SizeRow> {
+        let row = |x: &StreetSizing| SizeRow {
+            bet: crate::sizes_to_string(&x.bet),
+            raise: crate::sizes_to_string(&x.raise),
+        };
+        streets.iter().map(row).collect()
+    };
+    let shared = t.shared_sizing();
     MwSpotRequest {
         board: config.board.clone(),
         ranges: config.ranges.clone(),
         starting_pot: t.starting_pot,
         stacks: t.stacks,
-        sizes: t.sizing[0]
-            .iter()
-            .map(|x| SizeRow {
-                bet: crate::sizes_to_string(&x.bet),
-                raise: crate::sizes_to_string(&x.raise),
-            })
-            .collect(),
+        sizes: shared.map(rows),
+        seat_sizes: shared.is_none().then(|| t.sizing.each_ref().map(rows)),
         rake_pct: t.rake_pct * 100.0,
         rake_cap: t.rake_cap,
         max_raises: Some(t.max_raises),
@@ -325,15 +336,50 @@ fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
 }
 
 pub(crate) fn shared_sizes(sizes: &[SizeRow]) -> Result<[StreetSizing; 3], String> {
+    street_sizes(sizes, "")
+}
+
+/// One menu's rows as the tree builder takes them. `whose` starts the error
+/// messages (empty for a shared menu).
+fn street_sizes(rows: &[SizeRow], whose: &str) -> Result<[StreetSizing; 3], String> {
     let mut streets: [StreetSizing; 3] = Default::default();
-    for (i, row) in sizes.iter().take(3).enumerate() {
+    for (i, row) in rows.iter().take(3).enumerate() {
+        let street = ["flop", "turn", "river"][i];
+        let at = |kind: &str, e: &str| format!("{whose}{street} {kind}: {e}");
+        let bet = parse_sizes(&row.bet).map_err(|e| at("bet", &e))?;
+        if bet.iter().any(|b| matches!(b, BetSize::PrevMult(_))) {
+            return Err(at("bet", "'x' sizes are for raises only"));
+        }
         streets[i] = StreetSizing {
-            bet: parse_sizes(&row.bet)?,
-            raise: parse_sizes(&row.raise)?,
+            bet,
+            raise: parse_sizes(&row.raise).map_err(|e| at("raise", &e))?,
             donk: Vec::new(),
         };
     }
     Ok(streets)
+}
+
+/// Each player's menus, from either form of the request.
+fn sizing(req: &MwSpotRequest) -> Result<[[StreetSizing; 3]; NP], String> {
+    match (&req.sizes, &req.seat_sizes) {
+        (Some(rows), None) => {
+            let shared = shared_sizes(rows)?;
+            Ok(std::array::from_fn(|_| shared.clone()))
+        }
+        (None, Some(seats)) => {
+            let mut out: [[StreetSizing; 3]; NP] = Default::default();
+            for (p, rows) in seats.iter().enumerate() {
+                let name = req.seats.as_ref().map(|names| clean_seat_name(&names[p]));
+                let who = name
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("player {}", p + 1));
+                out[p] = street_sizes(rows, &format!("{who} "))?;
+            }
+            Ok(out)
+        }
+        (Some(_), Some(_)) => Err("give sizes or seat_sizes, not both".into()),
+        (None, None) => Err("bet sizes are missing: give sizes or seat_sizes".into()),
+    }
 }
 
 pub(crate) fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
@@ -348,12 +394,11 @@ pub(crate) fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
     if !(0.0..=100.0).contains(&req.rake_pct) {
         return Err("rake % must be between 0 and 100".into());
     }
-    let streets = shared_sizes(&req.sizes)?;
     let mut t = MwTreeConfig::uniform(req.starting_pot, req.stacks[0], &[], &[]);
     t.stacks = req.stacks;
     t.rake_pct = req.rake_pct / 100.0;
     t.rake_cap = req.rake_cap;
-    t.sizing = std::array::from_fn(|_| streets.clone());
+    t.sizing = sizing(req)?;
     if let Some(m) = req.max_raises {
         t.max_raises = m;
     }
@@ -1469,16 +1514,32 @@ struct NodeViewRequest {
     strategy_only: bool,
 }
 
-async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<MwNodeView>, ApiError> {
-    let solver = session_solver()?;
+/// A node as Browse shows it.
+#[derive(Serialize)]
+struct NodeReply {
+    #[serde(flatten)]
+    view: MwNodeView,
+    /// PRACTICE can deal hands at this decision (`MwSolver::can_deal_at`).
+    drill: bool,
+    /// The solve it was read from, for the drill.
+    solve: String,
+}
+
+async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
+    let (solver, solve) = crate::practice_three::named_solve()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
-        if req.strategy_only {
-            strategy_view(&s, &req.path)
+        let view = if req.strategy_only {
+            strategy_view(&s, &req.path)?
         } else {
-            node_view(&s, &req.path)
-        }
+            node_view(&s, &req.path)?
+        };
+        Ok::<_, String>(NodeReply {
+            view,
+            drill: s.can_deal_at(&req.path)?,
+            solve,
+        })
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -2035,10 +2096,11 @@ mod seat_tests {
             ranges: ["AA", "KK", "QQ"].map(String::from),
             starting_pot: 30.0,
             stacks: [45.0, 45.0, 45.0],
-            sizes: vec![SizeRow {
+            sizes: Some(vec![SizeRow {
                 bet: "50".into(),
                 raise: "60".into(),
-            }],
+            }]),
+            seat_sizes: None,
             rake_pct: 0.0,
             rake_cap: 0.0,
             max_raises: Some(3),
@@ -2132,9 +2194,10 @@ mod echo_tests {
             told.allin_threshold,
             Some(crate::DEFAULT_ALLIN_THRESHOLD_PCT)
         );
-        assert_eq!(told.sizes.len(), 3);
+        let sizes = told.sizes.unwrap();
+        assert_eq!(sizes.len(), 3);
         // the rest is still in the words it was sent in
-        assert_eq!(told.sizes[0].bet, "50, 75");
+        assert_eq!(sizes[0].bet, "50, 75");
         assert_eq!(told.board, "Ks 9d 4c 7h 2s");
     }
 }
@@ -2459,7 +2522,7 @@ mod hardening_tests {
             ranges: ["AA,KK".into(), "QQ,JJ".into(), "TT,99".into()],
             starting_pot: 30.0,
             stacks: [60.0; NP],
-            sizes: vec![
+            sizes: Some(vec![
                 SizeRow {
                     bet: "50".into(),
                     raise: String::new(),
@@ -2472,7 +2535,8 @@ mod hardening_tests {
                     bet: "50".into(),
                     raise: String::new(),
                 },
-            ],
+            ]),
+            seat_sizes: None,
             rake_pct: 0.0,
             rake_cap: 0.0,
             max_raises: Some(1),
@@ -2636,6 +2700,189 @@ mod hardening_tests {
         for p in &cleanup {
             let _ = std::fs::remove_file(p);
         }
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// A turn spot with the given size fields.
+    fn request(sizes: Value) -> Result<MwSpotRequest, serde_json::Error> {
+        let mut spot = json!({
+            "board": "Ks9d4c7h", "starting_pot": 30, "stacks": [60, 90, 75],
+            "ranges": ["AA,KQs,QJs", "KK,AKs,JTs", "QQ,AQs,T9s"], "seats": ["SB", " ", "BTN"],
+        });
+        for (k, v) in sizes.as_object().unwrap() {
+            spot[k] = v.clone();
+        }
+        serde_json::from_value(spot)
+    }
+
+    fn rows(bets: [&str; 3], raises: [&str; 3]) -> Value {
+        (0..3)
+            .map(|i| json!({"bet": bets[i], "raise": raises[i]}))
+            .collect()
+    }
+
+    fn solved(cfg: MwSpotConfig) -> MwSolver {
+        let mut s = MwSolver::new(Arc::new(MwSpot::new(cfg).unwrap()), Storage::Compressed);
+        (0..8).for_each(|_| s.iterate());
+        s
+    }
+
+    #[test]
+    fn one_menu_or_the_same_one_per_seat_is_one_game() {
+        let menu = rows(["33", "50 100", "75"], ["", "60", "a"]);
+        let shared = request(json!({"sizes": menu})).unwrap();
+        let apart = request(json!({"seat_sizes": [menu, menu, menu]})).unwrap();
+        let [a, b] = [&shared, &apart].map(|r| solved(spot_config(r).unwrap()));
+        let tree = |s: &MwSolver| serde_json::to_string(&s.spot.tree).unwrap();
+        assert_eq!(tree(&a), tree(&b));
+        for (i, n) in a.spot.tree.nodes.iter().enumerate() {
+            if n.kind == solver::multiway::tree::KIND_ACTION {
+                assert_eq!(a.average_strategy(i as u32), b.average_strategy(i as u32));
+            }
+        }
+        // a save of either comes back as the shared menu
+        let back = spot_request_from_config(&b.spot.config);
+        assert!(back.seat_sizes.is_none());
+        assert_eq!(json!(back.sizes), menu);
+    }
+
+    #[test]
+    fn each_seat_keeps_its_own_menu() {
+        let menus = json!([
+            rows(["", "33", "50"], ["", "", ""]),
+            rows(["", "50 100", "75"], ["", "2.5x", "a"]),
+            rows(["", "", "150"], ["", "60", "60"]),
+        ]);
+        let req = request(json!({"seat_sizes": menus})).unwrap();
+        // the echo is word for word, without the form that was not sent
+        let echo = json!(req);
+        assert_eq!(echo["seat_sizes"], menus);
+        assert!(echo.get("sizes").is_none());
+        let cfg = spot_config(&req).unwrap();
+        assert_eq!(cfg.tree.sizing[1][1].raise, [BetSize::PrevMult(2.5)]);
+        assert_eq!(cfg.tree.sizing[2][2].bet, [BetSize::PotPct(150.0)]);
+        let back = spot_request_from_config(&cfg);
+        assert!(back.sizes.is_none());
+        assert_eq!(json!(back.seat_sizes), menus);
+    }
+
+    #[test]
+    fn wrong_sizes_say_where() {
+        let menu = rows(["33", "50", "75"], ["", "60", "a"]);
+        let why = |sizes: Value| spot_config(&request(sizes).unwrap()).unwrap_err();
+        assert!(why(json!({})).contains("missing"));
+        assert!(why(json!({"sizes": menu, "seat_sizes": [menu, menu, menu]})).contains("not both"));
+        let bad = rows(["33", "50", "75"], ["", "sixty", "a"]);
+        let e = why(json!({"seat_sizes": [menu, menu, bad]}));
+        assert!(e.starts_with("BTN turn raise: invalid size"), "{e}");
+        let bad = rows(["2x", "50", "75"], ["", "", ""]);
+        let e = why(json!({"seat_sizes": [menu, bad, menu]}));
+        assert!(e.starts_with("player 2 flop bet: 'x' sizes"), "{e}");
+        let e = why(json!({"sizes": bad}));
+        assert!(e.starts_with("flop bet: 'x' sizes"), "{e}");
+        assert!(request(json!({"seat_sizes": [menu, menu]})).is_err());
+    }
+
+    /// An all-in with a limit ("a300") and a geometric size ("e", "2e",
+    /// "e150") are one player's own as any other size is.
+    #[test]
+    fn a_limited_all_in_and_a_geometric_size_for_one_player() {
+        let menus = json!([
+            rows(["", "33 e", "a300"], ["", "2e", "e150"]),
+            rows(["", "e150", "75"], ["", "a300 2.5x", "a"]),
+            rows(["", "50", "e"], ["", "60", "a150"]),
+        ]);
+        let req = request(json!({"seat_sizes": menus})).unwrap();
+        let cfg = spot_config(&req).unwrap();
+        let of = |p: usize, street: usize| &cfg.tree.sizing[p][street];
+        let geometric = |streets| BetSize::Geometric(streets, None);
+        assert_eq!(of(0, 1).bet, [BetSize::PotPct(33.0), geometric(0)]);
+        assert_eq!(of(0, 1).raise, [geometric(2)]);
+        assert_eq!(of(0, 2).bet, [BetSize::AllInUpTo(300.0)]);
+        assert_eq!(of(1, 1).bet, [BetSize::Geometric(0, Some(150.0))]);
+        assert_eq!(
+            of(1, 1).raise,
+            [BetSize::AllInUpTo(300.0), BetSize::PrevMult(2.5)]
+        );
+        assert_eq!(of(2, 2).raise, [BetSize::AllInUpTo(150.0)]);
+
+        // the first player's two turn bets, the second's one, the third's half pot
+        let spot = MwSpot::new(cfg.clone()).unwrap();
+        let tree = &spot.tree;
+        let bets = |line: &[usize]| -> Vec<f64> {
+            let mut node = &tree.nodes[0];
+            for &a in line {
+                node = &tree.nodes[tree.child(node, a) as usize];
+            }
+            let acts = tree.node_actions(node).iter();
+            acts.filter_map(|a| match a {
+                solver::tree::Action::Bet(to) => Some((to * 100.0).round() / 100.0),
+                _ => None,
+            })
+            .collect()
+        };
+        // a pot of 30 and 60 behind: over two streets that is 61.8% of the pot
+        assert_eq!(bets(&[]), [9.9, 18.54]);
+        // 75 of the 90 behind can be called: 72.5%, under the 150 it may be
+        assert_eq!(bets(&[0]), [21.74]);
+        assert_eq!(bets(&[0, 0]), [15.0]);
+
+        // and a save, or a spot that is open, says them in the same words
+        let back = spot_request_from_config(&cfg);
+        assert!(back.sizes.is_none());
+        assert_eq!(json!(back.seat_sizes), menus);
+    }
+
+    #[test]
+    fn a_wrong_limit_or_geometric_size_says_where() {
+        let menu = rows(["33", "50", "75"], ["", "60", "a"]);
+        let why = |sizes: Value| spot_config(&request(sizes).unwrap()).unwrap_err();
+        let third = |bad: Value| why(json!({"seat_sizes": [menu, menu, bad]}));
+        let e = third(rows(["33", "50", "a0"], ["", "60", "a"]));
+        assert!(e.starts_with("BTN river bet: an all-in limit"), "{e}");
+        let e = third(rows(["33", "4e", "75"], ["", "60", "a"]));
+        assert!(e.starts_with("BTN turn bet: invalid size token"), "{e}");
+        assert!(e.contains("a geometric size is 'e', '2e' or '3e'"), "{e}");
+        let e = third(rows(["33", "50", "75"], ["", "e0", "a"]));
+        assert!(e.starts_with("BTN turn raise: invalid size token"), "{e}");
+        let e = third(rows(["33", "50", "75"], ["", "60", "1x"]));
+        assert!(e.starts_with("BTN river raise: raise multiple"), "{e}");
+        // a raise multiple in a bet row is refused beside them
+        let bad = rows(["33", "e 2x a300", "75"], ["", "60", "a"]);
+        let e = why(json!({"seat_sizes": [bad, menu, menu]}));
+        assert_eq!(e, "SB turn bet: 'x' sizes are for raises only");
+        // one menu for all says the street and the row
+        let e = why(json!({"sizes": rows(["33", "50", "a0"], ["", "60", "a"])}));
+        assert!(e.starts_with("river bet: an all-in limit"), "{e}");
+    }
+
+    /// The echo of a spot names all three streets for each player, as it does
+    /// for one menu: Setup compares it with its own rows.
+    #[test]
+    fn the_echo_has_three_streets_for_each_player() {
+        let short = json!([
+            [{"bet": "50", "raise": "a"}],
+            [],
+            [{"bet": "33", "raise": ""}, {"bet": "66", "raise": "60"}],
+        ]);
+        let req = request(json!({"seat_sizes": short})).unwrap();
+        let tree = spot_config(&req).unwrap().tree;
+        let told = json!(req.complete(&tree));
+        let none = json!({"bet": "", "raise": ""});
+        assert_eq!(
+            told["seat_sizes"],
+            json!([
+                [{"bet": "50", "raise": "a"}, none, none],
+                [none, none, none],
+                [{"bet": "33", "raise": ""}, {"bet": "66", "raise": "60"}, none],
+            ])
+        );
+        assert!(told.get("sizes").is_none());
     }
 }
 
@@ -2944,14 +3191,17 @@ mod lock_api_tests {
         }))
         .await
         .unwrap();
-        assert!(nv.locked);
+        assert!(nv.view.locked);
         let light = serde_json::json!({"path": [], "strategy_only": true});
         let Json(bare) = node(Json(serde_json::from_value(light).unwrap()))
             .await
             .unwrap();
-        assert!(bare.locked);
+        assert!(bare.view.locked);
         let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
-        assert!(ev(&nv) && !ev(&bare), "the strategy alone has no EVs");
+        assert!(
+            ev(&nv.view) && !ev(&bare.view),
+            "the strategy alone has no EVs"
+        );
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();

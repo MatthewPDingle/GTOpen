@@ -195,6 +195,8 @@ the report. The key holds how each HAND plays at a lock (`playAt`), not the
 range's frequencies there: those follow how often each hand gets there, which
 moves while the solve runs on. A lost reply about the locks is an error, never
 "no locks", or a report of locked play would pass for GTO and take its place.
+After the last lock is removed, pending edits give the report a separate key
+and a "locks removed" tag until the spot is solved again.
 Rules worth keeping: every
 card is exactly ONE kind (`cardKind`: pairs the board, flush, straight,
 overcard, high card T+, blank, in that order; the pair, flush and straight

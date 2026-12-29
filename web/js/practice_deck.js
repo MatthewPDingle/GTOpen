@@ -158,6 +158,7 @@ export const versus = names => (names.length === 3 ? names : [names[1], names[0]
 /** The name of a round dealt at one decision of the open solve: "BTN vs BB,
  *  facing a bet of 5 (50%)". `history`: Browse's steps up to that decision. */
 export function drillTitle(names, history) {
+  if (names.length === 3) return `${versus(names)}, ${facedByThree(names, history)}`;
   const now = history.at(-1), before = history.at(-2);
   const spot = `${names[1]} vs ${names[0]}, `;
   const a = before?.kind === 'action' && before.street === now.street ? before.actions[before.chosen] : null;
@@ -165,6 +166,21 @@ export function drillTitle(names, history) {
   if (a.kind === 'check') return `${spot}after a check`;
   if (/^all-in/i.test(a.label)) return `${spot}facing an all-in`;
   return `${spot}facing ${a.kind === 'raise' ? 'a raise to' : 'a bet of'} ${a.label.replace(/^\D+/, '')}`;
+}
+
+// The same with three players: two may have acted since the user did. The last
+// bet or raise names the spot, then what the player after it did.
+function facedByThree(names, history) {
+  const now = history.at(-1), steps = history.slice(0, -1).filter(h => h.kind === 'action' && h.street === now.street);
+  const did = h => h.actions[h.chosen];
+  const since = steps.slice(steps.findLastIndex(h => h.player === now.player) + 1);
+  if (!since.length) return `first to act on the ${['flop', 'turn', 'river'][now.street]}`;
+  const at = since.findLastIndex(h => /^(bet|raise)$/.test(did(h).kind));
+  if (at < 0) return since.length > 1 ? 'after two checks' : 'after a check';
+  const a = did(since[at]), who = names[since[at].player];
+  const bet = /^all-in/i.test(a.label) ? 'an all-in' : `${a.kind === 'raise' ? 'a raise to' : 'a bet of'} ${a.label.replace(/^\D+/, '')}`;
+  const then = since.slice(at + 1).map(h => `, ${names[h.player]} ${did(h).kind === 'fold' ? 'folded' : 'called'}`).join('');
+  return `facing ${bet} from ${who}${then}`;
 }
 
 /** Where a decision was, for a list: "3-bet pot, BB bets 20.3 into 30.7".

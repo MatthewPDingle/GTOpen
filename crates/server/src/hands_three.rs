@@ -140,9 +140,9 @@ fn choose(
     let need = host_mb(&least.size, 4.0);
     if need > cap_mb {
         return Err(format!(
-            "This flop needs about {:.0} GB of memory, and {:.0} GB are free for it.",
-            need / 1000.0,
-            cap_mb / 1000.0
+            "This flop needs about {} of memory, and {} are free for it. Close other programs, then check this flop again.",
+            gb_needed(need),
+            gb_free(cap_mb)
         ));
     }
     Ok(least)
@@ -800,9 +800,14 @@ mod tests {
         assert_eq!(menu(4000.0, Some(room(1) / 3.0)), Ok(1));
         // the computer's own memory
         assert_eq!(menu(host_mb(&sizes[1], 4.0) + 0.1, None), Ok(1));
-        assert!(menu(host_mb(&sizes[1], 4.0) - 0.1, None)
-            .unwrap_err()
-            .contains("GB of memory"));
+        let short = menu(host_mb(&sizes[1], 4.0) - 0.1, None).unwrap_err();
+        assert!(short.contains("GB of memory"));
+        let amounts: Vec<f64> = short
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        assert_eq!(amounts.len(), 2);
+        assert!(amounts[0] > amounts[1], "{short}");
         assert!(job.cost(4000.0, None) > 0.0);
         assert_eq!(job.cost(0.0, None), 0.0);
 

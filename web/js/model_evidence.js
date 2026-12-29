@@ -1,7 +1,7 @@
 // Evidence describes provenance, not the probability that a strategy is correct.
 // Keep the short label visible; supporting detail remains keyboard accessible.
 // Every kind is named in the summary, so the colour is never the only signal.
-// Where space is tight (the Preflop Lab node heading) the same text sits behind
+// Where space is tight (above the Preflop Lab's chart) the same text sits behind
 // a small "Evidence" link instead: renderEvidenceLink.
 const KINDS = {
   measured: 'measured',

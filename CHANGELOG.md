@@ -2,13 +2,54 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.115.0 - 2026-12-29
+## 1.117.0 - 2026-12-29
 
 - GTOpen can now solve on AMD graphics cards: two and three players after the flop, reports, My Hands and the Preflop Lab. On the two cards tried so far, a Radeon RX 9070 XT and an RX 6800 XT with Windows 11, that is 3 to 5 times as fast as the fast processor beside them.
 - There is nothing to set. Before its first solve the card has to get a few small spots right. If it gets one wrong, or its driver crashes, GTOpen solves on the processor instead and says why.
 - For now this is in the copy from GitHub, which finds the card and builds itself for it. The app you download solves on the processor on such a PC, as before.
 - Other Radeons from the RX 5000 series on may work too. If you have one, [this page](docs/amd-cards.md) has a check to run: please tell us how it goes.
 - Nothing changes with an NVIDIA card or without a card. Thanks to gag0712, who built it (pull request 498), and to switz, who tested it.
+
+## 1.116.0 - 2026-12-29
+
+- DRILL HERE works with three players. At a decision of a solved three-player spot in Browse, press it and PRACTICE deals you that decision again and again, each time with other cards, and the solve plays the other two. All three hands come as often as the solve brings them there, so your locks count too. As with two players, the button is missing at a decision you locked, where the solve hardly ever gets, while a solve is running, and after a change of your locks until you solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 531).
+
+## 1.115.3 - 2026-12-29
+
+- Preflop Lab: the two lines between the action strip and the chart are gone ("UTG to act, first to act" and the box for each seat), because the strip already shows who acts and what they face. Evidence and copy range now sit beside STRATEGY / EV, so the chart starts higher up. At the flop, and when everyone folds, that row still shows the players and the pot.
+
+## 1.115.2 - 2026-12-29
+
+- Setup: when undo brings back a range from before the solve you opened, a line under the grid says so. Building a tree for another number of players no longer takes that line away. It goes when you build a tree with that range.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found and fixed it (pull request 525).
+
+## 1.115.1 - 2026-12-29
+
+- My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
+## 1.115.0 - 2026-12-29
+
+- Three players: each player can have their own bet and raise sizes after the flop. On Setup/Solve Postflop with Players on 3, tick "Separate sizes for each player" under Bet sizing: every player then gets a Bet row and a Raise row with their seat's name, as with two players. They start as a copy of the shared sizes, so you only change what differs. Leave a box empty and that player never bets, or never raises, on that street (unless "add all-in" is ticked).
+- One set of sizes for all three stays the default, and gives the same tree as before. Giving a player fewer sizes makes the solve smaller.
+- Max raises, the all-in threshold and "add all-in" still count for all three players.
+- Your older three-player saves open as before. An older GTOpen cannot open a save where the players have different sizes.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 499).
+
+## 1.114.3 - 2026-12-29
+
+- My Hands: a flop that just does not fit in memory no longer says "needs about 9 GB of memory, and 9 GB are free". The amounts are in tenths of a GB now, so you see what is missing. The same goes for flops too big for the graphics card.
+- For a flop with three players the message also says what to do: close other programs, then check the flop again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found it and fixed it for three players (pull request 527).
+
+## 1.114.2 - 2026-12-29
+
+- Turn and river reports: take off your last lock or player model, make a report before solving again, and it now says "locks removed". Before, it looked like GTO play while it still showed the answer to the lock, and it took the place of your real GTO report in the library. The new one is kept beside it.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found it and built this (pull request 524).
+
+## 1.114.1 - 2026-12-29
+
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
 
 ## 1.114.0 - 2026-12-29
 

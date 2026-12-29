@@ -145,7 +145,7 @@ Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied 
 
 - **Sizes** are per player and per street: bets as % of pot, raises as % of pot or a multiple, a geometric size (the same share of the pot on every street that is left, all-in on the river), donk bets for the out-of-position player, an all-in threshold and an optional all-in everywhere.
 - **Solve** runs to an exploitability target in % of pot (0.3 by default) and plots the convergence. Solves can be stopped, resumed and saved.
-- **Three players (beta).** One range and one stack per seat, side pots and ICM, a raise cap, and one bet menu and one raise menu shared by the three seats. The solve runs on the GPU when the tree fits, a part at a time when it nearly fits, and on the CPU otherwise.
+- **Three players (beta).** One range and one stack per seat, side pots and ICM, a raise cap, and bet and raise sizes that the three seats share or that each seat has for itself. The solve runs on the GPU when the tree fits, a part at a time when it nearly fits, and on the CPU otherwise.
 - **Four players (beta).** The same form with a fourth range and stack, solved on the CPU. Rivers take seconds and turns seconds to minutes. A flop grows quickly with the stacks and the number of sizes: the page shows the memory it needs before you solve.
 
 ![Setup/Solve Postflop with Players on 3: three ranges, a stack per seat and one size menu](docs/screenshots/three-way.png)
@@ -246,6 +246,7 @@ The table is dealt, you act, and the solve's answer comes after you do: its mix 
 
 - **Your leaks.** Decisions from hands you played, dealt again as they were at the table. A round takes one leak or a mix of all of them, and mixes the mistakes with decisions you got right, so the spot alone does not give the answer away.
 - **After the flop.** Whole hands from the flop, turn or river on, against the other seat of a postflop solve. The solve acts at its own frequencies with its own cards, and each of your decisions is priced as it comes. Play the solve you have open, or a new flop every hand: for the spot you have open or for any two-player line of the game in the Preflop Lab, with the next flop solved while you play. Without a graphics card a flop can take minutes, and hands then stay on one until the next is ready. An open solve of three players is played on its own board: you play one seat and the solve plays the other two. There is no WHY there, and on the first street of a very big spot your answer is judged by how often the solve makes the play, not by its price.
+- **One decision, over and over.** Press **DRILL HERE** at a decision in Browse, with two players or three, and every hand is dealt right there, with cards as often as the solve brings them.
 - **Before the flop.** Single decisions from the game in the Preflop Lab, by seat and by spot.
 - **Close ones.** Deals only cards whose two best actions are nearly equal in EV.
 - **How it went.** The share played as the solve, the big blinds given up beside what the same hands cost at the table, and the misses, which can be dealt again on their own.
