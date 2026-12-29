@@ -127,6 +127,24 @@ class MigrationTests(unittest.TestCase):
                 expected_bytes = (json.dumps(expected, ensure_ascii=False, indent=2).replace('\n', newline)+trailing).encode()
                 self.assertEqual(out.read_bytes(), expected_bytes)
 
+    def test_compact_library_keeps_hand_weights_on_one_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library, ev, out = root/'library.json', root/'evidence.json', root/'out.json'
+            original = [model()]
+            original[0]['note'] = 'A newline\n[1, 2] and a quote "'
+            weights = [0.125] * 169
+            original[0]['stats']['dataset']['response_policies'] = [{'call': weights}]
+            library.write_bytes((m.library_json(original)+'\n').encode())
+            ev.write_text(json.dumps(evidence()))
+            with patch('builtins.print'):
+                m.run(library, ev, out)
+            expected, _ = m.migrate(original, evidence())
+            text = out.read_text(encoding='utf-8')
+            self.assertEqual(json.loads(text), expected)
+            self.assertIn(json.dumps(weights, separators=(',', ':')), text)
+            self.assertEqual(text, m.library_json(expected)+'\n')
+
 
 if __name__ == '__main__':
     unittest.main()

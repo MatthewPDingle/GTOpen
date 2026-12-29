@@ -30,6 +30,8 @@ Mapping (data field -> engine field):
 Usage: python tools/derive_archetypes.py path/types_micro.json
 """
 import sys, json, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from archetype_io import library_json
 
 ORDER = ['Nit', 'Tight-passive', 'TAG', 'Loose-passive fish', 'LAG', 'Whale', 'Maniac']
 NAIVETE = {'Nit': 0.3, 'Tight-passive': 0.35, 'TAG': 0.15, 'Loose-passive fish': 0.55,
@@ -142,9 +144,10 @@ def main():
         with open('cache/archetypes.json', encoding='utf-8') as f:
             existing = json.load(f)
     preserved = [a for a in existing if a.get('source', {}).get('group') != 'micro']
+    text = library_json(out + preserved)
     with open('cache/archetypes.json', 'w', encoding='utf-8', newline='\n') as f:
         # the layout the file is kept in, so that a recount changes only the lines it moves
-        f.write(json.dumps(out + preserved, indent=2, ensure_ascii=False) + '\n')
+        f.write(text + '\n')
     print(f"wrote cache/archetypes.json with {len(out)} archetypes")
     for a in out:
         s = a['stats']; p = a['postflop']

@@ -7,13 +7,16 @@ player identities from centroid fitting and parameter estimation.
 import os
 os.environ.setdefault('OMP_NUM_THREADS','4')
 os.environ.setdefault('OPENBLAS_NUM_THREADS','4')
-import argparse, collections, json, math
+import argparse, collections, json, math, sys
 from pathlib import Path
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor, export_text
 import context
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from archetype_io import library_json
 
 FEATURES = [('vpip','yes'),('pfr','yes'),('pre/open','call'),('pre/open','raise'),
             ('pre/limps','call'),('pre/raise','raise'),('pre/squeeze','raise'),
@@ -325,7 +328,7 @@ def main():
         old=json.loads(path.read_text(encoding='utf-8'))
         keep=[a for a in old if not a['name'].startswith('Data · CoinPoker · ')]
         temporary=path.with_suffix('.json.tmp')
-        temporary.write_text(json.dumps(keep+allmodels,indent=1,ensure_ascii=False,allow_nan=False)+'\n',encoding='utf-8',newline='\n')
+        temporary.write_text(library_json(keep+allmodels)+'\n',encoding='utf-8',newline='\n')
         temporary.replace(path)
 
 if __name__=='__main__': main()
