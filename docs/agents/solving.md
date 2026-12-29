@@ -219,9 +219,19 @@ Nearly all of a three-player solve goes into folds and showdowns
 hands are added, so each hand of the player is read in constant time. Do not go
 back to sums over 52 cards per hand: that was ten times the work.
 
+Those sums exist twice. `Pairs` is for every processor; `wide::Table` in
+`eval.rs` is the same for processors with AVX2 and FMA (nearly all PCs, picked
+while the program runs, so the plain build of the installers has it too) and
+reads four hands at a time. The walks are written once, for the trait `Sums`.
+Whoever changes the arithmetic of one changes the other: both have to add the
+same numbers in the same order, and `both_tables_give_the_same_bits` fails when
+they do not. That test needs a processor with AVX2, and Macs use `Pairs`.
+`cargo test --release -p solver --test mw3_eval_perf` counts every kind of end
+by hand; with `--ignored` it times spots instead, for two versions in turn.
+
 With tournament prizes, or a side game, it also matters which of the two
 opponents is ahead. That takes one or two more walks (`side_in_order`,
-`all_in_order`), and a player who has folded walks the rest of the hand too, so
+`Order`), and a player who has folded walks the rest of the hand too, so
 a round with prizes takes 1.3 to 1.5 times as long as for chips. To check a
 change there, `icm_terminals_count_the_opponents_order` counts every three
 hands by hand.

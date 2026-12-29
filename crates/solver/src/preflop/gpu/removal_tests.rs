@@ -239,6 +239,8 @@ fn blockers_terminal_values_match_the_cpu_class_by_class() {
             "4 seats, side pots",
             game(4, "static", Some(vec![12.0, 30.0, 6.0, 20.0])),
         ),
+        // 14,000 terminals: enough for blocks of 12 (pf_removal_take)
+        ("5 seats balanced", game(5, "balanced", None)),
     ] {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
         for _ in 0..15 {

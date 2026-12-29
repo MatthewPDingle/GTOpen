@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.122.3 - 2026-12-30
+## 1.123.4 - 2026-12-30
 
 - The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.
 - The installed GTOpen should work with older NVIDIA drivers on every card up to the RTX 40 series: from early 2024 on, where it used to take one from 2025. An RTX 50 card needs one from 2025 as before. If your card was left out because of its driver, tell us how it goes.
@@ -10,6 +10,34 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - If the installed GTOpen's files for the card are missing or damaged, it says so and what helps: installing it again.
 - SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
 - Thanks to gag0712, who built it (pull request 564).
+
+## 1.123.3 - 2026-12-30
+
+- Preflop Lab: six-handed games solve 10 to 15% faster on an NVIDIA or AMD graphics card, the biggest ones gain the most. Eight-handed tournament games gain a few percent, two and three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 571).
+
+## 1.123.2 - 2026-12-30
+
+- Preflop Lab: games with six players or more solve about 10% faster on a graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 574).
+
+## 1.123.0 - 2026-12-30
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works with player models on in a three-player solve too: one, two or all three seats. Each model answers every size at its own price, and whoever has no model answers the models. The sizes in the solve are solved again beside the others so that the rows compare. A solve saved before this has to have its models put on again first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 569).
+
+## 1.122.4 - 2026-12-30
+
+- Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
+- Browse also reads three-player spots faster, whether they were solved on the graphics card or not.
+- Three-player tournament spots with a large field open sooner.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 570).
+
+## 1.122.3 - 2026-12-30
+
+- Preflop Lab: the EV view no longer holds up the rest of the Lab. A click on another decision, or SOLVE, used to wait until the EVs on screen were worked out, which takes seconds in a big game on a slower computer. Now the EVs stand back at once, and the chart works them out when you are done.
+- With tournament payouts, bounties or a side game, the EV view counts from giving up the hand also where a player can check for free. The big blind after a limp used to be mostly red there, although a free check costs nothing.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 565).
 
 ## 1.122.2 - 2026-12-30
 

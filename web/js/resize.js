@@ -21,6 +21,8 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
 /** The first server that compares sizes (see version.js). */
 export const SIZES_LEVEL = 61;
 export const THREE_SIZES_LEVEL = 76;
+/** With three players and a player model on. */
+export const THREE_MODELS_LEVEL = 81;
 export const canResize = (players, level) =>
   (players === 2 && level >= SIZES_LEVEL) || (players === 3 && level >= THREE_SIZES_LEVEL);
 /** What the box compares until something else is typed, % of the pot. */
@@ -84,7 +86,7 @@ function sizesTip(three, level) {
     `${three ? 'All three players' : 'Both players'} keep the ranges they bring here, and later decisions keep the sizes from Setup. ` +
     'So it compares sizes at this decision, not the whole game with them. Your solve stays as it is.' +
     (more ? ' Locks stay as you set them: keep the bet that leads to a locked decision in every menu.' : '') +
-    (more && !three ? ' A player model answers each size at its price. The sizes in the solve are then solved here again in the same way, so their EV can differ from the one in Browse.' : '');
+    (level >= (three ? THREE_MODELS_LEVEL : THREE_SIZES_LEVEL) ? ' A player model answers each size at its price. The sizes in the solve are then solved here again in the same way, so their EV can differ from the one in Browse.' : '');
 }
 
 /** The box for the loaded solve. `ctx`: posLabel(p); running(), the
