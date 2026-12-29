@@ -72,7 +72,7 @@ export class Subgame {
   }
 
   node(view, path, level, spot) {
-    if (!(level >= 65) || view?.players?.length !== 2) {
+    if (!(level >= 66) || view?.players?.length !== 2) {
       this.reset();
       return;
     }

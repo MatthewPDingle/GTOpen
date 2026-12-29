@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.102.0 - 2026-12-29
+## 1.103.0 - 2026-12-29
 
 - Browse, two players: "Solve further", under the actions. Go to a turn, a river or any decision you want to study in depth and press SOLVE. Only what comes after that point is solved on, until it is very accurate. On a turn that is mostly a matter of a second, where the whole flop would take minutes.
 - All play before that point stays as it is, and so do your locks. After a lock it is also the quick way to see how the rest of the line answers it. UNDO puts the old play back. RE-SOLVE goes on with the whole spot from there.
 - How accurate the whole spot is does not show after it, until you press RE-SOLVE or UNDO. SAVE keeps the better play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 442).
+
+## 1.102.0 - 2026-12-29
+
+- Browse has a new tab, RUNOUTS, beside WHY: one hand on every turn and river card that can still come. Pin a hand in the grid to see the tab, or click one of its tiles in HANDS.
+- Each turn and river has the color of what your hand does last there, and the lines stand in words under the map. Hover a turn and river for the line, how often exactly that line is played and how much the hand puts in on average. Click it to go there.
+- The line goes step by step: what the hand does most often, then the other player's most common answer. While cards are still to come it goes on as if that player does not fold, and it says so.
+- It follows your locks and works while a solve runs. It is for two players, on the flop and the turn. It is not there while "Other bet sizes" shows another size.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 469).
 
 ## 1.101.1 - 2026-12-29
 

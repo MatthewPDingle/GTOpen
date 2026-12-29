@@ -940,6 +940,83 @@ textarea {
   font-family: var(--font-data); font-size: 12px; color: var(--ink-dim);
 }
 
+/* RUNOUTS tab: one hand on every turn (rows) and river (columns) still to
+   come (web/js/hand_runouts.js) */
+@media (max-width: 1600px) { /* with it the tabs take no more rows than without */
+  .hands-tabs { gap: 0; }
+  .htab { padding: 4px 6px; letter-spacing: .04em; }
+}
+.hand-tile[data-combo] { cursor: pointer; }
+.hand-tile[data-combo]:hover { border-color: var(--ink-faint); }
+.hand-tile.picked { border-color: var(--accent); }
+.hr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.hr-top .info-dot { margin-left: 0; }
+.hr-combos { display: flex; flex-wrap: wrap; gap: 4px; }
+.hr-combos button {
+  font: 400 12px var(--font-data); color: var(--ink); background: var(--bg2);
+  border: 1px solid var(--line2); border-radius: 3px; padding: 3px 7px; cursor: pointer;
+}
+.hr-combos button:hover { border-color: var(--ink-faint); }
+.hr-combos button.on { border-color: var(--accent); background: var(--accent-soft); }
+.hr-combos button.faint:not(.on) { opacity: .5; }
+.hr-note { margin-bottom: 8px; font-size: 11px; line-height: 1.5; color: var(--ink-dim); }
+.hr-note:empty, .hr.bare .hr-axes, .hr.bare .hr-scroll, .hr.bare .hr-key { display: none; }
+/* a new map: the old one stays, faded. The first one says it is coming. Neither when it is there at once */
+.hr.busy .hr-axes, .hr.busy .hr-scroll, .hr.busy .hr-key { opacity: .35; pointer-events: none; transition: opacity .1s .15s; }
+.hr.bare.busy::after { content: "playing out every runout\2026"; font-size: 11px; color: var(--ink-dim); animation: hr-late 0s .4s both; }
+@keyframes hr-late { from { visibility: hidden; } to { visibility: visible; } }
+.hr-scroll { overflow-x: auto; }
+.hr-axes { margin-bottom: 2px; font-size: 10px; color: var(--ink-dim); }
+.hr-map { min-width: min-content; }
+.hr-row { display: flex; height: 11px; }
+.hr-row.g { margin-top: 3px; }
+.hr-row.one { height: 34px; }
+.hr-row.hr-cols { height: 16px; }
+/* the gap between two cells is part of the cell: the pointer is never between them */
+.hr-c { flex: 1 1 0; min-width: 9px; padding: 0 1px 1px 0; background-clip: content-box; cursor: pointer; }
+.hr-c.x { cursor: default; }
+.hr-c.off { opacity: .12; }
+.hr-rest { background-image: repeating-linear-gradient(135deg, #0008 0 2px, transparent 2px 4px); }
+.hr-c:not(.x):hover, .hr-c:focus-visible { outline: 2px solid #fff; outline-offset: -1px; }
+.hr-col { flex: 1 1 0; min-width: 9px; }
+.hr-c.g, .hr-col.g { margin-left: 3px; }
+.hr-side { position: sticky; left: 0; z-index: 1; flex: 0 0 18px; background: var(--panel); }
+.hr-col, .hr-side { font: 500 10px/11px var(--font-data); color: var(--ink-dim); }
+/* a tick in the suit's colour for every card, longer for the two pointed at */
+.hr-col u, .hr-side u { display: block; background: currentColor; text-decoration: none; }
+.hr-col { position: relative; }
+.hr-col u { position: absolute; left: 0; right: 1px; bottom: 2px; height: 2px; }
+.hr-side u { position: absolute; right: 1px; top: 0; bottom: 1px; width: 2px; }
+.hr-col.on u { height: 5px; }
+.hr-side.on u { width: 7px; }
+.hr-key { margin-top: 10px; font: 400 11px/1.5 var(--font-data); color: var(--ink-dim); }
+.hr-key p { margin-bottom: 3px; }
+.hr-lines { display: grid; grid-template-columns: 10px repeat(var(--streets), auto) max-content; gap: 1px 12px; }
+.hr-line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; padding: 1px 0; border-radius: 2px; }
+.hr-line:not(.head):hover { background: var(--panel2); }
+.hr-line i { width: 10px; height: 10px; border-radius: 2px; align-self: center; }
+.hr-line em { font-style: normal; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hr-line.head span, .hr-line.head em { font-size: 10px; color: var(--ink-faint); }
+.hr-line.rest span { grid-column: 2 / -2; }
+.hr-line b { color: #fff; }
+/* what a cell says: in the page's tip, or on a card beside a cell that was tapped */
+.hr-tip { white-space: normal; }
+.hr-tip b { color: #fff; }
+.hr-tip > b > i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+.hr-tip > div { display: grid; grid-template-columns: auto auto; justify-content: start; gap: 1px 12px; margin-top: 5px; }
+.hr-tip > div:last-child { justify-content: stretch; margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line2); }
+.hr-tip > div > span { color: var(--ink-dim); }
+.hr-tip em { font: 400 12px/1.55 var(--font-data); text-align: right; font-variant-numeric: tabular-nums; }
+.hr { position: relative; }
+.hr-card { position: absolute; z-index: 2; width: max-content; max-width: 100%; padding: 8px 11px; background: #2d2d2d; border: 1px solid var(--line2); border-radius: 5px; box-shadow: 0 8px 22px rgba(0,0,0,.55); font-size: 12px; line-height: 1.55; pointer-events: none; }
+.hr-card:empty { display: none; }
+.hr-card > p { margin-top: 5px; color: var(--ink-dim); }
+/* a finger needs a bigger cell: the map then scrolls sideways */
+@media (pointer: coarse) {
+  .hr-row { height: 17px; }
+  .hr-c, .hr-col { min-width: 16px; }
+}
+
 /* flop reports */
 .reports-layout { display: grid; grid-template-columns: 286px minmax(0, 1fr); gap: 10px; align-items: start; }
 .rep-sidebar { position: sticky; top: 83px; max-height: calc(100vh - 97px); display: flex; flex-direction: column; padding: 10px; }

@@ -7046,6 +7046,33 @@ async fn runouts(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandRunoutsRequest {
+    path: Vec<PathStep>,
+    /// Whose hand it is: 0 acts first, 1 last.
+    player: usize,
+    /// "AsKs", in any order.
+    hand: String,
+}
+
+/// One hand on every turn and river card that can still come.
+async fn hand_runouts(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<HandRunoutsRequest>,
+) -> Result<Json<solver::hand_runouts::HandRunoutsView>, ApiError> {
+    // three and four players have solvers of their own, and then this is empty
+    let (solver, _) = session_solver(&state)
+        .map_err(|_| bad_request("one hand on every runout needs a two-player spot"))?;
+    let view = tokio::task::spawn_blocking(move || {
+        browse_lock(&solver).hand_runouts(&req.path, req.player, &req.hand)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+    .map_err(bad_request)?;
+    Ok(Json(view))
+}
+
+#[derive(Deserialize)]
 struct ParseRangeRequest {
     text: String,
 }
@@ -7697,6 +7724,7 @@ async fn main() {
         .route("/api/locks/undo", post(lock_undo))
         .route("/api/locks/redo", post(lock_redo))
         .route("/api/runouts", post(runouts))
+        .route("/api/hand_runouts", post(hand_runouts))
         .route("/api/range/parse", post(parse_range))
         .route("/api/save", post(save_solve))
         .route("/api/load", post(load_solve))
@@ -9299,5 +9327,244 @@ mod memory_cap_tests {
         assert_eq!(mem_cap_of(Some(100_000.0)), 48_000.0);
         let on_a_mac = cfg!(target_os = "macos");
         assert_eq!(credit_mb(1_000.0), if on_a_mac { 0.0 } else { 800.0 });
+    }
+}
+
+#[cfg(test)]
+mod hand_runouts_tests {
+    use super::*;
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+    };
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    async fn post_to(app: &Router, path: &str, body: Value) -> (StatusCode, String) {
+        let request = Request::post(path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let reply = app.clone().oneshot(request).await.unwrap();
+        let status = reply.status();
+        let body = to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn ask(app: &Router, path: &str, body: Value) -> Value {
+        let (status, reply) = post_to(app, path, body).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {reply}");
+        serde_json::from_str(&reply).unwrap()
+    }
+
+    fn routes(state: Arc<AppState>) -> Router {
+        Router::new()
+            .route("/api/spot", post(build_spot))
+            .route("/api/node", post(get_node))
+            .route("/api/hand_runouts", post(hand_runouts))
+            .merge(multiway_api::routes())
+            .merge(multiway4_api::routes())
+            .with_state(state)
+    }
+
+    /// A small two-player spot, a few rounds in. The suit twins are left as
+    /// the solve leaves them: not filled in.
+    async fn solved(board: &str) -> Router {
+        let state = Arc::new(AppState::default());
+        let app = routes(state.clone());
+        let street = |bet: &str| json!({"bet": bet, "raise": "60", "donk": ""});
+        let sizes = json!([street("50"), street("50"), street("75")]);
+        let spot = json!({"board": board, "range_oop": "AK,KQ,QQ,88,T9s",
+            "range_ip": "AQ,KJs,JJ,99,87s", "starting_pot": 10.0, "effective_stack": 30.0,
+            "oop": sizes, "ip": sizes});
+        ask(&app, "/api/spot", spot).await;
+        let (solver, _) = session_solver(&state).map_err(|_| "no spot").unwrap();
+        for _ in 0..8 {
+            lock_unpoisoned(&solver).iterate();
+        }
+        app
+    }
+
+    fn steps(path: &str) -> Value {
+        (path.split_whitespace())
+            .map(|s| match s.parse::<usize>() {
+                Ok(index) => json!({"type": "action", "index": index}),
+                Err(_) => json!({"type": "card", "card": s}),
+            })
+            .collect()
+    }
+
+    async fn map(app: &Router, path: &str, player: usize, hand: &str) -> Value {
+        let body = json!({"path": steps(path), "player": player, "hand": hand});
+        ask(app, "/api/hand_runouts", body).await
+    }
+
+    /// The same line, and the same numbers but for the last place.
+    fn alike(a: &(String, f64, f64), b: &(String, f64, f64)) -> bool {
+        a.0 == b.0 && (a.1 - b.1).abs() < 1.01e-4 && (a.2 - b.2).abs() < 1.01e-3
+    }
+
+    /// A map's cell for a runout, by its cards: its line in words, how often
+    /// it is played and what the hand puts in.
+    fn cell(map: &Value, runout: &[&str]) -> (String, f64, f64) {
+        let cards = map["cards"].as_array().unwrap();
+        let at = runout.iter().fold(0, |at, card| {
+            let k = cards.iter().position(|c| c == card);
+            at * cards.len() + k.unwrap_or_else(|| panic!("{card} cannot come"))
+        });
+        let line = &map["legend"][map["line_idx"][at].as_u64().unwrap() as usize];
+        (
+            line["label"].as_str().unwrap().to_string(),
+            map["line_prob"][at].as_f64().unwrap(),
+            map["put_in"][at].as_f64().unwrap(),
+        )
+    }
+
+    /// Every list of cells has `cells` entries, the empty ones where `none` says.
+    fn check_cells(map: &Value, cells: usize, none: impl Fn(usize) -> bool) {
+        for list in [
+            "line_idx",
+            "line_prob",
+            "river_prob",
+            "put_in",
+            "added_put_in",
+        ] {
+            let list = map[list].as_array().unwrap();
+            assert_eq!(list.len(), cells);
+            assert!((list.iter().enumerate()).all(|(at, x)| x.is_null() == none(at)));
+        }
+        let lines = map["legend"].as_array().unwrap();
+        let runouts: u64 = (lines.iter()).map(|l| l["runouts"].as_u64().unwrap()).sum();
+        assert_eq!(runouts as usize, (0..cells).filter(|&at| !none(at)).count());
+        for at in (0..cells).filter(|&at| !none(at)) {
+            let of = |list: &str| map[list][at].as_f64().unwrap();
+            assert!((0.0..=1.0).contains(&of("line_prob")));
+            assert!((0.0..=1.0).contains(&of("river_prob")));
+            let start = map["starting_put"].as_f64().unwrap();
+            assert!((of("put_in") - of("added_put_in") - start).abs() < 2e-3);
+        }
+    }
+
+    #[tokio::test]
+    async fn hand_runouts_of_a_flop_have_every_turn_and_river() {
+        let app = solved("Qh8d3c").await;
+        // "KsAs" and "AsKs" are one hand
+        let map = map(&app, "", 0, "KsAs").await;
+        assert_eq!((&map["hand"], &map["player"]), (&json!("AsKs"), &json!(0)));
+        assert_eq!(map["streets_left"], 2);
+        assert_eq!(map["board"], json!(["Qh", "8d", "3c"]));
+        let cards = map["cards"].as_array().unwrap();
+        assert_eq!(cards.len(), 52 - 3 - 2);
+        for gone in ["As", "Ks", "Qh", "8d", "3c"] {
+            assert!(!cards.contains(&json!(gone)), "{gone} cannot come");
+        }
+        check_cells(&map, 47 * 47, |at| at / 47 == at % 47);
+        // the pot is Browse's, and the line opens with what Browse says the
+        // hand does most
+        let node = ask(&app, "/api/node", json!({"path": []})).await;
+        assert_eq!(map["pot"], node["pot"]);
+        assert_eq!(map["starting_put"], node["put"][0]);
+        let hands = node["players"][0]["hands"].as_array().unwrap();
+        // As is card 51 and Ks card 47
+        let own = (hands.iter())
+            .find(|h| [&h["c1"], &h["c2"]].iter().all(|c| **c == 51 || **c == 47))
+            .unwrap();
+        let play: Vec<f64> = (own["strategy"].as_array().unwrap().iter())
+            .map(|x| x.as_f64().unwrap())
+            .collect();
+        let most = usize::from(play[1] > play[0]);
+        for line in map["legend"].as_array().unwrap() {
+            assert_eq!(line["steps"][0], json!(most), "{play:?} {line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hand_runouts_of_a_turn_have_every_river() {
+        let app = solved("Qh8d3c").await;
+        let one = map(&app, "0 0 2s", 1, "JhJd").await;
+        assert_eq!(
+            (&one["streets_left"], &one["player"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(one["board"], json!(["Qh", "8d", "3c", "2s"]));
+        let cards = one["cards"].as_array().unwrap();
+        assert_eq!(cards.len(), 52 - 4 - 2);
+        assert!(!cards.contains(&json!("2s")) && !cards.contains(&json!("Jh")));
+        check_cells(&one, 46, |_| false);
+        // a turn card still to come after the bets of the flop: the whole map
+        let two = map(&app, "0 1 1", 1, "KhJh").await;
+        assert_eq!(two["streets_left"], 2);
+        check_cells(&two, 47 * 47, |at| at / 47 == at % 47);
+    }
+
+    #[tokio::test]
+    async fn hand_runouts_of_suit_twins_are_the_same() {
+        // clubs, diamonds and spades are alike: CFR solves one of them
+        let app = solved("Kh9h5h").await;
+        let spades = map(&app, "", 0, "AsKs").await;
+        let clubs = map(&app, "", 0, "AcKc").await;
+        let turned = |c: &str| c.replace('s', "x").replace('c', "s").replace('x', "c");
+        let cards: Vec<&str> = (spades["cards"].as_array().unwrap().iter())
+            .map(|c| c.as_str().unwrap())
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for t in &cards {
+            for r in cards.iter().filter(|r| *r != t) {
+                let one = cell(&spades, &[t, r]);
+                let two = cell(&clubs, &[&turned(t), &turned(r)]);
+                assert!(alike(&one, &two), "{t}{r}: {one:?} {two:?}");
+                seen.insert(one.2.to_bits());
+            }
+        }
+        assert!(
+            seen.len() > 100,
+            "one answer everywhere would prove nothing"
+        );
+        // the same with the turn on the table, on both of the twin branches
+        let spade = map(&app, "0 0 2s", 1, "AdQd").await;
+        let club = map(&app, "0 0 2c", 1, "AdQd").await;
+        for r in ["Js", "Jc", "Jd", "Jh", "7s", "7c", "3d"] {
+            let (one, two) = (cell(&spade, &[r]), cell(&club, &[&turned(r)]));
+            assert!(alike(&one, &two), "{r}: {one:?} {two:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hand_runouts_that_cannot_be_are_refused() {
+        let app = solved("Qh8d3c").await;
+        for (path, player, hand, why) in [
+            ("0 0 2s 0 0 2c", 0, "AsKs", "the river is already dealt"),
+            ("0 1 0", 0, "AsKs", "the hand is over"),
+            ("", 0, "AsAh", "AsAh is not in this player's range"),
+            ("", 0, "QhQs", "Qh is on the board"),
+            ("0 0 Kd", 0, "AdKd", "Kd is on the board"),
+            ("", 0, "AsKx", "invalid"),
+            ("", 0, "As", "a hand of two cards"),
+            ("", 2, "AsKs", "player must be"),
+            ("9", 0, "AsKs", "out of range"),
+        ] {
+            let body = json!({"path": steps(path), "player": player, "hand": hand});
+            let (status, said) = post_to(&app, "/api/hand_runouts", body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path} {hand}: {said}");
+            assert!(said.contains(why), "{path} {hand}: {said}");
+        }
+        // three and four players have no such map, and neither has nothing
+        let other = solved("Qh8d3c").await; // (building it takes the lock too)
+        let _mw = multiway_api::MW_TEST_LOCK.lock().await;
+        let spot = |ranges: Value, stacks: Value| {
+            let none = json!({"bet": "", "raise": ""});
+            json!({"board": "Ks9d4c2h", "ranges": ranges, "starting_pot": 20, "stacks": stacks,
+                "sizes": [none, none, {"bet": "50", "raise": ""}], "max_raises": 0})
+        };
+        let three = spot(json!(["AA", "QQ", "JJ"]), json!([12, 18, 32]));
+        ask(&app, "/api/mw/spot", three).await;
+        let four = spot(json!(["AA", "QQ", "JJ", "TT"]), json!([12, 18, 32, 32]));
+        ask(&other, "/api/mw4/spot", four).await;
+        let body = json!({"path": [], "player": 0, "hand": "AsAh"});
+        for app in [app, other, routes(Arc::new(AppState::default()))] {
+            let (status, said) = post_to(&app, "/api/hand_runouts", body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert!(said.contains("needs a two-player spot"), "{said}");
+        }
     }
 }
