@@ -27,7 +27,7 @@ PREDICT = {
 MIN_HANDS = 100
 PRIOR = 100.0
 # 3-bettors facing a 4-bet: rare, and the types differ far more than in other
-# spots (5 to 55% folds), so the stake pool pulls less.
+# spots (7 to 52% folds), so the stake pool pulls less.
 PRIOR_4BET = 25.0
 
 class Grouping:
