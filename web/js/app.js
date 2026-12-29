@@ -1089,6 +1089,7 @@ function engineToken(st) {
  *  live region does not read the iteration count on every poll. */
 function stripStateInfo() {
   const st = state.status;
+  if (st?.refining) return { text: state.stopping ? 'stopping' : 'solving further', tone: 'live', target: 'browse', phase: 'refining' };
   if (state.building) return { text: 'building…', tone: 'warn', target: 'setup', phase: 'building' };
   if (state.drift) return { text: 'SETUP changed', tone: 'warn', target: 'setup', phase: 'drift' };
   if (!state.built) return { text: 'not built', tone: '', target: 'setup', phase: 'unbuilt' };
@@ -1118,6 +1119,7 @@ function stripStateInfo() {
 
 /** What the live region says for a phase: one short phrase, never the numbers. */
 const STRIP_SAY = {
+  refining: 'solving further in Browse',
   building: 'building the tree',
   drift: 'SETUP changed — the tree no longer matches it',
   unbuilt: 'no tree built',
@@ -1151,6 +1153,10 @@ function syncRunState() {
   let text = '', tone = '', tip = '';
   if (state.building) { text = 'building…'; tone = 'warn'; tip = RUN_TIPS.building; }
   else if (state.loading) { text = 'opening the save…'; tone = 'warn'; tip = RUN_TIPS.loading; }
+  else if (st?.refining) {
+    text = state.stopping ? 'stopping' : 'solving further in Browse';
+    tone = 'live'; tip = 'One line is solved further. Browse shows how far it is, under the actions. All play before that line stays as it is.';
+  }
   else if (state.drift) { text = 'SETUP changed'; tone = 'warn'; tip = RUN_TIPS.drift; }
   else if (!state.built) { text = 'not built'; tone = 'warn'; tip = RUN_TIPS.unbuilt; }
   else if (running) {
@@ -1180,7 +1186,7 @@ function syncRunState() {
 /** SOLVE/RE-SOLVE/REBUILD & SOLVE, and the controls that only apply mid-run. */
 function syncSolveActions() {
   const st = state.status;
-  const running = st?.state === 'running';
+  const running = st?.state === 'running' || !!st?.refining;
   const done = !!st && st.iteration > 0 && (st.state === 'done' || st.state === 'stopped');
   const blocked = setupPlayers === 4 && state.fourBlocked;
   // a save that is being opened takes the place of what is open, as a build
@@ -1216,6 +1222,7 @@ function syncSolveActions() {
 // & Solve page: BUILD TREE for built/not-built/SETUP-changed, SOLVE for a run.
 $('ss-state').addEventListener('click', () => {
   const info = stripStateInfo();
+  if (info.target === 'browse') { showTab('browse'); return; }
   showTab('setup');
   const btn = info.target === 'solve' ? $('btn-solve') : $('btn-build');
   $('panel-solve').scrollIntoView({ block: 'nearest' });
@@ -1408,7 +1415,7 @@ $('btn-stop').addEventListener('click', async () => {
   if (state.stopping) return;
   state.stopping = true;
   refreshSession(); // the buttons and the status lines say "stopping" at once
-  $('status-text').textContent = $('status-text').textContent.replace(/^running/, 'stopping');
+  $('status-text').textContent = $('status-text').textContent.replace(/^(running|solving further)/, 'stopping');
   // the request returns when the solve has ended, so show that end right away
   try { await api.stop(); } catch (e) { state.stopping = false; reportError(e, () => api.stop()); }
   pollStatus();
@@ -1517,16 +1524,17 @@ async function pollStatus(epoch = statusPollEpoch) {
   try { st = await api.status(); } catch { return; }
   if (epoch !== statusPollEpoch) return;
   state.status = st;
-  if (st.state !== 'running') state.stopping = false;
+  const busy = st.state === 'running' || !!st.refining;
+  if (!busy) state.stopping = false;
   const pill = $('status-pill');
   pill.className = '';
-  if (st.state === 'running') pill.classList.add('running');
+  if (busy) pill.classList.add('running');
   else if (st.state === 'done') pill.classList.add('done');
   else if (st.state === 'ready') pill.classList.add('ready');
-  $('status-text').textContent = (state.stopping ? 'stopping' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
+  $('status-text').textContent = (state.stopping ? 'stopping' : st.refining ? 'solving further' : st.state) + (st.state === 'running' ? ` · iter ${st.iteration}` : '');
   // a My Hands check works the solver too (it solves each hand's flop): say
   // so here, on every tab, with the way to its progress and its STOP
-  const hands = st.state === 'running' ? '' : handsBusy();
+  const hands = busy ? '' : handsBusy();
   pill.classList.toggle('hands', !!hands);
   if (hands) {
     pill.classList.add('running');
@@ -1555,8 +1563,9 @@ async function pollStatus(epoch = statusPollEpoch) {
     state.builtFingerprint = spotFingerprint(st.spot_request);
     state.builtSpot = st.spot_request;
   }
-  state.running = st.state === 'running';
+  state.running = busy;
   browser.followSolve(st, solveTarget); // before anything is read below: it counts as this accurate
+  browser.subgame?.main(st);
   $('mem-info').textContent = st.tree ? detailLine(st.tree, st) : '';
   browser.seats = isMultiway(st.spot_request) ? cleanSeats(st.spot_request.seats, spotPlayers()) : null;
   renderFourResults($('four-results'), st, browser.seats);
@@ -1578,7 +1587,7 @@ async function pollStatus(epoch = statusPollEpoch) {
   // solve completion: toast once per run, and refresh an open Browse view so
   // the lock → re-solve → inspect loop shows the adapted strategies (the view
   // renders from a cached node payload until refreshed)
-  if (st.state === 'done' || st.state === 'stopped') {
+  if (!st.refining && (st.state === 'done' || st.state === 'stopped')) {
     if (!state.solved && st.iteration > 0) {
       state.solved = true;
       const measured = st.exploit_pct > 0 || st.history?.length ? `exploitability ${st.exploit_pct.toFixed(3)}% pot` : 'accuracy not measured yet';
@@ -1907,6 +1916,7 @@ const browser = new Browser({
   actionList: $('action-list'),
   actionsTitle: $('actions-title'),
   cardPicker: $('card-picker'),
+  subgame: $('subgame-browse'),
   handsContent: $('hands-content'),
   handsLabel: $('hands-label'),
   handsTabs: document.querySelector('.hands-tabs'),
@@ -1932,8 +1942,16 @@ browser.solveInfo = () => ({
   label: $('btn-solve-top').textContent,
   drift: !!state.drift,
   running: !!state.running,
+  refining: !!state.status?.refining,
 });
 state.onSessionRefresh = () => { browser.renderLocksBar(); browser.renderEmptyState(); browseSizes.sync(); };
+browser.onSubgameChange = changed => {
+  if (changed) {
+    state.saved = false;
+    toast(browser.subgame.info.applied ? 'this line is solved further' : 'the play from before is back');
+  }
+  startPolling(); // invalidate any outstanding read of the previous whole-spot accuracy
+};
 // Trust the read: the exploit dial under a villain profile lock
 const trustDial = initTrust($('trust-panel'), {
   toast,
@@ -1943,6 +1961,11 @@ const trustDial = initTrust($('trust-panel'), {
   anchor: () => document.querySelector('#view-browse .lb-chip.model'),
   evidence: () => browser.modelEvidence(),
   onChange: () => browser.renderLocksBar(),
+  onTrustEdit: () => {
+    browser.subgame?.clear();
+    state.saved = false;
+    pollStatus();
+  },
   startSweep: async () => {
     // A sweep is a solve: it discards a running or unsaved solve, so it takes
     // the same discard confirms as LOAD and BUILD rather than silently losing work.

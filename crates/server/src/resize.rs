@@ -167,8 +167,7 @@ impl From {
     /// The open solve still stands like that. Never call this with the job
     /// locked: a solve that starts locks the session first and the job second.
     fn holds(&self, app: &AppState) -> bool {
-        lock_unpoisoned(&app.status).state != "running"
-            && standing(app).as_ref() == Some(&self.state)
+        !lock_unpoisoned(&app.status).busy() && standing(app).as_ref() == Some(&self.state)
     }
 }
 
@@ -325,7 +324,7 @@ pub(crate) async fn start(
     let Some(stands) = stands else {
         return Err(conflict("Another spot was opened since then."));
     };
-    if lock_unpoisoned(&state.status).state == "running" {
+    if lock_unpoisoned(&state.status).busy() {
         return Err(conflict(
             "A solve is running. Other bet sizes can be compared when it stops or finishes.",
         ));
@@ -1003,12 +1002,16 @@ mod tests {
         assert!(e.1.contains("raises a bet"), "{}", e.1);
         assert_eq!(now(&state).await.id, 0);
         assert!(ask(&state, vec![act(7)], &["50"]).await.is_err());
-        // while the spot itself is being solved
+        // while the spot itself is being solved, or a line of it further
         lock_unpoisoned(&state.status).state = "running".into();
         let e = said(ask(&state, vec![], &["50"]).await);
         assert_eq!(e.0, StatusCode::CONFLICT);
         assert!(e.1.contains("A solve is running"));
         lock_unpoisoned(&state.status).state = "done".into();
+        lock_unpoisoned(&state.status).refining = true;
+        let e = said(ask(&state, vec![], &["50"]).await);
+        assert_eq!(e.0, StatusCode::CONFLICT);
+        lock_unpoisoned(&state.status).refining = false;
         assert!(ask(&state, vec![], &["50"]).await.is_ok());
         ended(&state).await;
         // behind a step the solve hardly ever takes nobody has learned to play

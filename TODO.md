@@ -500,8 +500,9 @@ same exploitability, before keeping any of them.
   lock at or below it, and a solve with a player model (since 1.86.0 a model
   folds by size, so it could answer other sizes too); three and four players;
   and it solves on the processor.
-- **Solve further from a node.** Carry on solving only below the node on
-  screen, to a tighter target, without touching the play above it.
+- **Solve further from a node.** Done for heads-up play in Browse. Refine
+  the line on screen to a tighter target with the earlier play held fixed.
+  [Undo, locks and suit equivalents](docs/agents/postflop.md#solve-further-from-a-node).
 - **A lock described in words.** "Folds 60% to this bet, weakest hands
   first" becomes a proposed lock the user can edit before locking. The
   model only writes a small description of the lock; the server checks

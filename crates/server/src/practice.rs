@@ -72,7 +72,7 @@ pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, Strin
 
 /// `named_solve`, if it can be practiced against now.
 fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
-    if lock_unpoisoned(&state.status).state == "running" {
+    if lock_unpoisoned(&state.status).busy() {
         return Err((
             StatusCode::CONFLICT,
             "A solve is running. Practice can deal from it when it has stopped.".into(),
@@ -86,7 +86,7 @@ fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError
 /// in the solve it was dealt from (`dealt_from`), since its steps mean
 /// something else in another one.
 async fn with_solve<T: Send + 'static>(
-    state: &AppState,
+    state: &Arc<AppState>,
     dealt_from: Option<String>,
     f: impl FnOnce(&mut Solver, String) -> Result<T, String> + Send + 'static,
 ) -> Result<T, ApiError> {
@@ -94,17 +94,23 @@ async fn with_solve<T: Send + 'static>(
     if dealt_from.is_some_and(|d| d != name) {
         return Err(bad_request("Another spot was opened since then."));
     }
+    let app = state.clone();
     tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
+        if lock_unpoisoned(&app.status).busy() {
+            return Err((
+                StatusCode::CONFLICT,
+                "A solve is running. Practice can deal from it when it has stopped.".into(),
+            ));
+        }
         if s.iteration == 0 {
-            return Err("The open spot is not solved yet.".into());
+            return Err(bad_request("The open spot is not solved yet."));
         }
         s.ensure_symmetric();
-        f(&mut s, name)
+        f(&mut s, name).map_err(bad_request)
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
-    .map_err(bad_request)
 }
 
 /// The decision at the end of `path` for these cards, with no action chosen

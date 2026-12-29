@@ -1795,7 +1795,7 @@ button.lb-go:hover { background: var(--panel2); }
 }
 @media (max-width: 1100px) {
   .setup-grid { grid-template-columns: 1fr; }
-  .browse-grid { grid-template-columns: 1fr; }
+  .browse-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .solve-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "run" "progress" "saves"; }
@@ -2374,6 +2374,15 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .bs-browse-points .bs-best, .bs-browse-points b { color: var(--ink); }
 .bs-note { font-size: 10px; }
 .bs-error { color: #ef7878; margin-top: 6px; overflow-wrap: anywhere; }
+/* Solve further: one row in the action panel, its layout is that of Find best size (subgame.js) */
+.sg-box .bs-browse-head { flex-wrap: wrap; margin-bottom: 0; }
+.sg-summary { flex: 1; min-width: 0; color: var(--ink-dim); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sg-error:empty { display: none; }
+@media (max-width: 640px) {
+  .sg-summary { order: 1; flex-basis: 100%; }
+  .sg-summary:empty { display: none; }
+  .sg-title + .info-dot { margin-right: auto; }
+}
 /* other bet sizes at a decision (resize.js) */
 .rz-toggle { font: inherit; color: var(--ink); }
 .rz-box.open .lock-caret { transform: rotate(90deg); }

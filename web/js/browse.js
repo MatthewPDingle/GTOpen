@@ -4,6 +4,7 @@
 import { cellInfo, cellCombos, comboIndex, comboName, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
+import { Subgame } from './subgame.js';
 import { cleanName, cleanPositions, positionLabel, samePositions } from './positions.js';
 import { fitTiles, placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
@@ -208,9 +209,14 @@ export class Browser {
     this.lockScope = 'range';   // with filters on and nothing picked: 'range' | 'filtered'
     this.locksView = null;      // GET /api/locks/list; null against an older server
     this.serverLevel = null;    // what the running server can do (see version.js)
+    if (els.subgame) this.subgame = new Subgame(els.subgame, changed => {
+      this.onSubgameChange?.(changed);
+      if (changed) this.refresh(); // current cursor, including its EV, WHY and best response
+    });
     api.version().then(v => {
       this.serverLevel = v?.server_level ?? 0;
       if (this.view && this.multiway) this.renderActions();
+      if (this.view && !this.loadingNode) this.subgame?.node(this.view, this.viewPath, this.serverLevel, this.currentSpot?.());
       if (this.view) this.renderHandsPanel(); // the RUNOUTS tab needs a server that has the map
     }).catch(() => {
       this.serverLevel = 0;
@@ -603,6 +609,7 @@ export class Browser {
    *  solve, and the list of locks says so until one has run. */
   noteLockEdit() {
     this.leaveSizes(); // they were worked out without this lock
+    this.subgame?.reset();
     this.pendingLockEdits += 1;
     // the last status is from before this lock and says nothing of what is read next
     const st = this.live.st;
@@ -808,10 +815,11 @@ export class Browser {
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
-   *  until a solve has finished after it. EXPLOIT is never stale: it is worked
-   *  out against the locks as they stand. */
+   *  until a solve has finished after it, or until the line on screen was solved
+   *  further with them. EXPLOIT is never stale: it is worked out against the
+   *  locks as they stand. */
   staleSolve() {
-    return !!this.view && this.pendingLockEdits > 0 && this.mode !== 'exploit';
+    return !!this.view && this.pendingLockEdits > 0 && this.mode !== 'exploit' && !this.subgame?.covers(this.viewPath);
   }
 
   /** Say at the grid itself that it shows the solve from before the last
@@ -836,7 +844,9 @@ export class Browser {
     note.style.display = on ? 'flex' : 'none';
     if (!on) { note.innerHTML = ''; return; }
     let text;
-    if (solve.running) {
+    if (solve.refining) {
+      text = `Solving one line further with your locks in place. Press <b>${solve.label}</b> afterwards for the whole spot.`;
+    } else if (solve.running) {
       text = 'Solving again with your locks in place. The grid updates as it goes.';
     } else if (solve.drift) {
       text = 'This is from before your last lock change. Setup has changed too, so solving would build a new tree and drop the locks. ' +
@@ -1181,6 +1191,7 @@ export class Browser {
     const late = () => gen !== this._refreshGen || read !== live.read;
     if (!still) {
       this.loadingNode = true;
+      this.subgame?.loading();
       // Prevent stale lock controls from acting while navigation is in flight.
       this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
     }
@@ -1216,6 +1227,7 @@ export class Browser {
       if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
       this.view = null;
       this.viewPath = [];
+      this.subgame?.reset();
       this.renderLocksBar();
       if (this.els.matrix) this.els.matrix.style.opacity = '';
       if (this.els.pot) this.els.pot.textContent = '—';
@@ -1312,6 +1324,8 @@ export class Browser {
     this.renderHistory();
     this.renderVillainLocks();
     this.renderActions();
+    if (sizes) this.subgame?.hide(); // the line on screen is not one of the solve
+    else this.subgame?.node(view, fetchPath, this.serverLevel, this.currentSpot?.());
     if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
     else this.onReread?.(this.view, this.path); // "other bet sizes": a solve may have ended
     this.renderMatrix();
@@ -1374,6 +1388,7 @@ export class Browser {
 
   /** Reset the line + cursor (call when a new spot is built/loaded). */
   reset() {
+    this.subgame?.reset();
     this._refreshGen++; // a decision still being read is one of the solve before: its answer is not taken over
     this.loadingNode = false;
     this.view = null;
