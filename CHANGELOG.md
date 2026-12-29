@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.122.4 - 2026-12-30
+
+- Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
+- Browse also reads three-player spots faster, whether they were solved on the graphics card or not.
+- Three-player tournament spots with a large field open sooner.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 570).
+
 ## 1.122.3 - 2026-12-30
 
 - Preflop Lab: the EV view no longer holds up the rest of the Lab. A click on another decision, or SOLVE, used to wait until the EVs on screen were worked out, which takes seconds in a big game on a slower computer. Now the EVs stand back at once, and the chart works them out when you are done.
