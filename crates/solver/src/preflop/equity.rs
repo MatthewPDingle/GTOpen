@@ -351,7 +351,19 @@ impl EquityTable {
             }
             return;
         }
+        #[cfg(target_arch = "aarch64")]
+        self.eqs_vs_dist_neon(dist, out);
+        #[cfg(not(target_arch = "aarch64"))]
         self.eqs_vs_dist_portable(dist, out);
+    }
+
+    /// Blocks of hero hands kept in registers (pairwise.rs), every hand's sum
+    /// in the portable loop's order.
+    #[cfg(target_arch = "aarch64")]
+    fn eqs_vs_dist_neon(&self, dist: &[f32], out: &mut [f32]) {
+        let rows: [(usize, f32); NUM_CLASSES] = std::array::from_fn(|j| (j * NUM_CLASSES, dist[j]));
+        let out = out.as_mut_array().expect("one value per class");
+        super::pairwise::neon::class_sums(&rows, &self.by_opponent, -0.0, out);
     }
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -360,6 +372,7 @@ impl EquityTable {
         self.eqs_vs_dist_portable(dist, out);
     }
 
+    #[cfg_attr(target_arch = "aarch64", allow(dead_code))] // there only the tests compare with it
     #[inline(always)]
     fn eqs_vs_dist_portable(&self, dist: &[f32], out: &mut [f32]) {
         out.fill(-0.0);
