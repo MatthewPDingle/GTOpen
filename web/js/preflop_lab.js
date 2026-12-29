@@ -15,6 +15,7 @@ import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
 import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { cellInfo } from './cards.js';
 import { initRangeCopy, classEntries } from './range_copy.js';
+import { createHandLine } from './hand_line.js';
 import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
@@ -647,6 +648,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     }
   })();
 
+  const handLine = createHandLine(els.grid);
   let checking = false, switching = false, starting = false;
   const lockBox = createPreflopLocks({
     els, cells: S.cells, api, toast,
@@ -2019,6 +2021,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       return;
     }
     let continuation = null;
+    if (v.kind !== 'action' || canon.on) handLine.clear();
     if (v.kind === 'action') {
       const colors = actionColors(v.actions);
       // headline: who acts, and what (if anything) they're facing
@@ -2036,9 +2039,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.remove('hidden');
       paintGrid();
       renderLegend(v, colors);
-      els.gridCap.innerHTML =
-        `Showing <b>${esc(shown(v.actor_pos))}</b>. Hover a hand for exact numbers.`;
-      if (canon.on) {
+      if (!canon.on) {
+        els.gridCap.innerHTML = '<div class="pfl-hand"></div>';
+        handLine.show(els.gridCap.firstElementChild, S.cursor.join('/'),
+          `Showing <b>${esc(shown(v.actor_pos))}</b>. Point at a hand, or tap it, for exact numbers.`);
+      } else {
         els.gridCap.innerHTML =
           `Grid = <b>${esc(v.actor_pos)}</b>'s pre-solved GTO chart at this point (${esc(v.game.label)} · ${esc(v.game.variant_label)} · ${esc(v.game.depth)} bb)` +
           (v.chart ? `: <b>${esc(v.chart.family_label)}</b>, ${esc(v.chart.label)}` : '') +
@@ -3923,6 +3928,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   });
 
   function hideGrid() {
+    handLine.clear();
     els.grid.classList.add('hidden');
     els.fillSeg.classList.add('hidden');
     els.copyRange?.classList.add('hidden'); // nothing to copy without a chart
