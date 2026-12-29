@@ -357,16 +357,26 @@ pub(super) fn display_ev<'a>(
 /// read exact f32 node locks (matching `exploit_view`) without u16
 /// re-quantization drift and with a single `walk()`.
 pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> {
-    view(s, path, true)
+    view(s, path, true, false)
+}
+
+/// `node_view` with EVs computed for every live player regardless of `ev_budget`.
+pub(crate) fn node_view_all(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> {
+    view(s, path, true, true)
 }
 
 /// `node_view` with the strategy, reach and `valid` only: no equities and no
 /// EVs, which take nearly all of the time.
 pub fn strategy_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> {
-    view(s, path, false)
+    view(s, path, false, false)
 }
 
-fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, String> {
+fn view(
+    s: &MwSolver,
+    path: &[PathStep],
+    values: bool,
+    force_ev: bool,
+) -> Result<MwNodeView, String> {
     let spot = &*s.spot;
     let (history, browsed_idx, browsed_dealt) = build_history(s, path)?;
     let (canon, perm) = s.canonical_path_with_perm(path);
@@ -384,7 +394,11 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
     let put = node.put.map(|x| x as f64);
     let rr = [&reach[0][..], &reach[1][..], &reach[2][..]];
     let (ev_actor, ev_others) = if values {
-        ev_budget(s, node)
+        if force_ev {
+            (true, true)
+        } else {
+            ev_budget(s, node)
+        }
     } else {
         (false, false)
     };

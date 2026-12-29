@@ -73,6 +73,11 @@ fn kind(magic: &str) -> Option<Kind> {
     }
 }
 
+/// Whether a file whose first line is `magic` is a three-player save this version reads.
+pub fn known_magic(magic: &str) -> bool {
+    kind(magic).is_some()
+}
+
 /// Maximum JSON header line size read from a `.gtomw` file (128 MiB).
 const MAX_HEADER_BYTES: u64 = 128 << 20;
 
