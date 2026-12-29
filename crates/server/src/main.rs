@@ -36,6 +36,7 @@ mod hands;
 mod multiway4_api;
 mod multiway_api;
 mod other_sites;
+mod page_files;
 mod pipeline;
 mod practice;
 mod preflop_locks;
@@ -707,6 +708,10 @@ struct StatusInfo {
     #[serde(default)]
     shown_pct: Option<f64>,
     elapsed_secs: f64,
+    /// Rounds a second of the solve that runs or ran last, 0 before its first.
+    /// (`iteration` also counts what a save or a warm start brought along.)
+    #[serde(default)]
+    iters_per_sec: f64,
     history: Vec<HistoryPoint>,
     tree: Option<TreeInfo>,
     spot_request: Option<SpotRequest>,
@@ -1512,6 +1517,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         let mut status = lock_unpoisoned(&state.status);
         status.state = "running".to_string();
         status.solves += 1;
+        status.iters_per_sec = 0.0;
         status.gpu = false;
         status.gpu_note = String::new();
         status.error = String::new();
@@ -1723,6 +1729,11 @@ fn measure_at_stop(app: &AppState, iteration: u32) -> bool {
             != Some(iteration)
 }
 
+/// Rounds a second when `rounds` were done since `start`.
+fn rate(rounds: u32, start: std::time::Instant) -> f64 {
+    rounds as f64 / start.elapsed().as_secs_f64().max(1e-9)
+}
+
 /// A stopped solve's last exploitability measurement, taken on the
 /// strategies it stops with.
 fn record_last_measurement(
@@ -1842,6 +1853,7 @@ fn cpu_solve_loop(
             st.exploit_pct = pct;
             st.shown_pct = Some(pct);
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
             st.history.push(HistoryPoint {
                 iteration: it,
                 exploit_pct: pct,
@@ -1883,6 +1895,7 @@ fn cpu_solve_loop(
             let mut st = lock_unpoisoned(&app.status);
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
         }
     }
 }
@@ -2212,7 +2225,8 @@ fn gpu_solve_inner(
             st.exploit_pct = pct;
             st.elapsed_secs = start.elapsed().as_secs_f64();
             if !advanced {
-                // (a new sweep level starts its chart afresh)
+                // (a new sweep level starts its clock and its chart afresh)
+                st.iters_per_sec = rate(run_it, level_start);
                 st.history.push(HistoryPoint {
                     iteration: it,
                     exploit_pct: pct,
@@ -2247,6 +2261,7 @@ fn gpu_solve_inner(
             }
             st.iteration = it;
             st.elapsed_secs = start.elapsed().as_secs_f64();
+            st.iters_per_sec = rate(run_it, level_start);
         }
     }
 }
@@ -7519,19 +7534,8 @@ async fn main() {
     });
     share::start(state.clone());
 
-    // The UI is a no-build set of ES modules; without a Cache-Control the
-    // browser heuristically caches them for a while and users run stale JS
-    // after an update (with a working index.html). no-cache = always
-    // revalidate (Last-Modified makes that a cheap 304).
     let serve_dir =
         tower_http::services::ServeDir::new("web").append_index_html_on_directories(true);
-    async fn no_cache(mut res: axum::response::Response) -> axum::response::Response {
-        res.headers_mut().insert(
-            axum::http::header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-cache"),
-        );
-        res
-    }
 
     let app = Router::new()
         .route("/api/version", get(version::get_version))
@@ -7678,7 +7682,7 @@ async fn main() {
         .merge(multiway_api::routes())
         .merge(multiway4_api::routes())
         .fallback_service(serve_dir)
-        .layer(axum::middleware::map_response(no_cache))
+        .layer(axum::middleware::from_fn(page_files::keep_only_the_same))
         .layer(axum::middleware::from_fn(other_sites::refuse))
         .with_state(state);
 

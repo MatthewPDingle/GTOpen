@@ -110,7 +110,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     postflopIcm: { request() {} }, postflopSide: { request() {} },
     isThreeWay: () => false, isMultiway: () => false, collectSizes: () => [], editor: { textFor: i => (i ? 'KK' : 'AA') },
     $: () => ({ value: '10', checked: true }), allinThresholdRequest: Number, allinThresholdPercent: Number,
-    icmFingerprint: () => null, sideFingerprint: () => null,
+    icmFingerprint: () => null, sideFingerprint: () => null, boardCards: text => text.match(/../g),
   };
   const [request, key] = new Function('page',
     `with (page) { ${app.slice(from, to)}; return [currentSpotRequest, spotFingerprint]; }`)(page);
