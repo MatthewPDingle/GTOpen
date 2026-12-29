@@ -49,7 +49,7 @@ for (const stack of stacks) {
     const mine = await decision(path, kind), other = tables[name].at(stack);
     shares.push(`${share(mine.map(h => h.often)).toFixed(2)}% / ${share(other).toFixed(2)}%`);
     mine.forEach((h, i) => {
-      if (Math.abs(h.often - other[i]) > 0.05) found.push(`${tables[name].hands[i]} ${name} ${(100 * h.often).toFixed(0)}% / ${(100 * other[i]).toFixed(0)}%, ${h.more.toFixed(4)} bb`);
+      if (Math.abs(h.often - other[i]) > 0.05) found.push(`${tables[name].hands[i]} ${name}, ${h.more.toFixed(4)} bb`);
     });
   }
   console.log(`| ${stack} bb | ${shares.join(' | ')} | ${found.join('; ') || 'none'} |`);

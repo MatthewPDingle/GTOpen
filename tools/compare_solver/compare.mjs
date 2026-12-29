@@ -104,7 +104,10 @@ function sameSpot(a, b) {
   });
 }
 
+const unknown = only.filter(name => !SPOTS[name]);
+if (unknown.length) throw new Error(`no spot is called "${unknown.join('", "')}". There are: ${Object.keys(SPOTS).map(name => `"${name}"`).join(', ')}`);
 const folder = mkdtempSync(join(tmpdir(), 'gtopen-compare-'));
+process.on('exit', () => rmSync(folder, { recursive: true })); // after an error too
 console.log('| Spot | Off perfect, ours / theirs | EV out of position, ours / theirs | Apart, of the pot | Hand by hand, mean / most | First action, ours / theirs |\n|---|---|---|---|---|---|');
 for (const [name, spot] of Object.entries(SPOTS)) {
   if (only.length && !only.includes(name)) continue;
@@ -121,4 +124,3 @@ for (const [name, spot] of Object.entries(SPOTS)) {
   console.log(`| ${name}, ${spot.board} | ${a.gap.toFixed(3)}% / ${b.gap.toFixed(3)}% | ${ev.map(v => v.toFixed(2)).join(' / ')} | ${(100 * Math.abs(ev[0] - ev[1]) / spot.pot).toFixed(4)}% | ` +
     `${by.toFixed(2)}% / ${Math.max(...hands.map(apart)).toFixed(2)}% | ${a.actions.join(', ')}: ${plays(mine)} / ${plays(other)} |`);
 }
-rmSync(folder, { recursive: true });
