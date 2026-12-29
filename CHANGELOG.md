@@ -2,9 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.111.6 - 2026-12-29
+## 1.111.7 - 2026-12-29
 
 - On reload, a range that cannot be read clears the ranges for that table size and leaves the other table sizes alone.
+
+## 1.111.2 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.
+- Games where three or more players see many pots take as long as before. Nothing changes on Windows and Linux PCs.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 500).
 
 ## 1.111.1 - 2026-12-29
 
