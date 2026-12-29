@@ -83,7 +83,7 @@ For a manual CPU build, run `cargo build --release -p server`, then `./target/re
 
 #### macOS
 
-Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
+Follow the Linux steps. On Apple silicon (M1 or newer, macOS 13 or newer) `./start.sh` builds GTOpen so that it solves two-player turns and flops on the Mac's own GPU; everything else, and an Intel Mac, solves on the CPU. [What runs where](docs/metal.md).
 
 ### Memory
 
