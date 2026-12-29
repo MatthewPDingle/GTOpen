@@ -44,7 +44,7 @@ export function versionLabel(info) {
 
 /** The installed app on each system: its icon, its installer and how that one is used. */
 const INSTALLED = {
-  windows: { icon: 'beside the clock', file: 'GTOpen-Setup.exe', next: 'quit GTOpen and open the file you downloaded' },
+  windows: { icon: 'beside the clock (it can be behind the small arrow there)', file: 'GTOpen-Setup.exe', next: 'quit GTOpen and open the file you downloaded' },
   macos: { icon: 'in the Dock', file: 'GTOpen.dmg', next: 'quit GTOpen, open the file you downloaded and drag GTOpen to Applications again' },
 };
 const LATEST_RELEASE = 'https://api.github.com/repos/MatthewPDingle/GTOpen/releases/latest';

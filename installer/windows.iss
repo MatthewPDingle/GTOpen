@@ -49,7 +49,7 @@ Filename: "{app}\GTOpen.exe"; Description: "Open GTOpen"; Flags: nowait postinst
 SetupAppRunningError=GTOpen is open.%n%nSave the work you want to keep. Then right-click the GTOpen icon beside the clock, choose Quit GTOpen, and press OK here.
 UninstallAppRunningError=GTOpen is open.%n%nSave the work you want to keep. Then right-click the GTOpen icon beside the clock, choose Quit GTOpen, and press OK here.
 FinishedHeadingLabel=GTOpen is installed
-FinishedLabel=GTOpen opens in your browser. It goes on running when you close the page, so a solve is not lost.%n%nTo quit it, right-click its icon beside the clock.
-FinishedLabelNoIcons=GTOpen opens in your browser. It goes on running when you close the page, so a solve is not lost.%n%nTo quit it, right-click its icon beside the clock.
+FinishedLabel=GTOpen opens in your browser. It goes on running when you close the page, so a solve is not lost.%n%nTo quit it, right-click its icon beside the clock. It can be behind the small arrow there.
+FinishedLabelNoIcons=GTOpen opens in your browser. It goes on running when you close the page, so a solve is not lost.%n%nTo quit it, right-click its icon beside the clock. It can be behind the small arrow there.
 ClickFinish=
 UninstalledAll=GTOpen was removed. Your saves are still there, in the folder GTOpen inside AppData\Local.

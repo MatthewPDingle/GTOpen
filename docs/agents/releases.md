@@ -58,7 +58,8 @@ builds and checks both installers, and an Intel Mac runs the Mac one.
    Actions, Release, Run workflow). It stops when the change log has nothing
    new. Otherwise it runs the solver and server tests, builds and checks the
    installers, and leaves a **draft** release `vX.Y.Z` with the two files and
-   the change log since the last release. Nobody sees a draft.
+   the change log since the last release. Nobody sees a draft. When GitHub has
+   no Mac free for 15 minutes it cancels that job: run the failed jobs again.
 2. GitHub has no graphics card. Run the GPU suites at the draft's commit (its
    `target_commitish`) on a rented one (`tools/cloud-gpu/README.md`).
 3. Shorten the draft's text to what a player wants to know.

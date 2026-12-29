@@ -68,7 +68,7 @@ console.log('restart note tests passed');
 {
   const { updateNote, initUpdate } = await import('../web/js/version.js');
   const app = { version: '1.9.3', date: '2027-01-04', commit: null, installed: 'windows' };
-  assert.match(versionTip(app), /goes on running when you close this page.*beside the clock\.$/);
+  assert.match(versionTip(app), /goes on running when you close this page.*beside the clock \(it can be behind the small arrow there\)\.$/);
   assert.match(versionTip({ ...app, installed: 'macos' }), /in the Dock\.$/);
   assert.doesNotMatch(versionTip(info), /goes on running/);
 

@@ -30,7 +30,7 @@ There is a new version every week. To have every feature as soon as it is built,
 - **Windows.** Open the file. Windows may say that it does not know the publisher: click **More info**, then **Run anyway**. GTOpen solves on your NVIDIA card if it has a driver from 2025 or newer, and on the processor if you have none.
 - **Mac.** Open the file and drag GTOpen onto Applications, then open it there. The first time, macOS says it cannot check the app: click **Done**, go to **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Solves run on the processor.
 
-GTOpen opens in your browser and goes on running when you close the page, so a solve is not lost. To quit it, right-click its icon beside the clock (Windows) or in the Dock (Mac).
+GTOpen opens in your browser and goes on running when you close the page, so a solve is not lost. To quit it, right-click its icon beside the clock (Windows, it can be behind the small arrow there) or in the Dock (Mac).
 
 ### Build it yourself
 

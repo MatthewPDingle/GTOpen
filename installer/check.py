@@ -143,8 +143,6 @@ def check(app):
             print("opening it a second time shows the page of the first")
             if subprocess.run([app / "GTOpen.exe"], timeout=30).returncode or program.poll() is not None:
                 raise SystemExit("FAILED: the second copy did not hand over to the first")
-        if picture := os.environ.get("CHECK_PICTURE"):
-            photograph(Path(picture))
     finally:
         program.terminate()
         program.wait(30)
@@ -155,20 +153,6 @@ def check(app):
     if sum(SAVE in name for name in saves) != 2:
         raise SystemExit("FAILED: expected two saves")
     return saves
-
-
-def photograph(to):
-    """What is on the screen, for a look afterwards."""
-    time.sleep(15)  # a browser that starts for the first time takes its time
-    if WINDOWS:
-        subprocess.run(["powershell", "-NoProfile", "-Command", f"""
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
-            $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-            [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
-            $picture.Save('{to}')"""])
-    else:
-        subprocess.run(["screencapture", "-x", to])
 
 
 def main():
