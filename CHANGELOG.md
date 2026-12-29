@@ -2,11 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.109.4 - 2026-12-29
+## 1.110.1 - 2026-12-29
 
 - The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
 - These player types are now counted from hands with three or more players only. The LAG limps less and the whale folds a little more; the nit, the tight-passive player, the TAG and the fish stay almost the same. READ THE PLAYER in Practice uses the new numbers too.
 - A player already in a seat keeps the old numbers: pick it from the list again, then solve again. Refreshing the page is enough, no restart. Thanks to gag0712, who found the mistake and counted 8 million hands again (pull request 509).
+
+## 1.110.0 - 2026-12-29
+
+- Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
+- Barrel paths with three players asks who calls the bet: one of the other two, or both. The rivers that follow are read for that case.
+- A player who has folded shows as "folded".
+- The report is read from the solve that is open, once it has finished or you stopped it. That takes a few seconds, on a very big flop a little longer.
+- Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+- Barrel paths, with two players too: "Every hand" can be picked again. It jumped back to one kind of hand.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 506).
 
 ## 1.109.3 - 2026-12-29
 
