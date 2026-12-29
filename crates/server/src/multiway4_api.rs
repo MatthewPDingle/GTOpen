@@ -477,6 +477,10 @@ struct Status {
     algorithm: &'static str,
     lock_count: usize,
     locks_moved: bool,
+    /// STOP left a round in the middle, and no check has measured since what
+    /// that part of it changed.
+    #[serde(skip)]
+    part_of_round: bool,
     gpu: bool,
     error: String,
 }
@@ -491,6 +495,7 @@ impl Status {
 
     fn record(&mut self, p: Mw4Progress) {
         self.iteration = p.iteration;
+        self.part_of_round = false;
         self.exploit_pct = p.exploit_pct_pot;
         self.exploit_chips = p.exploit_chips;
         self.gaps = p.gaps;
@@ -544,6 +549,13 @@ fn stale() -> ApiError {
 
 pub(crate) fn running() -> bool {
     current().is_ok_and(|session| session.running())
+}
+
+/// As if STOP had left the solve in the middle of a round, with no time for a
+/// last check.
+#[cfg(test)]
+pub(crate) fn left_in_a_round(part: bool) {
+    lock_unpoisoned(&current().unwrap().status).part_of_round = part;
 }
 
 pub(crate) fn arena_credit_mb() -> f64 {
@@ -833,7 +845,7 @@ impl Session {
                         return "stopped";
                     }
                     // a part of a round changes the play too
-                    checked = None;
+                    (checked, st.part_of_round) = (None, true);
                 }
             }
             let stopping = self.stop.load(Ordering::Acquire);
