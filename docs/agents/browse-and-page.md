@@ -398,15 +398,16 @@ call the box's number the exploitability of the game.
   if a lock would be lost. Locks moved since solving, unfinished "Least
   exploitable" locks, hardly played steps, impossible bets and too little
   memory still give a reason to the caller.
-- Heads-up, solve each menu with manual locks first. Then apply the model to
-  that play, including the price and initiative on entry, and learn the
-  response at the same trust setting. Manual locks take precedence. As in
-  Browse, EV is against the read; at partial trust both the stopping check and
-  the local gap are for the game with the trust setting. A hand that stops
-  mixing stops moving with the model, so build the read in full precision
-  on both devices when it fits. If RAM or `SOLVER_COMPRESS=1` calls for
-  16-bit storage, learn the baseline on the processor on both builds. The
-  card can still solve the response to those locks.
+- With a player model on (two or three players), solve each menu with manual
+  locks first. Then apply each model to that play, including the price and
+  initiative on entry, and learn the response (heads-up, at the same trust
+  setting). Manual locks take precedence. As in Browse, EV is against the
+  read; at partial trust both the stopping check and the local gap are for
+  the game with the trust setting. A hand that stops mixing stops moving with
+  the model, so build the read in full precision on both devices when it fits.
+  If RAM or `SOLVER_COMPRESS=1` calls for 16-bit storage, learn the baseline
+  on the processor on both builds. The card can still solve the response to
+  those locks.
 - Accuracy is 0.15% of the pot at the decision. Two rows, or a row and the
   loaded solve, are level when their EVs are closer than the two gaps together.
   The loaded solve's gap is measured at the decision, not taken from its

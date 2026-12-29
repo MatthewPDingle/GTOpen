@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.123.0 - 2026-12-30
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works with player models on in a three-player solve too: one, two or all three seats. Each model answers every size at its own price, and whoever has no model answers the models. The sizes in the solve are solved again beside the others so that the rows compare. A solve saved before this has to have its models put on again first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 569).
+
 ## 1.122.4 - 2026-12-30
 
 - Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.

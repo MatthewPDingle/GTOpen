@@ -1,9 +1,12 @@
 //! Compare menus at one three-player decision. The third range stays in
 //! the deal after a fold, and a short stack keeps its share of each pot.
+//! Any of the players can have a model, each read from where they stand on
+//! the line to the decision.
 use std::sync::Arc;
 
 use super::{
     eval::compatible_mass,
+    profile::Line,
     query::{self, action_views, build_history, display_ev, walk_for_view, MwNodeView, Walk},
     tree::{St, KIND_ACTION, NP},
     MwSolver, MwSpot, MwSpotConfig,
@@ -11,7 +14,7 @@ use super::{
 use crate::{
     cards::{card_to_string, Card},
     cfr::Algorithm,
-    query::{ActionView, PathStep},
+    query::{ActionView, PathStep, PlayerModel},
     resize::{
         lines::{Locks, Manual, Ranges, MOVED, NOBODY},
         Worth,
@@ -26,10 +29,19 @@ pub struct MwBranch {
     start: St,
     ranges: Ranges<NP>,
     locks: Locks,
+    /// The models of the players who still decide something from here on.
+    reads: Vec<Read>,
     algo: Algorithm,
     at: Walk,
     pub player: u8,
     pub pot: f64,
+}
+
+struct Read {
+    villain: usize,
+    model: Arc<PlayerModel>,
+    /// The way to the decision, as this player reads it.
+    start: Line,
 }
 
 pub struct MwResized {
@@ -49,13 +61,14 @@ impl MwSolver {
         if self.locks_moved() {
             return Err(MOVED.into());
         }
-        if self.profile_lock_counts().iter().any(|&n| n > 0) {
-            return Err(
-                "Other bet sizes are not yet supported while a three-player model is on. Take the model off to compare sizes."
-                    .into(),
-            );
-        }
         let (history, _, dealt) = build_history(self, path)?;
+        let held = self.profile_lock_counts();
+        // Who has folded or is all-in decides nothing more: what their model
+        // did so far is in the ranges.
+        let reads = (0..NP)
+            .filter(|&p| held[p] > 0 && self.can_act(node, p))
+            .map(|villain| self.read_from(villain, path))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut board = spot.board.clone();
         board.extend_from_slice(dealt.as_slice());
         let ranges = Ranges::new(&spot.hands, &at.reach, &perm, &board, history)?;
@@ -69,12 +82,15 @@ impl MwSolver {
                 &[[0, 1, 2, 3]]
             },
             |p| self.canonical_path_with_perm(p),
-            self.locks.iter().map(|(&i, sigma)| Manual {
-                path: self.path_to_node(i),
-                player: spot.tree.nodes[i as usize].player as usize,
-                sigma,
-                label: self.lock_labels.get(&i).map_or("", String::as_str),
-            }),
+            self.locks
+                .iter()
+                .filter(|&(&i, _)| !self.is_profile_lock(i))
+                .map(|(&i, sigma)| Manual {
+                    path: self.path_to_node(i),
+                    player: spot.tree.nodes[i as usize].player as usize,
+                    sigma,
+                    label: self.lock_labels.get(&i).map_or("", String::as_str),
+                }),
         )?;
         Ok(MwBranch {
             config: MwSpotConfig {
@@ -84,11 +100,27 @@ impl MwSolver {
             start: spot.tree.start_at(path),
             ranges,
             locks,
+            reads,
             algo: self.algo,
             board,
             at,
             player: node.player,
             pot: node.put.iter().map(|&x| x as f64).sum(),
+        })
+    }
+
+    fn read_from(&self, villain: usize, path: &[PathStep]) -> Result<Read, String> {
+        let model = self.model_of(villain).ok_or_else(|| {
+            format!(
+                "This save has model locks for {} but no stats for other sizes. Apply the \
+                 player model again and solve once before comparing sizes.",
+                self.seat_name(villain)
+            )
+        })?;
+        Ok(Read {
+            villain,
+            model: model.clone(),
+            start: self.line_to(villain, model, path)?,
         })
     }
 
@@ -195,15 +227,22 @@ impl MwBranch {
         )
     }
 
+    pub fn has_model(&self) -> bool {
+        !self.reads.is_empty()
+    }
+
+    /// The arenas, manual locks, and an upper bound for the locks of each
+    /// model. The tree itself is counted separately.
     pub fn solve_bytes(&self, spot: &MwSpot, storage: Storage) -> u64 {
         let bytes = spot.arena_bytes(storage);
-        bytes
-            + self.locks.bytes()
-            + if self.algo == Algorithm::PcfrPlus {
-                bytes / 2
-            } else {
-                0
-            }
+        let mut total = bytes + self.locks.bytes();
+        if self.algo == Algorithm::PcfrPlus {
+            total += bytes / 2;
+        }
+        for r in &self.reads {
+            total += spot.tree.data_size[r.villain] * 4;
+        }
+        total
     }
 
     pub fn solver(self: &Arc<Self>, spot: MwSpot, storage: Storage) -> MwResized {
@@ -227,6 +266,27 @@ impl MwBranch {
 }
 
 impl MwResized {
+    /// The play that the models read is still being learned.
+    pub fn preparing_model(&self) -> bool {
+        self.branch.has_model() && self.solver.profile_lock_counts() == [0; NP]
+    }
+
+    /// After solving this menu once, put every model on its own play here
+    /// and price the new bets with the same rules as Play as model.
+    /// Returns true if there is an answer to learn.
+    pub fn apply_model(&mut self) -> Result<bool, String> {
+        let s = &mut self.solver;
+        let mut locked = 0;
+        for r in &self.branch.reads {
+            locked += s.profile_from(r.villain, &r.model, r.start)?.locked;
+        }
+        if locked == 0 {
+            return Ok(false);
+        }
+        s.restart_after_locks(s.iteration);
+        Ok(true)
+    }
+
     pub fn worth(&self) -> Result<Worth<NP>, String> {
         let at = walk_for_view(&self.solver, &[])?;
         Worth::of(|p, best| self.solver.value_at(&at, p, best))

@@ -35,24 +35,25 @@ pub(crate) const MAX_EDITS: usize = 100;
 /// the older entries are dropped (they would no longer replay in order).
 pub(crate) const MAX_BYTES: usize = 256 << 20;
 
-pub(crate) struct LockEdit {
+/// `M`: the player model that is on, one for each of three players.
+pub(crate) struct LockEdit<M> {
     pub(crate) label: String,
     /// (node, before, after), sorted by node.
     pub(crate) changes: Vec<(u32, LockValue, LockValue)>,
     /// Two models can play the old sizes alike and a new size differently.
-    pub(crate) models: [Option<Arc<crate::query::PlayerModel>>; 2],
+    pub(crate) models: [M; 2],
     pub(crate) bytes: usize,
 }
 
 #[derive(Default)]
-pub struct LockHistory {
-    pub(crate) undo: Vec<LockEdit>,
-    pub(crate) redo: Vec<LockEdit>,
+pub struct LockHistory<M = Option<Arc<crate::query::PlayerModel>>> {
+    pub(crate) undo: Vec<LockEdit<M>>,
+    pub(crate) redo: Vec<LockEdit<M>>,
     /// Open edit: each touched node's value before its first change.
     pub(crate) journal: Option<HashMap<u32, LockValue>>,
 }
 
-impl LockHistory {
+impl<M> LockHistory<M> {
     pub(crate) fn bytes(&self) -> usize {
         self.undo.iter().chain(&self.redo).map(|e| e.bytes).sum()
     }

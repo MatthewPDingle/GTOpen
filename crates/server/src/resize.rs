@@ -376,6 +376,15 @@ impl Game {
         }
     }
 
+    /// Put the player models on the menu as solved. True when there is an
+    /// answer to them to learn.
+    fn apply_model(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Two(r) => r.apply_model(),
+            Self::Three(r) => r.apply_model(),
+        }
+    }
+
     fn value(&mut self, player: usize) -> Result<(f64, f64), String> {
         match self {
             Self::Two(r) => {
@@ -396,7 +405,7 @@ impl Decision {
     fn about(&self) -> (u8, f64, bool) {
         match self {
             Self::Two(b) => (b.player, b.pot, b.has_model()),
-            Self::Three(b) => (b.player, b.pot, false),
+            Self::Three(b) => (b.player, b.pot, b.has_model()),
         }
     }
 
@@ -433,33 +442,36 @@ fn build(branch: &Decision, sizes: Option<&[BetSize]>, room: f64) -> Result<Buil
     let nodes = (room * 1e6 / crate::TREE_BYTES_PER_NODE) as usize;
     let limit = Some(nodes.clamp(1000, mw::MAX_NODES));
     let policy = crate::batch_storage_policy();
+    let (_, _, model) = branch.about();
+    // A model moves only mixed hands. Rounding a small share to
+    // zero can change the read even when the baseline EV agrees.
+    let storage_for = |need: &dyn Fn(Storage) -> f64| match policy {
+        crate::StoragePolicy::Auto if model && need(Storage::F32) <= room => Storage::F32,
+        _ => policy.budget_storage(),
+    };
+    // the menu is solved, and then the answer to the model
+    let passes = if model { 2 } else { 1 };
     let built = match branch {
         Decision::Two(b) => {
             let spot = b.spot(sizes, limit).map_err(error)?;
             let b = b.clone();
             let need = |storage| (b.solve_bytes(&spot, storage) + spot.tree_bytes()) as f64 / 1e6;
-            // A model moves only mixed hands. Rounding a small share to
-            // zero can change the read even when the baseline EV agrees.
-            let storage = match policy {
-                crate::StoragePolicy::Auto if b.has_model() && need(Storage::F32) <= room => {
-                    Storage::F32
-                }
-                _ => policy.budget_storage(),
-            };
+            let storage = storage_for(&need);
             Built {
                 mb: need(storage),
-                work: spot.tree.data_size.iter().sum::<u64>() * if b.has_model() { 2 } else { 1 },
+                work: spot.tree.data_size.iter().sum::<u64>() * passes,
                 start: Box::new(move || Game::Two(Box::new(b.solver(spot, storage)))),
             }
         }
         Decision::Three(b) => {
             let spot = b.spot(sizes, limit).map_err(error)?;
             let b = b.clone();
-            let storage = policy.budget_storage();
+            let need = |storage| (b.solve_bytes(&spot, storage) + spot.tree.bytes()) as f64 / 1e6;
+            let storage = storage_for(&need);
             Built {
-                mb: (b.solve_bytes(&spot, storage) + spot.tree.bytes()) as f64 / 1e6,
+                mb: need(storage),
                 // pricing two opponents is dearer than one
-                work: spot.tree.data_size.iter().sum::<u64>() * 3,
+                work: spot.tree.data_size.iter().sum::<u64>() * 3 * passes,
                 start: Box::new(move || Game::Three(Box::new(b.solver(spot, storage)))),
             }
         }
@@ -750,17 +762,15 @@ fn solve_menu(
     if !(request.going)() {
         return Ok(None);
     }
-    if let Game::Two(r) = &mut game {
-        if r.apply_model()? {
-            state.update(id, |job| {
-                job.status.answering = true;
-                job.status.exploit_pct = None;
-            });
-            let Some(on_card) = run.menu(&mut game)? else {
-                return Ok(None);
-            };
-            gpu &= on_card;
-        }
+    if game.apply_model()? {
+        state.update(id, |job| {
+            job.status.answering = true;
+            job.status.exploit_pct = None;
+        });
+        let Some(on_card) = run.menu(&mut game)? else {
+            return Ok(None);
+        };
+        gpu &= on_card;
     }
     if !(request.going)() {
         return Ok(None);
