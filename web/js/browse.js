@@ -664,14 +664,14 @@ export class Browser {
     const lv = this.locksView;
     const labels = this.lockLabels || [];
     const profile = lv?.profile || [0, 0];
-    const count = lv ? lv.locks.length + (profile[0] ? 1 : 0) + (profile[1] ? 1 : 0) : labels.length;
+    const count = lv ? lv.locks.length + profile.reduce((n, c) => n + (c ? 1 : 0), 0) : labels.length;
     const pending = this.pendingLockEdits > 0;
     const solve = this.solveInfo?.() || { label: 'RE-SOLVE', drift: false, running: false };
     const shown = !!this.view && (count > 0 || pending);
     // the line stays in view while the page scrolls, as long as it carries locks
     this.browseTop?.classList.toggle('has-locks', shown);
     // a model that is on is the chip here, not a second button beside it
-    const modelChip = shown && lv && this.villainLocked !== null && profile[this.villainLocked] &&
+    const modelChip = !this.multiway && shown && lv && this.villainLocked !== null && profile[this.villainLocked] &&
       this.preflop?.villains?.[this.villainLocked === 0 ? 'oop' : 'ip'] ? this.villainLocked : null;
     if (modelChip !== this._modelChipFor) {
       this._modelChipFor = modelChip;
@@ -683,9 +683,9 @@ export class Browser {
       this._locksBarKey = null;
       return;
     }
-    // Trust the read hangs off the model's chip, also when this page does not
-    // know the model by name (a save opened in another browser).
-    const dialFor = shown && lv && this.villainLocked !== null && profile[this.villainLocked]
+    // Trust the read hangs off the model's chip (heads-up only), also when this
+    // page does not know the model by name (a save opened in another browser).
+    const dialFor = !this.multiway && shown && lv && this.villainLocked !== null && profile[this.villainLocked]
       ? this.villainLocked : null;
     const dial = dialFor !== null ? this.modelDial?.() || null : null;
     // repaint only on a real change: this runs on every status poll, and a
@@ -737,8 +737,10 @@ export class Browser {
       profile.forEach((n, p) => {
         if (!n) return;
         const who = this.posLabel(p);
-        const v = this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'];
-        const remove = () => (v && this.villainLocked === p ? this.toggleVillainLock(p, v) : this.clearProfileLocks());
+        const v = !this.multiway ? this.preflop?.villains?.[p === 0 ? 'oop' : 'ip'] : null;
+        const remove = () => (v && this.villainLocked === p
+          ? this.toggleVillainLock(p, v)
+          : this.clearProfileLocks(this.multiway ? p : null));
         const removeTip = `Remove the player model from ${who}. Your own locks stay.`;
         if (modelChip === p) {
           // the model this page turned on: its chip also opens trust the read
@@ -861,9 +863,9 @@ export class Browser {
   }
 
   /** Drop a player model's locks when this page does not know which model made them. */
-  async clearProfileLocks() {
+  async clearProfileLocks(player = null) {
     try {
-      const out = await api.profileLocksClear();
+      const out = await api.profileLocksClear(player);
       this.setLockHistory(out.history);
       this.syncVillainLocked(out.history);
       this.noteLockEdit();
@@ -2339,6 +2341,11 @@ export class Browser {
   /** Undo/redo can add or remove a villain's profile locks: keep the
    *  villain-lock toggle in step with what the server holds. */
   syncVillainLocked(h) {
+    if (this.multiway) {
+      this.villainLocked = null;
+      this.villainLockEvidence = null;
+      return;
+    }
     const players = h?.profile_players || [];
     if (this.villainLocked !== null && !players.includes(this.villainLocked)) {
       this.villainLocked = null;

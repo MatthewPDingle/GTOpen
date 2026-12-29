@@ -241,10 +241,11 @@ impl MwSolver {
 
     pub fn lock_history(&self) -> LockHistoryView {
         let h = &self.lock_history;
+        let models = self.profile_lock_counts();
         LockHistoryView {
             undo: h.undo.iter().rev().map(|e| e.label.clone()).collect(),
             redo: h.redo.iter().rev().map(|e| e.label.clone()).collect(),
-            profile_players: Vec::new(),
+            profile_players: (0..models.len()).filter(|&p| models[p] > 0).collect(),
             locked_nodes: self.locks.len(),
         }
     }
@@ -532,14 +533,18 @@ impl MwSolver {
         path_to_node_in(&self.spot.tree, target)
     }
 
-    /// Every lock, described for the UI: where it is, whose decision, and how
-    /// often the locked range takes each action.
-    pub fn locks_view(&self) -> LocksView {
+    /// Every non-profile lock, described for the UI: where it is, whose
+    /// decision, and how often the locked range takes each action.
+    pub(crate) fn manual_lock_views(&self) -> Vec<LockView> {
         let spot = &*self.spot;
-        let mut idxs: Vec<u32> = self.locks.keys().copied().collect();
+        let mut idxs: Vec<u32> = self
+            .locks
+            .keys()
+            .copied()
+            .filter(|&idx| !self.is_profile_lock(idx))
+            .collect();
         idxs.sort_unstable();
-        let locks = idxs
-            .into_iter()
+        idxs.into_iter()
             .map(|idx| {
                 let node = &spot.tree.nodes[idx as usize];
                 let p = node.player as usize;
@@ -616,10 +621,16 @@ impl MwSolver {
                         .collect(),
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// Every lock, described for the UI: where it is, whose decision, and how
+    /// often the locked range takes each action.
+    pub fn locks_view(&self) -> LocksView {
+        let counts = self.profile_lock_counts();
         LocksView {
-            locks,
-            profile: [0; 2],
+            locks: self.manual_lock_views(),
+            profile: [counts[0], counts[1]],
         }
     }
 
