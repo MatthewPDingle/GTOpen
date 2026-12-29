@@ -38,17 +38,17 @@ pub struct ShippedNet {
 
 /// The shipped nets, newest first.
 ///
+/// Sizes below are from training. The files omit unused hidden units.
 /// v4 (2026-11-24) is the mean of three 2x1218 nets of the "near zero"
 /// layout (one more input per class and player that marks a hand the range
 /// does not hold), trained on the pool with game mixes 2 and 3 and on exact
 /// solves that also give a value to the hands just outside each range, so
-/// those hands are no longer priced too low (harness run snap-v5/ens3-fix,
-/// byte for byte).
+/// those hands are no longer priced too low (harness run snap-v5/ens3-fix).
 /// v3 (2026-11-17) is the mean of three 2x1334 nets trained on the pool
 /// with generator v3's and v4's examples (rake up to 10% with caps, larger
 /// pots, and from v4 straddles and stacks to 400 bb) and on exact solves of
 /// GTOpen's own preflop ranges, live 7 to 9 handed games among them (harness
-/// run snap-v4-live/ens3-live-quick, byte for byte). v2 (2026-11-12) is the
+/// run snap-v4-live/ens3-live-quick). v2 (2026-11-12) is the
 /// same shape trained on generator v2's examples only, without rake or with
 /// 5% capped at 3 bb (snap-73k-real2/ens3-real2).
 /// v1 (2026-11-09) is the first net, trained on the pool's random ranges
