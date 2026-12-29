@@ -553,12 +553,14 @@ way. EVs are the same to a few thousandths of the pot on lines that are played;
 where a player gets less than about once in 10,000 times they can be further off,
 as they follow from a range of rarest actions. Saving a loaded solve again gives the
 same file. Locks are kept to the last digit, as text in the header. A player
-model locks most decisions of its player, so with one the file is only 3 to 5
-times smaller. The header also has the accuracy the solve was measured at
-(`exploit_pct`) and the size of its tree (`shape`), and every block of the file
-has a checksum, so a damaged or cut file is refused before the loaded spot is
-dropped. The full kind is there for a run that must go on exactly: `--save` of
-the CLI and `Solver::save`.
+model locks most decisions of its player, so with one the file of two players
+is only 3 to 5 times smaller. With three players the play of the models is
+packed like that of the solve instead, and rounded in the same steps. The
+header also has the accuracy the solve was measured at (`exploit_pct`) and the
+size of its tree (`shape`), and every block of the file has a checksum, so a
+damaged or cut file is refused before the loaded spot is dropped. The full kind
+is there for a run that must go on exactly: `--save` of the CLI and
+`Solver::save`.
 
 With "trust the read" below 100% the play of the free villain is packed behind
 that of the two players, and the header's `trust` is the level and whether he is
@@ -573,12 +575,11 @@ a sixteenth as often as the most frequent one, and takes 1 to 4% more bytes. A
 model put on an opened save then misses its percentages by as much as on the
 solve itself, to within 0.4 points (three models on three turns and a river);
 without it they were up to 15 points further off. A solve in 16-bit storage has a
-limit of its own: under 1 in 65,535 is never. A model that was on when the solve
-was saved is kept exactly.
+limit of its own: under 1 in 65,535 is never.
 
-Files for three players do not say it, because there are no models for three. A
-Scale lock put on an opened one cannot raise an action a hand takes less than
-about once in 2,000 times.
+Files for three players say it since 1.104, when they got player models. In one
+from before that, a model or a Scale lock cannot raise an action a hand takes less
+than about once in 2,000 times.
 
 <a id="save-lines"></a>
 **First lines of saves.** A program refuses a save whose first line it does not
@@ -594,8 +595,8 @@ that kind first, and its files open here too.
 | `GTOSOLVE5` | | full, "trust the read" below 100%, whatever else is in it |
 | `GTOSOLVE6` | | full, seven-deuce prize, whatever else is in it |
 | | `GTOMW4` | full, locks or no suit symmetry, whatever else is in it |
-| `GTOSOLVER` | `GTOMWP` | small |
-| | `GTOMWS` | small, side game |
+| `GTOSOLVER` | `GTOMWT` | small (three players: whatever is in it) |
+| | `GTOMWP`, `GTOMWS` | small, without and with a side game, until 1.103: opened, never written |
 | `GTOSOLVEV` | | small, "trust the read" below 100% |
 | `GTOSOLVEW` | | small, "trust the read" below 100% and a side game |
 | `GTOSOLVEX` | | small, seven-deuce prize, whatever else is in it |

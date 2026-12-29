@@ -3547,6 +3547,15 @@ pub struct PfSidePot {
     pub seats: Vec<String>,
 }
 
+fn pot_type(flop: &PNode) -> crate::query::PostflopPotType {
+    use crate::query::PostflopPotType::{Limped, SingleRaised, ThreeBetPlus};
+    match flop.raises {
+        0 => Limped,
+        1 => SingleRaised,
+        _ => ThreeBetPlus,
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PreflopExport {
     pub pot_type: crate::query::PostflopPotType,
@@ -3576,6 +3585,7 @@ pub struct PreflopExport {
 /// order: first to act first).
 #[derive(Debug, Clone, Serialize)]
 pub struct PreflopExport3 {
+    pub pot_type: crate::query::PostflopPotType,
     pub positions: Vec<String>,
     pub ranges: Vec<String>,
     pub pot_bb: f64,
@@ -4035,6 +4045,7 @@ impl PreflopSolver {
             parts.join(",")
         };
         Ok(PreflopExport3 {
+            pot_type: pot_type(nd),
             positions: seats
                 .iter()
                 .map(|&i| self.cfg.positions[i].clone())
@@ -4084,11 +4095,7 @@ impl PreflopSolver {
             parts.join(",")
         };
         Ok(PreflopExport {
-            pot_type: match nd.raises {
-                0 => crate::query::PostflopPotType::Limped,
-                1 => crate::query::PostflopPotType::SingleRaised,
-                _ => crate::query::PostflopPotType::ThreeBetPlus,
-            },
+            pot_type: pot_type(nd),
             oop_pos: self.cfg.positions[oop].clone(),
             ip_pos: self.cfg.positions[ip].clone(),
             range_oop: range_of(oop),

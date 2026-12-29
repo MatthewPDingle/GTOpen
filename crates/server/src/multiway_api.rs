@@ -1701,6 +1701,22 @@ struct MwProfileLocksRequest {
     name: Option<String>,
 }
 
+/// Whether there is memory for a player model: a number for each of the
+/// player's hands and actions at every decision (about a third of what the
+/// solve takes), and as much again for the copy that takes it back.
+fn room_for_model(s: &MwSolver, player: usize) -> Result<(), String> {
+    let entries = s.spot.tree.data_size.get(player).copied().unwrap_or(0);
+    let need = 2.0 * 4.0 * entries as f64 / 1e9;
+    let free = ram_cap_mb() / 1e3;
+    if need > free {
+        return Err(format!(
+            "a player model needs {need:.1} GB of memory here and {free:.1} GB are free: \
+             use fewer bet sizes or a later street"
+        ));
+    }
+    Ok(())
+}
+
 /// Compile a postflop stat profile into locks on every decision of one player,
 /// as heads-up `/api/profile_locks`. The models of the other two stay on.
 /// Returns {locked, rows: [{label, target, achieved}], root_evidence, history}.
@@ -1712,6 +1728,7 @@ async fn profile_locks(
     let out = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
         let mut s = handler_lock(&solver);
         reject_if_stale_or_running(sess_gen)?;
+        room_for_model(&s, req.player).map_err(bad_request)?;
         let before_moved = s.locks_moved();
         let summary = s
             .record_lock_edit(|s| {
@@ -1886,7 +1903,7 @@ async fn load(
         let arena_mb = spot.arena_bytes(Storage::Compressed) as f64 / 1e6;
         let tree_mb = spot.tree.bytes() as f64 / 1e6;
         // Account for both the parsed header lock buffers and the solver's map.
-        let lock_peak_mb = 2.0 * solver::multiway::save::lock_bytes(&hdr) as f64 / 1e6;
+        let lock_peak_mb = 2.0 * solver::multiway::save::lock_bytes(&hdr, &spot) as f64 / 1e6;
         if arena_mb + tree_mb + lock_peak_mb > cap {
             return Err(format!(
                 "this save needs {arena_mb:.0} MB of solver memory + {tree_mb:.0} MB of tree \

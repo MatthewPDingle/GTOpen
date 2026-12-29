@@ -542,6 +542,47 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
     barBrowser.renderLocksBar();
     assert.equal(bar3.children.filter(c => c.className.includes('lb-chip')).length, 2);
     assert.ok(bar3.children.some(c => c.textContent === 'clear all'), 'clear all shown for two 3-way models');
+
+    // The models the Preflop Lab hand brings along: a button for each player
+    // that has one, and a chip with its name while it is on.
+    const box = mkEl('div');
+    const prevById = globalThis.document.getElementById;
+    globalThis.document.getElementById = id => (id === 'villain-locks' ? box : prevById?.(id) ?? null);
+    const stats = { cbet: [50, 45, 40], fold_to_bet: [40, 45, 50], raise_bet: 8 };
+    delete barBrowser.renderVillainLocks;
+    Object.assign(barBrowser, { serverLevel: 67, villainLockTask: null, onVillainLocksChange: null, updateVillainLockElapsed: () => {},
+      preflop: { villains: [{ name: 'Nit', stats }, null, { name: 'Whale', stats }], aggressor: 2, pot_type: 'single_raised' },
+      locksView: { locks: [], profile: [0, 0, 12] } });
+    const buttons = () => box.children.filter(c => c.className.includes('vlock')).map(c => c.textContent);
+    barBrowser.renderLocksBar();
+    assert.deepEqual(buttons(), ['BB = Nit'], 'the model that is on is a chip, not a button');
+    const whale = bar3.children.find(c => c.className.includes('lb-chip'));
+    assert.match(whale.children[0].textContent, /BTN = Whale$/);
+    assert.match(box.children[0].dataset.tip, /Each player can have one/);
+    assert.match(box.children[1].dataset.tip, /more while all three are in/);
+    // on: with the seat, who raised last and the kind of pot
+    let sent;
+    const wasFetch = globalThis.fetch;
+    globalThis.fetch = (url, opts) => { sent = JSON.parse(opts?.body || 'null'); return wasFetch(url, opts); };
+    replies = { '/api/mw/profile_locks': { locked: 7, rows: [], history: { undo: [], redo: [], profile_players: [0, 2] } } };
+    barBrowser.refresh = async () => { barBrowser.locksView = { locks: [], profile: [7, 0, 12] }; barBrowser.renderLocksBar(); };
+    await box.children[1]._listeners.click();
+    assert.equal(last(), 'POST /api/mw/profile_locks');
+    assert.deepEqual([sent.player, sent.aggressor, sent.pot_type, sent.name], [0, 2, 'single_raised', 'Nit']);
+    assert.deepEqual(buttons(), []);
+    assert.equal(barBrowser.villainLocked, null, 'trust the read stays for two players');
+    // off: that player's alone
+    replies = { '/api/mw/profile_locks?player=2': { cleared: 12, history: { undo: [], redo: [], profile_players: [0] } } };
+    barBrowser.refresh = async () => { barBrowser.locksView = { locks: [], profile: [7, 0, 0] }; barBrowser.renderLocksBar(); };
+    await bar3.children.filter(c => c.className.includes('lb-chip'))[1].children.find(c => c.className === 'lb-x')._listeners.click();
+    assert.equal(last(), 'DELETE /api/mw/profile_locks?player=2');
+    assert.deepEqual(buttons(), ['BTN = Whale']);
+    // an older server has no models for three
+    barBrowser.serverLevel = 66;
+    barBrowser.renderVillainLocks();
+    assert.deepEqual(box.children, []);
+    globalThis.fetch = wasFetch;
+    globalThis.document.getElementById = prevById;
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;

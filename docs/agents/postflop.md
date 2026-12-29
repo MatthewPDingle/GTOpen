@@ -276,11 +276,15 @@ holds the whole solve.
   what is packed, to the order of the walk or to the odds makes every older
   file unreadable: give it a first line of its own and keep the old walk for
   old files.
-- With two players the walk also packs how rare an action is that comes to no
-  step (`trace`). A player model needs it: it multiplies the shares it finds, so
-  a 0 stays a 0. Files for three players go without it, and so do two-player
+- The walk also packs how rare an action is that comes to no step (`trace`). A
+  player model needs it: it multiplies the shares it finds, so a 0 stays a 0.
+  Files for three players from before 1.104 go without it, and so do two-player
   files of the fork `gag0712/GTOpen`, which had this kind first. Those are
   opened and never written.
+- With three players the play of the models that are on is a list of its own in
+  front of that of the players (`ModelPlay`), and the header's `models` names
+  their decisions. It is rounded like all play in the file. The user's own locks
+  stay in the header, to the last digit. Two players have all locks there.
 - It also packs how large each hand's regrets are (`Street::sizes`; the header
   says `regret_sizes`). One size for all hands that play alike, as in the fork's
   files, looks as good from 0.3% of the pot, but an accurate solve then gets up
@@ -300,8 +304,8 @@ holds the whole solve.
   out by being opened and saved.
 - Tests: `cargo test --release -p solver --test save_small --test rnr
   --test save_compat --test cli_save_load`, `cargo test --release -p solver
-  --lib pack::`, the same with `multiway::tests::small_save` and
-  `multiway::tests::a_small_save`, and `cargo test --release -p server save_`.
+  --lib pack::`, the same with `small_save`, `cargo test --release -p solver
+  --test multiway_profile save`, and `cargo test --release -p server save_`.
 
 ## Player models after the flop
 
@@ -349,8 +353,10 @@ for four players have no models.
 
 `MwSolver::lock_profile` and `lock_profile_context`
 (`crates/solver/src/multiway/profile.rs`) put the same `PostflopStats` on one
-player of a solved three-player spot, by the rules above. The page has no
-button for it yet.
+player of a solved three-player spot, by the rules above. In Browse it is the
+same Play as model as with two players, with a button for each seat that has a
+model in the Preflop Lab hand (`Browser.seatModel`, `modelOn`). Trust the read is
+for two players only.
 
 - POST `/api/mw/profile_locks {player, stats, aggressor?, pot_type?, name?}`,
   players 0 to 2 in acting order. The reply is the heads-up one: `locked`,
@@ -362,16 +368,18 @@ button for it yet.
   `{"player": …}` that player's alone (`clear_profile_locks`,
   `clear_profile_locks_for`). Both routes are one undoable edit and answer 409
   while a solve runs. `profile` in `locks/list` has three counts here.
-- What a third player adds: only a raise of the player's OWN bet counts as 27%
-  of its size, for who comes in cold it is a bet like any other. A player who is
-  all-in no longer has the initiative. Everyone who acts before the last to bet
-  can lead into them.
+- What a third player adds: players fold more while all three are in
+  (`THREE_LEFT`, [counted](../bet_sizes.md)). Only a raise of the player's OWN
+  bet counts as 27% of its size, for who comes in cold it is a bet like any
+  other. A player who is all-in no longer has the initiative. Everyone who acts
+  before the last to bet can lead into them.
 - Read `achieved`, not the profile. In 16 bits a model misses as heads-up (a
   river after 1,000 rounds: folds 51% of 73%, heads-up 47% of 70%). A card
   solves in 32 bits when they fit, and there it meets its percentages.
-- Saves: a small one keeps no traces for three players, so put models on before
-  saving. All locks go in the header, which may take 128 MiB here: a flop with
-  two models was over it at 55 combos a player.
+- Saves: see [Saves](#saves). The locks of a full one go in the header, which may
+  take 128 MiB here: a turn with a model on can be over it.
+- A model's locks take about a third of the memory of the solve, and as much
+  again while they are put on. What does not fit is refused (`room_for_model`).
 - `profile.rs` shares the bet-size and fold/raise formulas of `query.rs` directly,
   and `PostflopStats::validate` checks all base rates (`cbet`, `fold_to_bet`,
   `raise_bet`, `donk`) are finite and in `0..=100`.

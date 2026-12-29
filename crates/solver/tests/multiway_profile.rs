@@ -1,7 +1,7 @@
 //! Player models in three-player pots: one or two of the players are locked to
 //! HUD stats, the others answer. The heads-up suite is `postflop_profile.rs`.
 
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 
 use solver::{
     multiway::{
@@ -15,7 +15,7 @@ use solver::{
         PostflopStats, ProfileLockSummary,
     },
     store::Storage,
-    tree::{parse_sizes, Action, StreetSizing, TreeConfig},
+    tree::{parse_sizes, Action, StreetSizing, TreeConfig, SENTINEL},
     LockMode, Solver, Spot, SpotConfig,
 };
 
@@ -212,9 +212,10 @@ fn a_model_hits_its_targets_on_every_street() {
         }
     }
     // a c-bet of 80%, and folds of 65% to a bet of 40% are 70% to one of half
-    // the pot
+    // the pot with two players left, 81% with three
     assert!((bets(&flop, &line(&[0])) - 0.80).abs() < 0.005);
-    assert!((folds(&flop, &line(&[1])) - 0.699).abs() < 0.005);
+    assert!((folds(&flop, &line(&[1])) - 0.807).abs() < 0.005);
+    assert!((folds(&flop, &line(&[0, 0, 1, 0])) - 0.699).abs() < 0.005);
 
     // a turn solved until most hands play one way
     let menus = [NONE, ("50", "100"), ("50", "")];
@@ -261,11 +262,11 @@ fn two_players_have_a_model_each() {
     assert!(first.locked > 500 && second.locked > 500);
     assert_eq!(model(&s, 0), nit_locks, "the first model is as it was");
 
-    // both play their own way: against a bet of half the pot
+    // both play their own way: against a bet of half the pot, all three in
     let first_folds = folds(&s, &line(&[0, 0, 1]));
     let second_folds = folds(&s, &line(&[1, 1]));
     println!("nit folds {first_folds:.3}, station {second_folds:.3}");
-    assert!(first_folds > 0.70 && second_folds < 0.20);
+    assert!(first_folds > 0.85 && second_folds < 0.35);
 
     // the order they were put on in does not matter
     let station_locks = model(&s, 2);
@@ -447,8 +448,8 @@ fn the_others_gain_from_a_player_who_folds_too_much() {
         assert!(before[0] > gaps[0] + 0.05, "there was an answer to find");
         assert!(gaps[0] < 0.01, "and the first player found it");
         // what the model was told is what it still does
-        for share in seen(&s) {
-            assert!((share - 0.75).abs() < 0.001, "{share}");
+        for (share, told) in seen(&s).into_iter().zip([0.75, 0.8936, 0.8936]) {
+            assert!((share - told).abs() < 0.001, "{share}");
         }
         evs.push(ev[0]);
     }
@@ -584,7 +585,8 @@ fn rare_rivers_are_locked_too() {
 }
 
 /// Everything here reads the same for two players and for three when the
-/// third only checks and folds: the numbers of a profile mean one thing.
+/// third only checks and has folded before there is a bet to answer: the
+/// numbers of a profile mean one thing.
 #[test]
 fn sizes_and_rates_are_read_as_heads_up() {
     let boards = [(2, RIVER), (1, TURN), (0, "Qs7h2d")];
@@ -628,8 +630,8 @@ fn sizes_and_rates_are_read_as_heads_up() {
         let mut three = solve(three, 1);
 
         for profile in &profiles {
-            // the last to act, with the first checking and folding, and the
-            // first to act, with the one in the middle doing that
+            // the last and the first to act, against the one in the middle or
+            // whoever bets into them
             for (in_two, in_three) in [(1, 2), (0, 0)] {
                 for initiative in [None, Some(false), Some(true)] {
                     let other = [1, 0][in_two];
@@ -637,11 +639,7 @@ fn sizes_and_rates_are_read_as_heads_up() {
                     let seat = |p: usize| if p == in_two { in_three } else { 1 };
                     let pf = initiative.map(who);
                     two.lock_profile(in_two, profile, pf).unwrap();
-                    // (the other player is the middle one, or the last)
-                    let pf = pf.map(|p| match (p == in_two, in_two) {
-                        (false, 0) => 2,
-                        _ => seat(p),
-                    });
+                    let pf = pf.map(seat);
                     three.lock_profile(in_three, profile, pf).unwrap();
                     let name = format!(" P{}", in_three + 1);
                     for (hu, mw) in same_lines(in_two) {
@@ -668,15 +666,15 @@ fn same_lines(villain: usize) -> Vec<(Vec<usize>, Vec<usize>)> {
     for size in 1..=4 {
         out.push(match villain {
             // the other bets
-            1 => (vec![size], vec![0, size]),
-            _ => (vec![0, size], vec![0, 0, size]),
+            1 => (vec![size], vec![size, 0]),
+            _ => (vec![0, size], vec![0, size, 0]),
         });
     }
     for (size, raise) in [(1, 2), (1, 3), (2, 2), (3, 2)] {
         out.push(match villain {
             // the player bets and is raised
             1 => (vec![0, size, raise], vec![0, 0, size, 0, raise]),
-            _ => (vec![size, raise], vec![size, 0, raise]),
+            _ => (vec![size, raise], vec![size, raise, 0]),
         });
     }
     out.push(match villain {
@@ -769,7 +767,8 @@ fn a_street_checked_through_by_two_of_three() {
 }
 
 /// Situations that three players bring with them, by hand from the rules of
-/// docs/bet_sizes.md: 60% to a bet of 55% on the turn, log odds with ln size.
+/// docs/bet_sizes.md: 60% to a bet of 55% on the turn, log odds with ln size,
+/// and a bet 2.5 times as big while all three are in.
 #[test]
 fn raises_and_all_ins_with_three_in_the_pot() {
     let spot = |stacks| solve(config(TURN, stacks, [NONE, ("50", "100"), NONE]), 1);
@@ -781,10 +780,12 @@ fn raises_and_all_ins_with_three_in_the_pot() {
     };
     let mut even = spot([100.0; NP]);
     // 5 into 10, alone and with a call in front: the same bet
-    assert_eq!(fold(&mut even, 1, &[1]), "58");
-    assert_eq!(fold(&mut even, 2, &[1, 1]), "58");
+    assert_eq!(fold(&mut even, 1, &[1]), "77");
+    assert_eq!(fold(&mut even, 2, &[1, 1]), "77");
+    // and once the other one has folded
+    assert_eq!(fold(&mut even, 2, &[1, 0]), "58");
     // raised to 25: 25 into 15 for who has not bet, 27% of that for who has
-    assert_eq!(fold(&mut even, 2, &[1, 2]), "82");
+    assert_eq!(fold(&mut even, 2, &[1, 2]), "92");
     assert_eq!(fold(&mut even, 0, &[1, 2, 0]), "55");
     // a caller has not bet either: 30 into 20
     assert_eq!(fold(&mut even, 2, &[0, 1, 1, 2, 0]), "80");
@@ -792,17 +793,17 @@ fn raises_and_all_ins_with_three_in_the_pot() {
     // the first player has 4 left and bets them into 10
     let mut short = spot([4.0, 100.0, 100.0]);
     // a call can cost more while someone behind has chips
-    assert_eq!(fold(&mut short, 1, &[1]), "52");
-    assert_eq!(fold(&mut short, 2, &[1, 1]), "52");
+    assert_eq!(fold(&mut short, 1, &[1]), "73");
+    assert_eq!(fold(&mut short, 2, &[1, 1]), "73");
     // and cannot once the only other one is all-in
     assert_eq!(fold(&mut short, 2, &[1, 0]), "35");
 
     // the last player has 4 left: of a bet of 5 that is what counts
     let mut short = spot([100.0, 100.0, 4.0]);
     assert_eq!(fold(&mut short, 2, &[1, 0]), "35");
-    assert_eq!(fold(&mut short, 2, &[1, 1]), "35");
+    assert_eq!(fold(&mut short, 2, &[1, 1]), "58");
     // for the others the bet is 5 as ever
-    assert_eq!(fold(&mut short, 1, &[1]), "58");
+    assert_eq!(fold(&mut short, 1, &[1]), "77");
 }
 
 /// The player who bet last is all-in: the other two play on, and nobody holds
@@ -871,36 +872,116 @@ fn contextual_evidence_with_three_in_the_pot() {
     assert!((bets(&s, &[]) - solved[0]).abs() < 1e-6);
 }
 
+/// The largest difference between two locks of the same decision, over the hands
+/// that get there.
+fn apart(s: &MwSolver, t: &MwSolver) -> f64 {
+    let mut most = 0f64;
+    let mut open = vec![(0u32, s.spot.weights.clone())];
+    while let Some((idx, reach)) = open.pop() {
+        let node = &s.spot.tree.nodes[idx as usize];
+        if node.kind != KIND_ACTION {
+            for card in 0..node.num_children as usize {
+                let child = s.spot.tree.child(node, card);
+                if child != SENTINEL {
+                    let mut reach = reach.clone();
+                    for (reach, hands) in reach.iter_mut().zip(&s.spot.hands) {
+                        for (w, hand) in reach.iter_mut().zip(hands) {
+                            *w *= (hand.mask >> card & 1 == 0) as u8 as f32;
+                        }
+                    }
+                    open.push((child, reach));
+                }
+            }
+            continue;
+        }
+        let p = node.player as usize;
+        let (nh, sigma) = (reach[p].len(), s.average_strategy(idx));
+        let pair = s.locks.get(&idx).zip(t.locks.get(&idx));
+        for a in 0..node.num_children as usize {
+            let mut reach = reach.clone();
+            for h in 0..nh {
+                if let (Some((was, is)), true) = (pair, reach[p][h] > 0.01) {
+                    most = most.max((was[a * nh + h] - is[a * nh + h]).abs() as f64);
+                }
+                reach[p][h] *= sigma[a * nh + h];
+            }
+            open.push((s.spot.tree.child(node, a), reach));
+        }
+    }
+    most
+}
+
 /// A model stays on through a save, and the seat's name is in its locks.
 #[test]
 fn a_save_keeps_the_models() {
     let mut named = config(RIVER, [40.0; NP], [NONE, NONE, ("50", "100")]);
     named.seats = Some(["BB", "CO", "BTN"].map(String::from));
     let mut s = solve(named, 300);
+    // one of the user's own, which the models leave alone
+    let freqs = vec![0.25, 0.5, 0.25];
+    s.lock_node(&line(&[1]), LockMode::Range { freqs }, "mine".into())
+        .unwrap();
     let first = s.lock_profile(0, &nit(), Some(1)).unwrap();
     let second = s.lock_profile(2, &station(), Some(1)).unwrap();
     assert!(told(&s, &line(&[1, 0])).starts_with("profile: BTN river fold"));
+    let mine = walk(&s, &line(&[1])).unwrap().0;
     for small in [false, true] {
         let mut file = Vec::new();
         match small {
             true => save::save_small(&s, None, &mut file).unwrap(),
             false => save::save(&s, None, &mut file).unwrap(),
         }
+        save::check(Cursor::new(&file), None).unwrap();
         let (mut opened, _) = save::load(&file[..], Storage::Compressed).unwrap();
-        assert!(opened.locks == s.locks && opened.lock_labels == s.lock_labels);
+        assert_eq!(opened.lock_labels, s.lock_labels);
+        assert_eq!(opened.locks[&mine], s.locks[&mine]);
+        // the play of a model is rounded in a small file
+        let most = apart(&s, &opened);
+        assert!(most < if small { 0.003 } else { 1e-6 }, "{most}");
+        if small {
+            // and only once
+            let mut again = Vec::new();
+            save::save_small(&opened, None, &mut again).unwrap();
+            assert!(file == again, "saving again changed the file");
+            // a file that ends early or says more than it holds is refused
+            assert!(save::load(&file[..file.len() - 9], Storage::Compressed).is_err());
+        }
         // and it is still known whose model is whose
         assert_eq!(opened.clear_profile_locks_for(0), Ok(first.locked));
         assert_eq!(opened.profile_lock_counts(), [0, 0, second.locked]);
-        assert!(model(&opened, 2) == model(&s, 2));
-        // A small file leaves out what a hand hardly ever does, so a model put
-        // on after it was opened has less to move. A full one has it all.
+        // put on again, it meets the same numbers
         let again = opened.lock_profile(2, &station(), Some(1)).unwrap();
-        println!(
-            "small {small}, solved {:?}, opened {:?}",
-            second.rows, again.rows
-        );
-        assert!(small || model(&opened, 2) == model(&s, 2));
+        for (was, is) in second.rows.iter().zip(&again.rows) {
+            println!("small {small}: {was:?} {is:?}");
+            assert!((was.achieved - is.achieved).abs() < 1.0);
+        }
     }
+}
+
+/// A turn holds thousands of locks a model, and its file stays small.
+#[test]
+fn a_turn_with_models_makes_a_small_save() {
+    let menus = [NONE, ("50", "100"), ("50", "100")];
+    let mut s = solve(config(TURN, [40.0; NP], menus), 30);
+    let mut free = Vec::new();
+    save::save_small(&s, None, &mut free).unwrap();
+    for (player, stats) in [(0, nit()), (1, stats()), (2, station())] {
+        s.lock_profile(player, &stats, Some(1)).unwrap();
+    }
+    let mut file = Vec::new();
+    save::save_small(&s, None, &mut file).unwrap();
+    let locks: usize = s.locks.values().map(|lock| lock.len() * 4).sum();
+    println!(
+        "{} locks of {locks} bytes: {} bytes, without them {}",
+        s.locks.len(),
+        file.len(),
+        free.len()
+    );
+    assert!(file.len() < free.len() + locks / 8);
+    let (opened, _) = save::load(&file[..], Storage::Compressed).unwrap();
+    assert_eq!(opened.lock_labels, s.lock_labels);
+    let most = apart(&s, &opened);
+    assert!(most < 0.02, "{most}");
 }
 
 /// The way of the app with a card: solve there, put the models on, let the card
@@ -993,7 +1074,7 @@ fn short_stack_faces_main_pot_not_deep_side_pot() {
     // Pot 10 (root_put = 3.3333), stacks [100, 100, 10].
     // P0 bets 50 (500% pot), P1 raises all-in 100 (100% pot raise / all-in):
     // P2 can only put in 10 into a 20 main pot (size = 0.50, all-in -> 0.25),
-    // NOT 10 into a 60 pot (size = 0.1667, all-in -> 0.0833 -> 31% fold!).
+    // NOT 10 into a 60 pot (size = 0.1667, all-in -> 0.0833).
     let menus = [NONE, NONE, ("500", "a")];
     let mut s = solve(config(RIVER, [100.0, 100.0, 10.0], menus), 300);
     let nit_p = nit();
@@ -1003,8 +1084,8 @@ fn short_stack_faces_main_pot_not_deep_side_pot() {
     let facing_bet_and_jam = line(&[1, 2]);
     let label = told(&s, &facing_bet_and_jam);
     // On the river (`USUAL_BET[2] = 0.50`), main-pot bet is 10 / 20 = 0.50 and
-    // P2's all-in cap is 5 / 20 = 0.25 => fold = 60.0% (never the broken
-    // side-pot 31%).
+    // P2's all-in cap is 5 / 20 = 0.25, with all three in 2.8 times that
+    // => fold = 80.8% (never the 58% of the side pot).
     let pct: f64 = label
         .split("fold ")
         .nth(1)
@@ -1015,8 +1096,8 @@ fn short_stack_faces_main_pot_not_deep_side_pot() {
         .parse()
         .unwrap();
     assert!(
-        (pct - 60.0).abs() <= 0.5,
-        "expected ~60% main-pot fold, got {pct}% ({label})"
+        (pct - 80.8).abs() <= 0.5,
+        "expected ~81% main-pot fold, got {pct}% ({label})"
     );
 }
 

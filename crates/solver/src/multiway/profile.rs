@@ -12,6 +12,7 @@
 //!   counts as a smaller bet (`RAISE_COUNTS`).
 //! * The player with the initiative can be all-in while the other two play on.
 //!   Nobody holds it then.
+//! * Players fold more while all three are in (`THREE_LEFT`).
 
 use rayon::prelude::*;
 use serde::Serialize;
@@ -33,6 +34,11 @@ use crate::{
 /// Two locks that differ by less at every hand are the same model: 0.01%.
 /// Rounding came to 0.0001% at most on a river and a turn.
 const SAME: f32 = 1e-4;
+
+/// While three players are in, a bet gets the folds of one this much bigger with
+/// two left, by street. Counted for bets (docs/bet_sizes.md), taken to hold for
+/// raises and all-ins too.
+const THREE_LEFT: [f64; 3] = [1.8, 2.5, 2.8];
 
 /// Every lock for the UI, as heads-up `LocksView`, with a count for each of the
 /// three players.
@@ -418,12 +424,12 @@ impl ProfileWalk<'_> {
         }
     }
 
-    /// What the bet or raise the villain faces counts as; `call` is the node
-    /// that calling it leads to. As counted in tools/phh/bet_sizes.py: a raise
-    /// is a smaller bet for who has bet on this street, not for who comes in
-    /// cold. A bet is for the last chips when a call leaves the villain without
+    /// What the bet or raise the villain faces at `node` counts as; `call` is the
+    /// node that calling it leads to. As counted in tools/phh/bet_sizes.py: a
+    /// raise is a smaller bet for who has bet on this street, not for who comes
+    /// in cold. A bet is for the last chips when a call leaves the villain without
     /// any, or everybody else.
-    fn counts_as(&self, line: &Line, call: &MwNode) -> f64 {
+    fn counts_as(&self, line: &Line, node: &MwNode, call: &MwNode) -> f64 {
         let mut size = line.size;
         if line.own {
             size *= RAISE_COUNTS;
@@ -431,6 +437,9 @@ impl ProfileWalk<'_> {
         let others = (0..NP).any(|p| p != self.villain && self.can_act(call, p));
         if !others || !self.can_act(call, self.villain) {
             size *= ALL_IN_COUNTS;
+        }
+        if node.live.count_ones() as usize == NP {
+            size *= THREE_LEFT[(node.street as usize).min(2)];
         }
         size
     }
@@ -536,7 +545,7 @@ impl ProfileWalk<'_> {
         // (row of the summary, share wanted), for the folds and for the bets
         let mut wanted: [Option<(usize, f64)>; 2] = [None; 2];
         let label = if let Some(fold) = fold {
-            let size = self.counts_as(&line, call);
+            let size = self.counts_as(&line, node, call);
             let folds = stats.fold_at(st, size);
             // facing an all-in: no raise exists, that part calls
             let raises = pref.map_or(0.0, |_| stats.raise_at(st, size));

@@ -224,7 +224,7 @@ fn three_players_pay_the_rake_and_nothing_else() {
     // and a small one
     let mut bytes = Vec::new();
     multiway::save::save_small(&s, None, &mut bytes).unwrap();
-    assert!(bytes.starts_with(b"GTOMWS\n"));
+    assert!(bytes.starts_with(b"GTOMWT\n"));
     let (back, _) = multiway::save::load(&bytes[..], Storage::F32).unwrap();
     assert_eq!(back.spot.config.tree.side_gains, c.tree.side_gains);
     let again = back.exploitability().0;
