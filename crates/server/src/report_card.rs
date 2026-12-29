@@ -324,6 +324,7 @@ fn short(
     req: &ReportRequest,
     boards: &[(String, u32)],
     card: impl Fn() -> Option<(u64, u64)>,
+    in_use: impl Fn() -> bool,
 ) -> Option<Short> {
     card()?; // every solve is on the processor anyway
     let range = |text: &str| Range::parse(text).ok();
@@ -331,7 +332,7 @@ fn short(
     let kinds = kinds(boards, &ranges);
     let needs = needs_of(req, &kinds)?;
     // read last: it is the only part of this that changes by itself
-    let holder = holder(state, crate::card::in_use());
+    let holder = holder(state, in_use());
     let (free, total) = card()?;
     // as `gpu_budget`, which each flop goes by when it starts
     let room = |mb: u64| gpu_manual_mb().unwrap_or(mb.saturating_sub(GPU_MARGIN_MB)) as f64;
@@ -350,9 +351,11 @@ pub(crate) async fn card(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     report_check_spot(&req)?;
     let boards = report_boards(&req).map_err(bad_request)?;
-    let short = tokio::task::spawn_blocking(move || short(&state, &req, &boards, card_mb))
-        .await
-        .map_err(|e| bad_request(e.to_string()))?;
+    let short = tokio::task::spawn_blocking(move || {
+        short(&state, &req, &boards, card_mb, crate::card::in_use)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(serde_json::json!({ "short": short })))
 }
 
@@ -672,7 +675,8 @@ mod tests {
             let state = AppState::default();
             let req = request(47, serde_json::json!({}));
             let boards = report_boards(&req).unwrap();
-            let with = |free, total| super::short(&state, &req, &boards, || Some((free, total)));
+            let with =
+                |free, total| super::short(&state, &req, &boards, || Some((free, total)), || false);
             assert_eq!(with(24_000, 24_000), None);
             // the margin a flop's budget leaves free counts here too
             let least = needs(&req)
@@ -686,15 +690,17 @@ mod tests {
             assert_eq!((short.flops, short.after, short.room), (47, 0, "most"));
             assert!((1..5).contains(&short.over), "{}", short.over);
             assert_eq!(with(fits - 2, 24_000).unwrap().room, "others");
+            let busy = super::short(&state, &req, &boards, || Some((fits - 2, 24_000)), || true);
+            assert_eq!(busy.unwrap().room, "beside");
             // without a card nothing is measured, let alone said
             *lock_unpoisoned(&ASKED) = "nothing".into();
-            assert_eq!(super::short(&state, &req, &boards, || None), None);
+            assert_eq!(super::short(&state, &req, &boards, || None, || false), None);
             assert_eq!(*lock_unpoisoned(&ASKED), "nothing");
             // the report itself says why a spot cannot be built
             let mut broken = req.clone();
             broken.spot.oop.pop();
             let tiny = || Some((1, 1));
-            assert_eq!(super::short(&state, &broken, &boards, tiny), None);
+            assert_eq!(super::short(&state, &broken, &boards, tiny, || false), None);
         }
     }
 }
