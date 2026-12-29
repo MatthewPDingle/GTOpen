@@ -4,6 +4,7 @@
 /screenshots
 *.gto
 node_modules
+.wrangler/
 nohup.out
 batch_results.json
 log
