@@ -22,6 +22,7 @@ import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './
 import { writtenOver } from './file_name.js';
 import { RANKS, cardsOf, texOf, TEX } from './textures.js';
 import { positionLabel, SIDES, spotSeats } from './positions.js';
+import { menusDiffer, seatMenus } from './seat_sizes.js';
 import { allinThresholdPercent } from './threshold.js';
 import { inShort } from './report_short.js';
 import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
@@ -1170,7 +1171,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
         .filter(Boolean).join(' · ');
     if (three() && S.display === 'why') S.display = 'chart';
     const menu = rows => (rows || []).map((s, i) => `${['F', 'T', 'R'][i]} ${s.bet}${s.raise ? ' / r' + s.raise : ''}`).join(' · ');
-    const sz = menu(three() ? rep.spot.sizes : rep.spot.oop);
+    const sz = !three() ? menu(rep.spot.oop) : !menusDiffer(rep.spot) ? menu(rep.spot.sizes)
+      : seatMenus(rep.spot).map((rows, p) => `${posName(p)} ${menu(rows)}`).join(', ');
     const stacks = !three() ? rep.spot.effective_stack : new Set(rep.spot.stacks).size === 1 ? rep.spot.stacks[0] : rep.spot.stacks.join(' / ');
     // Recorded engine only: CPU can be selected explicitly or used after CUDA fallback.
     const cpuBoards = rep.flops.filter(f => f.engine === 'cpu').length;
@@ -1297,19 +1299,21 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const classes = S.display === 'hands' && rows.some(r => r.players.some(p => p.cats));
     csvEl.textContent = classes ? 'HAND CLASSES AS CSV' : 'FLOPS AS CSV';
     csvEl.dataset.tip = 'Saves a table for a spreadsheet: at this point of the hand, ' + (classes
-      ? 'each kind of hand on each flop on show, for both players, with its share of the range, EV, equity and actions.'
-      : `each flop on show, with both players' numbers${rows.some(stratOf) ? ' and how often each action is taken' : ''}.`);
+      ? `each kind of hand on each flop on show, for ${three() ? 'every player still in the hand' : 'both players'}, with its share of the range, EV, equity and actions.`
+      : `each flop on show, with the numbers of ${three() ? 'all three' : 'both'} players${rows.some(stratOf) ? ' and how often each action is taken' : ''}.`);
 
-    const total = rows.reduce((sum, r) => sum + wPlayer(r, 0), 0);
+    // a flop counts by how often the hand gets here, which every player still in it knows
+    const there = seats().find(p => !rows[0].players[p].out);
+    const total = rows.reduce((sum, r) => sum + wPlayer(r, there), 0);
     // an old report has the pot in its spot only
     const pot = lines ? rows[0].pot : rep.spot.starting_pot;
-    const shown = rows.map(r => ({ ...r, share: wPlayer(r, 0) / total, pot, strat: stratOf(r) }));
+    const shown = rows.map(r => ({ ...r, share: wPlayer(r, there) / total, pot, strat: stratOf(r) }));
     const all = aggregate(rows), n = allRows().length;
     const kind = S.tex === 'all' ? '' : TEX.find(([k]) => k === S.tex)[1].toLowerCase().replace(/\b[akq]\b/g, c => c.toUpperCase());
     Object.assign(all, { label: `${rows.length < n ? `${rows.length} of` : 'All'} ${n} flops${rep.complete ? '' : ' so far'}${kind && `: ${kind}`}`,
       share: 1, pot });
 
-    const names = posName(0) === posName(1) ? SIDES : [posName(0), posName(1)], line = lineWords(names), title = runLabel(rep.name);
+    const names = !three() && posName(0) === posName(1) ? SIDES : seats().map(posName), line = lineWords(names), title = runLabel(rep.name);
     const what = { names, ev: mode ? `${mode.label} (${mode.units})` : 'EV', eqr: !mode,
       // an old report keeps both players' numbers for its first decision only
       when: !lines && S.node !== 'root' ? ' at the first decision' : '',
@@ -1800,9 +1804,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       if (String(sa.stacks) !== String(sb.stacks)) out.push(`stacks ${sa.stacks.join('/')} vs ${sb.stacks.join('/')}`);
       seats().forEach(p => { if (sa.ranges[p] !== sb.ranges[p]) out.push(`${posName(p)} range`); });
     }
-    // two players have a menu each, three share one
-    const menus = three() ? [['', sa.sizes, sb.sizes]]
-      : ['oop', 'ip'].map(side => [side === 'ip' ? `${posName(1)} ` : '', sa[side], sb[side]]);
+    // two players have a menu each, three share one or have their own
+    const menus = !three() ? ['oop', 'ip'].map(side => [side === 'ip' ? `${posName(1)} ` : '', sa[side], sb[side]])
+      : menusDiffer(sa) || menusDiffer(sb) ? seats().map(p => [`${posName(p)} `, seatMenus(sa)[p], seatMenus(sb)[p]])
+      : [['', sa.sizes, sb.sizes]];
     for (const [who, menuA, menuB] of menus) {
       const rowsA = menuA || [], rowsB = menuB || [];
       const streets = [];

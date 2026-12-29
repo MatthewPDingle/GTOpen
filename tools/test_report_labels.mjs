@@ -30,6 +30,7 @@ assert.deepEqual(reportCardFacts(), { context: '', detail: '' });
 assert.equal(reportCardFacts({ pot: 7.5, stacks: [97.5, 97.5, 97.5], shared_sizes: ['33/r60', '75', '75'] }).detail,
   'pot 7.5 · stack 97.5 · sizes F 33/r60 · T 75 · R 75');
 assert.equal(reportCardFacts({ stacks: [60, 40, 60], shared_sizes: ['33'] }).detail, 'stacks 60/40 · sizes F 33');
+assert.equal(reportCardFacts({ stacks: [60, 60, 60] }).detail, 'stack 60 · separate sizes for each player');
 
 assert.equal(modelLabel(undefined), 'GTO');
 assert.equal(modelLabel('Data · TAG · station'), 'vs TAG · station');

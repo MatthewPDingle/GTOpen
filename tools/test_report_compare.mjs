@@ -26,6 +26,7 @@ const spots = {
   W: { ...spot, icm: { payouts: [1] } },
   same: spot, jam: { ...spot, allin_threshold: 40 }, tiny: { ...spot, allin_threshold: { percent: 0.5 } }, added: { ...spot, add_allin: true },
   T: three, U: { ...three, stacks: [60, 97, 97] }, sameT: three,
+  own: { ...three, sizes: undefined, seat_sizes: [[size, size, size], [{ bet: '50', raise: '' }, size, size], menu] },
   low: { ...three, starting_pot: 12 }, P: { ...three, icm: { payouts: [2, 1] } }, S: { ...three, side_gains: [[2, -1, -1], [-1, 2, -1], [-1, -1, 2]] },
 };
 const players = name => (spots[name].ranges ? 3 : 2);
@@ -121,11 +122,14 @@ for (const [name, says] of [['same', 'Same spot settings'], ['B', 'Differs: stac
   assert.equal(words(els.compare.querySelector('.rep-compare-diff')), says);
 }
 await open('T');
-for (const [name, says] of [['sameT', 'Same spot settings'], ['U', 'Differs: stacks 97/97/97 vs 60/97/97'], ['P', 'Differs: tournament payouts or stacks']]) {
+for (const [name, says] of [['sameT', 'Same spot settings'], ['U', 'Differs: stacks 97/97/97 vs 60/97/97'], ['P', 'Differs: tournament payouts or stacks'], ['own', 'Differs: CO sizes F 33,75/r60 vs 50']]) {
   await compare(name);
   assert.equal(words(els.compare.querySelector('.rep-compare-diff')), says);
 }
 await compare('');
+// (sizes of their own are named by player)
+await open('own');
+assert.match(words(els.subtitle), /sizes BB F 33,75 \/ r60 .*CO F 50 · T .*BTN F 33,75/);
 
 // ----- a report of another number of players ends the comparison -----
 for (const [first, other, next, last] of [['A', 'B', 'T', 'U'], ['T', 'U', 'A', 'B']]) {

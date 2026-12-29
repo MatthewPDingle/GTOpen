@@ -108,16 +108,19 @@ fn solve(
         // from the beginning: what the card had is lost
         solver = MwSolver::new(spot, Storage::Compressed);
     }
+    // a round of a big flop takes many seconds: STOP does not wait for its end
+    let quit = || job.stop.load(Ordering::Relaxed);
     loop {
-        if job.stop.load(Ordering::Relaxed) {
+        if quit() || !solver.iterate_until(&quit) {
             return Err(BoardErr::Stopped);
         }
-        solver.iterate();
         let it = solver.iteration;
         if due(job, it) {
-            let pct = solver.progress(0.0).exploit_pct_pot;
-            if ends(job, it, pct) {
-                return Ok((solver, pct, "cpu"));
+            let Some(seen) = solver.progress_until(0.0, &quit) else {
+                return Err(BoardErr::Stopped);
+            };
+            if ends(job, it, seen.exploit_pct_pot) {
+                return Ok((solver, seen.exploit_pct_pot, "cpu"));
             }
         }
     }

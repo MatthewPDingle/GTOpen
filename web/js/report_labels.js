@@ -24,9 +24,9 @@ export function reportCardFacts(summary = {}) {
   ].filter(Boolean).join(' · ');
   const menu = side => (summary[`${side}_sizes`] || [])
     .map((s, i) => `${STREET[i] || i + 1} ${s}`).join(' · ');
-  // three players share one menu and have a stack each
+  // three players share one menu, or have one each, and have a stack each
   const oop = menu('oop') || menu('shared'), ip = menu('ip') || menu('shared');
-  const sizes = !oop && !ip ? '' : oop === ip ? `sizes ${oop}` : `sizes OOP ${oop} · IP ${ip}`;
+  const sizes = !oop && !ip ? (summary.stacks?.length ? 'separate sizes for each player' : '') : oop === ip ? `sizes ${oop}` : `sizes OOP ${oop} · IP ${ip}`;
   const stacks = [...new Set((summary.stacks || []).map(fmtNum))];
   const detail = [
     summary.pot != null ? `pot ${fmtNum(summary.pot)}` : '',
