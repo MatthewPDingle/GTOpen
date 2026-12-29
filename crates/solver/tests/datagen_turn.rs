@@ -156,6 +156,7 @@ fn a_mix_of_turn_spots_is_solved_and_checked() {
         (Some(true), Some("turn"), Some(8))
     );
     assert_eq!(said["resolved"].as_array().unwrap().len(), 8);
+    assert_eq!(said["older_pace"], serde_json::json!([]));
 
     // Made-up inputs, ranges or values are refused.
     let bad = dir.join("bad.jsonl");
@@ -241,8 +242,10 @@ fn a_mix_of_turn_spots_is_solved_and_checked() {
     assert!(most > 0.001, "the two paces give the same answers: {most}");
     let out = check(&file);
     assert!(out.status.success(), "{}", text(&out));
-    for r in answer(&out)["resolved"].as_array().unwrap() {
+    let said = answer(&out);
+    for r in said["resolved"].as_array().unwrap() {
         assert!(r["mean_abs_diff"].as_f64().unwrap() <= 0.001, "{r}");
     }
+    assert!(!said["older_pace"].as_array().unwrap().is_empty(), "{said}");
     std::fs::remove_dir_all(&dir).ok();
 }
