@@ -115,7 +115,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Best size.** A search for the EV-maximising single bet size on the current board.
 - **Other bet sizes.** At any decision, solve on from there with other sizes for the player to act, see which one earns more, and look at one on the same page with its hands and the streets after it. Both ranges get there as in the solve, so it compares sizes at that decision only.
 - **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
-- **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it.
+- **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it. On a phone, tap the hand or the number.
 
 ![Browse Postflop, COMPARE tab: both ranges side by side with combos, EV, equity, EQR and equity buckets. The pointer is on the 0 to 25% bucket, so the grid shows the button's hands in it](docs/screenshots/compare.png)
 
