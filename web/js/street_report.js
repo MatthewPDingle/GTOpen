@@ -723,8 +723,11 @@ function modelName(history, seat) {
 const UNSOLVED = 'It was not solved again after that, so all other play is still from before.';
 
 /** The tags of a report read from such a solve: [{ word, tip }]. `pos(p)`: a
- *  player's name. `settled.unsolved`: made before the solve that answers it. */
-export function settledTags(settled, pos) {
+ *  player's name. `settled.unsolved`: made before the solve that answers it.
+ *  `removed`: nothing is settled any more, but the last solve may be from
+ *  before that. */
+export function settledTags(settled, pos, removed = false) {
+  if (!settled && removed) return [{ word: 'locks removed', tip: 'You took off a lock or player model and did not solve again after that, so this can still be the answer to it, not GTO. To be sure, press RE-SOLVE and make the report again.' }];
   const tags = [];
   if (settled?.models.length) {
     const who = settled.models.map(m => `${pos(m.player)} plays ${m.name ? `the player model ${m.name}` : 'a player model'}`);
@@ -761,10 +764,12 @@ const numberOf = text => {
 /** The key a report is kept under. It holds the line, the spot and what the
  *  user settled in the solve (`settledKey`): building the same again replaces
  *  the old report, and the same cards in another spot, or with play locked, are
- *  a new one. */
-export function reportName(board, path, street, spot = null, settled = null) {
+ *  a new one. So is one made after the last lock went and before a new solve
+ *  (`locksRemoved`): it must not take the place of the GTO report. */
+export function reportName(board, path, street, spot = null, settled = null, locksRemoved = false) {
   const steps = path.map(s => s.type === 'card' ? 'c' + s.card : 'a' + s.index).join(',');
-  return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), settled]))}` : '');
+  const key = locksRemoved ? 'locks removed' : settled;
+  return `${street} cards ${board.join('')} ${steps}`.trim() + (spot ? ` #${numberOf(JSON.stringify([spotOnly(spot), key]))}` : '');
 }
 
 // a spot as one text, whatever order its fields come in: a report the server kept has them sorted
