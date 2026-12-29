@@ -417,7 +417,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
       }
       if (t.waiting && out.decision) { goOn(); } else draw();
     } else if (S.R !== R || t.first !== g) return;   // TRY IT AGAIN: the first answer still gets its WHY, for the list at the end
-    // (WHY splits a bet against one other player: there is none with three)
+    // (Practice has WHY against one other player only)
     if (t.d.actions.length > 1 && !g.off && held.length === 2) {
       g.whyWait = true; if (mine()) draw();
       try { Object.assign(g, await api.practiceWhy({ solve, path, cards: held[hero], chosen: i })); } catch { /* the answer stands without it */ }
