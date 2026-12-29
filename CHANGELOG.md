@@ -10,6 +10,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your solve, your locks and your saves stay as they are. It is for two players, and it says so when it cannot compare: while a solve runs, where the decision or one after it is locked, with a player model on, or after an action the solve hardly ever takes.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 444).
 
+## 1.95.1 - 2026-12-29
+
+- Preflop Lab, node locking: when you make a player play more hands and that player is held, because another seat is HERO or because you froze the seat, the extra hands no longer play at random later in the hand. They now play as the solve would play them. In an example with three players the button was made to open 80% while the big blind was HERO: facing a 3-bet, the button's extra hands used to 4-bet 62% of the time. Now 98% of them fold, and HERO's best answer changes with it.
+- The same goes for a decision you lock as solved, or where you lock some hands, before you widen an earlier one.
+- Taking a lock off a held player no longer makes that player play every hand alike, aces like 7-2 offsuit. This happened when the decision had been locked since the solve began.
+- If you have such a game with HERO on, turn HERO off and on again and solve once more. With a frozen seat, unfreeze it, solve, and freeze it again.
+- Share solves: after you take a lock off in the Preflop Lab, the game's ranges are shared again only once it was solved without the lock.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 452).
+
 ## 1.95.0 - 2026-12-29
 
 - Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.

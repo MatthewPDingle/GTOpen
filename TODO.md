@@ -356,9 +356,6 @@ in the memory file (SOLVER_THREADS).
   add an optional maxmargin/reach-style resolve (Libratus lineage) that
   constrains the flop solution so villain can't beat his preflop EV —
   a correctness toggle for the purists.
-- **Action translation (pseudo-harmonic)**: Ganzfried & Sandholm's mapping
-  for off-tree bet sizes — the enabler for a future "paste a real hand
-  and analyze it" flow. Naive nearest-size rounding is exploitable.
 - **MCCFR sampling option for huge multiway preflop trees**: external-
   sampling blueprint pass (Pluribus-style) if 9-max configs ever outgrow
   the vectorized full traversal + RAM caps.
