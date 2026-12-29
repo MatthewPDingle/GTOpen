@@ -1,8 +1,9 @@
 //! The quick first pass of a card solve (`first_pass.rs`). Requires an NVIDIA
 //! GPU, the `gpu` feature, and libnvrtc on LD_LIBRARY_PATH:
 //!   cargo test --release --features gpu -p solver --test first_pass
+//! or an AMD card and `--features rocm` (see tests/hip.rs).
 
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 
 use std::sync::Arc;
 

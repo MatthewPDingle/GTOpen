@@ -23,7 +23,9 @@ assert.equal(cardText({ ...cpu, card: 'too_big', gpu_limit_mb: 33678 }),
   'GPU memory: needs 31.5 GB, has 31.4 GB — too big\u00a0✗');
 assert.equal(cardText({ ...cpu, card: 'too_big', gpu_need_mb: null }), 'GPU memory: far too big for this GPU\u00a0✗');
 assert.equal(cardText(busy), 'GPU memory: needs 20.0 GB, only 8.0 GB free now — no room\u00a0✗');
-assert.equal(cardText(noCard('none')), 'GPU: no NVIDIA GPU found');
+// no card, or one that cannot be used: the server knows which make and why
+assert.equal(cardText({ ...noCard('none'), reason: 'no AMD GPU found' }), 'GPU: no AMD GPU found');
+assert.equal(cardText({ ...noCard('refused'), reason: 'this AMD card failed the check' }), 'GPU: this AMD card failed the check');
 assert.equal(cardText(noCard('off')), 'GPU: switched off for GTOpen (SOLVER_GPU=0)');
 assert.equal(cardText(noCard('unsupported')), 'GPU: this copy of GTOpen cannot use one');
 assert.equal(cardText(noCard('no_library')), 'GPU: one NVIDIA library is still missing — see Quick start in the README');
@@ -33,6 +35,7 @@ assert.equal(cardState(cpu), 'too_big');
 assert.equal(cardText(cpu), 'GPU memory: needs 31.5 GB, has 31.4 GB — too big\u00a0✗');
 assert.equal(cardState({ ...busy, card: undefined }), 'busy');
 assert.equal(cardState({ ...noCard(undefined), reason: 'no NVIDIA graphics card found' }), 'none');
+assert.equal(cardText({ ...noCard(undefined), reason: 'no NVIDIA graphics card found' }), 'GPU: no NVIDIA graphics card found');
 assert.equal(cardState({ ...noCard(undefined), reason: 'the graphics card is switched off for GTOpen (SOLVER_GPU=0)' }), 'off');
 assert.equal(cardState({ ...noCard(undefined), reason: 'this copy of GTOpen has no graphics card support' }), 'unsupported');
 assert.equal(cardState({ ...noCard(undefined), reason: 'this copy of GTOpen has no GPU support' }), 'unsupported');

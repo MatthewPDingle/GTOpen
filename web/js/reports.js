@@ -1174,10 +1174,12 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const sz = !three() ? menu(rep.spot.oop) : !menusDiffer(rep.spot) ? menu(rep.spot.sizes)
       : seatMenus(rep.spot).map((rows, p) => `${posName(p)} ${menu(rows)}`).join(', ');
     const stacks = !three() ? rep.spot.effective_stack : new Set(rep.spot.stacks).size === 1 ? rep.spot.stacks[0] : rep.spot.stacks.join(' / ');
-    // Recorded engine only: CPU can be selected explicitly or used after CUDA fallback.
+    // Recorded engine only: CPU can be selected explicitly or used when the card did not take a board
+    // (`cpu_because`: why an AMD card is not used).
     const cpuBoards = rep.flops.filter(f => f.engine === 'cpu').length;
+    const because = rep.cpu_because ? ` (${rep.cpu_because})` : '';
     const engine = rep.flops.some(f => f.engine)
-      ? (cpuBoards ? ` · ⚠ ${cpuBoards} of ${rep.flops.length} boards solved on CPU` : ' · ⚡ GPU')
+      ? (cpuBoards ? ` · ⚠ ${cpuBoards} of ${rep.flops.length} boards solved on CPU${because}` : ' · ⚡ GPU')
       : '';
     els.subtitle.textContent =
       `pot ${rep.spot.starting_pot} · stack ${stacks} · ${moneyText(rep.spot)}` +

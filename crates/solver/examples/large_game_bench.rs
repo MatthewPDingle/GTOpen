@@ -93,7 +93,7 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| {
-            let (free, _) = solver::gpu::vram_info_mb().expect("no CUDA card");
+            let (free, _) = solver::gpu::vram_info_mb().expect("no card");
             free.saturating_sub(512)
         });
     let pin: Option<(usize, bool)> = std::env::var("BENCH_PIN").ok().map(|v| {

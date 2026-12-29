@@ -239,7 +239,7 @@ async fn a_player_model_right_before_stop_keeps_the_solve() {
 }
 
 /// (A Mac's GPU leaves such a solve to the processor.)
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[tokio::test]
 async fn a_trust_level_right_before_stop_keeps_the_solve() {
     let (solver, st) = stop_right_after(true, |s| s.set_trust(Some(0.5)).unwrap()).await;

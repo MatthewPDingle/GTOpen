@@ -14,7 +14,7 @@ pub(crate) struct Ready<'a> {
     // before `_room`: the memory is free before the claim on it is
     solver: MwSolver,
     /// There is memory here for the card's answer in full numbers.
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
     full: bool,
     seconds: f64,
     _room: Option<pipeline::Claim<'a>>,
@@ -87,13 +87,13 @@ pub(crate) fn play<'a>(job: &BoardJob<'a>, ready: Ready<'a>) -> Result<Played<'a
 }
 
 /// On the card when there is one that takes it, else on the processor.
-#[cfg_attr(not(feature = "gpu"), allow(unused_variables))]
+#[cfg_attr(not(feature = "card"), allow(unused_variables))]
 fn solve(
     job: &BoardJob,
     mut solver: MwSolver,
     full: bool,
 ) -> Result<(MwSolver, f64, &'static str), BoardErr> {
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if gpu_enabled() {
         let spot = solver.spot.clone();
         match on_card(job, solver, full) {
@@ -126,6 +126,15 @@ fn solve(
     }
 }
 
+/// Why an AMD card does not solve three players, where that is so.
+pub(crate) fn refused() -> Option<String> {
+    #[cfg(feature = "card")]
+    if gpu_enabled() {
+        return solver::device::refused_three();
+    }
+    None
+}
+
 /// Whether the accuracy is measured after round `it`: every 20 rounds, as in
 /// the two-player reports.
 fn due(job: &BoardJob, it: u32) -> bool {
@@ -138,7 +147,7 @@ fn ends(job: &BoardJob, it: u32, pct: f64) -> bool {
 }
 
 /// `None`: stopped by the user.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn on_card(
     job: &BoardJob,
     solver: MwSolver,
@@ -146,6 +155,8 @@ fn on_card(
 ) -> Result<Option<(MwSolver, f64)>, String> {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
     solver::gpu::ensure_cuda()?;
+    // (asked first: nothing is planned for a card that is not used)
+    solver::device::refused_three().map_or(Ok(()), Err)?;
     let options = MwGpuOptions {
         // the answer comes back in the card's numbers
         storage: (!full).then_some(Storage::Compressed),

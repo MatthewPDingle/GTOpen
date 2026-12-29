@@ -41,8 +41,13 @@ try {
     $exe = Join-Path $repo 'target\desktop-runtime\release\gto-server.exe'
     if (Get-Command cargo -ErrorAction SilentlyContinue) {
         $buildArgs = @('build', '--release', '-p', 'server', '--target-dir', 'target/desktop-runtime')
-        if ($env:SOLVER_GPU -ne '0' -and (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
-            $buildArgs += @('--features', 'gpu')
+        if ($env:SOLVER_GPU -ne '0') {
+            # A card NVIDIA's driver lists comes first, then AMD's driver, which brings all that
+            # solving on its cards needs. (NVIDIA's can be left over from a card that is gone.)
+            $nvidia = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+            $listed = if ($nvidia) { @(cmd /c 'nvidia-smi -L 2>nul') -match '^GPU \d' }
+            if (-not $listed -and (Test-Path "$env:SystemRoot\System32\amdhip64_[67].dll")) { $buildArgs += @('--features', 'rocm') }
+            elseif ($nvidia) { $buildArgs += @('--features', 'gpu') }
         }
         Write-Host "Building release: cargo $buildArgs"
         & cargo @buildArgs

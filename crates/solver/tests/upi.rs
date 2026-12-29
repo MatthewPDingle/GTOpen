@@ -1809,11 +1809,11 @@ fn audit_regressions_mirrors_bet_sizes_pot_overflow_and_zero_reach() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn gpu_matches_cpu_with_and_without_a_lock() {
     if solver::gpu::vram_info_mb().is_none() {
-        eprintln!("skipping gpu_matches_cpu_with_and_without_a_lock: no CUDA device/NVRTC");
+        eprintln!("skipping gpu_matches_cpu_with_and_without_a_lock: no usable graphics card");
         return;
     }
     watched(|| {
@@ -2016,11 +2016,11 @@ fn gpu_matches_cpu_with_and_without_a_lock() {
     });
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn stop_works_while_waiting_for_the_gpu_turn() {
     if solver::gpu::vram_info_mb().is_none() {
-        eprintln!("skipping stop_works_while_waiting_for_the_gpu_turn: no CUDA device/NVRTC");
+        eprintln!("skipping stop_works_while_waiting_for_the_gpu_turn: no usable graphics card");
         return;
     }
     watched(|| {
@@ -2076,11 +2076,11 @@ fn stop_works_while_waiting_for_the_gpu_turn() {
 /// A real flop tree (`>= 20_000` nodes) in automatic GPU mode (`SOLVER_GPU`
 /// unset) must run on the card and keep UPI stdout framing completely clean
 /// under both `solve_sync` and asynchronous `go` + `is_ready` + `wait_for_solver`.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn auto_gpu_flop_keeps_stdout_framing_clean() {
     if solver::gpu::vram_info_mb().is_none() {
-        eprintln!("skipping auto_gpu_flop_keeps_stdout_framing_clean: no CUDA device/NVRTC");
+        eprintln!("skipping auto_gpu_flop_keeps_stdout_framing_clean: no usable graphics card");
         return;
     }
     watched(|| {

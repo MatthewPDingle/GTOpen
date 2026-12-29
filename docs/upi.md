@@ -3,14 +3,15 @@
 `solve-cli upi` takes one command a line on stdin and answers on stdout, so any
 language that can start a program can build a tree, solve it and read it. The
 commands follow PioSOLVER's text interface (UPI). It solves spots for two
-players from the flop, turn or river on. In a build with `--features gpu` it
-uses the graphics card by itself when there is one, the tree fits and the card
-is faster than the processor; small spots, `pcfr+` and trees that do not fit
-stay on the processor.
+players from the flop, turn or river on. In a build for a graphics card it uses
+the card by itself when there is one, the tree fits and the card is faster than
+the processor; small spots, `pcfr+` and trees that do not fit stay on the
+processor.
 
 ```bash
 cargo build --release -p solver                  # CPU only: target/release/solve-cli
 cargo build --release -p solver --features gpu   # also uses an NVIDIA GPU automatically
+cargo build --release -p solver --features rocm  # also uses an AMD GPU automatically
 ./target/release/solve-cli upi                   # --f32 for full precision, up to twice the memory
 ```
 
@@ -114,7 +115,7 @@ reply says how it was read.
 | `set_accuracy 0.3%` or `set_accuracy 0.2` | Where a solve ends: at an exploitability of 0.3% of the pot, or of 0.2 **chips**. 0.3% if not set; 0 to go on until a limit or `stop`. |
 | `set_algorithm dcfr` | `dcfr`, `cfr+` or `pcfr+`, from the next solve on. |
 | `set_threads 8` | Processor threads to use, 0 for the program's own choice. More than the processor has would only slow it down and are not taken; the reply says how many there are. |
-| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. Waiting for a graphics card that another GTOpen solve is using does not count as time. |
+| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. Waiting for a graphics card that another GTOpen solve is using does not count as time, nor does the check of an AMD card before the first solve on it. |
 | `stop` | Ends the solve after the iteration it is in. |
 | `wait_for_solver` | Waits until the solve has ended. No other command is read until then, also not `stop`: give `go` a limit if the accuracy may be out of reach. |
 | `solve_sync 200` | `go` and `wait_for_solver` in one. |
@@ -195,9 +196,10 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 | `exit` or `quit` | Stops a running solve and ends the program. |
 
 `SOLVER_STORAGE`, `SOLVER_ALGO`, `SOLVER_ISO` and `SOLVER_THREADS` set what a
-session starts with, as for the rest of `solve-cli`. In `--features gpu` builds,
-`SOLVER_GPU=0` forces the processor, `SOLVER_GPU=1` tries the card even on small
-spots, and `GTOPEN_GPU_TURN` controls sharing the card with other GTOpen solves.
+session starts with, as for the rest of `solve-cli`. In builds for a graphics
+card, `SOLVER_GPU=0` forces the processor, `SOLVER_GPU=1` tries the card even on
+small spots, and `GTOPEN_GPU_TURN` controls sharing the card with other GTOpen
+solves.
 
 ## Other than in PioSOLVER
 

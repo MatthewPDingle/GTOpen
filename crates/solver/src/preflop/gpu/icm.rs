@@ -7,6 +7,16 @@
 //! all-ins are worth.
 use super::*;
 
+/// The kernels. With `project` the players' odds against each other are worked
+/// out once for all terminals ([`Projection`]).
+pub(super) fn kernels(project: bool) -> &'static str {
+    if project {
+        concat!("#define PF_ICM_PROJECT\n", include_str!("icm.cu"))
+    } else {
+        include_str!("icm.cu")
+    }
+}
+
 pub(super) struct IcmGpu {
     f_prepare: CudaFunction,
     projection: Option<(CudaFunction, Projection)>,
@@ -172,17 +182,13 @@ impl IcmGpu {
             });
         }
         let projection = Projection::new(stream, s, &flat, sources, spare);
-        static PTX: [std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>>; 2] =
+        static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
             [const { std::sync::OnceLock::new() }; 2];
         let ptx = PTX[projection.is_some() as usize]
             .get_or_init(|| {
-                cudarc::nvrtc::compile_ptx_with_opts(
-                    if projection.is_some() {
-                        concat!("#define PF_ICM_PROJECT\n", include_str!("icm.cu"))
-                    } else {
-                        include_str!("icm.cu")
-                    },
-                    cudarc::nvrtc::CompileOptions {
+                crate::device::nvrtc::compile_ptx_with_opts(
+                    kernels(projection.is_some()),
+                    crate::device::nvrtc::CompileOptions {
                         arch: Some(arch),
                         ..Default::default()
                     },
@@ -348,7 +354,7 @@ impl PreflopGpu {
                 .arg(&self.d_reach_mass)
                 .arg(&mut rows)
                 .launch(LaunchConfig {
-                    grid_dim: (keys.len() as u32, 1, 1),
+                    grid_dim: (range.len() as u32, 1, 1),
                     block_dim: (192, 1, 1),
                     shared_mem_bytes: 0,
                 })

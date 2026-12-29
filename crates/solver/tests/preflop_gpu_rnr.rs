@@ -3,7 +3,9 @@
 //! pots and ICM games. Needs a CUDA machine:
 //!
 //!     cargo test --release --features gpu --test preflop_gpu_rnr -- --test-threads=1
-#![cfg(feature = "gpu")]
+//!
+//! On an AMD card the same with `--features rocm`.
+#![cfg(feature = "card")]
 
 use std::sync::{Arc, OnceLock};
 

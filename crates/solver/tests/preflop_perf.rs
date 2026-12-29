@@ -1,6 +1,6 @@
 //! Reproducible CUDA timings and exact-result fingerprints. Run manually:
 //! cargo test --release -p solver --features gpu --test preflop_perf -- --ignored --nocapture
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 
 use std::{sync::Arc, time::Instant};
 

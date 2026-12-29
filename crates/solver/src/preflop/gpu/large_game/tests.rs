@@ -1,8 +1,8 @@
 //! Large-game mode. The plan tests need no card: they run the mode's own
 //! order of work (`run_sweep`, `run_evaluation`) on a model of what every
 //! kernel reads and writes, and check that each read finds exactly what the
-//! normal plan would have there. The CUDA tests then hold the mode to the
-//! normal plan's bits on the card.
+//! normal plan would have there. The tests on the card then hold the mode to
+//! the normal plan's bits.
 use std::collections::HashSet;
 
 use super::*;
@@ -725,7 +725,8 @@ fn games_outside_the_mode_are_declined() {
     assert!(supported(&game(3, "static", &[2.5], 3, true)).is_ok());
 }
 
-/// These need a CUDA card: `cargo test --release --features gpu -p solver --lib on_the_card -- --test-threads=1`.
+/// These need a card: `cargo test --release --features gpu -p solver --lib on_the_card -- --test-threads=1`
+/// (`--features rocm` for an AMD card).
 mod on_the_card {
     use super::*;
 
@@ -759,6 +760,8 @@ mod on_the_card {
             .all(|(x, y)| (x - y).abs() < tolerance)
     }
 
+    /// Memory in use, as CUDA counts it.
+    #[cfg(not(feature = "rocm"))]
     fn used_bytes(ctx: &Arc<CudaContext>) -> u64 {
         ctx.synchronize().unwrap();
         ctx.bind_to_thread().unwrap();
@@ -773,6 +776,18 @@ mod on_the_card {
             .unwrap();
         }
         bytes
+    }
+
+    /// The same by the buffers there are on an AMD card, which has no pool to
+    /// ask, and by what is free on an NVIDIA card.
+    #[cfg(feature = "rocm")]
+    fn used_bytes(ctx: &Arc<CudaContext>) -> u64 {
+        if crate::device::is_amd() {
+            let held = &crate::hip::card::HELD;
+            return held.load(std::sync::atomic::Ordering::Relaxed) as u64;
+        }
+        let (free, total) = ctx.mem_get_info().unwrap();
+        (total - free) as u64
     }
 
     /// A normal engine and large-game engines at several cuts, all from one

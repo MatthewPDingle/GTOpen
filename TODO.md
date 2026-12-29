@@ -434,10 +434,15 @@ method from the machine), and nothing ships that makes a solve slower.
 
 ### Hardware
 
-- **Graphics cards that are not NVIDIA.** Apple silicon solves two-player turns
+- **AMD cards.** All three card engines run on a Radeon RX 9070 XT and an RX 6800 XT with
+  Windows (feature `rocm`, `docs/amd-cards.md`). Not tried: any other card, above
+  all a slow one with little memory, and Linux with ROCm. The installed app has no AMD part yet
+  (`docs/agents/releases.md`). Games of the Preflop Lab with prizes or the trust
+  dial cannot be solved a part at a time, on no card.
+- **Graphics cards of other makes.** Apple silicon solves two-player turns
   and flops on its GPU in a build from the source (`docs/metal.md`). Still open:
   the downloaded Mac app, once a few people have run it on their own Macs; the
-  Preflop Lab and three players. AMD and Intel cards solve on the CPU. The kernels
+  Preflop Lab and three players. Intel cards solve on the CPU. The kernels
   (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are close to plain C: keep the
   CPU-against-GPU equivalence tests as the gate.
 - **CPU and GPU on one solve.** A flop tree that does not fit the card is

@@ -76,6 +76,17 @@ impl PreflopGpu {
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
         crate::gpu::ensure_cuda()?;
+        allowed(s)?;
+        let left = crate::gpu::left_by_others(budget_mb.saturating_mul(1_000_000));
+        let modest = left.and_then(|left| Self::throughput_within(s, left / 1_000_000).ok());
+        modest.map_or_else(|| Self::throughput_within(s, budget_mb), Ok)
+    }
+
+    /// `new_throughput` within `budget_mb`, whatever others use.
+    fn throughput_within(
+        s: &PreflopSolver,
+        budget_mb: u64,
+    ) -> Result<(Self, ThroughputSelection), String> {
         // ICM games (and side games) keep the normal plan, whose terminal kernels read the
         // per-traverser ICM coefficients; so does the trust dial, whose
         // passes swap the seat modes those kernels read.
@@ -108,10 +119,14 @@ impl PreflopGpu {
         // Keep the primary context alive while the selected constructor acquires it.
         // Dropping the probe first tears it down and repeats CUDA initialization.
         let probe = CudaContext::new(0);
+        #[cfg(feature = "rocm")]
+        if let (Err(why), true) = (&probe, crate::hip::lost()) {
+            return Err(e(why));
+        }
         let free = match &probe {
-            Ok(ctx) => crate::gpu::wddm::vram_info_bytes_for(ctx)
+            Ok(ctx) => crate::device::memory(ctx)
                 .map(|(free, _)| usize::try_from(free).unwrap_or(usize::MAX))
-                .ok_or_else(|| "CUDA memory info unavailable".to_string()),
+                .ok_or_else(|| "the graphics card's memory could not be read".to_string()),
             Err(error) => Err(e(error)),
         };
         let result = Self::in_one_piece_or_parts(s, budget_mb, free, probe.is_ok());
@@ -128,9 +143,9 @@ impl PreflopGpu {
     ) -> Result<(Self, ThroughputSelection), String> {
         crate::gpu::ensure_cuda()?;
         let probe = CudaContext::new(0).map_err(e)?;
-        let free = crate::gpu::wddm::vram_info_bytes_for(&probe)
+        let free = crate::device::memory(&probe)
             .map(|(free, _)| usize::try_from(free).unwrap_or(usize::MAX))
-            .ok_or_else(|| "CUDA memory info unavailable".to_string());
+            .ok_or_else(|| "the graphics card's memory could not be read".to_string());
         Self::adaptive_with_offsets(s, budget_mb, free, true, false)
     }
 
@@ -221,6 +236,35 @@ impl PreflopGpu {
             Ok(g) => Ok((g, None)),
             Err(error) => Ok((again()?, Some(error))),
         }
+    }
+
+    /// The normal plan on packed tables, for the check of AMD cards
+    /// (hip/check/lab.rs): the app takes it where a game leaves little room,
+    /// which the check's small games never do.
+    #[cfg(feature = "rocm")]
+    pub(crate) fn new_packed(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+        let free = Err("shared evaluation is not wanted".into());
+        let (g, picked) = Self::adaptive_with_offsets(s, budget_mb, free, true, false)?;
+        match picked.static_cdf {
+            true => Ok(g),
+            false => Err(format!(
+                "no packed tables: {:?}",
+                picked.static_cdf_fallback_reason
+            )),
+        }
+    }
+
+    /// The same for the normal plan with the least worked out ahead.
+    #[cfg(feature = "rocm")]
+    pub(crate) fn new_bare(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+        Self::new_with_layout_mode(s, budget_mb, true, true)
+    }
+
+    /// And for shared evaluation as it stays when its tables cannot be packed.
+    #[cfg(feature = "rocm")]
+    pub(crate) fn new_unpacked(s: &PreflopSolver, budget_mb: u64) -> Result<Self, String> {
+        let limit = Some(budget_mb);
+        Self::new_with_kernel_offsets(s, budget_mb, true, false, true, true, limit, true)
     }
 
     /// The whole tree at once: shared evaluation, else the normal plan (with

@@ -121,7 +121,7 @@ impl PreflopGpu {
         };
         let (major, minor) = self._ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-        static PTX: [std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>>; 4] = [
+        static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 4] = [
             std::sync::OnceLock::new(),
             std::sync::OnceLock::new(),
             std::sync::OnceLock::new(),
@@ -129,9 +129,9 @@ impl PreflopGpu {
         ];
         let ptx = PTX[2 * unrolled as usize + narrow as usize]
             .get_or_init(|| {
-                cudarc::nvrtc::compile_ptx_with_opts(
+                crate::device::nvrtc::compile_ptx_with_opts(
                     source,
-                    cudarc::nvrtc::CompileOptions {
+                    crate::device::nvrtc::CompileOptions {
                         arch: Some(arch),
                         ..Default::default()
                     },

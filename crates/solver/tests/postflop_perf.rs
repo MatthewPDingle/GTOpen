@@ -1,6 +1,6 @@
 //! Manual postflop CUDA benchmark on the shared reference spot.
 //! cargo test --release -p solver --features gpu --test postflop_perf -- --ignored --nocapture
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 
 use std::{sync::Arc, time::Instant};
 

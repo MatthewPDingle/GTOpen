@@ -2,14 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.117.0 - 2026-12-29
+## 1.118.0 - 2026-12-29
 
 - Three players: flop reports work. Set up a three-player spot, open REPORTS and press RUN REPORT. The report solves the spot on many flops, in the queue like any other, and shows for each flop and each kind of flop how often every action is played and the EV and equity of all three players. You can walk the hand action by action, onto the turn and river too, and open any flop in Browse.
 - Hand classes, Textures, Turn cards, In short, Compare and the CSV files work with three as well. A player who has folded shows a dash. A three-player report is compared with another three-player report.
-- It uses the bet sizes from SETUP, also when each player has their own: the standard report sizes make a three-player game too big for most computers. Keep the sizes few. Three players take much longer than two, above all without an NVIDIA card. Once the first flop is done the page says how much time is left, and STOP keeps the finished flops.
+- It uses the bet sizes from SETUP, also when each player has their own: the standard report sizes make a three-player game too big for most computers. Keep the sizes few. Three players take much longer than two, above all without a graphics card that GTOpen can use. Once the first flop is done the page says how much time is left, and STOP keeps the finished flops.
 - Still for two players only: find the best bet size, player models and WHY.
 - Your old reports open as before. A GTOpen from before this version cannot open a three-player report.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 543).
+
+## 1.117.0 - 2026-12-29
+
+- GTOpen can now solve on AMD graphics cards: two and three players after the flop, reports, My Hands and the Preflop Lab. On the two cards tried so far, a Radeon RX 9070 XT and an RX 6800 XT with Windows 11, that is 3 to 5 times as fast as the fast processor beside them.
+- There is nothing to set. Before its first solve the card has to get a few small spots right. If it gets one wrong, or its driver crashes, GTOpen solves on the processor instead and says why.
+- For now this is in the copy from GitHub, which finds the card and builds itself for it. The app you download solves on the processor on such a PC, as before.
+- Other Radeons from the RX 5000 series on may work too. If you have one, [this page](docs/amd-cards.md) has a check to run: please tell us how it goes.
+- Nothing changes with an NVIDIA card or without a card. Thanks to gag0712, who built it (pull request 498), and to switz, who tested it.
 
 ## 1.116.0 - 2026-12-29
 
