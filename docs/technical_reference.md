@@ -128,9 +128,10 @@ less than the player's own stack.
   (`multiway/gpu.rs`): about 1.6 times fewer runouts on two-tone and paired
   flops and 3.5 times fewer on one-suit flops, and the arenas on the card hold
   only the branches that are swept.
-- **Trees**: per-street/per-player bet, raise and (OOP) donk sizes, all-in
-  threshold conversion, raise caps, NL min-raise rules, rake (% + cap),
-  flop/turn/river root. Browse measures EV from giving up the pot.
+- **Trees**: per-street/per-player bet, raise and (OOP) donk sizes, all-ins
+  up to a share of the pot, all-in threshold conversion, raise caps, NL
+  min-raise rules, rake (% + cap), flop/turn/river root. Browse measures EV
+  from giving up the pot.
   Unraked chip EVs add up to the pot. [Payouts and side games](#postflop-icm)
   can change its value.
 - **Accuracy tests** (`cargo test -p solver --release`): hand evaluator vs an

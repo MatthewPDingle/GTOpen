@@ -1,12 +1,16 @@
 //! Offline fixed-range continuation audit; never connects to the app.
 //! prepare SAVE OUTPUT or run MANIFEST [JOB_LIMIT]. GPU feature required to run.
 use std::sync::Arc;
+#[cfg(feature = "gpu")]
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use solver::preflop::{
     equity::{class_label, class_prob, EquityTable, NUM_CLASSES},
     PreflopSolver, RealizationFit,
 };
+#[cfg(feature = "gpu")]
+use solver::{preflop::equity::class_index, rank, suit, Solver, Spot, SpotConfig, Storage};
 
 const PROBES: [&str; 8] = ["AA", "A5s", "KQo", "QJs", "99", "88", "55", "76s"];
 fn dist(weights: &[f32]) -> Vec<f32> {

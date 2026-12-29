@@ -2,12 +2,77 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.91.1 - 2026-12-29
+## 1.95.1 - 2026-12-29
 
 - Macs: GTOpen asks how much memory there is, as it does on Windows and Linux. Until now it went by two fixed numbers, whatever the Mac had.
 - Preflop Lab: every game over about 2.4 GB was turned down on a Mac. A game may now take up to about 5 GB on a Mac with 16 GB of memory and about 20 GB on one with 64 GB, more when a lot of it is free. It is less while a big spot after the flop is open, since that stays in memory; the other way round too.
 - After the flop a tree could take up to 48 GB on any Mac, also on one with 8 GB. It may now take about half of the Mac's memory, more when a lot is free, and 48 GB at most. A tree that is too big is turned down before it is built, with the numbers.
 - Nothing changes on Windows and Linux. On a Mac, close GTOpen and start it again to get this. Thanks to gag0712, who built it (pull request 440).
+
+## 1.95.0 - 2026-12-29
+
+- Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
+- A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
+- A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
+
+## 1.94.1 - 2026-12-29
+
+- Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
+- A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
+- Browse: after REBUILD & SOLVE the old spot is gone at once, and the new one shows as soon as it can be read. The old one used to stay on screen until the first accuracy check, and with four players until the solve was over.
+- Browse with four players: while the solve goes on, a line over the grid says that the numbers are from an earlier round.
+- The page opens after you switch between this GTOpen and an older one in another folder. The browser could mix the files of both, and the page then stayed half empty.
+- The page also works in a browser that is set to keep no site data. The scenario list and the cards in Setup stayed empty there, and buttons did nothing. What the page remembers then lasts until you refresh it.
+- An error message is shown in full. Long ones were cut short, often just before the part that says what to do. Every message now stays up for as long as it takes to read.
+- SPEED in Setup shows a number for every solve. It stayed empty for one that is done within a second, such as a river, and after a refresh of the page.
+- The SPOT line and the heading of a report say "tournament payouts" (and "and bounties") or "side game" when a spot was solved with them. Such a solve looked like one of a plain cash game.
+- Browse, node locking: the closed box says "K7s picked", not "K7S PICKED".
+- Postflop Reports on a phone: the button that turns the sort order around was partly outside the screen and made the page wider than the phone. It is back beside the sort menu.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 441).
+
+## 1.94.0 - 2026-12-29
+
+- Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.
+- The line on the form says how many of the flops. Hover it for how much memory they need, how much there is and what would help. RUN REPORT says it too and asks whether to run it anyway. When a game, another program or a solve of GTOpen's holds the memory, it says that as well.
+- With "Against a player model" or "Explain the bets (WHY)" it also counts the second solve of a flop, which needs more memory than the first one. Against a player model it can count too few when the card is nearly big enough.
+- Nothing changes for a report that fits, or without an NVIDIA card. Solving is as fast as before.
+- On a phone or in a narrow window, what did not fit beside the New report form lay under the open report: the library, and with "Find the best bet size" ticked RUN REPORT and STOP too. Now all of it can be reached.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 439).
+
+## 1.93.1 - 2026-12-29
+
+- Setup: the chart under SOLVE shows a dot for each accuracy check of the solve, from the first one on. Point at a dot (or tap it on a phone) to read its iteration and how accurate the solve was there. Until now there was only a curve, and nothing before the second check.
+- The chart also has lines at 0.3%, 3% and 30% between those at 0.1%, 1% and 10%, so the usual target of 0.3% has its number beside it. The numbers are easier to read.
+- Refresh the page to get this. Thanks to Thomas-MMJ, who built it (pull request 447).
+
+## 1.93.0 - 2026-12-29
+
+- Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
+- Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
+- Browse: another turn or river card picked with the mouse keeps the line behind it as well. The line used to end there.
+- After a click on a hand in the grid, ← and → now go along the line. To move from hand to hand, press ↑ or ↓ first: the hand gets a ring, and while it has one, all four arrows move there.
+- The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
+- Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
+- Browse: the FILTER tag on an action you picked no longer covers its name.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
+
+## 1.92.0 - 2026-12-29
+
+- Reports: take a report into a spreadsheet. FLOPS AS CSV, at the top right of an open report, saves a line for each flop: both players' equity, EV and EQR, and how often each action is taken. The first line is all the flops together, as on the page.
+- In the Hand classes view the button gives the hand classes instead: every kind of hand on each flop, for both players, with its share of the range, EV, equity and actions.
+- You get the point of the hand you are reading and only the flops your filter shows, in the order of the table. The file also says which report it is, the actions before that point, and whether a player model played.
+- With tournament payouts or a side game the columns say that the EV is not in chips, and there is no EQR, as on the page.
+- It works on reports you already have. Compare, best size results and turn and river reports do not have the button.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 436).
+
+## 1.91.1 - 2026-12-29
+
+- Three players after the flop, solved on the processor (without an NVIDIA graphics card, or a spot too big for it): STOP ends the solve at once, also on a big flop. It used to finish the round and then measure the accuracy, which could take minutes there. Now it leaves the round where it is and measures the accuracy only if ten seconds are enough for it. Otherwise the line under SOLVE says which round the accuracy is from, as with a card: "stopped · iter 57 · 1.32% at iter 50".
+- Another spot built or loaded during such a solve no longer waits for the round either.
+- SOLVE goes on from where it was stopped. STOP before the first round is over leaves the spot built and not solved.
+- The round count now moves with every round of such a solve. It used to stand still between two accuracy checks.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 434).
 
 ## 1.91.0 - 2026-12-29
 

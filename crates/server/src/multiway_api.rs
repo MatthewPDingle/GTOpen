@@ -249,6 +249,18 @@ fn clean_seats(seats: Option<[String; NP]>) -> Option<[String; NP]> {
     seats.map(|s| s.map(|x| clean_seat_name(&x)))
 }
 
+impl MwSpotRequest {
+    /// The settings this request left out, as the solver took them. The rest
+    /// stays in the words it was sent in.
+    fn complete(mut self, tree: &MwTreeConfig) -> Self {
+        self.max_raises.get_or_insert(tree.max_raises);
+        self.allin_threshold
+            .get_or_insert(tree.allin_threshold * 100.0);
+        self.sizes.resize_with(3, SizeRow::default);
+        self
+    }
+}
+
 /// The request that rebuilds `config` (a loaded save fills the form from it).
 fn spot_request_from_config(config: &MwSpotConfig) -> MwSpotRequest {
     let t = &config.tree;
@@ -443,10 +455,11 @@ fn lock_sigma_bytes(s: &MwSolver) -> u64 {
     s.locks.values().map(|v| v.len() as u64 * 4).sum()
 }
 
-/// `request` is the spot as the page sent it (echoed back word for word, so
-/// the page can tell its form still describes the tree); a loaded save has
-/// none and gets one rebuilt from its config. Serializes with `MW.ending` and
-/// atomically detaches/joins any previous worker before installing the replacement.
+/// `request` is the spot as it was sent. It is echoed back word for word, with
+/// the settings it left out filled in, so the page can tell its form still
+/// describes the tree. A loaded save has none and gets one rebuilt from its
+/// config. Serializes with `MW.ending` and atomically detaches/joins any
+/// previous worker before installing the replacement.
 fn install(
     solver: MwSolver,
     info: MwTreeInfo,
@@ -455,7 +468,11 @@ fn install(
     exploit_pct_pot: Option<f64>,
 ) -> MwStatus {
     let _ending = lock_unpoisoned(&MW.ending);
-    let spot_request = request.unwrap_or_else(|| spot_request_from_config(&solver.spot.config));
+    let config = &solver.spot.config;
+    let spot_request = request.map_or_else(
+        || spot_request_from_config(config),
+        |request| request.complete(&config.tree),
+    );
     let iteration = solver.iteration;
     let locks_moved = solver.locks_moved();
     let exploit = if locks_moved { None } else { exploit_pct_pot };
@@ -683,7 +700,11 @@ async fn solve(
             // reads that until there is something newer
             let goes_on = st.iteration > 0 && !st.locks_moved;
             st.shown_pct = (goes_on && st.exploit_pct > 0.0).then_some(st.exploit_pct);
+            // the round that accuracy is from stays with it: STOP may come
+            // before there is another one
+            let last = st.history.pop().filter(|_| goes_on);
             st.history.clear();
+            st.history.extend(last);
         }
         let solver = sess.solver.clone();
         let stop = sess.stop.clone();
@@ -854,9 +875,9 @@ fn first_pass(
     }
 }
 
-/// How long a stopped solve on the card, or of four players, may go on: for
-/// its last accuracy check, or for the round without which it has nothing to
-/// show. Where either takes longer it ends without.
+/// How long a stopped solve may go on: for its last accuracy check, or for the
+/// round without which it has nothing to show. Where either takes longer it
+/// ends without.
 const LAST_WORDS: Duration = Duration::from_secs(10);
 
 /// When a stopped solve has to come to its end.
@@ -885,7 +906,6 @@ impl LastWords<'_> {
 }
 
 /// Show the round a solve is at between two accuracy checks.
-#[cfg(feature = "gpu")]
 fn count(status: &Mutex<MwStatus>, sess_gen: u64, iteration: u32, elapsed: f64, base: u32) {
     with_status_gen(status, sess_gen, |st| {
         st.iteration = iteration;
@@ -914,6 +934,13 @@ fn run(
     req: SolveRequest,
     engine: String,
 ) -> Result<&'static str, String> {
+    let last_words = LastWords {
+        stop: &stop,
+        discard: &discard,
+        stopped: Default::default(),
+    };
+    #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+    let mut from_first_pass = false;
     #[cfg(feature = "gpu")]
     if engine == "gpu" && !crate::gpu_enabled() {
         return Err(
@@ -944,11 +971,6 @@ fn run(
             None
         };
         let started = headstart.as_ref().map(|_| started);
-        let last_words = LastWords {
-            stop: &stop,
-            discard: &discard,
-            stopped: Default::default(),
-        };
         // (after STOP in the first pass, its time runs from here on)
         if last_words.too_late(Instant::now(), Duration::ZERO) {
             return Ok("stopped"); // another spot takes its place
@@ -1158,6 +1180,7 @@ fn run(
                 // have (stopped by now: there is no round of it to show)
                 if let Some(w) = warm.take().filter(|_| !stop.load(Ordering::Relaxed)) {
                     lock_unpoisoned(&solver).adopt_from_gpu(w)?;
+                    from_first_pass = true;
                 }
                 let it = lock_unpoisoned(&solver).iteration;
                 with_status_gen(&status, sess_gen, |st| {
@@ -1172,33 +1195,65 @@ fn run(
     if engine == "gpu" {
         return Err("this copy of GTOpen cannot use a GPU: set Solve on to Auto or CPU".into());
     }
+    Ok(on_cpu(
+        &solver,
+        &last_words,
+        &status,
+        sess_gen,
+        &req,
+        from_first_pass,
+    ))
+}
+
+/// The solve on the processor. `bare`: it goes on from a first pass and has no
+/// strategy to show before its first round. Returns the final state name.
+fn on_cpu(
+    solver: &Mutex<MwSolver>,
+    last_words: &LastWords,
+    status: &Mutex<MwStatus>,
+    sess_gen: u64,
+    req: &SolveRequest,
+    mut bare: bool,
+) -> &'static str {
+    let stopped = || last_words.stop.load(Ordering::Relaxed);
+    let ending = || if stopped() { "stopped" } else { "done" };
     let start = Instant::now();
-    let (base, mut checked) = {
-        let mut s = lock_unpoisoned(&solver);
+    let elapsed = || start.elapsed().as_secs_f64();
+    // How long the last accuracy check took. Before the first one, two rounds
+    // and a half: on a flop a check takes at least as long, and one that is
+    // begun after STOP and cannot be done in time is waited for in vain.
+    let mut check = Duration::ZERO;
+    let mut checked = false;
+    // Whether the accuracy on show is that of the strategies there are.
+    let mut measured = true;
+    let base = {
+        let mut s = lock_unpoisoned(solver);
         let cur = s.iteration;
         if s.locks_moved() {
             if cur > solver::warm::WARM_CLOCK {
-                let pr = s.progress(start.elapsed().as_secs_f64());
+                let began = Instant::now();
+                let quit = || last_words.too_late(began, check);
+                let Some(pr) = s.progress_until(elapsed(), &quit) else {
+                    return "stopped";
+                };
+                (check, checked) = (began.elapsed(), true);
                 if pr.exploit_pct_pot <= req.target_exploit_pct {
                     s.accept_locks();
                     drop(s);
-                    record(&status, sess_gen, &pr, cur, false);
-                    with_status_gen(&status, sess_gen, |st| st.locks_moved = false);
-                    return Ok("done");
+                    record(status, sess_gen, &pr, cur, false);
+                    with_status_gen(status, sess_gen, |st| st.locks_moved = false);
+                    return "done";
                 }
-                if stop.load(Ordering::Relaxed) || req.max_iterations == 0 {
+                if stopped() || req.max_iterations == 0 {
                     drop(s);
-                    record(&status, sess_gen, &pr, cur, false);
-                    return Ok(if stop.load(Ordering::Relaxed) {
-                        "stopped"
-                    } else {
-                        "done"
-                    });
+                    record(status, sess_gen, &pr, cur, false);
+                    return ending();
                 }
                 let restarted = s.restart_after_locks(cur);
                 let new_it = s.iteration;
                 drop(s);
-                with_status_gen(&status, sess_gen, |st| {
+                measured = !restarted;
+                with_status_gen(status, sess_gen, |st| {
                     st.iteration = new_it;
                     if restarted {
                         st.history.clear();
@@ -1208,72 +1263,84 @@ fn run(
                         st.evs = [0.0; NP];
                     }
                 });
-                (new_it, if restarted { 0 } else { new_it })
-            } else if stop.load(Ordering::Relaxed) || req.max_iterations == 0 {
+                new_it
+            } else if stopped() || req.max_iterations == 0 {
                 // Keep `locks_moved = true` when zero iterations will execute.
-                return Ok(if stop.load(Ordering::Relaxed) {
-                    "stopped"
-                } else {
-                    "done"
-                });
+                return ending();
             } else {
-                (cur, cur)
+                cur
             }
         } else {
-            (cur, cur)
+            cur
         }
     };
     let mut done = false;
     let mut plan = CheckPlan::postflop(base, req.target_exploit_pct).every(base, req.check_every);
-    loop {
-        if stop.load(Ordering::Relaxed) || discard.load(Ordering::Relaxed) {
-            break;
-        }
+    while (bare || !stopped()) && !last_words.discard.load(Ordering::Relaxed) {
         yield_to_waiters();
-        let mut s = lock_unpoisoned(&solver);
+        let mut s = lock_unpoisoned(solver);
         if s.iteration >= base.saturating_add(req.max_iterations) {
             break;
         }
-        s.iterate();
-        let k = s.iteration.saturating_sub(base);
-        let clear_moved = k == 1;
-        if plan.due(s.iteration) || k >= req.max_iterations {
-            let pr = s.progress(start.elapsed().as_secs_f64());
-            checked = s.iteration;
-            plan.measured(checked, pr.exploit_pct_pot);
-            drop(s);
-            if clear_moved {
-                with_status_gen(&status, sess_gen, |st| st.locks_moved = false);
+        let began = Instant::now();
+        let first = || last_words.too_late(began, Duration::ZERO);
+        let whole = s.iterate_until(if bare { &first } else { &stopped });
+        // (a round that was left would have taken longer still)
+        let guess = began.elapsed() * 5 / 2;
+        if !checked && (whole || guess > check) {
+            check = guess;
+        }
+        if !whole {
+            if bare {
+                // not one round: as if it had never been started
+                s.reset_arenas();
             }
-            record(&status, sess_gen, &pr, base, false);
+            // (a part of a round changes the strategies too)
+            measured = s.iteration == 0;
+            let from = base.min(s.iteration);
+            count(status, sess_gen, s.iteration, elapsed(), from);
+            break;
+        }
+        (bare, measured) = (false, false);
+        count(status, sess_gen, s.iteration, elapsed(), base);
+        with_status_gen(status, sess_gen, |st| st.locks_moved = false);
+        let k = s.iteration.saturating_sub(base);
+        if plan.due(s.iteration) || k >= req.max_iterations {
+            let began = Instant::now();
+            let quit = || last_words.too_late(began, check);
+            let Some(pr) = s.progress_until(elapsed(), &quit) else {
+                break;
+            };
+            (check, checked, measured) = (began.elapsed(), true, true);
+            plan.measured(s.iteration, pr.exploit_pct_pot);
+            drop(s);
+            record(status, sess_gen, &pr, base, false);
             if pr.exploit_pct_pot <= req.target_exploit_pct {
                 done = true;
                 break;
             }
-        } else if clear_moved {
-            drop(s);
-            with_status_gen(&status, sess_gen, |st| st.locks_moved = false);
         }
     }
     // A stopped solve measures its accuracy once more, so the figure shown
     // belongs to the strategies it leaves (skipped when the spot is being
-    // replaced).
-    if !discard.load(Ordering::Relaxed) {
-        let s = lock_unpoisoned(&solver);
-        if s.iteration > checked {
-            let pr = s.progress(start.elapsed().as_secs_f64());
-            drop(s);
-            record(&status, sess_gen, &pr, base, false);
+    // replaced, and where it would take too long).
+    if !measured && !last_words.discard.load(Ordering::Relaxed) {
+        let began = Instant::now();
+        let quit = || last_words.too_late(began, check);
+        let pr = lock_unpoisoned(solver).progress_until(elapsed(), &quit);
+        if let Some(pr) = pr {
+            record(status, sess_gen, &pr, base, false);
         }
     }
-    Ok(if done || !stop.load(Ordering::Relaxed) {
+    if done {
         "done"
     } else {
-        "stopped"
-    })
+        ending()
+    }
 }
 
-/// Returns when the solve has ended (after its last accuracy check).
+/// Returns when the solve has ended (after its last accuracy check, where
+/// there is time for one).
 async fn stop() -> Json<serde_json::Value> {
     tokio::task::spawn_blocking(|| stop_worker(false))
         .await
@@ -1827,6 +1894,40 @@ mod seat_tests {
 }
 
 #[cfg(test)]
+mod echo_tests {
+    use super::*;
+
+    /// SETUP takes a spot that a program built from this echo. With a setting
+    /// missing it read "SETUP changed", and SOLVE built another spot.
+    #[tokio::test]
+    async fn a_spot_names_the_settings_its_request_left_out() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        let short: MwSpotRequest = serde_json::from_value(serde_json::json!({
+            "board": "Ks 9d 4c 7h 2s",
+            "ranges": ["AA", "KK", "QQ"],
+            "starting_pot": 30.0,
+            "stacks": [60.0, 60.0, 60.0],
+            "sizes": [{ "bet": "50, 75", "raise": "a" }],
+        }))
+        .unwrap();
+        let asked = spot_config(&short).unwrap().tree;
+        let app = State(Arc::new(AppState::default()));
+        assert!(build(app, Json(short)).await.is_ok());
+        let told = lock_unpoisoned(&MW.status).spot_request.clone().unwrap();
+        drop_session();
+        assert_eq!(told.max_raises, Some(asked.max_raises));
+        assert_eq!(
+            told.allin_threshold,
+            Some(crate::DEFAULT_ALLIN_THRESHOLD_PCT)
+        );
+        assert_eq!(told.sizes.len(), 3);
+        // the rest is still in the words it was sent in
+        assert_eq!(told.sizes[0].bet, "50, 75");
+        assert_eq!(told.board, "Ks 9d 4c 7h 2s");
+    }
+}
+
+#[cfg(test)]
 mod last_words_tests {
     use super::*;
 
@@ -1857,6 +1958,199 @@ mod last_words_tests {
         stop.store(false, Ordering::Relaxed);
         discard.store(true, Ordering::Relaxed);
         assert!(last_words.too_late(now, Duration::ZERO));
+    }
+}
+
+#[cfg(test)]
+mod stop_on_the_processor_tests {
+    use super::*;
+    use solver::{multiway::MwTreeConfig, tree::parse_sizes, warm::WARM_CLOCK};
+
+    fn spot(board: &str, bets: &str) -> MwSolver {
+        let bets = parse_sizes(bets).unwrap();
+        let ranges = [
+            "22+,A2s+,KTs+,QJo",
+            "77+,A8s+,KQo,J9s+",
+            "TT+,ATo+,T8s+,65s",
+        ];
+        let spot = MwSpot::new(MwSpotConfig {
+            board: board.into(),
+            ranges: ranges.map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 90.0, &bets, &bets),
+            seats: None,
+        })
+        .unwrap();
+        MwSolver::new(Arc::new(spot), Storage::Compressed)
+    }
+
+    /// Without an end of its own, measured after every `check_every` rounds.
+    fn request(check_every: u32) -> SolveRequest {
+        SolveRequest {
+            max_iterations: 100_000_000,
+            target_exploit_pct: 0.0,
+            check_every: Some(check_every),
+            engine: None,
+            algorithm: None,
+        }
+    }
+
+    /// When STOP is taken to have come: with all the time a busy computer may
+    /// need for its last words, or with none of it left.
+    fn time_left(enough: bool) -> Mutex<Option<Instant>> {
+        let now = Instant::now();
+        Mutex::new(match enough {
+            true => now.checked_add(Duration::from_secs(3600)),
+            false => now.checked_sub(LAST_WORDS),
+        })
+    }
+
+    /// Solves until `stop_now` returns, and then stops.
+    fn stopped_when(
+        solver: &Mutex<MwSolver>,
+        status: &Mutex<MwStatus>,
+        check_every: u32,
+        enough: bool,
+        stop_now: impl FnOnce(&AtomicBool),
+    ) {
+        let [stop, discard] = [(); 2].map(|_| AtomicBool::new(false));
+        let last_words = LastWords {
+            stop: &stop,
+            discard: &discard,
+            stopped: time_left(enough),
+        };
+        std::thread::scope(|scope| {
+            let req = request(check_every);
+            let words = &last_words;
+            let solve = scope.spawn(move || on_cpu(solver, words, status, 0, &req, false));
+            stop_now(&discard);
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!(solve.join().unwrap(), "stopped");
+        });
+    }
+
+    /// Waits until a round has the solver.
+    fn in_a_round(solver: &Mutex<MwSolver>) {
+        let mut busy = 0;
+        while busy < 3 {
+            std::thread::sleep(Duration::from_millis(1));
+            busy = match solver.try_lock() {
+                Ok(_) => 0,
+                Err(_) => busy + 1,
+            };
+        }
+    }
+
+    /// The accuracy on show is that of the strategies there are.
+    fn assert_shown_is_real(solver: &MwSolver, st: &MwStatus) {
+        let shown = st.history.last().unwrap();
+        assert_eq!(st.iteration, solver.iteration);
+        assert_eq!(shown.iteration, solver.iteration);
+        let (shown, real) = (shown.exploit_pct, solver.progress(0.0).exploit_pct_pot);
+        assert!((shown - real).abs() < 1e-6, "{shown} shown, really {real}");
+    }
+
+    /// STOP comes in a round after a check. What that round had changed by then
+    /// counts for the accuracy too.
+    #[test]
+    fn stop_in_a_round_measures_what_it_leaves() {
+        let solver = Mutex::new(spot("Ks9d4c7h", "66"));
+        let last = |st: &MwStatus| st.history.last().map(|h| (h.iteration, h.exploit_pct));
+        let mut parts = 0;
+        for later in 0..60 {
+            let (status, mut before) = (Mutex::default(), None);
+            stopped_when(&solver, &status, 1, true, |_| {
+                while lock_unpoisoned(&status).history.is_empty() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(7 * later));
+                before = last(&lock_unpoisoned(&status));
+            });
+            let st = lock_unpoisoned(&status);
+            assert_shown_is_real(&lock_unpoisoned(&solver), &st);
+            // the same round and another accuracy: a part of the next one
+            let (before, after) = (before.unwrap(), last(&st).unwrap());
+            parts += (before.0 == after.0 && before.1 != after.1) as usize;
+            if parts == 3 {
+                return;
+            }
+        }
+        panic!("STOP came in the middle of a round {parts} times");
+    }
+
+    /// A part of the very first round is no answer.
+    #[test]
+    fn stop_in_the_first_round_leaves_the_spot_unsolved() {
+        let (solver, status) = (Mutex::new(spot("Ks9d4c7h", "33 66")), Mutex::default());
+        stopped_when(&solver, &status, 1, true, |_| in_a_round(&solver));
+        let st = lock_unpoisoned(&status);
+        assert_eq!((st.iteration, lock_unpoisoned(&solver).iteration), (0, 0));
+        assert!(st.history.is_empty());
+    }
+
+    /// The round is on show between two checks, and after a STOP that leaves
+    /// the last check no time the old accuracy keeps the round it is from.
+    #[test]
+    fn a_check_that_cannot_be_done_in_time_is_left_out() {
+        let mut s = spot("Ks9d4c7h", "33 66");
+        (0..3).for_each(|_| s.iterate());
+        let (solver, status) = (Mutex::new(s), Mutex::new(MwStatus::default()));
+        let pr = lock_unpoisoned(&solver).progress(0.0);
+        record(&status, 0, &pr, 0, false);
+        lock_unpoisoned(&solver).iterate();
+        stopped_when(&solver, &status, 100_000_000, false, |_| {
+            while lock_unpoisoned(&status).iteration < 5 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            in_a_round(&solver);
+        });
+        let st = lock_unpoisoned(&status);
+        assert_eq!(st.iteration, lock_unpoisoned(&solver).iteration);
+        assert!(st.iteration >= 5);
+        let shown: Vec<_> = st.history.iter().map(|h| h.iteration).collect();
+        assert_eq!(shown, [3], "the accuracy from before, and its round");
+        assert_eq!(st.exploit_pct, pr.exploit_pct_pot);
+    }
+
+    /// A solve that goes on from a first pass has a strategy to show once the
+    /// first round is over. After STOP that round gets its time, no longer.
+    #[test]
+    fn a_stopped_first_pass_gets_one_round_or_leaves_nothing() {
+        for in_time in [true, false] {
+            let mut warm = spot("Ks9d4c7h", "a");
+            warm.iteration = WARM_CLOCK;
+            let (solver, status) = (Mutex::new(warm), Mutex::default());
+            let [stop, discard] = [true, false].map(AtomicBool::new);
+            let last_words = LastWords {
+                stop: &stop,
+                discard: &discard,
+                stopped: time_left(in_time),
+            };
+            let end = on_cpu(&solver, &last_words, &status, 0, &request(1), true);
+            assert_eq!(end, "stopped");
+            let (solver, st) = (lock_unpoisoned(&solver), lock_unpoisoned(&status));
+            if in_time {
+                assert_eq!(st.iteration, WARM_CLOCK + 1);
+                assert_shown_is_real(&solver, &st);
+            } else {
+                assert_eq!((st.iteration, solver.iteration), (0, 0));
+                assert!(st.history.is_empty());
+                let mut learned = solver.regrets.iter().chain(&solver.strat);
+                assert!(learned.all(|store| store.is_blank()));
+            }
+        }
+    }
+
+    /// Another spot takes the place of this one: nothing is waited for.
+    #[test]
+    fn a_new_spot_waits_for_no_last_check() {
+        let solver = Mutex::new(spot("Ks9d4c7h", "33 66"));
+        lock_unpoisoned(&solver).iterate();
+        let status = Mutex::default();
+        stopped_when(&solver, &status, 100_000_000, true, |discard| {
+            in_a_round(&solver);
+            discard.store(true, Ordering::Relaxed);
+        });
+        assert!(lock_unpoisoned(&status).history.is_empty());
     }
 }
 
@@ -2089,7 +2383,7 @@ mod hardening_tests {
             "multiway solve deadlocked on stand_down: {:?}",
             t0.elapsed()
         );
-        assert!(!app.share.is_test_on_solver());
+        assert!(!app.share.on_solver());
         pool.join().unwrap();
 
         drop_session();
@@ -2288,6 +2582,46 @@ mod stop_after_a_copy_tests {
         let real = solver.progress(0.0).exploit_pct_pot;
         let shown = st.exploit_pct;
         assert!((shown - real).abs() < 0.05, "{shown} shown, really {real}");
+    }
+}
+
+#[cfg(test)]
+mod solve_again_tests {
+    use super::*;
+
+    /// SOLVE goes on from an answer whose accuracy is known. STOP before the
+    /// next check leaves that on show, and the page has to say which round it
+    /// is from.
+    #[tokio::test]
+    async fn the_accuracy_from_before_keeps_its_round() {
+        let _guard = MW_TEST_LOCK.lock().await;
+        drop_session();
+        let app = Arc::new(AppState::default());
+        let spot = serde_json::json!({
+            "board": "Ks9d4c7h2s",
+            "ranges": ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"],
+            "starting_pot": 30.0,
+            "stacks": [45.0, 45.0, 45.0],
+            "sizes": [{"bet": "50", "raise": "a"}, {"bet": "50", "raise": "a"}, {"bet": "50", "raise": "a"}],
+        });
+        let spot = serde_json::from_value(spot).unwrap();
+        let _ = build(State(app.clone()), Json(spot)).await.unwrap();
+        let mut shown = vec![];
+        // (no round at all is a STOP before the first one)
+        for max_iterations in [3, 0, 2] {
+            let req = serde_json::json!({"max_iterations": max_iterations, "target_exploit_pct": 0.0, "engine": "cpu"});
+            let req = serde_json::from_value(req).unwrap();
+            let _ = solve(State(app.clone()), Json(req)).await.unwrap();
+            while running() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let st = lock_unpoisoned(&MW.status).clone();
+            let last = st.history.last().unwrap();
+            assert_eq!(last.exploit_pct, st.exploit_pct);
+            shown.push(st.history.iter().map(|h| h.iteration).collect::<Vec<_>>());
+        }
+        assert_eq!(shown, [vec![3], vec![3], vec![3, 5]]);
+        drop_session();
     }
 }
 

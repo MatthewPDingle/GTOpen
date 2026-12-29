@@ -191,7 +191,7 @@ const MAX_SIZES: usize = 12;
 const MAX_REFINE: usize = 8;
 
 /// Root street index (0 flop, 1 turn, 2 river) of a checked board.
-fn street_of(board: &str) -> usize {
+pub(crate) fn street_of(board: &str) -> usize {
     solver::cards::parse_cards(board)
         .map(|c| c.len().clamp(3, 5) - 3)
         .unwrap_or(0)

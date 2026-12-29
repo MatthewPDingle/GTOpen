@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fmtNum, modelLabel, reportCardFacts } from '../web/js/report_labels.js';
 
 // A card is built from the list endpoint's summary only — no name parsing.
@@ -33,5 +34,9 @@ assert.equal(fmtNum(100), '100');
 assert.equal(fmtNum(12.5), '12.5');
 assert.equal(fmtNum(0.35), '0.35');
 assert.equal(fmtNum(NaN), '—');
+
+// a phone: with Group by on the same line the arrow beside Sort ended outside the screen
+assert.match(readFileSync(new URL('../web/css/app.css', import.meta.url), 'utf8'),
+  /@media \(max-width: 480px\) \{[^}]*\.rep-order-controls \{ flex-wrap: wrap; \}\s*\.rep-order-controls > \.rep-sort-label:has\(#rep-group\) \{ flex-basis: 100%; \}/);
 
 console.log('report card facts build from the list summary');
