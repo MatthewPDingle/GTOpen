@@ -2,6 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.94.0 - 2026-12-29
+
+- GTOpen fits on a phone and in a small window now. In Browse a phone showed the whole page small, because one row over the grid was much wider than the screen. That row now goes on in a second line, and the text in the grid is large enough to read.
+- On a phone more is in reach: all views of a report (Chart to Compare), the arrow that turns the sorting around, the "display" menu, the last numbers of a hand's combos, and the words of WHY, which stand under their bars.
+- In a window of about 1,000 to 1,400 px (a laptop, or half of a big screen) the right end of the top bar no longer sticks out: the solve button, a running check, SHARE SOLVES and the note to restart take two short lines there.
+- The list of My Hands fits in such a window too. Your sessions stand in a row above it, and the names of the columns may take two lines.
+- WHY's words in the grid are no longer cut off in a small window. Where a cell has no room for "eq. denial" it says "denial", and with less room nothing.
+- Tips open on a tap: the "?" buttons, and numbers, words and column names with a tip. The next touch closes them. Until now a phone could not open most of them.
+- Browse on a phone: tap a hand for its combos, and tap it again to close them. With the lock box open a tap only picks the hand.
+- Preflop Lab on a phone: where a tap picks a hand for a lock, no tip lies over the chart. The line under the chart shows the exact numbers of the hand you tapped.
+- Windows wider than 1,500 px look as before.
+- Refresh the page to get this.
+
 ## 1.93.0 - 2026-12-29
 
 - Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.

@@ -5,7 +5,7 @@ import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
 import { cleanName, cleanPositions, positionLabel, samePositions } from './positions.js';
-import { placeGridTip } from './tip_place.js';
+import { fitTiles, placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
 import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
@@ -56,6 +56,31 @@ function frozenNote(out) {
 /** An action label without its "(50%)" pot share: "Bet 4.25 (50%)" -> "Bet 4.25". */
 export function shortAction(label) {
   return String(label || '').replace(/\s*\(\d+(\.\d+)?%\)\s*$/, '');
+}
+
+/** An action's compact name: the kind plus %-of-pot only ("Bet 75%", "Check",
+ *  "All-in"). Chip amounts stay in the side panel and the tooltips. */
+export function compactAction(act) {
+  if (act.label.startsWith('All-in')) return 'All-in';
+  const m = act.label.match(/\((\d+)%\)/);
+  if (act.kind === 'bet' && m) return `Bet ${m[1]}%`;
+  // anything else with a bracket (a raise) keeps its amount: "Raise 12"
+  return shortAction(act.label);
+}
+
+/** The name on a combo tile of the side panel. A narrow one has room for the
+ *  compact name only (app.css): three bets that all read "Be…" are no use. */
+export function tileAction(act) {
+  const compact = compactAction(act);
+  return compact === act.label ? esc(act.label)
+    : `<span class="lab-full">${esc(act.label)}</span><span class="lab-short">${esc(compact)}</span>`;
+}
+
+/** WHY's word of a grid cell in as many letters as the cell has room for:
+ *  whole, else its short form, else none. Half a word says less than the colour. */
+export function cellWord(word, letters) {
+  const short = { 'eq. denial': 'denial', 'semi-bluff': 'semi', 'stops bluffs': 'stops' }[word];
+  return [word, short].find(w => w && w.length <= letters) || '';
 }
 
 /** Solves of the spot that have ended, from the server's status. The one that
@@ -262,6 +287,12 @@ export class Browser {
       });
     }
     window.addEventListener('resize', () => this.drawEquityChart());
+    // the words of WHY in the cells go by the room there is
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        if (this.view && this.effMode() === 'why' && this.whyRoom() !== this.whyLetters) this.renderMatrix();
+      }).observe(this.els.matrix);
+    }
     // the keys that walk the line
     this.walk = walkByKeys({
       shown: () => !!this.view && this.onScreen(),
@@ -318,7 +349,7 @@ export class Browser {
           this.hoverCell = [i, j];
           this.renderHandsPanel(); // flips FILTERS/BLOCKERS to HANDS while hovering
           this.drawEquityChart();
-          this.showHandPop(i, j, cell);
+          if (!this.finger) this.showHandPop(i, j, cell);
         });
         // keyboard: focus shows the same hand the pointer would (the ring
         // round it is the grid's `keys` class, set below)
@@ -372,6 +403,31 @@ export class Browser {
       this.drawEquityChart();
       this.hideHandPop();
     });
+    this.watchFinger();
+  }
+
+  /** The popup of a hand for a finger, which cannot hover: a tap on the hand
+   *  opens it, and the same hand again, the popup itself, a tap elsewhere or a
+   *  scroll closes it. With the lock box open the taps pick hands for that, and
+   *  a popup would lie over the next ones. */
+  watchFinger() {
+    const m = this.els.matrix;
+    let was = null; // the hand whose popup was open as the finger came down
+    // (the mouse's events come after a tap too, so they do not tell)
+    for (const type of ['pointerover', 'pointerdown']) {
+      document.addEventListener(type, e => { this.finger = e.pointerType === 'touch'; }, true);
+    }
+    document.addEventListener('pointerdown', e => {
+      was = this.popCell;
+      if (this.finger && !m.contains(e.target) && !this.handPop?.contains(e.target)) this.hideHandPop();
+    }, true);
+    m.addEventListener('click', e => {
+      const cell = this.finger && e.target.closest('.cell');
+      if (!cell) return;
+      if (cell === was || (this.lockOpen && this.canPickHands())) this.hideHandPop();
+      else this.showHandPop(+cell.dataset.i, +cell.dataset.j, cell);
+    });
+    window.addEventListener('scroll', () => { if (this.finger) this.hideHandPop(); }, true);
   }
 
   /** Move the matrix's single tab stop and focus that cell. */
@@ -2597,6 +2653,14 @@ export class Browser {
     return { value: 'value', denial: 'eq. denial', stops: 'stops bluffs', bluff: 'bluff', semi: 'semi-bluff', block: 'block', chop: 'chop' }[type?.main] || '';
   }
 
+  /** The letters that a word has room for in a cell of a narrow window. */
+  whyRoom() {
+    const cell = this.cells?.[0], sub = cell?.querySelector?.('.sub');
+    if (!sub || !cell.clientWidth || !matchMedia('(max-width: 1500px)').matches) return Infinity;
+    const { fontSize, paddingLeft } = getComputedStyle(sub);
+    return Math.floor((cell.clientWidth - parseFloat(paddingLeft)) / (0.6 * parseFloat(fontSize)));
+  }
+
   /** "working out…" with a bar: under the grid and in the WHY tab. */
   whyProgressHtml() {
     const ask = this._whyAsk;
@@ -3005,6 +3069,7 @@ export class Browser {
     if (this.mode === 'why') this.ensureWhy();
     const whyOn = effMode === 'why' && this.whyReady();
     const whyAt = effMode === 'why' ? this.whyTarget() : -1;
+    const whyLetters = this.whyLetters = effMode === 'why' ? this.whyRoom() : 0;
     // a bet split into its reasons (grey until they are in), then the rest of the hand
     const whySegs = (story, f, dir) => {
       const size = x => `${dir}:${(Math.max(0, x) * 100).toFixed(2)}%`;
@@ -3209,7 +3274,7 @@ export class Browser {
           // the main reason, where the bar is big enough to carry the word
           // (the kind of bet it is, in a word that fits a cell)
           sub.textContent = story?.main && f >= 0.2 && intensity >= 0.18
-            ? this.whyCellWord(i, j, story, pv) : '';
+            ? cellWord(this.whyCellWord(i, j, story, pv), whyLetters) : '';
         } else if (effMode === 'strategy' && agg.strat && this.comboRows) {
           // one vertical column per combo (cell chopped vertically): column
           // height = its reach, split by that combo's action frequencies with
@@ -3570,7 +3635,9 @@ export class Browser {
     const ref = this.hoverCell || this.selectedCell;
     if (!ref) {
       label.textContent = '';
-      content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">hover a hand in the matrix — click to pin</div>';
+      // a finger does not hover
+      const how = matchMedia('(hover: none)').matches ? 'tap a hand of the grid' : 'hover a hand in the matrix — click to pin';
+      content.innerHTML = `<div class="dim" style="padding:10px 4px;font-size:11px">${how}</div>`;
       return;
     }
     const [i, j] = ref;
@@ -3655,15 +3722,22 @@ export class Browser {
       this.handPop = document.createElement('div');
       this.handPop.id = 'hand-pop';
       document.body.appendChild(this.handPop);
+      // a finger closes it, and the tap does not go through to the hand below
+      this.handPop.addEventListener('touchend', e => {
+        if (e.cancelable) e.preventDefault();
+        this.hideHandPop();
+      });
     }
     const pop = this.handPop;
     // WHY: the hand's gains and costs instead of its combo tiles
     const why = this.mode === 'why' && this.whyShows() && this.whyReady();
     pop.classList.toggle('why', why);
+    pop.classList.toggle('tapped', !!this.finger);
     if (why) {
       const html = this.whyPopHtml(i, j);
       if (!html) return this.hideHandPop();
       pop.innerHTML = html;
+      this.popCell = cellEl;
       pop.classList.remove('hidden');
       placeGridTip(cellEl, pop);
       return;
@@ -3673,24 +3747,22 @@ export class Browser {
     // WHY with nothing to show yet: say so, over the hand's strategy
     const wait = this.mode === 'why' ? this.whyWaitNote() : '';
     pop.innerHTML = (wait ? `<div class="pop-note">${esc(wait)}</div>` : '') + this.handTilesHtml(d, true);
+    this.popCell = cellEl;
     pop.classList.remove('hidden');
+    fitTiles(pop);
     // beside the hovered cell, inside the grid's panel (never over the
     // right-hand side), where it covers the fewest hands of the range
     placeGridTip(cellEl, pop);
   }
 
   hideHandPop() {
+    this.popCell = null;
     if (this.handPop) this.handPop.classList.add('hidden');
   }
 
-  // Popup-compact action label: the kind plus %-of-pot only ("BET 75%",
-  // "CHECK", "ALL-IN") — chip amounts stay in the side panel and tooltips.
+  // Popup-compact action label: "BET 75%", "CHECK", "ALL-IN".
   miniLabel(act) {
-    if (act.label.startsWith('All-in')) return 'ALL-IN';
-    const m = act.label.match(/\((\d+)%\)/);
-    if (act.kind === 'bet' && m) return `BET ${m[1]}%`;
-    // anything else with a bracket (a raise) keeps its amount: "RAISE 12"
-    return shortAction(act.label).toUpperCase();
+    return compactAction(act).toUpperCase();
   }
 
   handTile(h, a, b, isActor, colors, acts, compact, dimmed, mini = false, best = false, val = null) {
@@ -3709,7 +3781,7 @@ export class Browser {
       const lines = [];
       if (!isEq && isActor && h.evs) {
         for (let k = acts.length - 1; k >= 0; k--) {
-          lines.push(`<div class="hand-line"><span class="hl-lab">${esc(mini ? this.miniLabel(acts[k]) : acts[k].label)}</span>` +
+          lines.push(`<div class="hand-line"><span class="hl-lab">${mini ? esc(this.miniLabel(acts[k])) : tileAction(acts[k])}</span>` +
             `<span class="hl-ev">${h.evs[k] != null ? fmt(h.evs[k]) : '—'}</span></div>`);
         }
       }
@@ -3748,7 +3820,7 @@ export class Browser {
         return `data-tip="${esc(text)}" data-tip-html="${esc(html)}"`;
       };
       const line = (k, f, off) =>
-        `<div class="hand-line${off ? ' off' : ''}"><span class="hl-lab">${esc(mini ? this.miniLabel(acts[k]) : acts[k].label)}</span>` +
+        `<div class="hand-line${off ? ' off' : ''}"><span class="hl-lab">${mini ? esc(this.miniLabel(acts[k])) : tileAction(acts[k])}</span>` +
         `<span class="hl-f">${freqPct(f)}</span>` +
         `<span class="hl-ev">${ev(k)}</span></div>`;
       for (let k = acts.length - 1; k >= 0; k--) {
@@ -4237,7 +4309,7 @@ export class Browser {
         `<button type="button" role="columnheader" aria-sort="${ariaSort(k)}" ` +
         `class="bk-head${k === sortCol ? ' sorted' : ''}" data-sort="${k}" ` +
         `style="background:none;border:0;font:inherit;color:inherit">` +
-        `<i style="background:${colors[k]}"></i>${esc(a.label)}${arrow(k)}</button>`
+        `<i style="background:${colors[k]}"></i>${tileAction(a)}${arrow(k)}</button>`
       ).join('') + `</div>`;
 
     const body = rows.map(r => {

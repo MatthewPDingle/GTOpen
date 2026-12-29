@@ -1,6 +1,6 @@
 // Where a hand grid's hover tip goes (web/js/tip_place.js).
 import assert from 'node:assert/strict';
-import { placeBesideCell } from '../web/js/tip_place.js';
+import { fitTiles, placeBesideCell, placeGridTip } from '../web/js/tip_place.js';
 
 // A 13x13 grid of 80x70 cells at (100, 100); the panel ends where the grid
 // ends, and the side panel starts right after it.
@@ -94,5 +94,44 @@ assert.equal(p.side, 'above');
 const tiny = { left: 0, top: 0, right: 200, bottom: 150 };
 p = placeBesideCell({ cell: { left: 60, top: 40, right: 140, bottom: 110 }, size, bounds: tiny, avoid: [] });
 assert.ok(p.x >= 0 && p.y >= 0);
+
+// A phone: a long tip (WHY) goes past the grid's panel when there is no room
+// between the bars at the top and the panel's end, and over the bars last. It
+// leaves the window only when it is taller than that.
+{
+  const el = ([left, top, right, bottom], more = {}) => ({ getBoundingClientRect: () => ({ left, top, right, bottom }), getClientRects: () => [1], ...more });
+  globalThis.window = { innerWidth: 390, innerHeight: 664 };
+  globalThis.document = { querySelectorAll: () => [el([0, 0, 390, 100])] }; // the bars
+  const grid = el([14, 200, 376, 562], { closest: () => el([8, 190, 382, 600]), querySelectorAll: () => [] });
+  const cell = el([100, 300, 127, 327], { closest: () => grid });
+  const place = h => {
+    const tip = { offsetWidth: 366, offsetHeight: h, style: {} };
+    assert.equal(placeGridTip(cell, tip), true);
+    const top = parseInt(tip.style.top, 10);
+    return [top, top + h];
+  };
+  const [top, bottom] = place(200);
+  assert.ok(top >= 337 && bottom <= 598, 'a short one is under the hand, inside the panel');
+  assert.deepEqual(place(490), [108, 598], 'over the grid, under the bars');
+  assert.deepEqual(place(530), [102, 632], 'past the end of the panel');
+  assert.deepEqual(place(600), [56, 656], 'over the bars');
+  assert.deepEqual(place(700), [8, 708], 'taller than the window: its start shows');
+  delete globalThis.window;
+  delete globalThis.document;
+}
+
+// Three combo tiles in a row, two when their numbers do not fit.
+{
+  const popup = lines => {
+    const classes = new Set(['hand-tiles', 'cols3']);
+    const tiles = { classList: { remove: c => classes.delete(c) }, querySelectorAll: () => lines.map(([scrollWidth, clientWidth]) => ({ scrollWidth, clientWidth })) };
+    fitTiles({ querySelector: () => (classes.has('cols3') ? tiles : null) });
+    return classes.has('cols3') ? 3 : 2;
+  };
+  assert.equal(popup([[110, 110], [110, 110]]), 3);
+  assert.equal(popup([[111, 110]]), 3, 'a rounded pixel is no cut');
+  assert.equal(popup([[110, 110], [151, 110]]), 2);
+  fitTiles({ querySelector: () => null }); // two columns already, or WHY
+}
 
 console.log('tip placement ok');
