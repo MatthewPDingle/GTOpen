@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.121.2 - 2026-12-29
+
+- Three-player solves on NVIDIA graphics cards are about twice as fast, with the same answers. Two-player solves on a graphics card are faster too, especially when compressed to fit in smaller graphics memory.
+- Larger three-player spots now compress automatically to fit on a graphics card instead of falling back to the processor when graphics memory is tight.
+
 ## 1.121.1 - 2026-12-29
 
 - GTOpen is a much smaller download: the Windows and Mac installers should shrink to about half from the next weekly release, and a fresh copy from GitHub needs about half as much. The learned flop values of the Preflop Lab no longer carry the parts that never did anything. Every number they give is the same as before.

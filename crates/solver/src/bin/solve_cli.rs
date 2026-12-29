@@ -1350,12 +1350,12 @@ fn small_gpu_mode_or_exit() -> Option<SmallGpuMode> {
     match v.as_str() {
         "auto" => Some(SmallGpuMode::Auto),
         "16" | "exact16" => Some(SmallGpuMode::River(solver::gpu::RiverMode::Exact16)),
-        "i8u16" => Some(SmallGpuMode::River(solver::gpu::RiverMode::I8RegretU16Strat)),
+        "i8u16" => Some(SmallGpuMode::River(
+            solver::gpu::RiverMode::I8RegretU16Strat,
+        )),
         "u8" | "compact" => Some(SmallGpuMode::River(solver::gpu::RiverMode::CompactU8Sqrt)),
         _ => {
-            eprintln!(
-                "error: SOLVER_GPU_SMALL={v:?} is not one of auto, exact16, i8u16, u8"
-            );
+            eprintln!("error: SOLVER_GPU_SMALL={v:?} is not one of auto, exact16, i8u16, u8");
             std::process::exit(2);
         }
     }
@@ -1375,14 +1375,13 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     let built = match small_mode {
         Some(SmallGpuMode::Auto) => solver::gpu::GpuSolver::new_auto(solver, budget),
         Some(SmallGpuMode::River(river)) => {
-            let mut o = grouped_gpu_options_or_exit(budget).unwrap_or_else(|| {
-                solver::gpu::HuGpuOptions {
+            let mut o =
+                grouped_gpu_options_or_exit(budget).unwrap_or_else(|| solver::gpu::HuGpuOptions {
                     budget_bytes: by_hand.then_some(budget),
                     terminal_scratch: Some(true),
                     max_cards_per_group: Some(0),
                     ..Default::default()
-                }
-            });
+                });
             o.small = Some(river);
             solver::gpu::GpuSolver::with_options(solver, &o)
         }
