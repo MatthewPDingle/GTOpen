@@ -949,6 +949,7 @@ textarea {
 #rep-progress { overflow-wrap: anywhere; }
 .rep-spot { font: 11px var(--font-data); color: var(--ink); margin: 2px 0 8px; overflow-wrap: anywhere; }
 .rep-estimate { font-size: 11px; color: var(--ink-dim); margin: 2px 0 8px; cursor: help; }
+.rep-card-warn { font-size: 11px; color: #e0b84a; margin: 2px 0 8px; cursor: help; overflow-wrap: anywhere; }
 .rep-queue { font-size: 11px; margin-top: 8px; }
 .rep-queue-title { color: var(--ink-dim); font: 600 10px var(--font-disp); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
 .rep-queue-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
@@ -1404,6 +1405,8 @@ textarea {
 .cmp.four .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .cmp.four .cmp-row .cb { height: 4px; order: 2; }
 .cmp.four .cmp-row .cn { white-space: normal; }
+/* another solve is open and its first decision is still being read */
+#view-browse.unread :is(#history-wrap, #browse-matrix, #matrix-legend, .browse-right) { visibility: hidden; }
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }
@@ -1578,6 +1581,8 @@ button.lb-go:hover { background: var(--panel2); }
 .lock-panel:not(.collapsed) .lock-caret { transform: rotate(90deg); }
 .lock-panel.collapsed .lock-head { margin-bottom: 0; }
 .lock-panel.collapsed .lk-for, .lock-panel.collapsed .lock-body { display: none; }
+/* a hand keeps its small letter: K7s, not K7S */
+.lock-picked { text-transform: none; }
 .lock-panel:not(.collapsed) .lock-picked { display: none; }
 .lock-history { margin-left: auto; display: flex; gap: 4px; }
 .lock-history .lock-step { font-family: var(--font-body); font-weight: 600; text-transform: none; letter-spacing: .02em; }
