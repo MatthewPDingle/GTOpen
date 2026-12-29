@@ -2,7 +2,7 @@
 ; named by Files and calls this with /DVersion and /DFiles.
 ;
 ; It installs for the user who runs it, so Windows asks for no administrator.
-; There is nothing to choose: opening it installs, and its last page opens GTOpen.
+; There is nothing to choose: one click installs, and the last page opens GTOpen.
 
 [Setup]
 ; the name Windows knows GTOpen by: never change it, or an update installs a second copy
@@ -17,7 +17,6 @@ PrivilegesRequired=lowest
 DefaultDirName={autopf}\GTOpen
 DisableDirPage=yes
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763

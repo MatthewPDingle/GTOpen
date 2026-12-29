@@ -113,8 +113,6 @@ jobs:
           if-no-files-found: error
       - name: Install it, solve with it, remove it
         run: python3 installer/check.py
-      - name: Pictures for the review of PR 484
-        run: python3 installer/look_once.py
 
   intel-mac:
     name: The same app on an Intel Mac
