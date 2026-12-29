@@ -254,6 +254,7 @@ impl OwnTree {
             || tree.side_gains.is_some()
             || tree.seven_deuce.is_some()
             || tree.carry_aggressor_through_checks == Some(true)
+            || tree.single_action_rows == Some(true)
         {
             return None;
         }
@@ -324,6 +325,7 @@ impl OwnTree {
             add_allin: self.add_allin,
             max_raises: self.max_raises,
             carry_aggressor_through_checks: None,
+            single_action_rows: None,
             icm: None,
             side_gains: None,
             seven_deuce: None,

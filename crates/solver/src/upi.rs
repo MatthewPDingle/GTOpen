@@ -215,6 +215,7 @@ impl Settings {
         self.tree = config.tree.clone();
         // the shape of trees from before September 2026, not for new ones
         self.tree.carry_aggressor_through_checks = None;
+        self.tree.single_action_rows = None;
         self.algo = solver.algo;
     }
 
@@ -1802,6 +1803,7 @@ fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
     let mut config = header.config;
     // as the loader takes a save from before this switch
     (config.tree.carry_aggressor_through_checks).get_or_insert(true);
+    (config.tree.single_action_rows).get_or_insert(true);
     let cap = memory_cap(0);
     let most = node_budget(cap, &config, storage);
     let spot = Spot::new_lenient_with_limit(config, Some(most))?;

@@ -3254,7 +3254,7 @@ fn write_arena(solver: &Solver, store: &Store, p: usize, data: &[f32]) {
                 .par_iter()
                 .enumerate()
                 .for_each(|(idx, node)| {
-                    if node.kind == crate::tree::KIND_ACTION && node.player as usize == p {
+                    if node.has_data() && node.player as usize == p {
                         let cnt = node.num_children as usize * nh;
                         let off = node.data_offset as usize;
                         unsafe {
@@ -3791,7 +3791,7 @@ mod tests {
             s.use_isomorphism = true;
             let plan = GpuPlan::build(&s.spot, true);
             for (i, node) in s.spot.tree.nodes.iter().enumerate() {
-                if node.kind == crate::tree::KIND_ACTION && plan.node_data_off[i] == u64::MAX {
+                if node.has_data() && plan.node_data_off[i] == u64::MAX {
                     if let Store::F32(b) = &s.regrets[node.player as usize] {
                         unsafe {
                             b.write_at(node.data_offset as usize, -0.0);

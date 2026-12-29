@@ -639,16 +639,18 @@ fn hand_street<L: Learner>(
         debug_assert_eq!(a.kind, b.kind);
         match a.kind {
             KIND_ACTION => {
-                let map = &maps[a.player];
-                let n = a.children.len() * map.ends.len();
-                room.held.resize(n, 0.0);
-                room.out.resize(n, 0.0);
-                let store = solve.regrets(a.player);
-                // SAFETY: a branch is written by the one task that has it as
-                // its `to`, and the branches read here are written by none
-                unsafe { store.read_f32(from, a.offset, n, &mut room.held) };
-                map.apply(&room.held, &mut room.out);
-                unsafe { store.write_f32(to, b.offset, n, &room.out) };
+                if a.offset != crate::tree::NO_DATA && b.offset != crate::tree::NO_DATA {
+                    let map = &maps[a.player];
+                    let n = a.children.len() * map.ends.len();
+                    room.held.resize(n, 0.0);
+                    room.out.resize(n, 0.0);
+                    let store = solve.regrets(a.player);
+                    // SAFETY: a branch is written by the one task that has it as
+                    // its `to`, and the branches read here are written by none
+                    unsafe { store.read_f32(from, a.offset, n, &mut room.held) };
+                    map.apply(&room.held, &mut room.out);
+                    unsafe { store.write_f32(to, b.offset, n, &room.out) };
+                }
                 todo.extend(a.children.iter().copied().zip(b.children.iter().copied()));
             }
             KIND_CHANCE => next(room, a, b),
