@@ -771,7 +771,10 @@
     "context/5/CO/limps|call": 89,
     "pos/UTG/3bet_other|raise": 38,
     "size/limped_raise/2.5|fold": 54,
-    "pos/HJ/3bet_other|raise": 261
+    "pos/HJ/3bet_other|raise": 261,
+    "pre/4bet_3bettor|fold": 9015,
+    "pre/4bet_3bettor|call": 7971,
+    "pre/4bet_3bettor|raise": 3140
   },
   "clusters": [
     {
@@ -1144,7 +1147,10 @@
         "context/5/CO/limps|call": 6,
         "size/limped_raise/2.5|fold": 1,
         "pos/BTN/limped_raise|raise": 4,
-        "post/flop/initiative|fold": 3
+        "post/flop/initiative|fold": 3,
+        "pre/4bet_3bettor|fold": 273,
+        "pre/4bet_3bettor|call": 663,
+        "pre/4bet_3bettor|raise": 155
       },
       "players": 400
     },
@@ -1515,7 +1521,10 @@
         "pos/BB/3bet_raiser|call": 12,
         "pos/BB/3bet_raiser|fold": 4,
         "pos/SB/3bet_raiser|fold": 17,
-        "post/turn/initiative|fold": 1
+        "post/turn/initiative|fold": 1,
+        "pre/4bet_3bettor|fold": 52,
+        "pre/4bet_3bettor|call": 305,
+        "pre/4bet_3bettor|raise": 105
       },
       "players": 392
     },
@@ -1888,7 +1897,10 @@
         "pos/BB/3bet_raiser|call": 8,
         "pos/BB/3bet_raiser|fold": 3,
         "pos/LJ/3bet_other|raise": 3,
-        "context/5/SB/limps|raise": 16
+        "context/5/SB/limps|raise": 16,
+        "pre/4bet_3bettor|fold": 94,
+        "pre/4bet_3bettor|call": 264,
+        "pre/4bet_3bettor|raise": 69
       },
       "players": 260
     },
@@ -2262,7 +2274,10 @@
         "pos/HJ/limped_raise|raise": 489,
         "pos/UTG/limped_raise|fold": 78,
         "pos/UTG/3bet_other|call": 17,
-        "post/river/initiative|fold": 8
+        "post/river/initiative|fold": 8,
+        "pre/4bet_3bettor|fold": 2871,
+        "pre/4bet_3bettor|call": 2455,
+        "pre/4bet_3bettor|raise": 841
       },
       "players": 541
     },
@@ -2636,7 +2651,10 @@
         "size/limped_raise/2.5|fold": 3,
         "pos/SB/limped_raise|raise": 14,
         "pos/BTN/limped_raise|raise": 3,
-        "pos/UTG/3bet_other|raise": 1
+        "pos/UTG/3bet_other|raise": 1,
+        "pre/4bet_3bettor|fold": 865,
+        "pre/4bet_3bettor|call": 870,
+        "pre/4bet_3bettor|raise": 341
       },
       "players": 234
     },
@@ -3009,7 +3027,10 @@
         "context/5/BTN/open|call": 3,
         "pos/CO/limped_raise|raise": 3,
         "post/river/no_initiative|fold": 3,
-        "pos/UTG/3bet_other|call": 2
+        "pos/UTG/3bet_other|call": 2,
+        "pre/4bet_3bettor|fold": 4805,
+        "pre/4bet_3bettor|call": 3186,
+        "pre/4bet_3bettor|raise": 1559
       },
       "players": 435
     }
@@ -3024,6 +3045,7 @@
         "squeeze": 7.23,
         "fold_to_3bet": 46.34,
         "fourbet": 13.69,
+        "fold_to_4bet": 44.79,
         "open_raise": 25.69,
         "open_limp": 2.63,
         "iso_raise": 20.41,
@@ -3430,7 +3452,7 @@
         "donk": 22.51,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 Pool. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 4,936 player names / 5,152,391 player-hands. VPIP/PFR/3-bet 24.7/17.1/8.9%; fold to flop bet 43.7%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 Pool. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 4,936 player names / 5,152,391 player-hands. VPIP/PFR/3-bet 24.7/17.1/8.9%; 3-bets given up to a 4-bet 44.8%; fold to flop bet 43.7%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -3440,7 +3462,7 @@
         "unique_hands": 802608,
         "players": 4936,
         "type": "pool",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "player_hands": 5152391,
         "prior_opportunities": 100.0,
         "engine_adjustments": [],
@@ -3466,6 +3488,7 @@
           "post/river/initiative": 137963,
           "post/river/no_initiative": 152720,
           "post/river/facing": 129083,
+          "pre/4bet_3bettor": 20126,
           "vpip": 5152391,
           "pfr": 5152391,
           "size/raise/2.5": 784171,
@@ -3485,6 +3508,7 @@
         "squeeze": 10.56,
         "fold_to_3bet": 27.87,
         "fourbet": 9.45,
+        "fold_to_4bet": 25.47,
         "open_raise": 36.37,
         "open_limp": 4.62,
         "iso_raise": 31.33,
@@ -3891,7 +3915,7 @@
         "donk": 27.49,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 Loose-mixed. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 400 player names / 228,073 player-hands. VPIP/PFR/3-bet 40.7/24.0/11.5%; fold to flop bet 38.4%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 Loose-mixed. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 400 player names / 228,073 player-hands. VPIP/PFR/3-bet 40.7/24.0/11.5%; 3-bets given up to a 4-bet 25.5%; fold to flop bet 38.4%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -3901,7 +3925,7 @@
         "unique_hands": 802608,
         "players": 400,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 0,
         "player_hands": 228073,
         "prior_opportunities": 100.0,
@@ -3928,6 +3952,7 @@
           "post/river/initiative": 11376,
           "post/river/no_initiative": 12695,
           "post/river/facing": 10069,
+          "pre/4bet_3bettor": 1091,
           "vpip": 228073,
           "pfr": 228073,
           "size/raise/2.5": 35023,
@@ -3947,6 +3972,7 @@
         "squeeze": 7.88,
         "fold_to_3bet": 17.06,
         "fourbet": 12.53,
+        "fold_to_4bet": 12.98,
         "open_raise": 15.15,
         "open_limp": 39.66,
         "iso_raise": 15.18,
@@ -4353,7 +4379,7 @@
         "donk": 29.02,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 Very loose-passive. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 392 player names / 150,630 player-hands. VPIP/PFR/3-bet 51.4/11.8/7.6%; fold to flop bet 40.2%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 Very loose-passive. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 392 player names / 150,630 player-hands. VPIP/PFR/3-bet 51.4/11.8/7.6%; 3-bets given up to a 4-bet 13.0%; fold to flop bet 40.2%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Sparse fields borrow pool estimates. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -4363,7 +4389,7 @@
         "unique_hands": 802608,
         "players": 392,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 1,
         "player_hands": 150630,
         "prior_opportunities": 100.0,
@@ -4390,6 +4416,7 @@
           "post/river/initiative": 8814,
           "post/river/no_initiative": 15504,
           "post/river/facing": 10248,
+          "pre/4bet_3bettor": 462,
           "vpip": 150630,
           "pfr": 150630,
           "size/raise/2.5": 22939,
@@ -4397,7 +4424,9 @@
           "size/raise/5": 2612,
           "size/raise/999": 436
         },
-        "low_sample_fields": []
+        "low_sample_fields": [
+          "pre/4bet_3bettor"
+        ]
       }
     },
     {
@@ -4409,6 +4438,7 @@
         "squeeze": 5.3,
         "fold_to_3bet": 31.62,
         "fourbet": 10.34,
+        "fold_to_4bet": 23.27,
         "open_raise": 20.47,
         "open_limp": 6.87,
         "iso_raise": 16.95,
@@ -4815,7 +4845,7 @@
         "donk": 23.04,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 Moderate-mixed. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 260 player names / 203,863 player-hands. VPIP/PFR/3-bet 27.2/13.1/5.6%; fold to flop bet 43.0%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 Moderate-mixed. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 260 player names / 203,863 player-hands. VPIP/PFR/3-bet 27.2/13.1/5.6%; 3-bets given up to a 4-bet 23.3%; fold to flop bet 43.0%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Sparse fields borrow pool estimates. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -4825,7 +4855,7 @@
         "unique_hands": 802608,
         "players": 260,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 2,
         "player_hands": 203863,
         "prior_opportunities": 100.0,
@@ -4852,6 +4882,7 @@
           "post/river/initiative": 6028,
           "post/river/no_initiative": 9055,
           "post/river/facing": 6651,
+          "pre/4bet_3bettor": 427,
           "vpip": 203863,
           "pfr": 203863,
           "size/raise/2.5": 31573,
@@ -4859,7 +4890,9 @@
           "size/raise/5": 3709,
           "size/raise/999": 466
         },
-        "low_sample_fields": []
+        "low_sample_fields": [
+          "pre/4bet_3bettor"
+        ]
       }
     },
     {
@@ -4871,6 +4904,7 @@
         "squeeze": 8.37,
         "fold_to_3bet": 46.51,
         "fourbet": 13.63,
+        "fold_to_4bet": 46.55,
         "open_raise": 29.46,
         "open_limp": 1.51,
         "iso_raise": 23.4,
@@ -5277,7 +5311,7 @@
         "donk": 23.24,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 27/20. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 541 player names / 1,333,030 player-hands. VPIP/PFR/3-bet 27.0/19.7/10.1%; fold to flop bet 43.0%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 27/20. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 541 player names / 1,333,030 player-hands. VPIP/PFR/3-bet 27.0/19.7/10.1%; 3-bets given up to a 4-bet 46.5%; fold to flop bet 43.0%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -5287,7 +5321,7 @@
         "unique_hands": 802608,
         "players": 541,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 3,
         "player_hands": 1333030,
         "prior_opportunities": 100.0,
@@ -5314,6 +5348,7 @@
           "post/river/initiative": 39433,
           "post/river/no_initiative": 39119,
           "post/river/facing": 35015,
+          "pre/4bet_3bettor": 6167,
           "vpip": 1333030,
           "pfr": 1333030,
           "size/raise/2.5": 201499,
@@ -5333,6 +5368,7 @@
         "squeeze": 5.89,
         "fold_to_3bet": 41.28,
         "fourbet": 14.95,
+        "fold_to_4bet": 41.7,
         "open_raise": 18.83,
         "open_limp": 1.2,
         "iso_raise": 16.43,
@@ -5739,7 +5775,7 @@
         "donk": 20.02,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 18/13. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 234 player names / 712,547 player-hands. VPIP/PFR/3-bet 18.4/12.8/7.1%; fold to flop bet 46.3%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 18/13. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 234 player names / 712,547 player-hands. VPIP/PFR/3-bet 18.4/12.8/7.1%; 3-bets given up to a 4-bet 41.7%; fold to flop bet 46.3%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -5749,7 +5785,7 @@
         "unique_hands": 802608,
         "players": 234,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 4,
         "player_hands": 712547,
         "prior_opportunities": 100.0,
@@ -5776,6 +5812,7 @@
           "post/river/initiative": 14171,
           "post/river/no_initiative": 15629,
           "post/river/facing": 13382,
+          "pre/4bet_3bettor": 2076,
           "vpip": 712547,
           "pfr": 712547,
           "size/raise/2.5": 108346,
@@ -5795,6 +5832,7 @@
         "squeeze": 6.73,
         "fold_to_3bet": 52.7,
         "fourbet": 14.35,
+        "fold_to_4bet": 50.3,
         "open_raise": 25.72,
         "open_limp": 0.13,
         "iso_raise": 19.71,
@@ -6201,7 +6239,7 @@
         "donk": 18.12,
         "bet_size": "min"
       },
-      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 21/17. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 435 player names / 2,433,409 player-hands. VPIP/PFR/3-bet 21.3/17.0/8.8%; fold to flop bet 46.1%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
+      "note": "CoinPoker NL25 \u00b7 TAG \u00b7 21/17. HHDealer 2025-07-04\u20132025-08-24; 7-max ante tables, 5\u20137 players dealt. 435 player names / 2,433,409 player-hands. VPIP/PFR/3-bet 21.3/17.0/8.8%; 3-bets given up to a 4-bet 50.3%; fold to flop bet 46.1%. Opportunity-weighted, smoothed toward the stake pool. 2025 sample; entry frequencies fitted by position and player count, stacks pooled. Outside 5\u20137 players is extrapolation. Hand-range ordering and size-menu mapping remain model assumptions. Full sample counts and validation: docs/coinpoker_models.md.",
       "source": {
         "site": "CoinPoker",
         "stakes": "NL25",
@@ -6211,7 +6249,7 @@
         "unique_hands": 802608,
         "players": 435,
         "type": "tree",
-        "version": "2026-09-08-v2",
+        "version": "2026-12-29-v3",
         "cluster": 5,
         "player_hands": 2433409,
         "prior_opportunities": 100.0,
@@ -6240,6 +6278,7 @@
           "post/river/initiative": 53555,
           "post/river/no_initiative": 54118,
           "post/river/facing": 48869,
+          "pre/4bet_3bettor": 9550,
           "vpip": 2433409,
           "pfr": 2433409,
           "size/raise/2.5": 371159,

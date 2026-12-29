@@ -9,6 +9,17 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A player who has folded shows as "folded". Cards that are the same but for the suit read the same, also when you locked how someone plays on one of them.
 - The report is read from the solve that is open, once it has finished or you stopped it. On a small solve that takes seconds, on a big flop up to a minute or so.
 - Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+## 1.108.0 - 2026-12-29
+
+- Players in the Preflop Lab have a new number, "fold to 4-bet %": how often they give up after a 3-bet when someone raises again. Until now they answered a 4-bet as they answer a 3-bet, so they almost never folded, and the solver had no reason to 4-bet them as a bluff.
+- The built-in players come with the number, counted from real hands. At CoinPoker a 3-bettor folds to a 4-bet of the usual size a little under half the time, regulars about half, loose passive players less than a fifth. AK and the big pairs stay in, the smaller pairs and the light hands go.
+- Players you saved, and players already in a seat, play as before. To give them the number, pick the player from the list again or type it in the editor, then solve again. An empty box means as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 491).
+
+## 1.107.1 - 2026-12-29
+
+- If the graphics card fails while it hands over a solve and you press STOP at that moment, every turn and river card now shows the same new strategy. Before, on boards with two suits alike, some cards could keep the older one, and the accuracy shown could be that of an earlier round. This was rare: a solve that goes on after the failure was never affected.
+- The same repair holds for scripts that use the text commands.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.107.0 - 2026-12-29
