@@ -3039,13 +3039,15 @@ impl MwGpuSolver {
 
     /// Downloads the device arenas into an existing CPU solver of the same
     /// spot while preserving its lock labels and edit history when both hold
-    /// the same active lock set.
+    /// the same active lock set. The arenas it has are filled again: a second
+    /// set beside them could be more than the computer has memory for.
+    /// If it fails half way, `s` holds some arrays of this round beside others
+    /// of the last copy, whose `iteration` it keeps (as `GpuSolver::sync_to_cpu`).
     pub fn sync_to_cpu(&self, s: &mut MwSolver) -> Result<(), String> {
         if !Arc::ptr_eq(&self.spot, &s.spot) {
             return Err("cannot sync GPU solve into a solver of a different spot".into());
         }
-        let fresh = self.to_cpu()?;
-        s.adopt_from_gpu(fresh)
+        self.download_into(s, true)
     }
 
     /// Downloads what the solve learned without its average, which stays
@@ -3056,20 +3058,20 @@ impl MwGpuSolver {
 
     fn download_cpu(&self, include_strat: bool) -> Result<MwSolver, String> {
         let mut s = MwSolver::new(self.spot.clone(), self.storage);
-        s.algo = self.algo;
-        s.iteration = self.iteration;
-        s.regrets_ahead = self.regrets_ahead;
-        s.use_isomorphism = self.use_iso;
-        s.locks = self.locks.clone();
-        s.lock_labels = self.lock_labels.clone();
-        s.locks_moved = self.locks_moved;
+        self.download_into(&mut s, include_strat)?;
+        Ok(s)
+    }
+
+    fn download_into(&self, s: &mut MwSolver, include_strat: bool) -> Result<(), String> {
+        s.adopt_locks(&self.locks, &self.lock_labels, self.use_iso);
+        // before the first write, so that it holds for a copy that fails too
         if self.twins.is_some() || self.folded.is_some() || !s.locks.is_empty() {
             s.mark_sym_dirty();
         }
+        s.store_in(self.storage);
         let ds = self.spot.tree.data_size;
         let nn = self.spot.tree.nodes.len();
         let st = &self.stream;
-        let mut preds: Option<[Store; NP]> = None;
         match &self.bufs.arenas {
             DevArenas::F32 { reg, str, prd } => {
                 let get = |dev: &CudaSlice<f32>, store: &mut Store, p: usize| {
@@ -3085,11 +3087,13 @@ impl MwGpuSolver {
                     }
                 }
                 if let Some(pr) = prd {
-                    let mut host: [Store; NP] = std::array::from_fn(|p| Store::f32(ds[p]));
+                    let empty = || Box::new(std::array::from_fn(|p| Store::f32(ds[p])));
+                    let host = s.preds.get_or_insert_with(empty);
                     for p in 0..NP {
                         get(&pr[p], &mut host[p], p)?;
                     }
-                    preds = Some(host);
+                } else {
+                    s.preds = None;
                 }
             }
             DevArenas::Q {
@@ -3126,10 +3130,11 @@ impl MwGpuSolver {
                     }
                 }
                 if let Some(small) = &self.small {
-                    small.download_river(st, &mut s, include_strat)?;
+                    small.download_river(st, s, include_strat)?;
                 }
                 if let (Some(pr), Some(ps)) = (prd, psc) {
-                    let mut host: [Store; NP] = std::array::from_fn(|p| Store::i16(ds[p], nn));
+                    let empty = || Box::new(std::array::from_fn(|p| Store::i16(ds[p], nn)));
+                    let host = s.preds.get_or_insert_with(empty);
                     for p in 0..NP {
                         let Store::I16 { q, scale } = &mut host[p] else {
                             unreachable!()
@@ -3137,15 +3142,19 @@ impl MwGpuSolver {
                         download(st, &pr[p], &self.runs[p], q.as_mut_slice())?;
                         unpack_scale(&ps[p], scale.as_mut_slice())?;
                     }
-                    preds = Some(host);
+                } else {
+                    s.preds = None;
                 }
             }
         }
-        s.preds = preds.map(Box::new);
         if let Some(f) = &self.folded {
-            clusters::hand_over(&s, &f.rivers, &f.turns, f.rivers_cache.as_ref());
+            clusters::hand_over(s, &f.rivers, &f.turns, f.rivers_cache.as_ref());
         }
-        Ok(s)
+        s.algo = self.algo;
+        s.iteration = self.iteration;
+        s.regrets_ahead = self.regrets_ahead;
+        s.locks_moved = self.locks_moved;
+        Ok(())
     }
 }
 
@@ -4447,6 +4456,62 @@ mod tests {
         let e = g.progress(0.0).unwrap().exploit_pct_pot;
         println!("flop after 40: {e:.3}% pot");
         assert!(e < 5.0, "flop exploitability {e}% pot");
+    }
+
+    /// A copy for Browse fills the arenas the solver has, over what an earlier
+    /// one left there, and says the same as a copy into a new solver.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn gpu_copies_into_the_arenas_there_are() {
+        let numbers = |s: &MwSolver| -> Vec<Vec<f32>> {
+            let mut all = Vec::new();
+            for (i, n) in s.spot.tree.nodes.iter().enumerate() {
+                let p = n.player as usize;
+                if n.kind != KIND_ACTION {
+                    continue;
+                }
+                let preds = s.preds.iter().map(|stores| &stores[p]);
+                for store in [&s.regrets[p], &s.strat[p]].into_iter().chain(preds) {
+                    let mut block = vec![0.0; n.num_children as usize * s.spot.hands[p].len()];
+                    // SAFETY: a node's own block, and nothing writes meanwhile.
+                    unsafe { store.read_f32(i as u32, n.data_offset, block.len(), &mut block) };
+                    all.push(block);
+                }
+            }
+            all
+        };
+        let place = |s: &MwSolver| match &s.regrets[0] {
+            Store::F32(b) => b.as_slice().as_ptr() as usize,
+            Store::I16 { q, .. } => q.as_slice().as_ptr() as usize,
+            Store::U16 { .. } => unreachable!(),
+        };
+        // suits that can be swapped, so that the card leaves branches out
+        let sp = spot("Ks9s4c7s", [60.0; 3], "50", "a", 0.05);
+        for (storage, algo) in [
+            (Storage::F32, Algorithm::Dcfr),
+            (Storage::Compressed, Algorithm::Dcfr),
+            (Storage::Compressed, Algorithm::PcfrPlus),
+        ] {
+            let options = opts(storage, None);
+            let mut g = MwGpuSolver::with_options(sp.clone(), algo, &options).unwrap();
+            // 16-bit at first, as the app builds every solve
+            let mut host = MwSolver::new(sp.clone(), Storage::Compressed);
+            let mut before = None;
+            for _ in 0..3 {
+                for _ in 0..4 {
+                    g.iterate().unwrap();
+                }
+                g.sync_to_cpu(&mut host).unwrap();
+                let mut new = g.to_cpu().unwrap();
+                host.ensure_symmetric();
+                new.ensure_symmetric();
+                let label = format!("{storage:?} {algo:?} round {}", g.iteration);
+                assert_eq!((host.storage, host.iteration), (storage, g.iteration));
+                assert!(numbers(&host) == numbers(&new), "{label}: another answer");
+                let here = place(&host);
+                assert_eq!(*before.get_or_insert(here), here, "{label}: new arenas");
+            }
+        }
     }
 
     /// Planning alone (no device): grouping kicks in under a small budget

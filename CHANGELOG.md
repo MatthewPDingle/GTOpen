@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.122.5 - 2026-12-30
+
+- A big three-player solve on the graphics card could take up to four times the memory that Setup shows, and on a computer without that much the whole app could close and lose the solve. It now takes at most twice as much, and only where there is room. Elsewhere it solves in smaller numbers and stays at about what Setup shows.
+- PCFR+ takes half as much memory again. With three players the app now says so when it does not fit, as it already does with two and four.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.122.4 - 2026-12-30
 
 - Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
