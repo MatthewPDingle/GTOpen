@@ -42,6 +42,45 @@ a player model is held in that figure, so it does not count as rough) and My
 Hands' `roughTag`. Rounds are kept in `saves/practice.json` (the last 200), saved
 after every answer.
 
+## A new flop every hand
+
+"After the flop" on the start page (Matt, 2026-12-29, from pictures: no fifth
+box, the box of the open solve does both; server level 67, `FLOPS_LEVEL`). Its
+two choices are the line (the open spot, or a two-player line of the game in the
+Preflop Lab) and the flop (`ALWAYS NEW`, or the open one). `afterFlop` in
+`practice.js` says what they come to; the names of the lines, a hand of one at
+its whole table (`atTable`) and the words are `web/js/practice_flops.js`.
+
+**The server** (`practice_flops.rs`) has one round at a time (`FlopsState`) with
+a worker of its own that solves flops as a report does (`board_set_up`,
+`report_solve_inner`, 0.35%), always one ahead: `now` is what hands are dealt
+on, `next` waits. `/api/practice/flops` starts a round from a spot without a
+board, `/deal` with `round` takes the next flop, `/flops/end` ends it. Rules
+that matter:
+
+- A deal never waits for a solve. Before the first flop is there it says how far
+  it is (`wait`) and the page asks again. Later the hand comes on the same flop,
+  with `next` for the line under the title. This is what makes it usable
+  without a graphics card, where a single-raised flop takes minutes.
+- A hand names its flop in `solve`, so `/act` and `/why` work as with the open
+  solve (`solve_of`). The flop of the hand before is gone once the next hand is
+  dealt, so such a round does not deal ahead (`lookAhead`), and "practice these
+  again" grades by what the page kept (`gone`): no server, and WHY only for the
+  first answer.
+- Everything else comes first. Whatever the user starts calls
+  `share::make_way`, which ends the flop that is being solved; the worker looks
+  at `share::asked_for` before it begins. Add both to anything new that solves.
+- The flops are in memory only: at most two. They go with the round, when
+  another spot is opened (`replace_postflop`), and after 20 minutes without a
+  hand (`IDLE`). `/deal` answers 410 then, and the page starts the round again.
+- SHOW IN BROWSE makes the flop the open solve (`/flops/open`, regrets and all,
+  so it can be solved on) and the round goes on. A hand whose flop is gone is
+  built and solved again (`openPracticeFlop` in `app.js`).
+- A new flop knows nothing of the locks and player models of the open spot.
+
+Tests: `cargo test -p server practice`, `cargo test -p solver flops_are_found`,
+`node tools/test_practice.mjs`, `node tools/test_page_solves.mjs`.
+
 ## Read the player
 
 The fourth choice of the start page: a stranger's hands, who is this, the

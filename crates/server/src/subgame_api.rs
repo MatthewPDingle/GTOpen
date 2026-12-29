@@ -21,7 +21,7 @@ use solver::{
 
 use crate::{
     bad_request, browse_lock, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual, panic_msg,
-    session_solver, ApiError, AppState, HistoryPoint, TrustSweep,
+    session_solver, share, ApiError, AppState, HistoryPoint, TrustSweep,
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -267,7 +267,7 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
                 || stop.load(Ordering::Relaxed) || app.discard_solve.load(Ordering::Relaxed);
             let run = || -> Result<(), String> {
                 // No session/status/solver locks while the pool stands down.
-                app.share.stand_down();
+                share::make_way(&app);
                 if stopped() {
                     return Ok(());
                 }

@@ -219,6 +219,16 @@ export const api = {
   practiceAct: body => req('POST', '/api/practice/act', body),
   practiceWhy: body => req('POST', '/api/practice/why', body),
   practicePreflop: body => req('POST', '/api/practice/preflop', body),
+  /** The two-player flops of the Preflop Lab's game, and rounds with a new flop
+   *  every hand: start one, end it, open a hand's flop in Browse (server level 67). */
+  practiceLines: () => req('GET', '/api/practice/lines'),
+  practiceFlops: spot => req('POST', '/api/practice/flops', { spot }),
+  practiceFlopsEnd: round => req('POST', '/api/practice/flops/end', { round }),
+  async practiceFlopsOpen(solve) {
+    const out = await req('POST', '/api/practice/flops/open', { solve });
+    setSpotPlayers(2);
+    return out;
+  },
   share: () => req('GET', '/api/share'),
   shareSet: body => req('POST', '/api/share', body),
   shareSent: () => req('GET', '/api/share/sent'),

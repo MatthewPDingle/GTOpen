@@ -5,6 +5,7 @@ import {
   leadTo, answered, graded, gradeOf, worstOf, buttonsOf, question, storyOf, plainOdds, solveHand, preflopHand, endingOf,
   leakRound, mixRound, roundSum, roundRecord, spotWords, didThen, stepOf, drillTitle, roughSolve, ROUGH_PCT,
 } from '../web/js/practice_deck.js';
+import { namedLines, lineSpot, atTable, leftWords, sameFlopWords, flopWords } from '../web/js/practice_flops.js';
 import { leaksOf } from '../web/js/hand_leaks.js';
 import { replayFrames } from '../web/js/hand_replay.js';
 import { timeline } from '../web/js/hand_words.js';
@@ -149,6 +150,53 @@ assert.deepEqual(f.live, [true, false, true]);
 assert.equal(question(hand), 'BTN raises to 2.5. Your move.');
 assert.deepEqual(buttonsOf(hand, pf.decision).map(b => [b.word, b.amount, b.key]), [['FOLD', '', 'F'], ['CALL', '1.5', 'C'], ['RAISE TO', '9', 'R'], ['ALL-IN', '100', 'A']]);
 assert.equal(spotWords(answered(hand, pf.decision, 1)), 'BTN raises to 2.5');
+
+// ------------------------------------------- a new flop every hand --
+{
+  const config = { positions: ['CO', 'BTN', 'SB', 'BB'], stack: 100, posts: [0, 0, 0.5, 1], ante: 0 };
+  const line = (seats, ...steps) => ({ path: steps.map((_, i) => i), share: 0.1, seats, steps: steps.map(([seat, kind, to = 0]) => ({ seat, kind, to })) });
+  const lines = namedLines({ config, lines: [
+    line([3, 1], [0, 'fold'], [1, 'raise', 2.5], [2, 'fold'], [3, 'call', 2.5]),
+    line([3, 1], [0, 'fold'], [1, 'raise', 2.5], [2, 'fold'], [3, 'raise', 11], [1, 'call', 11]),
+    line([3, 1], [0, 'raise', 2.5], [1, 'call', 2.5], [2, 'fold'], [3, 'raise', 13], [0, 'fold'], [1, 'call', 13]),
+    line([3, 1], [0, 'fold'], [1, 'raise', 4], [2, 'fold'], [3, 'call', 4]),
+    line([2, 3], [0, 'fold'], [1, 'fold'], [2, 'call', 1], [3, 'check']),
+    line([2, 3], [0, 'fold'], [1, 'fold'], [2, 'call', 1], [3, 'raise', 4], [2, 'call', 4]),
+  ] });
+  assert.deepEqual(lines.map(l => l.name), ['BTN opens, BB calls', 'BB 3-bets, BTN calls', 'CO opens, BTN calls, BB 3-bets, BTN calls',
+    'BTN opens to 4, BB calls', 'SB limps, BB checks', 'BB raises, SB calls']);
+  assert.deepEqual(lines[0].names, ['BB', 'BTN'], 'first to act after the flop first');
+  assert.deepEqual(namedLines(), [], 'an older server');
+
+  // the hand of two at its whole table: the pot is that of the line, and the ending has its seats
+  const [, bb3] = lines, two = { ...deal, positions: bb3.names, stack: 89, start: 22.5 }, flop = ['Qs', 'Th', '6h'];
+  const table = atTable(solveHand(two, [act(0, 0, 1, ['check', 0], ['bet', 7])], flop), bb3);
+  assert.equal(table.hero, 1); assert.deepEqual(table.cards, ['Ah', 'Jh']);
+  f = replayFrames(table).at(-1);
+  near(f.pot, 22.5); near(f.put[3], 7); near(f.stacks[3], 82); near(f.stacks[1], 89);
+  assert.deepEqual(f.live, [false, true, false, true]);
+  assert.equal(question(table), 'BB bets 7. Your move.');
+  assert.equal(storyOf(table)[0].street, 'pre', 'a line of the Preflop Lab says how it came to the flop');
+  const over = endingOf(solveHand(two, [], flop), two, { flop: [] }, { end: { kind: 'fold', who: 0, winner: 1 } });
+  const ended = replayFrames(atTable(over.hand, bb3)).at(-1);
+  near(ended.won[1], 22.5); assert.deepEqual(ended.shown, [null, null, null, ['Ks', 'Qs']]);
+  assert.equal(atTable(hand, undefined), hand, 'a hand of the open spot stays at a table of two');
+
+  const spot = lineSpot(bb3, { range_oop: 'AA', range_ip: 'KK', pot_bb: 22.5, eff_stack_bb: 89, rake_pct: 5, rake_cap: 2, icm: null, publication: {} }, { oop: [1], ip: [2] });
+  assert.deepEqual(spot, { oop: [1], ip: [2], board: '', range_oop: 'AA', range_ip: 'KK', starting_pot: 22.5, effective_stack: 89, rake_pct: 5, rake_cap: 2, positions: ['BB', 'BTN'] });
+
+  assert.deepEqual([3.2, 0.2, 59, 130, null].map(leftWords), ['about 3 s', 'about 1 s', 'about 59 s', 'about 2 min', '']);
+  assert.equal(sameFlopWords({ left: 150 }, 25), 'same flop, the next one is ready in about 2 min');
+  assert.equal(sameFlopWords({ left: 20 }, 25), 'same flop, the next one is ready soon');
+  assert.match(sameFlopWords({ held: true }, 0), /waits for another solve/);
+
+  // which kind of flop the loss was on
+  const played = (board, loss) => ({ answers: [{ g: { ...TURN, loss, mine: null }, hand: { board: board.match(/../g) } }] });
+  const other = [['Ks8d3c', 0], ['Qh9d2c', 0.2], ['Jc7d2s', 0], ['KdJs5c', 0]].map(([b, l]) => played(b, l));
+  assert.equal(flopWords([...other, played('8h8c3d', 3), played('KhKc2d', 2)]), '5.0 bb of it went on paired flops, 2 of your 6 hands.');
+  assert.equal(flopWords([...other, played('8h8c3d', 5), played('8h8c3d', 2)]), '', 'one flop says nothing about its kind');
+  assert.equal(flopWords([...other.slice(1), played('8h8c3d', 3), played('KhKc2d', 2)]), '', 'too few hands');
+}
 
 // -------------------------------------------------------------- a round --
 const rows = Array.from({ length: 30 }, (_, i) => {

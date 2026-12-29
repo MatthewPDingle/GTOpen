@@ -20,6 +20,7 @@ import { replayFrames, rankWords } from './hand_replay.js';
 import { told, num, timeline } from './hand_words.js';
 import { placeOf } from './hand_sizes.js';
 import { RARE_STEP } from './preflop_reach.js';
+import { gameHand } from './practice_flops.js';
 import { seatNames } from './seat_names.js';
 
 /** Hands in a round. */
@@ -277,28 +278,10 @@ export function solveHand(deal, steps, board) {
 /** A decision before the flop dealt from the game in the Preflop Lab
  *  (`/api/practice/preflop`), as a hand cut off at it. */
 export function preflopHand(deal) {
-  const cfg = deal.config, names = seatNames(cfg.positions), n = names.length;
-  // antes and money the house adds are paid on top of the stacks: one share a seat
-  const dead = ((+cfg.ante || 0) * n + (+cfg.bb_ante || 0) + (+cfg.splash || 0)) / n;
-  const stack = i => +(cfg.stacks?.[i] ?? cfg.stack);
-  const hand = {
-    id: '', n, hero: deal.seat, cards: CARDS(deal.cards), bb: 1,
-    seats: names.map((pos, i) => ({ pos, stack: stack(i) + dead })),
-    ante: dead, posts: cfg.posts.map(Number), board: [], pre: [], flop: [], turn: [], river: [], end: null,
-  };
-  const put = [...hand.posts];
-  for (const h of deal.history) {
-    if (h.kind !== 'action' || h.chosen == null) continue;
-    const a = h.actions[h.chosen], p = cfg.positions.indexOf(h.actor_pos);
-    const kind = a.kind === 'jam' ? 'raise' : a.kind, s = { p, a: kind };
-    if (kind === 'call' || kind === 'raise') {
-      s.to = Math.min(kind === 'call' ? Math.max(...put) : a.to, stack(p));
-      put[p] = s.to;
-      if (s.to >= stack(p) - 0.005) s.allin = true;
-    }
-    hand.pre.push(s);
-  }
-  return hand;
+  const cfg = deal.config;
+  const steps = deal.history.filter(h => h.kind === 'action' && h.chosen != null)
+    .map(h => ({ seat: cfg.positions.indexOf(h.actor_pos), ...h.actions[h.chosen] }));
+  return { ...gameHand(cfg, steps), hero: deal.seat, cards: CARDS(deal.cards) };
 }
 
 /**

@@ -1,8 +1,9 @@
 //! Practice: hands dealt from the solves that are open, played one decision
 //! at a time, and what came of the rounds.
 //!
-//! - `deal`: a hand from the postflop solve open in Browse, played by the
-//!   solve to the user's first decision. The reply carries that decision as
+//! - `deal`: a hand from the postflop solve open in Browse, or on the next flop
+//!   of a round that has a new one every hand (`practice_flops.rs`), played by
+//!   the solve to the user's first decision. The reply carries that decision as
 //!   My Hands keeps one (`hands.rs`): the actions, how often the range and the
 //!   user's cards take each, what each is worth to the cards. The page grades
 //!   the answer with it at once.
@@ -12,6 +13,8 @@
 //!   for them while the grade is already on the screen.
 //! - `preflop`: one decision before the flop from the game open in the
 //!   Preflop Lab.
+//! - `lines`: the lines of that game on which two players see a flop, for
+//!   hands on a new flop each.
 //! - `rounds` / `keep_round`: the last rounds, one small file, so the desk and
 //!   the phone show the same list.
 //!
@@ -27,16 +30,21 @@ use solver::{
     reasons::PLAYED,
 };
 
+use super::practice_flops::{Flop, Turn};
 use super::*;
 
 /// Rounds kept, newest last.
 const ROUNDS: usize = 200;
+/// Lines of the game before the flop that are offered: those at least this
+/// share of the hands take, and no more than so many.
+const LINE_SHARE: f64 = 0.0015;
+const LINES: usize = 24;
 
 type Cards = (u8, u8);
 
 /// A new random start for each deal: the clock, stirred by a counter so two
 /// deals of one moment differ.
-fn fresh_rng() -> Rng {
+pub(crate) fn fresh_rng() -> Rng {
     static DEALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -53,61 +61,70 @@ fn two_cards(text: &str) -> Result<Cards, String> {
     }
 }
 
-/// The open postflop solve and a name for it that no other solve ever has: a
-/// hand, and a decision Browse shows, belong to it.
-pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
-    // a page left open knows names from before a restart
+/// When GTOpen was started, for names: a page left open knows some from before.
+pub(crate) fn started() -> u128 {
     static STARTED: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis())
     });
+    *STARTED
+}
+
+/// The open postflop solve and a name for it that no other solve ever has: a
+/// hand, and a decision Browse shows, belong to it.
+pub(crate) fn named_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
     let session = lock_unpoisoned(&state.session);
     let open = session
         .as_ref()
         .ok_or_else(|| bad_request("no spot built yet"))?;
-    let name = format!("{:x}-{}", *STARTED, state.opened.load(Ordering::Relaxed));
+    let name = format!("{:x}-{}", started(), state.opened.load(Ordering::Relaxed));
     Ok((open.solver.clone(), name))
 }
 
-/// `named_solve`, if it can be practiced against now.
-fn open_solve(state: &AppState) -> Result<(Arc<Mutex<Solver>>, String), ApiError> {
-    if lock_unpoisoned(&state.status).busy() {
-        return Err((
-            StatusCode::CONFLICT,
-            "A solve is running. Practice can deal from it when it has stopped.".into(),
-        ));
+/// The solve a hand was dealt from: a flop of the round that is played, or the
+/// open one, which has to be at rest. Without a name the open one is meant.
+fn solve_of(state: &AppState, name: Option<String>) -> Result<Flop, ApiError> {
+    if let Some(flop) = name.as_deref().and_then(|n| state.flops.find(n)) {
+        return flop;
     }
-    named_solve(state)
-}
-
-/// Run `f` with the open solve locked, off the async threads. `f` also gets
-/// the name of this solve, which a deal hands to the page: a hand goes on only
-/// in the solve it was dealt from (`dealt_from`), since its steps mean
-/// something else in another one.
-async fn with_solve<T: Send + 'static>(
-    state: &Arc<AppState>,
-    dealt_from: Option<String>,
-    f: impl FnOnce(&mut Solver, String) -> Result<T, String> + Send + 'static,
-) -> Result<T, ApiError> {
-    let (solver, name) = open_solve(state)?;
-    if dealt_from.is_some_and(|d| d != name) {
+    at_rest(state)?;
+    let (solver, open) = named_solve(state)?;
+    if name.is_some_and(|n| n != open) {
         return Err(bad_request("Another spot was opened since then."));
     }
+    Ok(Flop::opened(open, solver))
+}
+
+fn at_rest(state: &AppState) -> Result<(), ApiError> {
+    if !lock_unpoisoned(&state.status).busy() {
+        return Ok(());
+    }
+    let why = "A solve is running. Practice can deal from it when it has stopped.";
+    Err((StatusCode::CONFLICT, why.into()))
+}
+
+/// Run `f` with a solve locked, off the async threads. `f` also gets the name
+/// of this solve, which a deal hands to the page: a hand goes on only in the
+/// solve it was dealt from (`solve_of`), since its steps mean something else in
+/// another one.
+async fn with_solve<T: Send + 'static>(
+    state: &Arc<AppState>,
+    solve: Flop,
+    f: impl FnOnce(&mut Solver, String) -> Result<T, String> + Send + 'static,
+) -> Result<T, ApiError> {
     let app = state.clone();
     tokio::task::spawn_blocking(move || {
-        let mut s = browse_lock(&solver);
-        if lock_unpoisoned(&app.status).busy() {
-            return Err((
-                StatusCode::CONFLICT,
-                "A solve is running. Practice can deal from it when it has stopped.".into(),
-            ));
+        let Flop { solver, name, .. } = &solve;
+        let mut s = browse_lock(solver);
+        if solve.open {
+            at_rest(&app)?;
         }
         if s.iteration == 0 {
             return Err(bad_request("The open spot is not solved yet."));
         }
         s.ensure_symmetric();
-        f(&mut s, name).map_err(bad_request)
+        f(&mut s, name.clone()).map_err(bad_request)
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -175,13 +192,28 @@ pub(crate) struct DealRequest {
     /// something else in another one.
     #[serde(default)]
     solve: Option<String>,
+    /// A round with a new flop every hand: deal on its next one.
+    #[serde(default)]
+    round: Option<String>,
 }
 
 pub(crate) async fn deal(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DealRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = with_solve(&state, req.solve.clone(), move |s, name| {
+    let (solve, next) = match req.round.clone() {
+        Some(round) => {
+            let app = state.clone();
+            // the flop before goes, and freeing its memory takes a moment
+            let turn = tokio::task::spawn_blocking(move || app.flops.turn(&round));
+            match turn.await.map_err(|e| bad_request(e.to_string()))?? {
+                Turn::Wait(first) => return Ok(Json(serde_json::json!({ "wait": first }))),
+                Turn::Deal { flop, next } => (flop, next),
+            }
+        }
+        None => (solve_of(&state, req.solve.clone())?, None),
+    };
+    let out = with_solve(&state, solve, move |s, name| {
         if req.street > 2 || req.seat.is_some_and(|p| p > 1) {
             return Err("no such seat or street".into());
         }
@@ -214,6 +246,8 @@ pub(crate) async fn deal(
         let evs = evs_of(&view, &worth, &d);
         Ok(serde_json::json!({
             "solve": name,
+            // the hand is on the same flop as the last one: how far the next is
+            "next": next,
             "hero": d.hero,
             "cards": [combo_to_string(d.cards[0].0, d.cards[0].1), combo_to_string(d.cards[1].0, d.cards[1].1)],
             "positions": s.positions,
@@ -258,7 +292,8 @@ pub(crate) async fn act(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ActRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = with_solve(&state, Some(req.solve), move |s, _| {
+    let solve = solve_of(&state, Some(req.solve))?;
+    let out = with_solve(&state, solve, move |s, _| {
         let cards = [two_cards(&req.cards[0])?, two_cards(&req.cards[1])?];
         if req.hero > 1 {
             return Err("no such seat".into());
@@ -362,7 +397,8 @@ pub(crate) async fn why(
     State(state): State<Arc<AppState>>,
     Json(req): Json<WhyRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = with_solve(&state, Some(req.solve), move |s, _| {
+    let solve = solve_of(&state, Some(req.solve))?;
+    let out = with_solve(&state, solve, move |s, _| {
         let want = two_cards(&req.cards)?;
         let view = s.node_view(&req.path)?;
         let who = view.player.ok_or("nobody acts there")? as usize;
@@ -444,6 +480,28 @@ pub(crate) async fn preflop(
                 "evs": row(&d.evs),
                 "path": d.path,
             },
+        })))
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+}
+
+/// The two-player flops of the game in the Preflop Lab, most common first.
+pub(crate) async fn lines(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (solver, _, status) = pf_session(&state)?;
+    tokio::task::spawn_blocking(move || {
+        let s = pf_solver_lock(&solver);
+        let publication = {
+            let st = lock_unpoisoned(&status);
+            st.check_idle(None)?;
+            st.publication()
+        };
+        let mut lines = s.flop_lines(LINE_SHARE);
+        lines.truncate(LINES);
+        Ok(Json(serde_json::json!({
+            "lines": lines, "config": s.cfg, "publication": publication,
         })))
     })
     .await

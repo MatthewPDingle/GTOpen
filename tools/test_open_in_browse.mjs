@@ -24,7 +24,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     clearError() {}, toast() {}, reportError: e => { throw e; },
   };
   let clicked = 'setup';
-  const loadPicked = new Function('page', `with (page) { ${app.slice(at, end)}; return loadPicked; }`)(page);
+  const loadPicked = new Function('page', `with (page) { ${app.slice(at, end)}; ${part('async function mayGo')} ${part('async function showOpened')} return loadPicked; }`)(page);
   await loadPicked();
   const order = ['a flop', 'reset', 'SETUP, from the loaded solve', 'status'];
   assert.deepEqual(did.splice(0), order, 'still in SETUP: the tab reads it when it is opened');
@@ -71,8 +71,8 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     state, $: () => button, syncRunState() {}, syncSolveActions() {}, browser: { renderEmptyState() {} },
     loadPicked: () => { loads++; return new Promise(done => { opened = done; }); },
   };
-  const names = ['whileBusy', 'loadSolve', 'buildTree', 'startSolve'];
-  const [, load, build, solve] = new Function('page', `with (page) { ${names.map(cut).join('')}; return [${names}]; }`)(page);
+  const names = ['whileBusy', 'whileOpening', 'loadSolve', 'buildTree', 'startSolve'];
+  const [, , load, build, solve] = new Function('page', `with (page) { ${names.map(cut).join('')}; return [${names}]; }`)(page);
   const opening = load();
   assert.deepEqual([state.loading, button.disabled, button.textContent], [true, true, 'loading…']);
   // (any of these would go on to what this page does not have)
@@ -102,7 +102,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
 }
 // ----- a solve from solve-cli can have a raise cap that SETUP does not show: untouched, it is not an edit -----
 {
-  const from = app.indexOf('function currentSpotRequest('), to = app.indexOf('\n}\n', app.indexOf('function spotFingerprint(', from)) + 3;
+  const from = app.indexOf('function betSizing('), to = app.indexOf('\n}\n', app.indexOf('function spotFingerprint(', from)) + 3;
   assert.ok(from > 0 && to > from);
   const state = { board: ['Ah', '2h', '3s'] };
   const page = {
@@ -124,11 +124,10 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
 }
 // ----- a save is open but SETUP cannot be filled: that is said, and a refreshed page still opens with the spot that is loaded -----
 {
-  const last = "'SETUP not updated'); }", at = app.indexOf('try {\n      const st = await api.status();'), end = app.indexOf(last, at) + last.length;
-  assert.ok(at > 0 && end > at);
   const said = [], kept = [];
-  await new Function('page', `with (page) { return (async () => { ${app.slice(at, end)} })(); }`)({
-    pick: { players: 2 }, api: { status: async () => ({ spot_request: {} }) }, browser: { setPositions() {} },
+  await new Function('page', `with (page) { ${part('async function showOpened')} return showOpened(2, { saved: true, from: 'the loaded solve' }); }`)({
+    state: {}, labCheckedFor: '', clearError() {}, pollStatus: async () => {}, $: () => ({ classList: { contains: () => false } }),
+    api: { status: async () => ({ spot_request: {} }) }, browser: { reset() {}, setPositions() {} },
     localStorage: { setItem: key => kept.push(key) }, applySpotToSetup: async () => { throw new Error('no answer'); },
     reportError: (e, retry, what) => said.push(`${what}: ${e.message}`),
   });

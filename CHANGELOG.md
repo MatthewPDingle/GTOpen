@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.104.0 - 2026-12-29
+
+- Practice: a new flop for every hand. The box "After the flop" (before: "The solve you have open") now has two more choices. "The flop": ALWAYS NEW, or the flop you have open. "The line": the spot you have open, or any line of the game in the Preflop Lab that two players take to the flop, such as "BB 3-bets, BTN calls", the most common first.
+- GTOpen solves the next flop while you play the hand before, so only the first one takes a moment. Without a graphics card a flop can take minutes: you then play more hands on the same flop, and the line under the title says when the next one is ready. The bet sizes are the ones in Setup.
+- A hand of a Preflop Lab line shows the whole table and how it came to the flop. At the end HOW IT WENT also says on which kind of flop most of your loss was, when there is one.
+- SHOW IN BROWSE opens the flop of the hand. The flops of a round are not saved: they go when the round ends, when you open another spot, or when you have not played for 20 minutes. Any solve you start comes first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.103.0 - 2026-12-29
 
 - Browse, two players: "Solve further", under the actions. Go to a turn, a river or any decision you want to study in depth and press SOLVE. Only what comes after that point is solved on, until it is very accurate. On a turn that is mostly a matter of a second, where the whole flop would take minutes.

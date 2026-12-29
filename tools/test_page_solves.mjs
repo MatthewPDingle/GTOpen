@@ -54,7 +54,7 @@ const deal = () => ({
   decision: { street: 0, board: open.board.match(/../g), pot: open.starting_pot, path: [act(0)], actions: [CHECK, bet(5)], freqs: [0.5, 0.5], mine: [1, 0], held: 1, evs: [3, 2], eq: 0.5, ends: [true, false], folds: [null, 0.3] },
 });
 /** The game open in the Preflop Lab, and a decision of Practice in it. */
-let game = null;
+let game = null, level = 40;
 const table = (positions, stack) => ({ positions, stack, posts: positions.map(p => ({ SB: 0.5, BB: 1 })[p] || 0), ante: 0 });
 const first = seat => ({
   seat, cards: 'AhKh', config: game, history: [],
@@ -64,7 +64,7 @@ const routes = {
   '/api/preflop/status': () => game && { state: 'done' },
   '/api/preflop/session': () => game && { config: game, iteration: 300, seats: [] },
   '/api/practice/preflop': b => first(b.seat),
-  '/api/version': () => ({ version: '1', server_level: 40 }),
+  '/api/version': () => ({ version: '1', server_level: level }),
   '/api/status': () => ({ state: 'done', iteration: 300, exploit_pct: 0.3, tree: {}, spot_request: open }),
   '/api/locks/list': () => ({ locks: [], profile: [0, 0] }),
   '/api/locks/history': () => ({ undo: [], redo: [] }),
@@ -80,12 +80,31 @@ const routes = {
   '/api/reports/get': b => library.get(b.name),
   '/api/hands': () => ({ sessions: [] }),
   '/api/practice': () => ({ rounds: [] }),
-  '/api/practice/deal': async () => { await wait(slow); dealt.push(open.board); return deal(); },
-  '/api/practice/act': async b => { await wait(slow); return b.solve === open.board ? { history: [], end: { kind: 'blind' } } : null; },
+  '/api/practice/deal': async b => {
+    if (b.round) return flops.deal(b);
+    await wait(slow); dealt.push(open.board); return deal(); },
+  '/api/practice/act': async b => { await wait(slow); return b.solve === open.board || flops.at === b.solve ? { history: [], end: { kind: 'blind' } } : null; },
   '/api/practice/why': b => { asked.push(b.chosen); return {}; },
 };
+/** Rounds with a new flop every hand: `next` is what the server has for the next hand. */
+const flops = {
+  rounds: [], ended: [], next: [], at: '',
+  async deal({ round }) {
+    if (round !== this.rounds.length || this.ended.includes(round)) return { status: 410, error: 'gone' };
+    const { flop, ...more } = this.next.shift() || { flop: this.at };
+    if (flop) this.at = flop;
+    return flop ? { ...deal(), solve: flop, ...more, decision: { ...deal().decision, board: flop.match(/../g) } } : more;
+  },
+};
+Object.assign(routes, {
+  '/api/practice/lines': () => game && { config: game, publication: { session_id: 'a', revision: 1, published_iteration: 300 }, lines: [{ path: [0, 1, 0, 1], share: 0.1, seats: [3, 1], steps: [{ seat: 0, kind: 'fold' }, { seat: 1, kind: 'raise', to: 2.5 }, { seat: 2, kind: 'fold' }, { seat: 3, kind: 'call', to: 2.5 }] }] },
+  '/api/preflop/export': b => ({ path: b.path, range_oop: 'AA', range_ip: 'KK', pot_bb: 5.5, eff_stack_bb: 97.5, rake_pct: 5, rake_cap: 2, publication: { published_iteration: 300, revision: 1, session_id: flops.game || 'a' } }),
+  '/api/practice/flops': b => { flops.asked = b.spot; flops.rounds.push(b.spot); return { round: flops.rounds.length }; },
+  '/api/practice/flops/end': b => { flops.ended.push(b.round); return { ok: true }; },
+});
 globalThis.fetch = async (url, opt = {}) => {
   const got = await routes[String(url).split('?')[0]]?.(opt.body ? JSON.parse(opt.body) : {});
+  if (got?.status === 410) return reply(410, got);
   return got ? reply(200, got) : reply(400, { error: 'none' });
 };
 
@@ -294,10 +313,10 @@ const checkAt = (r, wanted) => { ask = path => { if (wanted(at(path))) { ask = n
 
 // ----- Practice, at the first hand of a round from the open solve -----
 const { initPractice } = await import('../web/js/practice.js');
-async function round() {
+async function round(pick) {
   const el = new El('div'), said = [], shown = [];
   document.body.append(el);
-  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine: path => shown.push(at(path)), goTab() {} });
+  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine: path => shown.push(at(path)), openFlop: (solve, spot) => shown.push(`${solve} ${spot.board}`), sizes: () => ({ oop: [], ip: [] }), goTab() {} });
   const button = what => el.querySelector(`[data-p="${what}"]`);
   const r = {
     el, said, shown, app, button, says: () => words(el),
@@ -308,6 +327,7 @@ async function round() {
   dealt.length = asked.length = 0;
   await app.show();
   await until('the open solve is offered', () => button('deal'));
+  if (pick) { await wait(20); await pick(r); }
   await r.press('deal');
   await until('a hand is dealt', () => button('act'));
   return r;
@@ -381,6 +401,85 @@ async function round() {
   await r.press('browse');
   assert.deepEqual(r.shown, ['0', '0'], 'other names for the seats are the same spot');
   open = SPOT;
+}
+
+// ----- a new flop for every hand of the open spot: waited for, played, and the same one again while the next is not ready -----
+{
+  const pickNew = async r => { await until('new flops are offered', () => /ALWAYS NEW/.test(r.says())); await r.el.querySelectorAll('[data-k="flop"]')[0].click(); };
+  level = 67;
+  flops.next = [{ wait: { board: 'QhTh6h', seconds: 1, left: 3 } }, { flop: 'QhTh6h' }, { flop: 'QhTh6h', next: { left: 130 } }, { flop: 'KsQd4d' }];
+  const waiting = [];
+  const r = await round(async x => { await pickNew(x); const look = setInterval(() => { if (/first flop/.test(x.says())) { waiting.push(x.says()); clearInterval(look); } }, 5); });
+  assert.match(waiting[0], /BTN vs BB, new flops.*Solving the first flop Q♥ T♥ 6♥.*About 3 s left/);
+  assert.match(r.says(), /A new flop every hand · you play BTN · hand 1/);
+  assert.equal(flops.asked.board, '', 'the flop is the server’s to choose');
+  const on = async word => { await r.answer(word); await until('it says how the hand ended', () => /NEXT HAND/.test(r.says())); await wait(320); await r.press('go'); await until('the next hand', () => r.button('act')); };
+  await on('BET');
+  assert.match(r.says(), /hand 2 · same flop, the next one is ready in about 2 min/);
+  await on('CHECK');
+  assert.match(r.says(), /hand 3(?! · same)/);
+  await r.answer('BET');
+  await r.press('browse');
+  assert.deepEqual(r.shown, ['KsQd4d KsQd4d']);
+
+  // the server let go of the flops (nobody played for a while): the round goes on with a new one
+  await wait(320);
+  flops.ended.push(flops.rounds.length);
+  flops.next = [{ flop: '9h8h2c' }];
+  await r.press('go');
+  await until('a hand on the new flop', () => r.button('act'));
+  assert.equal(flops.rounds.length, 2);
+
+  // the misses of a round that is over: graded by what was known, and nothing is asked of the server
+  await r.press('end');
+  assert.deepEqual(flops.ended, [1, 2], 'the server lets go of the flops');
+  flops.at = '';
+  asked.length = 0;
+  await r.press('misses');
+  await r.answer('BET');
+  await until('it is graded', () => /NEXT HAND/.test(r.says()));
+  await wait(60);
+  assert.deepEqual([asked, /something|went wrong/i.test(r.says())], [[], false]);
+
+  // END while the first flop is waited for: nothing goes on behind the page
+  await r.press('end');
+  await r.press('pick');
+  await until('the picks are back', () => r.button('deal'));
+  flops.next = Array(50).fill({ wait: { board: 'QhTh6h', seconds: 1 } });
+  await r.press('deal');
+  await until('it is waited for', () => /first flop/.test(r.says()));
+  await r.press('end');
+  const left = flops.next.length;
+  await wait(900);
+  assert.ok(flops.next.length >= left - 1);
+  assert.equal(flops.ended.at(-1), flops.rounds.length);
+}
+
+// ----- a line of the Preflop Lab: the whole table, with the play before the flop -----
+{
+  game = table(['CO', 'BTN', 'SB', 'BB'], 100);
+  flops.next = [{ flop: 'QhTh6h' }];
+  const r = await round(async x => {
+    await until('its lines are there', () => /BTN opens, BB calls/.test(x.says()));
+    const select = x.el.querySelector('[data-k="line"]');
+    select.value = 'BTN opens, BB calls';
+    await select.fire('change');
+    await wait(20);
+    assert.match(x.says(), /a new one every hand/);
+  });
+  assert.deepEqual([flops.asked.starting_pot, flops.asked.positions], [5.5, ['BB', 'BTN']]);
+  assert.match(r.says(), /BTN opens, BB calls.*A new flop every hand · you play BTN · hand 1/);
+  assert.match(r.says(), /PREFLOP CO folds, you raise to 2\.5, SB folds, BB calls/);
+  await r.press('end');
+  await r.press('pick');
+  // another game took its place since the lines were read: the path would be another line there
+  await until('the picks are back', () => /BTN opens, BB calls/.test(r.says()));
+  flops.game = 'b';
+  const before = flops.rounds.length;
+  await r.press('deal');
+  assert.match(r.said.join(), /has changed/);
+  assert.equal(flops.rounds.length, before);
+  game = null; level = 40;
 }
 
 assert.deepEqual(other, []);

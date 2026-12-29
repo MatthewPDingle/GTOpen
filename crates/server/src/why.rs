@@ -29,7 +29,7 @@ use solver::{
     Solver,
 };
 
-use crate::{bad_request, browse_lock, lock_unpoisoned, ApiError, AppState};
+use crate::{bad_request, browse_lock, lock_unpoisoned, share, ApiError, AppState};
 
 /// Finished splits kept for a return to the same decision.
 const CACHE: usize = 8;
@@ -486,7 +486,7 @@ fn line_copy(
     if cancelled() {
         return Err(conflict_reason());
     }
-    app.share.stand_down();
+    share::make_way(&app);
     let (stop, over) = (AtomicBool::new(false), AtomicBool::new(false));
     std::thread::scope(|sc| {
         // the solve only looks at the flag: something has to raise it

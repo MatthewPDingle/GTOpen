@@ -1563,7 +1563,7 @@ pub(crate) async fn run(
         let marking = Arc::new(AtomicBool::new(true));
         let mark = keep_mark(app.clone(), marking.clone());
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            app.share.stand_down();
+            share::make_way(&app);
             let out = flops_path(&doc);
             let mut results = read_results(&doc);
             let cap_mb = mem_cap_beside_mb();
@@ -1712,7 +1712,7 @@ pub(crate) async fn run(
         report_queue::start_next(&app);
     });
     let app = state.clone();
-    let _ = tokio::task::spawn_blocking(move || app.share.stand_down()).await;
+    let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
