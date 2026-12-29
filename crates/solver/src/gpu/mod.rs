@@ -1244,7 +1244,7 @@ impl GpuSolver {
                 .sum::<u64>();
         // not worth a line for a small tree: a job of turn spots solves hundreds of them
         if n >= 20_000 {
-            println!(
+            eprintln!(
                 "gpu: {} nodes, {} levels, staging+arenas {:.1} MB",
                 n,
                 plan.num_levels,

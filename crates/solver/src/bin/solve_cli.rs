@@ -2,6 +2,12 @@
 //!
 //! Usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PATH]
 //!        solve-cli resume <save.gto> [iteration_delta] [target_exploit_pct] [--save PATH]
+//!        solve-cli upi [--compressed|--f32]
+//!
+//! `upi` takes commands from stdin and answers on stdout, for scripts: see
+//! docs/upi.md. In `--features gpu` builds it uses the graphics card
+//! automatically when the spot is large enough and fits (`SOLVER_GPU=0` forces
+//! CPU, `SOLVER_GPU=1` tries the card even on small spots).
 //!
 //! `--save` writes a GTOpen save after the run (magic `GTOSOLVE2`, or
 //! `GTOSOLVE3` for an ICM tree and `GTOSOLVE4` for one with a side game,
@@ -49,7 +55,10 @@ use std::{
     time::Duration,
 };
 
-use solver::{Algorithm, RunOptions, Solver, Spot, SpotConfig, Storage};
+use solver::{
+    upi::{UpiOptions, UpiSession},
+    Algorithm, RunOptions, Solver, Spot, SpotConfig, Storage,
+};
 
 #[path = "../datagen_cli.rs"]
 mod datagen_cli;
@@ -195,6 +204,10 @@ fn main() {
         run_batch(&args[2..], &env);
         return;
     }
+    if args[1] == "upi" {
+        run_upi(&args[2..], &env);
+        return;
+    }
 
     let opts = match parse(&args[1..]) {
         Ok(o) => o,
@@ -329,6 +342,7 @@ usage: solve-cli <config.json> [max_iterations] [target_exploit_pct] [--save PAT
        solve-cli realization <config.json> <boards-file|b1,b2,..> [max_iterations] [target] [out.jsonl]
        solve-cli datagen <run|job|inputs|verify|mixes|block> ...   (value-net training data)
        solve-cli flops <n|all>   (canonical flop classes; n = deterministic weighted subset)
+       solve-cli upi [--compressed|--f32]   (commands on stdin, answers on stdout: docs/upi.md)
 
 defaults: max_iterations 300 for a fresh solve and batch, 1000 for realization;
 resume iteration_delta 300, added to the save's iteration; target_exploit_pct 0.3.
@@ -722,6 +736,34 @@ fn run_batch(rest: &[String], env: &EnvOpts) {
         boards.len(),
         t_all.elapsed().as_secs_f64()
     );
+}
+
+/// A script drives the solver line by line over stdin and stdout.
+fn run_upi(rest: &[String], env: &EnvOpts) {
+    let mut storage = env.storage;
+    for option in rest {
+        storage = match option.as_str() {
+            "--compressed" => Storage::Compressed,
+            "--f32" => Storage::F32,
+            _ => {
+                eprintln!("upi: unknown option {option}\n{USAGE}");
+                std::process::exit(1);
+            }
+        };
+    }
+    #[cfg(not(feature = "gpu"))]
+    if std::env::var("SOLVER_GPU").is_ok_and(|v| v == "1") {
+        eprintln!("warning: SOLVER_GPU=1 requires a build with --features gpu; solving on the CPU");
+    }
+    let mut session = UpiSession::new(UpiOptions {
+        storage,
+        algo: env.algo,
+        use_isomorphism: env.iso,
+    });
+    if let Err(err) = session.run(std::io::stdin().lock(), std::io::stdout()) {
+        eprintln!("upi: {err}");
+        std::process::exit(1);
+    }
 }
 
 /// Canonical flop classes: `flops all` prints "board weight" per class
