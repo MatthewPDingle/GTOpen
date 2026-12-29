@@ -804,8 +804,8 @@ fn buckets_are_tagged_correctly() {
         .unwrap();
     let vs_3bet = s.child(vs_raise, threebet);
     assert_eq!(s.nodes[vs_3bet].bucket, BUCKET_VS_3BET);
-    // ...and the SAME bucket at every deeper re-raise: fold-to-3bet+ covers
-    // 4-bets, 5-bets, jams (at 25bb the 4-bet clips to a jam — still a raise)
+    // The five bucket IDs are stable. A separate response within this
+    // bucket can apply against 4-bets and later raises, including jams.
     let fourbet = s.nodes[vs_3bet]
         .actions
         .iter()
@@ -2268,6 +2268,7 @@ fn banded_vs_raise_tightens_vs_big_opens() {
         pfr: 18.0,
         threebet: 5.0,
         fold_to_3bet: 50.0,
+        fold_to_4bet: None,
         squeeze: 5.0,
         fourbet: None,
         flatten: 0.5,
@@ -3067,6 +3068,7 @@ fn tag_stats() -> HudStats {
         pfr: 14.0,
         threebet: 5.0,
         fold_to_3bet: 56.0,
+        fold_to_4bet: None,
         squeeze: 4.0,
         fourbet: Some(9.0),
         flatten: 0.0,
@@ -3412,6 +3414,7 @@ fn adaptive_profiles_learn_large_responses_and_preserve_locks() {
         adaptive_from: Some(0.25),
         source_stats: None,
         cold_reraise: None,
+        vs_4bet: None,
         limp_contexts: vec![],
     });
     s.set_table(
@@ -3490,6 +3493,7 @@ fn adaptive_gap_respects_fixed_actions_instead_of_reporting_their_bleed() {
         adaptive_from: Some(0.25),
         source_stats: None,
         cold_reraise: None,
+        vs_4bet: None,
         limp_contexts: vec![],
     });
     s.set_table(vec![false; 2], vec![Some(p.clone()), None])

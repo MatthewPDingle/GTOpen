@@ -193,6 +193,7 @@ fn profile(adaptive: bool) -> SeatProfile {
             adaptive_from: Some(0.25),
             source_stats: None,
             cold_reraise: None,
+            vs_4bet: None,
             limp_contexts: vec![],
         }),
     }

@@ -34,6 +34,35 @@ pooled (a type's numbers were within a couple of points across table
 sizes). *Players* is the count in that bucket; by hands dealt the regs
 weigh more and the whales less.
 
+### Fold to a 4-bet
+
+The [HandHQ pool tables](preflop_modeling_research.md#31-pool-and-type-tables)
+report folds to a 4-bet or later raise for **all players who had put money
+in voluntarily**. At 25–50NL they folded 26.6% of 53,123 decisions full ring
+and 34.9% of 60,792 decisions at 6-max. Those totals include callers and
+give no breakdown for 3-bettors by type.
+
+New templates use these editable estimates for the share of a player's
+3-bets (including squeezes) folded to a 4-bet. The postflop station and
+folder variants use the same starting value.
+
+| Nit | Tight-passive | TAG | Loose-passive fish | LAG | Whale | Maniac |
+|---|---|---|---|---|---|---|
+| 30% | 15% | 45% | 22% | 48% | 20% | 35% |
+
+Tight-passive players 3-bet a narrow range with few light hands. TAGs and
+LAGs have more room to fold. The whale and maniac estimates assume they
+continue more readily. The separate generated Nit / OMC 3-bets only 1%
+and starts at 10%. Treat these as assumptions for a study. The historical
+results below predate the separate response.
+
+Leave **fold to 4-bet %** blank to use the original response to a 3-bet,
+including any hand edits. Zero means no folds from the 3-betting range.
+With a value set, a player who already raised also uses this range against
+later raises. The strongest hands re-raise at the existing 4-bet rate,
+limited by the continuing range. Adaptive play can still take over on
+large bets. Saved players keep their original ranges until regenerated.
+
 Each type also ships with up to two **postflop modifiers**, split on the
 one postflop stat with the most exploit value and the least preflop
 predictability: `· station` folds to a flop bet under 45% of the time,
