@@ -124,6 +124,51 @@ Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests
 `node tools/test_four_players.mjs`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
+## Bet sizes and PioSOLVER trees
+
+A size list (`parse_sizes`, `crates/solver/src/tree.rs`) takes `33` (% of the
+pot; a raise is measured after the call), `2.5x` (raises only), `a` (all-in)
+and `a300` (`BetSize::AllInUpTo`: all-in where it is at most 300% of the pot,
+counted like a percentage). The builders for two, three and four players ask
+the same `allin_within`. With different stacks an all-in is what another
+player can still match. The data pool does not know `a300`, so a solve with
+one is never shared (`OwnTree::check` in `crates/solver/src/share.rs`). An
+older GTOpen does not open a save with one.
+
+Setup reads PioSOLVER's `#Key#Value` lines (`web/js/pio_tree.js`, no DOM; the
+window and the line under the ranges are `web/js/pio_import.js`). `isPioTree`
+tells them from a range, in which nothing is written with a `#`: the range box
+opens a tree and never parses it. The spot goes in through `applySpotToSetup`,
+so payouts, a side game and position names of the spot before are gone. The
+notes are in the tip of a link under the ranges (the owner's rule for notes);
+only `missing`, a row left without any size, is written out. They go with the
+next spot: every path that fills Setup calls `pio.hideNotes()`.
+
+This was made without PioSOLVER: how it builds a tree is known from its manual
+and from two public scripts that hold a tree's settings and all its lines (408
+and 3,824 bets and raises), compared on 2026-12-28 with the trees built here
+from the same settings. "Add all-in" goes in as `a300` (or `a` when the stacks
+never pass the limit), only where a row has a size. The two trees are the same
+but for these differences, each said in the notes where it applies:
+
+- The all-in threshold counts from the whole stack there, here from the stack
+  a street starts with.
+- Every bet is rounded to whole chips there. With 40 in the pot that came to 1
+  chip by the river, with 12 to 5, so the notes say it for a small pot only.
+- The cap on raises is not carried over (with a cap of 4 the fourth bet or
+  raise of a street is only an all-in there), nor are rules such as "no
+  3-bet", lines changed by hand and sizes GTOpen does not have (`2e`, `20c`).
+- From the manual only: a re-raise of `3x` counts from what is left to call
+  there (a bet of 50, then raises of 2x and 3x in turn, are 100, 200, 300 and
+  500), here from the whole bet (100, 300, 600 and 1800).
+
+An all-in of exactly the limit is within it here; no tree seen so far says how
+PioSOLVER takes it. A setting that is not carried over needs a note of its own
+in `readPioTree`; one that is not in its `KNOWN` list is named in the notes by
+itself. There is no way back into PioSOLVER, for the same reason.
+Tests: `node tools/test_pio_tree.mjs`, `node tools/test_pio_import.mjs`,
+`cargo test -p solver --test build_validation`.
+
 ## Browse EV with payouts or a side game
 
 [Issue 346](https://github.com/MatthewPDingle/GTOpen/issues/346#issuecomment-8131983994)
