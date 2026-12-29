@@ -400,7 +400,7 @@ impl Solver {
     /// Best-response (`best`) or average-strategy values for the hero `p`
     /// against the [read | free] villain mixture, under average strategies.
     #[allow(clippy::too_many_arguments)]
-    fn eval_mix_into(
+    pub(crate) fn eval_mix_into(
         &self,
         node_idx: u32,
         p: usize,
@@ -661,7 +661,7 @@ pub struct RnrCfvs {
 }
 
 /// The villain's root reach stacked twice: [read | free].
-fn stacked(w: &[f32]) -> Vec<f32> {
+pub(crate) fn stacked(w: &[f32]) -> Vec<f32> {
     let mut ro = Vec::with_capacity(2 * w.len());
     ro.extend_from_slice(w);
     ro.extend_from_slice(w);

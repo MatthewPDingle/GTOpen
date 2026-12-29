@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.119.0 - 2026-12-29
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works in more spots. With three players, side pots and prizes included. After you locked hands: every lock stays as you set it, so the size a lock belongs to has to be in each menu (50+33). And with a player model on, two players only: the model answers each size at its own price, with Trust the read as you set it, and the sizes in the solve are solved again beside the others so that the rows compare. With three players, take the models off first.
+- Bigger flops and turns are compared on the graphics card, which takes a fraction of the time. Small spots and rivers stay on the processor, where they are faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 539).
+
 ## 1.118.0 - 2026-12-29
 
 - Browse, two players: **Solve further** now says how far off the play on screen is, before you press anything. Rest at a decision or a card for a moment and the row shows it in % of the pot there: over 0.5% is rough, up to 0.3% is fine. A line that is hardly ever played can be rough in a good solve.
