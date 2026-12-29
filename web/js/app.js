@@ -624,27 +624,23 @@ const lastSpot4 = lastBuilt(4);
 // starting ranges: the last-built spot's when present — a rebuild after a
 // reload must solve what the user configured, not the demo — else demo
 // defaults so the app is usable immediately
-const rangesReady = editor.setWeightsFromText(lastSpot && lastSpot.range_oop ? lastSpot.range_oop :
-  '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
-  { saved: !!lastSpot?.range_oop }
-).then(() => {
-  editor.setPlayer(1);
-  document.querySelectorAll('.rtab').forEach(x =>
-    x.classList.toggle('active', x.dataset.player === '1'));
-  return editor.setWeightsFromText(lastSpot && lastSpot.range_ip ? lastSpot.range_ip :
-    '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
-    { saved: !!lastSpot?.range_ip });
-}).then(() => {
-  editor.setPlayer(0);
-  document.querySelectorAll('.rtab').forEach(x =>
-    x.classList.toggle('active', x.dataset.player === '0'));
-  // the three-player ranges: the last-built ones, else the demo defaults
-  return Promise.all([0, 1, 2].map(i =>
-    editor.setRangeText(THREE_SLOT + i, lastSpot3?.ranges?.[i] || THREE_RANGES[i], { saved: !!lastSpot3?.ranges?.[i] }).catch(() => {})));
-}).then(() => {
+const rangesReady = (async () => {
+  // Parse each spot as a unit. A broken range must not leave a mixture of
+  // saved and demo hands or prevent another table size from loading.
+  const failed = [];
+  const restore = (n, texts, saved) => putRanges(firstSlot(n), texts, { saved }).catch(error => failed.push({ n, error }));
+  await Promise.all([
+    restore(2, lastSpot ? [lastSpot.range_oop, lastSpot.range_ip] : [
+      '55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s+,97s+,86s+,75s+,64s+,54s,AJo-A8o,KTo-K9o,QTo+,JTo,T9o,98o',
+      '22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo',
+    ], !!lastSpot),
+    restore(3, lastSpot3 ? Array.from({ length: 3 }, (_, i) => lastSpot3.ranges?.[i]) : THREE_RANGES, !!lastSpot3),
+  ]);
+  // one message for all of them, because the error bar shows only the last one
+  if (failed.length) reportError(failed[0].error, null, `Could not restore the ranges for ${failed.map(f => f.n).sort().join(' and ')} players`);
   if (setupPlayers > 2 && editor.player < THREE_SLOT) selectRangeTab(firstSlot(setupPlayers));
   refreshSession();
-});
+})();
 
 // ---------------------------------------------------------------------------
 // Board picker

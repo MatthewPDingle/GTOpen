@@ -241,31 +241,18 @@ export class RangeEditor {
     this.syncText();
   }
 
-  async applyText({ saved = false, what = 'apply text' } = {}) {
+  async applyText() {
     // capture the target: switching the OOP/IP tab while the parse is in
     // flight must not land these weights on the newly selected player
     const player = this.player;
     try {
-      const text = this.textEl.value;
-      this.put(player, await this.weightsOf(text), { what });
-      if (saved) this.keepSavedText(player, text);
+      this.put(player, await this.weightsOf(this.textEl.value), { what: 'apply text' });
       this.errorEl.hidden = true;
       this.render();
     } catch (e) {
       this.errorEl.textContent = `range error: ${e.message}`;
       this.errorEl.hidden = false;
     }
-  }
-
-  /** The range the tab on show starts with. `saved`: the text is that of a spot
-   *  the server or a file holds. */
-  setWeightsFromText(text, options) {
-    this.textEl.value = text;
-    return this.applyText({ ...options, what: null });
-  }
-
-  keepSavedText(slot, text) {
-    this.savedRanges[slot] = { text, weights: this.ranges[slot].slice() };
   }
 
   /** What a text says, or an error; empty text is an empty range. */
@@ -275,7 +262,8 @@ export class RangeEditor {
   }
 
   /** Set one tab's range from text without showing that tab (a parse
-   *  failure rejects; empty text empties the range). */
+   *  failure rejects; empty text empties the range). `saved`: the text is that
+   *  of a spot the server or a file holds. */
   async setRangeText(slot, text, options) {
     this.setRange(slot, await this.weightsOf(text), { ...options, text });
   }
@@ -284,7 +272,7 @@ export class RangeEditor {
    *  with, in words, when undo may take it back. */
   setRange(slot, weights, { saved = false, text, from } = {}) {
     this.put(slot, weights, from ? { what: `the range of ${from}`, from } : {});
-    if (saved) this.keepSavedText(slot, text);
+    if (saved) this.savedRanges[slot] = { text, weights: this.ranges[slot].slice() };
     if (this.player === slot) { this.render(); this.syncText(); }
   }
 
