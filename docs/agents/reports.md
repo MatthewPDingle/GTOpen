@@ -215,7 +215,7 @@ its own (`streetSpot`: both ranges as their reach at the street's first
 decision, the pot and stack there, the same menus) and runs the ordinary
 size sweep on that one 4- or 5-card board, saved as "Best size <board>
 <seat>, pot <pot>", with "(2)" after it where a report of another spot has that
-name (`freeName`). Two players only. Layout rules Pan set
+name (`freeName`; two players only). Layout rules Pan set
 while testing: the Chart is ONE CSS grid with a track per card, so columns
 cannot overlap at any width; every hand grid is the same box in every view
 (`.sr-grids`, four to a row, never under 330 px, text in a line that cannot
@@ -226,3 +226,20 @@ name or a menu is written in its suit colour (`cardsHtml`, `SUIT_COLOR` in
 cards.js). The hand filter of the Grids is a FILTERS panel beside them that reuses
 Browse's `.filter-row` look and rules (point to preview, click to keep,
 INCLUDE / EXCLUDE, `S.hands`), not a row of chips. Browse's old runouts report was removed for these reports.
+
+With three players (server level 70) the same report comes from the same code;
+`three()` in the view tells. Its `positions` are the three seats, its `v` is 2 (a
+page from before that refuses it instead of showing two of the three), and a
+player who folded is `out` in a card's `p`.
+- WHY (KIND OF BET, Compare's reasons) and trying other sizes need the
+  two-player solver: they are greyed with one tooltip (`twoOnly`), where a
+  report of two players has them.
+- A player model is named as the server's list of lock edits names it: by the
+  seat, or P1 to P3 in a spot without names (`historySeats`), not OOP and IP.
+- Which action leads to another decision of the street comes from the node's
+  `next`; two players keep their rule (`goesOn`).
+- Barrel paths: a bet can be called by either of the others or by both
+  (`callLines`), so a menu picks who calls. All others checking to the bettor on
+  the river is walked over, one check or two.
+- What needs no EV is read with `strategy_only`: the way there, the earlier
+  streets and the rivers.
