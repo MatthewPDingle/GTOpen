@@ -55,6 +55,7 @@ pub mod store;
 pub mod subgame;
 pub mod sysmem;
 pub mod tree;
+pub mod upi;
 pub mod warm;
 
 pub use cards::*;

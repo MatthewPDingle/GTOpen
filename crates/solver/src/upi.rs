@@ -1,0 +1,2269 @@
+//! A text interface for scripts: one command a line in, one reply out.
+//!
+//! The commands follow PioSOLVER's text interface (UPI), which study scripts
+//! already use: describe a spot, build its tree, solve, read strategies, ranges
+//! and EVs node by node, lock a node and solve again. `docs/upi.md` is the
+//! manual, `COMMANDS` the list.
+//!
+//! `UpiSession` reads from any `BufRead` and writes to any `Write`, so a test
+//! needs no terminal; `solve-cli upi` gives it stdin and stdout. A reply is
+//! written in one piece and ends with a line of its own (`END`). A command
+//! that fails answers `ERROR: <reason>` and changes nothing.
+//!
+//! `go` hands the tree to a thread of its own and gets it back when the solve
+//! ends or is stopped. What is being solved is therefore out of reach of every
+//! other command: there is no lock to wait for, and nothing half done to read.
+
+use std::{
+    any::Any,
+    cell::Cell,
+    io::{self, BufRead, Read, Write},
+    num::NonZero,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread::{available_parallelism, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use rayon::{current_num_threads, ThreadPool, ThreadPoolBuilder};
+use serde::Deserialize;
+
+use crate::{
+    cards::*,
+    cfr::{Algorithm, Solver},
+    check_plan::CheckPlan,
+    game::{Dealt, HandInfo, Spot, SpotConfig},
+    query::{HandEdit, HandView, LockMode, PathStep},
+    range::Range,
+    save::{is_small, known_magic},
+    store::Storage,
+    sysmem,
+    tree::{parse_sizes, BetSize, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL},
+};
+
+const PLAYERS: [&str; 2] = ["OOP", "IP"];
+const STREETS: [&str; 3] = ["flop", "turn", "river"];
+
+const NO_TREE: &str = "there is no tree; call build_tree or load_tree first";
+const RUNNING: &str = "solver is running; call stop or wait_for_solver first";
+const ENDLESS: &str = "nothing would end this solve: set an accuracy above 0 or a limit";
+const SPACES: &str = "a path with spaces needs quotes around it";
+
+/// How far a bet in a node id may be off (`b33.33` for a third of 100).
+const BET_SLACK: f64 = 0.005;
+
+/// How far apart hands that mirror each other may play in `set_strategy` and
+/// still be taken for the same. In 16 bits a solve leaves them 0.0003 apart at
+/// worst (48 nodes with weights down to 0.003), more than `Solver::lock_node`
+/// lets pass.
+const MIRROR_SLACK: f32 = 0.01;
+
+type Reply = Result<Vec<String>, Wrong>;
+type Handler = fn(&mut UpiSession, &str) -> Reply;
+
+/// Why a command was not carried out.
+enum Wrong {
+    /// Its arguments are not what it takes.
+    Usage,
+    Reason(String),
+}
+
+impl From<String> for Wrong {
+    fn from(reason: String) -> Wrong {
+        Wrong::Reason(reason)
+    }
+}
+
+impl From<&str> for Wrong {
+    fn from(reason: &str) -> Wrong {
+        Wrong::Reason(reason.to_string())
+    }
+}
+
+/// Every command: its name, its arguments, whether it may come while a solve
+/// is running, and what carries it out. Those named `show_` and `calc_` print
+/// what they were asked for; all others end their reply with `<name> ok!`.
+#[rustfmt::skip]
+const COMMANDS: &[(&str, &str, bool, Handler)] = &[
+    ("is_ready", "", true, |_, _| Ok(vec![])),
+    ("set_end_string", "<marker>", true, UpiSession::set_end_string),
+    ("show_version", "", true, |_, _| Ok(vec![version()])),
+    ("show_metadata", "", true, UpiSession::show_metadata),
+    ("set_board", "<cards>", false, UpiSession::set_board),
+    ("set_pot", "<pot> | <oop> <ip> <dead>", false, UpiSession::set_pot),
+    ("set_eff_stack", "<chips>", false, UpiSession::set_eff_stack),
+    ("set_range", "<OOP|IP> <range or 1326 weights>", false, UpiSession::set_range),
+    ("set_bet_sizes", "<OOP|IP> <flop|turn|river> <bet|raise|donk> <sizes or none>", false, UpiSession::set_bet_sizes),
+    ("set_max_raises", "<n>", false, UpiSession::set_max_raises),
+    ("set_allin_threshold", "<percent or fraction>", false, UpiSession::set_allin_threshold),
+    ("set_rake", "<percent or fraction> <cap>", false, UpiSession::set_rake),
+    ("set_algorithm", "<dcfr|cfr+|pcfr+>", false, UpiSession::set_algorithm),
+    ("set_accuracy", "<percent of the pot>% | <chips>", false, UpiSession::set_accuracy),
+    ("set_threads", "<n>", false, UpiSession::set_threads),
+    ("set_storage", "<i16|f32>", false, UpiSession::set_storage),
+    ("build_tree", "", false, UpiSession::build_tree),
+    ("free_tree", "", false, UpiSession::free_tree),
+    ("go", "[<n> [iterations|seconds|minutes]]", false, UpiSession::go),
+    ("stop", "", true, UpiSession::stop),
+    ("wait_for_solver", "", true, UpiSession::wait_for_solver),
+    ("solve_sync", "[<n> [iterations|seconds|minutes]]", false, UpiSession::solve_sync),
+    ("show_node", "<node>", false, UpiSession::show_node),
+    ("show_children", "<node>", false, UpiSession::show_children),
+    ("show_hand_order", "", true, |_, _| Ok(vec![hand_order()])),
+    ("show_strategy", "<node>", false, UpiSession::show_strategy),
+    ("show_range", "<OOP|IP> <node>", false, UpiSession::show_range),
+    ("calc_ev", "<OOP|IP> <node>", false, UpiSession::calc_ev),
+    ("calc_results", "", false, UpiSession::calc_results),
+    ("lock_node", "<node> [<frequency of each action>]", false, UpiSession::lock_node),
+    ("set_strategy", "<node> <frequencies, rows of 1326 or hands with frequencies>", false, UpiSession::set_strategy),
+    ("unlock_node", "<node>", false, UpiSession::unlock_node),
+    ("clear_locks", "", false, UpiSession::clear_locks),
+    ("dump_tree", "<path> [small|full]", false, UpiSession::dump_tree),
+    ("load_tree", "<path>", false, UpiSession::load_tree),
+    ("exit", "", true, UpiSession::exit),
+    ("quit", "", true, UpiSession::exit),
+];
+
+/// The name and the arguments of every command.
+pub fn commands() -> impl Iterator<Item = (&'static str, &'static str)> {
+    COMMANDS.iter().map(|c| (c.0, c.1))
+}
+
+/// What a session starts with.
+#[derive(Debug, Clone, Copy)]
+pub struct UpiOptions {
+    pub storage: Storage,
+    pub algo: Algorithm,
+    /// Solve one of the runouts that suit symmetry makes alike.
+    pub use_isomorphism: bool,
+}
+
+impl Default for UpiOptions {
+    fn default() -> Self {
+        UpiOptions {
+            storage: Storage::Compressed,
+            algo: Algorithm::Dcfr,
+            use_isomorphism: true,
+        }
+    }
+}
+
+/// When a solve is accurate enough.
+#[derive(Debug, Clone, Copy)]
+enum Accuracy {
+    /// Exploitability in percent of the pot.
+    Percent(f64),
+    Chips(f64),
+}
+
+/// What the next tree is built from and how it is solved.
+struct Settings {
+    board: Option<Vec<Card>>,
+    pot: Option<f64>,
+    stack: Option<f64>,
+    ranges: [Option<String>; 2],
+    /// Bet sizes, raises, all-in threshold and rake; `pot` and `stack` go in
+    /// at the build.
+    tree: TreeConfig,
+    accuracy: Accuracy,
+    storage: Storage,
+    algo: Algorithm,
+    use_isomorphism: bool,
+}
+
+impl Settings {
+    fn spot(&self) -> Result<SpotConfig, String> {
+        let (Some(board), Some(starting_pot), Some(effective_stack), [Some(oop), Some(ip)]) =
+            (&self.board, self.pot, self.stack, &self.ranges)
+        else {
+            let missing: Vec<&str> = [
+                ("set_board", self.board.is_none()),
+                ("set_pot", self.pot.is_none()),
+                ("set_eff_stack", self.stack.is_none()),
+                ("set_range OOP", self.ranges[0].is_none()),
+                ("set_range IP", self.ranges[1].is_none()),
+            ]
+            .into_iter()
+            .filter_map(|(command, missing)| missing.then_some(command))
+            .collect();
+            return Err(format!("not set yet: {}", missing.join(", ")));
+        };
+        Ok(SpotConfig {
+            board: cards_to_string(board),
+            range_oop: oop.clone(),
+            range_ip: ip.clone(),
+            tree: TreeConfig {
+                starting_pot,
+                effective_stack,
+                ..self.tree.clone()
+            },
+        })
+    }
+
+    /// Take over what a loaded solve was built from.
+    fn adopt(&mut self, solver: &Solver) {
+        let config = &solver.spot.config;
+        // the app's text box may have put line breaks into a range
+        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.board = Some(solver.spot.board.clone());
+        self.pot = Some(config.tree.starting_pot);
+        self.stack = Some(config.tree.effective_stack);
+        self.ranges = [&config.range_oop, &config.range_ip].map(|r| Some(one_line(r)));
+        self.tree = config.tree.clone();
+        // the shape of trees from before September 2026, not for new ones
+        self.tree.carry_aggressor_through_checks = None;
+        self.algo = solver.algo;
+    }
+
+    /// The settings as the commands that make them.
+    fn commands(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(board) = &self.board {
+            out.push(format!("set_board {}", cards_to_string(board)));
+        }
+        if let Some(pot) = self.pot {
+            out.push(format!("set_pot {pot}"));
+        }
+        if let Some(stack) = self.stack {
+            out.push(format!("set_eff_stack {stack}"));
+        }
+        for (who, range) in PLAYERS.iter().zip(&self.ranges) {
+            if let Some(range) = range {
+                out.push(format!("set_range {who} {range}"));
+            }
+        }
+        for (p, streets) in [&self.tree.oop, &self.tree.ip].into_iter().enumerate() {
+            for (s, sizing) in streets.iter().enumerate() {
+                let donk: &[BetSize] = if can_donk(p, s) { &sizing.donk } else { &[] };
+                for (kind, sizes) in [
+                    ("bet", &sizing.bet[..]),
+                    ("raise", &sizing.raise),
+                    ("donk", donk),
+                ] {
+                    if !sizes.is_empty() {
+                        let sizes: Vec<String> = sizes.iter().map(size_text).collect();
+                        out.push(format!(
+                            "set_bet_sizes {} {} {kind} {}",
+                            PLAYERS[p],
+                            STREETS[s],
+                            sizes.join(" ")
+                        ));
+                    }
+                }
+            }
+        }
+        out.push(format!("set_max_raises {}", self.tree.max_raises));
+        out.push(format!("set_allin_threshold {}", self.tree.allin_threshold));
+        out.push(format!(
+            "set_rake {} {}",
+            self.tree.rake_pct, self.tree.rake_cap
+        ));
+        out.push(match self.accuracy {
+            Accuracy::Percent(x) => format!("set_accuracy {x}%"),
+            Accuracy::Chips(x) => format!("set_accuracy {x} chips"),
+        });
+        out.push(format!("set_algorithm {}", self.algo.name()));
+        out.push(format!("set_storage {}", storage_name(self.storage)));
+        out
+    }
+}
+
+/// What ends a solve, whichever comes first.
+struct Goal {
+    /// Exploitability in percent of the pot; 0 for no such goal.
+    percent: f64,
+    rounds: Option<u32>,
+    time: Option<Duration>,
+}
+
+impl Goal {
+    fn is_endless(&self) -> bool {
+        self.percent <= 0.0 && self.rounds.is_none() && self.time.is_none()
+    }
+}
+
+/// Rounds the graphics card may queue between accuracy checks or syncs: more
+/// would make `stop` slower to answer.
+const QUEUED_ROUNDS: u32 = 10;
+
+/// How often a GPU solve copies a full coherent checkpoint (regrets + strategy)
+/// back to the CPU solver so a mid-solve card error can carry on from there.
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
+
+/// When a time limit has no more than this left, synchronize every round so
+/// queued kernels do not run past the deadline.
+const TIGHT_DEADLINE: Duration = Duration::from_millis(250);
+
+/// Smallest walked strategy-entry count per iteration for auto GPU selection.
+/// Below ~500k walked entries (~2 MB compressed), cold CUDA setup and kernel
+/// launch overhead make the CPU finish sooner (measured on RTX 5060 vs CPU:
+/// river 4.8 ms CPU vs 25.6 ms warm / 216 ms cold GPU; ~800k-entry turn
+/// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_ROUND_WORK: u64 = 500_000;
+
+/// Smallest expected total walked entries for a solve to pay GPU upload/sync
+/// setup cost in auto mode.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_TOTAL_WORK: u64 = 20_000_000;
+
+/// Shortest time limit worth initializing the GPU for in auto mode.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+const GPU_MIN_TIME: Duration = Duration::from_millis(250);
+
+/// Explicit or automatic choice of whether a solve tries the GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum GpuMode {
+    Off,
+    Auto,
+    Force,
+}
+
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn gpu_mode_from(val: Option<&str>) -> GpuMode {
+    match val {
+        Some("0") => GpuMode::Off,
+        Some("1") => GpuMode::Force,
+        _ => GpuMode::Auto,
+    }
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_mode() -> GpuMode {
+    gpu_mode_from(std::env::var("SOLVER_GPU").ok().as_deref())
+}
+
+/// Strategy entries visited in one iteration, discounting suit-twin runouts
+/// skipped by isomorphism.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn work_per_round(solver: &Solver) -> u64 {
+    let spot = &solver.spot;
+    let total = spot.tree.data_size[0] + spot.tree.data_size[1];
+    if !solver.use_isomorphism || spot.suit_perms.len() < 2 || spot.tree.root_street >= 2 {
+        return total;
+    }
+    let board_mask = spot.board_mask;
+    let cards: Vec<Card> = (0..NUM_CARDS as Card)
+        .filter(|&c| board_mask & (1u64 << c) == 0)
+        .collect();
+    let is_canon = |dealt: &Dealt, card: Card| {
+        spot.perms_fixing(dealt)
+            .into_iter()
+            .all(|k| permute_card(card, &spot.suit_perms[k]) >= card)
+    };
+    let root = Dealt::default();
+    let (walked, all) = match spot.tree.root_street {
+        1 => {
+            let walked = cards.iter().filter(|&&r| is_canon(&root, r)).count() as u64;
+            (walked, cards.len() as u64)
+        }
+        _ => {
+            let mut walked = 0u64;
+            for &t in cards.iter().filter(|&&t| is_canon(&root, t)) {
+                let after = root.push(t);
+                walked += cards
+                    .iter()
+                    .filter(|&&r| r != t && is_canon(&after, r))
+                    .count() as u64;
+            }
+            (walked, (cards.len() * (cards.len() - 1)) as u64)
+        }
+    };
+    if all == 0 {
+        total
+    } else {
+        (total as u128 * walked as u128 / all as u128) as u64
+    }
+}
+
+/// Whether the graphics card is expected to beat the processor on this solve.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn worth_gpu(solver: &Solver, goal: &Goal) -> bool {
+    if goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
+        return false;
+    }
+    // Isomorphism only reduces walked entries, so an O(1) total check skips
+    // small spots with zero allocations.
+    let total = solver.spot.tree.data_size[0] + solver.spot.tree.data_size[1];
+    if total < GPU_MIN_ROUND_WORK {
+        return false;
+    }
+    let work = work_per_round(solver);
+    if work < GPU_MIN_ROUND_WORK {
+        return false;
+    }
+    let expected_rounds = goal.rounds.map_or(100u64, u64::from);
+    work.saturating_mul(expected_rounds) >= GPU_MIN_TOTAL_WORK
+}
+
+#[cfg(feature = "gpu")]
+fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
+    let manual = std::env::var("SOLVER_GPU_BUDGET_MB")
+        .ok()
+        .or_else(|| std::env::var("SOLVER_GPU_MEM_MB").ok())
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&mb| mb > 0)
+        .and_then(|mb| mb.checked_mul(1_000_000));
+    manual.unwrap_or_else(|| free_mb.saturating_sub(1024).min(total_mb * 88 / 100) * 1_000_000)
+}
+
+/// Result of attempting to offload a solve to the graphics card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum Offload {
+    /// Finished, stopped, or reached deadline; do not run the CPU loop.
+    Done,
+    /// Unavailable, did not fit, or failed mid-solve; CPU carries on from
+    /// `solver`'s last coherent checkpoint.
+    Fallback,
+}
+
+/// Minimal interface of a GPU solve loop, factored so failure recovery is
+/// testable without a card.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+trait OffloadDevice {
+    fn iteration(&self) -> u32;
+    fn iterate(&mut self) -> Result<(), String>;
+    fn exploitability(&mut self, solver: &Solver) -> Result<f64, String>;
+    fn synchronize(&self) -> Result<(), String>;
+    fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String>;
+}
+
+#[cfg(feature = "gpu")]
+impl OffloadDevice for crate::gpu::GpuSolver {
+    fn iteration(&self) -> u32 {
+        self.iteration
+    }
+    fn iterate(&mut self) -> Result<(), String> {
+        crate::gpu::GpuSolver::iterate(self)
+    }
+    fn exploitability(&mut self, solver: &Solver) -> Result<f64, String> {
+        crate::gpu::GpuSolver::exploitability(self, solver)
+    }
+    fn synchronize(&self) -> Result<(), String> {
+        crate::gpu::GpuSolver::synchronize(self)
+    }
+    fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+        crate::gpu::GpuSolver::sync_to_cpu(self, solver)
+    }
+}
+
+/// Drive an offloaded solve loop until `last`, `goal.percent`, `deadline` or
+/// `stop`, periodically copying a full coherent checkpoint back to `solver`.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn run_offload(
+    device: &mut impl OffloadDevice,
+    solver: &mut Solver,
+    gap: &mut Option<f64>,
+    pot: f64,
+    goal: &Goal,
+    last: u32,
+    deadline: Option<Instant>,
+    checks: &mut CheckPlan,
+    stopped: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let start_it = device.iteration();
+    let mut synced_at = start_it;
+    let mut last_sync = Instant::now();
+    let mut queued = 0u32;
+    while device.iteration() < last && !stopped() {
+        device.iterate()?;
+        *gap = None;
+        queued += 1;
+        let it = device.iteration();
+        let at_last = it >= last;
+        if goal.percent > 0.0 && checks.due(it) {
+            let e = device.exploitability(solver)?;
+            *gap = Some(e);
+            queued = 0;
+            let percent = e / pot * 100.0;
+            if percent <= goal.percent {
+                break;
+            }
+            checks.measured(it, percent);
+        } else if queued >= QUEUED_ROUNDS
+            || (!at_last
+                && deadline.is_some_and(|end| {
+                    end.saturating_duration_since(Instant::now()) <= TIGHT_DEADLINE
+                }))
+        {
+            device.synchronize()?;
+            queued = 0;
+        }
+        if !at_last && last_sync.elapsed() >= CHECKPOINT_EVERY {
+            device.sync_to_cpu(solver)?;
+            synced_at = it;
+            last_sync = Instant::now();
+            queued = 0;
+        }
+    }
+    if device.iteration() > start_it {
+        if gap.is_none() {
+            *gap = Some(device.exploitability(solver)?);
+        }
+        if device.iteration() > synced_at {
+            device.sync_to_cpu(solver)?;
+        }
+    }
+    Ok(())
+}
+
+/// Run `device` and, on any mid-solve error, reset `gap` and `checks` to the
+/// host solver's last coherent checkpoint so CPU carries on without ever
+/// downloading half-iterated or torn device state.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+fn run_offload_or_fallback(
+    device: &mut impl OffloadDevice,
+    solver: &mut Solver,
+    gap: &mut Option<f64>,
+    pot: f64,
+    goal: &Goal,
+    last: u32,
+    deadline: Option<Instant>,
+    checks: &mut CheckPlan,
+    stopped: &impl Fn() -> bool,
+) -> Offload {
+    let solved = run_offload(
+        device, solver, gap, pot, goal, last, deadline, checks, stopped,
+    );
+    let Err(why) = solved else {
+        return Offload::Done;
+    };
+    eprintln!("  the graphics card failed, going on with the processor: {why}");
+    *gap = None;
+    *checks = CheckPlan::postflop(solver.iteration, goal.percent);
+    Offload::Fallback
+}
+
+/// The tree in hand.
+struct Game {
+    solver: Solver,
+    /// Its exploitability in chips, if measured since the play last changed.
+    gap: Option<f64>,
+}
+
+impl Game {
+    fn pot(&self) -> f64 {
+        self.solver.spot.tree.config.starting_pot
+    }
+
+    fn solve(&mut self, goal: &Goal, stop: &AtomicBool) {
+        let pot = self.pot();
+        if self.solver.locks_moved() {
+            // the averages answer the game before the lock (`warm.rs`)
+            self.solver.restart_after_locks(self.solver.iteration);
+        }
+        let deadline = Cell::new(goal.time.and_then(|t| Instant::now().checked_add(t)));
+        let last = (goal.rounds).map_or(u32::MAX, |n| self.solver.iteration.saturating_add(n));
+        let mut checks = CheckPlan::postflop(self.solver.iteration, goal.percent);
+        let asked = || stop.load(Ordering::Relaxed);
+        let stopped = || asked() || deadline.get().is_some_and(|end| Instant::now() >= end);
+        if self.solver.iteration >= last || stopped() {
+            return;
+        }
+        #[cfg(feature = "gpu")]
+        if self.try_gpu(goal, pot, last, &deadline, &mut checks, &asked, &stopped) == Offload::Done
+        {
+            return;
+        }
+        self.solve_cpu(goal, pot, last, &mut checks, &stopped);
+    }
+
+    /// `asked`: `stop` was called; `stopped`: that, or the time is up.
+    #[cfg(feature = "gpu")]
+    #[allow(clippy::too_many_arguments)]
+    fn try_gpu(
+        &mut self,
+        goal: &Goal,
+        pot: f64,
+        last: u32,
+        deadline: &Cell<Option<Instant>>,
+        checks: &mut CheckPlan,
+        asked: &impl Fn() -> bool,
+        stopped: &impl Fn() -> bool,
+    ) -> Offload {
+        if self.solver.algo == Algorithm::PcfrPlus {
+            return Offload::Fallback;
+        }
+        match gpu_mode() {
+            GpuMode::Off => return Offload::Fallback,
+            GpuMode::Auto if !worth_gpu(&self.solver, goal) => return Offload::Fallback,
+            GpuMode::Auto | GpuMode::Force => {}
+        }
+        // Check for a usable card before waiting on another process's turn.
+        if crate::gpu::vram_info_mb().is_none() {
+            return Offload::Fallback;
+        }
+        // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
+        let waiting = Instant::now();
+        let Some(_turn) = crate::gpu_turn::take_until(asked) else {
+            return Offload::Done;
+        };
+        // a time limit is for solving: a solve that waited longer than that for
+        // the card would answer without a single round
+        deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
+        if stopped() {
+            return Offload::Done;
+        }
+        let Some((free_mb, total_mb)) = crate::gpu::vram_info_mb() else {
+            return Offload::Fallback;
+        };
+        let budget = gpu_budget_bytes(free_mb, total_mb);
+        let mut gpu = match crate::gpu::GpuSolver::new_auto(&self.solver, budget) {
+            Ok(gpu) => gpu,
+            Err(why) => {
+                eprintln!("  solving on the processor, not the graphics card: {why}");
+                return Offload::Fallback;
+            }
+        };
+        if stopped() {
+            return Offload::Done;
+        }
+        run_offload_or_fallback(
+            &mut gpu,
+            &mut self.solver,
+            &mut self.gap,
+            pot,
+            goal,
+            last,
+            deadline.get(),
+            checks,
+            stopped,
+        )
+    }
+
+    fn solve_cpu(
+        &mut self,
+        goal: &Goal,
+        pot: f64,
+        last: u32,
+        checks: &mut CheckPlan,
+        stopped: &impl Fn() -> bool,
+    ) {
+        let solver = &mut self.solver;
+        while solver.iteration < last && !stopped() {
+            solver.iterate();
+            self.gap = None;
+            if goal.percent > 0.0 && checks.due(solver.iteration) {
+                let gap = solver.exploitability();
+                self.gap = Some(gap);
+                let percent = gap / pot * 100.0;
+                if percent <= goal.percent {
+                    break;
+                }
+                checks.measured(solver.iteration, percent);
+            }
+        }
+    }
+
+    /// How far the solve is.
+    fn progress(&mut self) -> Vec<String> {
+        let gap = *(self.gap).get_or_insert_with(|| self.solver.exploitability());
+        vec![
+            format!("iteration: {}", self.solver.iteration),
+            format!("exploit_chips: {gap}"),
+            format!("exploit_pct: {}", gap / self.pot() * 100.0),
+        ]
+    }
+
+    fn size(&self) -> Vec<String> {
+        vec![
+            format!("nodes: {}", self.solver.spot.tree.nodes.len()),
+            format!("arena_mb: {:.3}", self.solver.arena_bytes() as f64 / 1e6),
+        ]
+    }
+}
+
+/// A solve under way.
+struct Run {
+    worker: JoinHandle<Game>,
+    stop: Arc<AtomicBool>,
+    /// Only `stop` ends it.
+    endless: bool,
+}
+
+/// A conversation with a script: its settings, its tree and its solve.
+pub struct UpiSession {
+    settings: Settings,
+    /// The tree, unless there is none or `run` has it.
+    game: Option<Game>,
+    run: Option<Run>,
+    /// Why there is no tree although one was built: its solve crashed.
+    lost: Option<String>,
+    /// The threads the script asked for; none for the program's own.
+    pool: Option<Arc<ThreadPool>>,
+    end: String,
+    over: bool,
+}
+
+impl UpiSession {
+    pub fn new(options: UpiOptions) -> UpiSession {
+        UpiSession {
+            settings: Settings {
+                board: None,
+                pot: None,
+                stack: None,
+                ranges: [None, None],
+                tree: TreeConfig::default(),
+                accuracy: Accuracy::Percent(0.3),
+                storage: options.storage,
+                algo: options.algo,
+                use_isomorphism: options.use_isomorphism,
+            },
+            game: None,
+            run: None,
+            lost: None,
+            pool: None,
+            end: "END".to_string(),
+            over: false,
+        }
+    }
+
+    /// Answer `input` line by line until it ends or says `exit`. A solve that
+    /// is still running then is stopped.
+    pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+        let mut line = Vec::new();
+        let res = (|| -> io::Result<()> {
+            while !self.over {
+                line.clear();
+                if input.read_until(b'\n', &mut line)? == 0 {
+                    break;
+                }
+                // not `lines()`: that ends the session at the first stray byte
+                self.execute(&String::from_utf8_lossy(&line), &mut output)?;
+            }
+            Ok(())
+        })();
+        self.halt();
+        res
+    }
+
+    /// Answer one line; blank lines and `#` comments get no answer. False once
+    /// the session is over.
+    pub fn execute(&mut self, line: &str, output: &mut impl Write) -> io::Result<bool> {
+        // some editors and shells start a text with a byte order mark
+        let line = line.trim_start_matches('\u{feff}').trim();
+        if !line.is_empty() && !line.starts_with('#') {
+            let (name, args) = cut(line);
+            let mut reply = match self.answer(name, args) {
+                Ok(lines) => lines,
+                Err(reason) => vec![format!("ERROR: {}", reason.replace(['\r', '\n'], " "))],
+            };
+            reply.push(self.end.clone());
+            output.write_all((reply.join("\n") + "\n").as_bytes())?;
+            output.flush()?;
+        }
+        Ok(!self.over)
+    }
+
+    fn answer(&mut self, name: &str, args: &str) -> Result<Vec<String>, String> {
+        let known = (COMMANDS.iter()).find(|c| c.0.eq_ignore_ascii_case(name));
+        let Some(&(name, usage, while_running, handler)) = known else {
+            return Err(format!("unknown command {name:?}"));
+        };
+        // a solve that ended by itself gives the tree back
+        if self.run.as_ref().is_some_and(|r| r.worker.is_finished()) {
+            self.join();
+        }
+        if self.run.is_some() && !while_running {
+            return Err(RUNNING.to_string());
+        }
+        let reply = match usage.is_empty() && !args.is_empty() {
+            true => Ok(Err(Wrong::Usage)),
+            false => catch_unwind(AssertUnwindSafe(|| handler(self, args))),
+        };
+        match reply {
+            Ok(Ok(mut lines)) => {
+                if !name.starts_with("show_") && !name.starts_with("calc_") {
+                    lines.push(format!("{name} ok!"));
+                }
+                Ok(lines)
+            }
+            Ok(Err(Wrong::Usage)) => Err(format!("usage: {name} {usage}").trim_end().to_string()),
+            Ok(Err(Wrong::Reason(reason))) => Err(reason),
+            Err(panic) => Err(format!("internal error: {}", panic_text(&*panic))),
+        }
+    }
+
+    // -- the session -------------------------------------------------------
+
+    fn set_end_string(&mut self, args: &str) -> Reply {
+        if args.is_empty() {
+            return Err(Wrong::Usage);
+        }
+        self.end = args.to_string();
+        Ok(vec![])
+    }
+
+    /// The settings as commands, which build the same tree again, and as
+    /// comments what no command can set.
+    fn show_metadata(&mut self, _: &str) -> Reply {
+        let mut out = vec![format!("# {}", version())];
+        out.push(match (&self.run, &self.game) {
+            (Some(_), _) => "# solving".to_string(),
+            (None, None) => format!("# {}", self.lost.as_deref().unwrap_or("no tree")),
+            (None, Some(game)) => format!(
+                "# tree: {}, {}, iteration: {}, locks: {}",
+                cards_to_string(&game.solver.spot.board),
+                game.size().join(", "),
+                game.solver.iteration,
+                game.solver.locks.len()
+            ),
+        });
+        let tree = &self.settings.tree;
+        for (there, what) in [
+            (tree.icm.is_some(), "tournament prizes"),
+            (tree.side_gains.is_some(), "a side game"),
+            (tree.seven_deuce.is_some(), "the seven-deuce prize"),
+            (tree.add_allin, "all-in beside every bet and raise"),
+        ] {
+            if there {
+                out.push(format!("# from the loaded save: {what}"));
+            }
+        }
+        let iso_off = !self.settings.use_isomorphism
+            || self
+                .game
+                .as_ref()
+                .is_some_and(|g| !g.solver.use_isomorphism);
+        if iso_off {
+            out.push("# suit isomorphism: off".to_string());
+        }
+        out.extend(self.settings.commands());
+        if let Some(pool) = &self.pool {
+            out.push(format!("set_threads {}", pool.current_num_threads()));
+        }
+        Ok(out)
+    }
+
+    fn exit(&mut self, _: &str) -> Reply {
+        self.halt();
+        self.over = true;
+        Ok(vec![])
+    }
+
+    // -- the spot ----------------------------------------------------------
+
+    fn set_board(&mut self, args: &str) -> Reply {
+        let cards = parse_cards(unquoted(args))?;
+        if !(3..=5).contains(&cards.len()) {
+            return Err(format!("a board has 3 to 5 cards, not {}", cards.len()).into());
+        }
+        self.settings.board = Some(cards);
+        Ok(vec![])
+    }
+
+    /// A tree starts with nobody facing a bet: what the players have put in is
+    /// pot like the dead money, also when one put in more. The reply says so.
+    fn set_pot(&mut self, args: &str) -> Reply {
+        let pot = match chips(args)?[..] {
+            [pot] => pot,
+            [oop, ip, dead] => round(oop + ip + dead),
+            _ => return Err(Wrong::Usage),
+        };
+        self.settings.pot = Some(above_zero(pot, "the pot")?);
+        Ok(vec![format!("pot: {pot}")])
+    }
+
+    fn set_eff_stack(&mut self, args: &str) -> Reply {
+        let [stack] = chips(args)?[..] else {
+            return Err(Wrong::Usage);
+        };
+        self.settings.stack = Some(above_zero(stack, "the stack")?);
+        Ok(vec![])
+    }
+
+    fn set_range(&mut self, args: &str) -> Reply {
+        let (who, range) = cut(args);
+        let p = player(who)?;
+        self.settings.ranges[p] = Some(range_text(unquoted(range))?);
+        Ok(vec![])
+    }
+
+    fn set_bet_sizes(&mut self, args: &str) -> Reply {
+        let words: Vec<String> = (args.split([' ', '\t', ',', ';']))
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let [who, street, kind, sizes @ ..] = &words[..] else {
+            return Err(Wrong::Usage);
+        };
+        let p = player(who)?;
+        let s = (STREETS.iter().position(|name| name == street)).ok_or(Wrong::Usage)?;
+        if sizes.is_empty() || !["bet", "raise", "donk"].contains(&kind.as_str()) {
+            return Err(Wrong::Usage);
+        }
+        if kind == "donk" && !can_donk(p, s) {
+            return Err("only OOP can donk, on the turn and the river".into());
+        }
+        let sizes = match sizes {
+            [none] if none == "none" => Vec::new(),
+            // sizes are in percent of the pot, with at most one trailing '%'
+            _ => {
+                let mut cleaned = Vec::with_capacity(sizes.len());
+                for token in sizes {
+                    if let Some(num) = token.strip_suffix('%') {
+                        if num.is_empty() || number(num).is_err() {
+                            return Err(format!("invalid bet size {token:?}").into());
+                        }
+                        cleaned.push(num.to_string());
+                    } else if token.contains('%') {
+                        return Err(format!("invalid bet size {token:?}").into());
+                    } else {
+                        cleaned.push(token.clone());
+                    }
+                }
+                let parsed = parse_sizes(&cleaned.join(" "))?;
+                if parsed.is_empty() {
+                    return Err(Wrong::Usage);
+                }
+                if kind != "raise" && parsed.iter().any(|s| matches!(s, BetSize::PrevMult(_))) {
+                    return Err("multiplier sizes (like 2x) are only for raises".into());
+                }
+                parsed
+            }
+        };
+        let tree = &mut self.settings.tree;
+        let sizing = &mut [&mut tree.oop, &mut tree.ip][p][s];
+        match kind.as_str() {
+            "bet" => sizing.bet = sizes,
+            "raise" => sizing.raise = sizes,
+            _ => sizing.donk = sizes,
+        }
+        Ok(vec![])
+    }
+
+    fn set_max_raises(&mut self, args: &str) -> Reply {
+        let raises = args.parse::<u8>();
+        self.settings.tree.max_raises =
+            raises.map_err(|_| format!("a street has 0 to 255 raises, not {args:?}"))?;
+        Ok(vec![])
+    }
+
+    fn set_allin_threshold(&mut self, args: &str) -> Reply {
+        let x = share(args)?;
+        if !(x > 0.0 && x <= 1.0) {
+            return Err("the all-in threshold is above 0% and at most 100% of the stack".into());
+        }
+        self.settings.tree.allin_threshold = x;
+        Ok(vec![format!("allin_threshold_pct: {}", round(x * 100.0))])
+    }
+
+    fn set_rake(&mut self, args: &str) -> Reply {
+        let (rake, cap) = cut(args);
+        let [cap] = chips(cap)?[..] else {
+            return Err(Wrong::Usage);
+        };
+        let rake = share(rake)?;
+        if !(0.0..1.0).contains(&rake) {
+            return Err("the rake is 0% to below 100% of the pot; 1% needs its % sign".into());
+        }
+        self.settings.tree.rake_pct = rake;
+        self.settings.tree.rake_cap = cap;
+        let cap = (cap > 0.0).then(|| cap.to_string());
+        Ok(vec![
+            format!("rake_pct: {}", round(rake * 100.0)),
+            format!("rake_cap: {}", cap.as_deref().unwrap_or("none")),
+        ])
+    }
+
+    fn set_algorithm(&mut self, args: &str) -> Reply {
+        self.settings.algo = Algorithm::parse(args)?;
+        Ok(vec![])
+    }
+
+    fn set_accuracy(&mut self, args: &str) -> Reply {
+        let text = args.to_ascii_lowercase();
+        let (number, percent) = match text.strip_suffix('%') {
+            Some(number) => (number, true),
+            None => (text.strip_suffix("chips").unwrap_or(&text), false),
+        };
+        let [x] = chips(number)?[..] else {
+            return Err(Wrong::Usage);
+        };
+        let (accuracy, unit) = match percent {
+            true => (Accuracy::Percent(x), "pct"),
+            false => (Accuracy::Chips(x), "chips"),
+        };
+        self.settings.accuracy = accuracy;
+        Ok(vec![format!("accuracy_{unit}: {x}")])
+    }
+
+    /// Threads the processor cannot run at once only get in each other's way: on
+    /// 4 processors 512 of them took fifty times as long as 4. So no more are
+    /// taken than it can, and the reply says how many there are.
+    fn set_threads(&mut self, args: &str) -> Reply {
+        let asked = args.parse::<usize>();
+        let asked = asked.map_err(|_| format!("{args:?} is not a number of threads"))?;
+        let most = available_parallelism().map_or_else(|_| current_num_threads(), NonZero::get);
+        self.pool = match asked.min(most) {
+            0 => None,
+            n => {
+                let pool = ThreadPoolBuilder::new().num_threads(n).build();
+                Some(Arc::new(pool.map_err(|e| e.to_string())?))
+            }
+        };
+        let threads = on(&self.pool, current_num_threads);
+        Ok(vec![format!("threads: {threads}")])
+    }
+
+    fn set_storage(&mut self, args: &str) -> Reply {
+        self.settings.storage = match args.to_ascii_lowercase().as_str() {
+            "i16" | "compressed" => Storage::Compressed,
+            "f32" => Storage::F32,
+            _ => return Err(Wrong::Usage),
+        };
+        Ok(vec![])
+    }
+
+    // -- the tree ----------------------------------------------------------
+
+    fn build_tree(&mut self, _: &str) -> Reply {
+        let config = self.settings.spot()?;
+        let (storage, algo) = (self.settings.storage, self.settings.algo);
+        // checked before the old tree goes: a tree that is refused costs nothing
+        let old = self.game.as_ref().map_or(0, |g| g.solver.arena_bytes());
+        let cap = memory_cap(old);
+        let spot = on(&self.pool, || {
+            let most = node_budget(cap, &config, storage);
+            let spot = Spot::new_with_limit(config, Some(most))?;
+            check_room(&spot, storage, algo, 0, cap)?;
+            Ok::<_, String>(spot)
+        })?;
+        self.free_tree("")?;
+        let mut solver = Solver::with_storage(Arc::new(spot), storage);
+        solver.algo = algo;
+        solver.use_isomorphism = self.settings.use_isomorphism;
+        Ok(self.game.insert(Game { solver, gap: None }).size())
+    }
+
+    fn free_tree(&mut self, _: &str) -> Reply {
+        self.game = None;
+        self.lost = None;
+        Ok(vec![])
+    }
+
+    fn dump_tree(&mut self, args: &str) -> Reply {
+        let (path, kind) = file_path(args)?;
+        let full = match kind.to_ascii_lowercase().as_str() {
+            "" | "small" => false,
+            "full" => true,
+            _ => {
+                return Err(
+                    format!("after the path comes small or full, not {kind:?}; {SPACES}").into(),
+                )
+            }
+        };
+        self.with_game(|game| {
+            let percent = game.gap.map(|gap| gap / game.pot() * 100.0);
+            match full {
+                true => game.solver.save(path),
+                false => game.solver.save_small(path, percent),
+            }
+            .map_err(|e| format!("cannot save {path}: {e}"))
+        })?;
+        Ok(vec![])
+    }
+
+    fn load_tree(&mut self, args: &str) -> Reply {
+        let (path, more) = file_path(args)?;
+        if !more.is_empty() {
+            return Err(SPACES.into());
+        }
+        let storage = self.settings.storage;
+        // the tree in hand stays until the new one is there
+        let solver = on(&self.pool, || {
+            check_room_for_save(path, storage)?;
+            Solver::load_with_storage(path, storage)
+        })
+        .map_err(|e| format!("cannot load {path}: {e}"))?;
+        self.settings.adopt(&solver);
+        self.lost = None;
+        let game = self.game.insert(Game { solver, gap: None });
+        let mut out = game.size();
+        out.push(format!("iteration: {}", game.solver.iteration));
+        Ok(out)
+    }
+
+    /// Work on the tree, on the threads the script asked for.
+    fn with_game<R: Send>(
+        &mut self,
+        work: impl FnOnce(&mut Game) -> Result<R, String> + Send,
+    ) -> Result<R, String> {
+        let Some(game) = &mut self.game else {
+            return Err(self.lost.as_deref().unwrap_or(NO_TREE).to_string());
+        };
+        on(&self.pool, || work(game))
+    }
+
+    // -- the solve ---------------------------------------------------------
+
+    fn go(&mut self, args: &str) -> Reply {
+        let goal = self.goal(args)?;
+        self.start(goal)
+    }
+
+    fn solve_sync(&mut self, args: &str) -> Reply {
+        let goal = self.goal(args)?;
+        if goal.is_endless() {
+            return Err(ENDLESS.into());
+        }
+        self.start(goal)?;
+        self.wait_for_solver("")
+    }
+
+    fn stop(&mut self, _: &str) -> Reply {
+        self.halt();
+        Ok(self.with_game(|game| Ok(game.progress()))?)
+    }
+
+    fn wait_for_solver(&mut self, _: &str) -> Reply {
+        if self.run.as_ref().is_some_and(|r| r.endless) {
+            return Err(format!("{ENDLESS}; call stop").into());
+        }
+        self.join();
+        Ok(self.with_game(|game| Ok(game.progress()))?)
+    }
+
+    /// `[<n> [unit]]` and the accuracy asked for.
+    fn goal(&mut self, args: &str) -> Result<Goal, Wrong> {
+        let pot = self.with_game(|game| Ok(game.pot()))?;
+        let mut goal = Goal {
+            percent: match self.settings.accuracy {
+                Accuracy::Percent(x) => x,
+                Accuracy::Chips(x) => x / pot * 100.0,
+            },
+            rounds: None,
+            time: None,
+        };
+        let (n, unit) = cut(args);
+        if n.is_empty() {
+            return Ok(goal);
+        }
+        let seconds = match unit.to_ascii_lowercase().as_str() {
+            "" | "iterations" | "steps" => {
+                let rounds = n.parse::<u32>().ok().filter(|n| *n > 0);
+                let whole = || format!("{n:?} is not a whole number from 1 to {}", u32::MAX);
+                goal.rounds = Some(rounds.ok_or_else(whole)?);
+                return Ok(goal);
+            }
+            "seconds" => 1.0,
+            "minutes" => 60.0,
+            _ => return Err(Wrong::Usage),
+        };
+        let time = Duration::try_from_secs_f64(above_zero(number(n)?, "the time")? * seconds);
+        goal.time = Some(time.map_err(|e| e.to_string())?);
+        Ok(goal)
+    }
+
+    fn start(&mut self, goal: Goal) -> Reply {
+        let algo = self.settings.algo;
+        self.with_game(|game| {
+            // these come with the first round, so no build has counted them
+            // if the algorithm was changed since
+            let solver = &mut game.solver;
+            let more = solver.spot.pred_bytes_for(solver.storage, algo) as f64;
+            let exceed = if solver.has_preds() {
+                false
+            } else if let Some(cap) = manual_memory_cap() {
+                (solver.arena_bytes() + solver.spot.tree_bytes()) as f64 + more > cap
+            } else {
+                more > memory_cap(0)
+            };
+            if exceed {
+                return Err(format!(
+                    "{} needs {:.1} MB more than there is",
+                    algo.name(),
+                    more / 1e6
+                ));
+            }
+            solver.algo = algo;
+            Ok(())
+        })?;
+        let mut game = self.game.take().ok_or(NO_TREE)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let endless = goal.is_endless();
+        let (pool, stopped) = (self.pool.clone(), stop.clone());
+        let worker = std::thread::spawn(move || {
+            on(&pool, || game.solve(&goal, &stopped));
+            game
+        });
+        self.run = Some(Run {
+            worker,
+            stop,
+            endless,
+        });
+        Ok(vec![])
+    }
+
+    /// Wait for the solve to end, if there is one, and take the tree back.
+    fn join(&mut self) {
+        if let Some(run) = self.run.take() {
+            match run.worker.join() {
+                Ok(game) => self.game = Some(game),
+                Err(panic) => {
+                    let why = panic_text(&*panic);
+                    self.lost = Some(format!("the solve crashed and its tree is gone: {why}"));
+                }
+            }
+        }
+    }
+
+    /// End the solve after the round it is in.
+    fn halt(&mut self) {
+        if let Some(run) = &self.run {
+            run.stop.store(true, Ordering::Relaxed);
+        }
+        self.join();
+    }
+
+    // -- a node ------------------------------------------------------------
+
+    /// Work at the node `id` names. The runouts the solver left out because
+    /// their suits mirror another one are filled in.
+    fn at<R: Send>(
+        &mut self,
+        id: &str,
+        work: impl FnOnce(&mut Game, &Place) -> Result<R, String> + Send,
+    ) -> Result<R, Wrong> {
+        if id.is_empty() || id.contains(char::is_whitespace) {
+            return Err(Wrong::Usage);
+        }
+        Ok(self.with_game(|game| {
+            game.solver.ensure_symmetric();
+            let place = Place::find(&game.solver, id)?;
+            work(game, &place)
+        })?)
+    }
+
+    fn show_node(&mut self, args: &str) -> Reply {
+        self.at(args, |game, place| Ok(place.describe(&game.solver)))
+    }
+
+    fn show_children(&mut self, args: &str) -> Reply {
+        self.at(args, |game, place| {
+            let mut out = Vec::new();
+            for (i, way) in place.ways(&game.solver).into_iter().enumerate() {
+                out.push(format!("child {i}: {}", way.label));
+                out.extend(place.after(way).describe(&game.solver));
+            }
+            Ok(out)
+        })
+    }
+
+    fn show_strategy(&mut self, args: &str) -> Reply {
+        self.at(args, |game, place| {
+            let spot = &game.solver.spot;
+            let node = &spot.tree.nodes[place.node as usize];
+            if node.kind != KIND_ACTION {
+                return Err(format!("nobody acts at {}", place.id));
+            }
+            let hands = &spot.hands[node.player as usize];
+            let play = game.solver.average_strategy(place.node, node);
+            Ok((play.chunks(hands.len()))
+                .map(|action| place.row(hands, 0.0, |i| action[i]))
+                .collect())
+        })
+    }
+
+    fn show_range(&mut self, args: &str) -> Reply {
+        let (who, id) = cut(args);
+        let p = player(who)?;
+        self.at(id, |game, place| {
+            let reach = &game.solver.walk_path(&place.path)?.reach[p];
+            Ok(vec![
+                place.row(&game.solver.spot.hands[p], 0.0, |i| reach[i])
+            ])
+        })
+    }
+
+    /// Three rows: EV, how much of the other range each hand meets, equity.
+    fn calc_ev(&mut self, args: &str) -> Reply {
+        let (who, id) = cut(args);
+        let p = player(who)?;
+        self.at(id, |game, place| {
+            let view = &game.solver.node_view(&place.path)?.players[p].hands;
+            let row = |none: f32, value: fn(&HandView) -> f32| {
+                place.row(&game.solver.spot.hands[p], none, |i| value(&view[i]))
+            };
+            Ok(vec![
+                row(f32::NAN, |h| h.ev.unwrap_or(f32::NAN)),
+                row(0.0, |h| h.valid),
+                row(f32::NAN, |h| h.eq.unwrap_or(f32::NAN)),
+            ])
+        })
+    }
+
+    fn calc_results(&mut self, _: &str) -> Reply {
+        self.at("r:0", |game, place| {
+            let view = game.solver.node_view(&place.path)?;
+            let mut out = Vec::new();
+            for (who, side) in PLAYERS.iter().zip(&view.players) {
+                // by reach x valid, or the two do not add up to the pot
+                let (mut sum, mut mass) = (0f64, 0f64);
+                for hand in &side.hands {
+                    if let Some(ev) = hand.ev {
+                        let weight = hand.reach as f64 * hand.valid as f64;
+                        sum += ev as f64 * weight;
+                        mass += weight;
+                    }
+                }
+                out.push(format!("{who} EV: {}", sum / mass));
+            }
+            out.extend(game.progress());
+            Ok(out)
+        })
+    }
+
+    // -- locks -------------------------------------------------------------
+
+    fn lock_node(&mut self, args: &str) -> Reply {
+        let (id, freqs) = cut(args);
+        let freqs = numbers::<f32>(freqs)?;
+        self.lock(id, |game, place| {
+            Ok(if !freqs.is_empty() {
+                Some(LockMode::Range { freqs })
+            } else if place.is_locked(&game.solver) {
+                None // as it is: `set_strategy` before `lock_node` is an old habit
+            } else {
+                Some(LockMode::Freeze)
+            })
+        })
+    }
+
+    fn set_strategy(&mut self, args: &str) -> Reply {
+        let (id, play) = cut(args);
+        if play.is_empty() {
+            return Err(Wrong::Usage);
+        }
+        self.lock(id, |game, place| {
+            let edits = place.read_play(&game.solver, play)?;
+            Ok(Some(LockMode::Hands { edits }))
+        })
+    }
+
+    /// Lock a node (None: leave it as it is) and say how often the whole range
+    /// takes each action now.
+    fn lock(
+        &mut self,
+        id: &str,
+        mode: impl FnOnce(&Game, &Place) -> Result<Option<LockMode>, String> + Send,
+    ) -> Reply {
+        self.at(id, |game, place| {
+            if let Some(mode) = mode(game, place)? {
+                let label = game.solver.path_description(&place.path)?;
+                game.solver.lock_node(&place.path, mode, label)?;
+                game.solver.ensure_symmetric();
+                game.gap = None;
+            }
+            let (_, mut shares) = game.solver.action_shares(&place.path, &[])?;
+            if shares.is_empty() {
+                let node = &game.solver.spot.tree.nodes[place.node as usize];
+                if node.kind == KIND_ACTION {
+                    let (p, na) = (node.player as usize, node.num_children as usize);
+                    let hands = &game.solver.spot.hands[p];
+                    let nh = hands.len();
+                    let sigma = game.solver.average_strategy(place.node, node);
+                    let (mut sums, mut total) = (vec![0f64; na], 0f64);
+                    for (i, h) in hands.iter().enumerate() {
+                        if !place.can_hold(h) {
+                            continue;
+                        }
+                        let w = game.solver.spot.weights[p][i] as f64;
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        total += w;
+                        for (a, sum) in sums.iter_mut().enumerate() {
+                            *sum += w * sigma[a * nh + i] as f64;
+                        }
+                    }
+                    if total > 1e-12 {
+                        for sum in &mut sums {
+                            *sum /= total;
+                        }
+                        shares = sums;
+                    }
+                }
+            }
+            let shares: Vec<String> = shares.iter().map(|x| round(*x).to_string()).collect();
+            Ok(vec![format!("frequencies: {}", shares.join(" "))])
+        })
+    }
+
+    fn unlock_node(&mut self, args: &str) -> Reply {
+        self.at(args, |game, place| {
+            let removed = game.solver.unlock_node(&place.path)?;
+            game.gap = game.gap.filter(|_| !removed);
+            Ok(vec![format!("removed: {}", removed as usize)])
+        })
+    }
+
+    fn clear_locks(&mut self, _: &str) -> Reply {
+        Ok(self.with_game(|game| {
+            let removed = game.solver.clear_all_locks();
+            game.gap = game.gap.filter(|_| removed == 0);
+            Ok(vec![format!("removed: {removed}")])
+        })?)
+    }
+}
+
+impl Drop for UpiSession {
+    fn drop(&mut self) {
+        self.halt();
+    }
+}
+
+/// A node, found by its id: `r:0`, then a step for each action and card on the
+/// way there.
+struct Place {
+    id: String,
+    path: Vec<PathStep>,
+    node: u32,
+    dealt: Dealt,
+}
+
+/// One way on from a node.
+struct Way {
+    step: PathStep,
+    /// The step as an id has it: `f`, `c`, `b50`, `9d`.
+    word: String,
+    /// The same for people: `Bet 50 (50%)`.
+    label: String,
+    node: u32,
+}
+
+impl Place {
+    fn find(solver: &Solver, id: &str) -> Result<Place, String> {
+        let mut words = id.split(':').peekable();
+        if words.next_if(|w| w.eq_ignore_ascii_case("r")).is_none() {
+            return Err(format!("a node id starts with r:0, not with {id:?}"));
+        }
+        words.next_if_eq(&"0");
+        let mut place = Place {
+            id: "r:0".to_string(),
+            path: Vec::new(),
+            node: 0,
+            dealt: Dealt::default(),
+        };
+        for word in words {
+            let mut ways = place.ways(solver);
+            let Some(i) = pick(&ways, word) else {
+                let choices: Vec<String> = match ways.first().map(|w| &w.step) {
+                    None => return Err(format!("the hand is over at {}", place.id)),
+                    Some(PathStep::Card { card }) => vec![format!("a card, like {card}")],
+                    Some(_) => (ways.iter())
+                        .map(|w| format!("{} ({})", w.word, w.label))
+                        .collect(),
+                };
+                let choices = choices.join(", ");
+                return Err(format!("no {word:?} at {}, only {choices}", place.id));
+            };
+            place = place.after(ways.swap_remove(i));
+        }
+        Ok(place)
+    }
+
+    fn ways(&self, solver: &Solver) -> Vec<Way> {
+        let tree = &solver.spot.tree;
+        let node = &tree.nodes[self.node as usize];
+        let child = |i: usize| tree.children[node.children_start as usize + i];
+        match node.kind {
+            KIND_ACTION => (solver.action_views(self.node).into_iter().enumerate())
+                .map(|(index, action)| {
+                    let next = child(index);
+                    let put = tree.nodes[next as usize].put[node.player as usize];
+                    Way {
+                        step: PathStep::Action { index },
+                        word: match action.kind.as_str() {
+                            "fold" => "f".to_string(),
+                            "check" | "call" => "c".to_string(),
+                            // all the player has put in since the root
+                            _ => format!("b{}", round(put - tree.config.starting_pot / 2.0)),
+                        },
+                        label: action.label,
+                        node: next,
+                    }
+                })
+                .collect(),
+            KIND_CHANCE => (0..NUM_CARDS as Card)
+                .filter(|&c| child(c as usize) != SENTINEL && !self.dealt.contains(c))
+                .map(|c| {
+                    let card = card_to_string(c);
+                    Way {
+                        step: PathStep::Card { card: card.clone() },
+                        word: card.clone(),
+                        label: card,
+                        node: child(c as usize),
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn after(&self, way: Way) -> Place {
+        let mut path = self.path.clone();
+        let dealt = match &way.step {
+            PathStep::Card { card } => {
+                card_from_str(card).map_or(self.dealt, |c| self.dealt.push(c))
+            }
+            PathStep::Action { .. } => self.dealt,
+        };
+        path.push(way.step);
+        Place {
+            id: format!("{}:{}", self.id, way.word),
+            path,
+            node: way.node,
+            dealt,
+        }
+    }
+
+    fn is_locked(&self, solver: &Solver) -> bool {
+        // a lock lies on the one runout of its kind that is solved
+        let solved = solver.walk_path(&solver.canonical_path(&self.path));
+        solved.is_ok_and(|w| solver.locks.contains_key(&w.node_idx))
+    }
+
+    /// Six lines: id, kind, board, chips of OOP and IP since the root with the
+    /// pot they started from, number of children, flags.
+    fn describe(&self, solver: &Solver) -> Vec<String> {
+        let spot = &solver.spot;
+        let node = &spot.tree.nodes[self.node as usize];
+        let kind = match (node.kind, node.player) {
+            (KIND_ACTION, 0) => "OOP_DEC",
+            (KIND_ACTION, _) => "IP_DEC",
+            (KIND_CHANCE, _) => "SPLIT_NODE",
+            _ => "END_NODE",
+        };
+        let dealt = &self.dealt.cards[..self.dealt.len as usize];
+        let board: Vec<String> = (spot.board.iter().chain(dealt))
+            .map(|&c| card_to_string(c))
+            .collect();
+        let pot = spot.tree.config.starting_pot;
+        let [oop, ip] = node.put.map(|put| round(put - pot / 2.0));
+        let locked = ["", " locked"][self.is_locked(solver) as usize];
+        vec![
+            self.id.clone(),
+            kind.to_string(),
+            board.join(" "),
+            format!("{oop} {ip} {pot}"),
+            format!("{} children", self.ways(solver).len()),
+            format!("flags:{locked}"),
+        ]
+    }
+
+    /// One number for each of the 1326 combos in the order of `hand_order`;
+    /// `none` for those that are not in the range or hold a dealt card.
+    fn row(&self, hands: &[HandInfo], none: f32, value: impl Fn(usize) -> f32) -> String {
+        let mut all = vec![none; NUM_COMBOS];
+        for (i, hand) in hands.iter().enumerate() {
+            if self.can_hold(hand) {
+                all[combo_index(hand.c1, hand.c2)] = value(i);
+            }
+        }
+        let words: Vec<String> = (all.iter())
+            .map(|x| match x.is_nan() {
+                true => "nan".to_string(),
+                false => (x + 0.0).to_string(), // no -0
+            })
+            .collect();
+        words.join(" ")
+    }
+
+    fn can_hold(&self, hand: &HandInfo) -> bool {
+        !self.dealt.contains(hand.c1) && !self.dealt.contains(hand.c2)
+    }
+
+    /// What `set_strategy` was given for each hand: one frequency per action
+    /// for all of them, a row of 1326 per action, or hands with their own.
+    fn read_play(&self, solver: &Solver, text: &str) -> Result<Vec<HandEdit>, String> {
+        let spot = &solver.spot;
+        let node = &spot.tree.nodes[self.node as usize];
+        if node.kind != KIND_ACTION {
+            return Err(format!("nobody acts at {}", self.id));
+        }
+        let (p, na) = (node.player as usize, node.num_children as usize);
+        let hands = &spot.hands[p];
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut play: Vec<Option<Vec<f32>>> = vec![None; hands.len()];
+        let mut is_rows = false;
+        if words.len() == na {
+            play.fill(Some(numbers(text)?));
+        } else if words.len() == na * NUM_COMBOS && words.iter().all(|w| w.parse::<f32>().is_ok()) {
+            let rows: Vec<f32> = numbers(text)?;
+            for (hand, play) in hands.iter().zip(&mut play) {
+                let combo = combo_index(hand.c1, hand.c2);
+                *play = Some(rows.chunks(NUM_COMBOS).map(|row| row[combo]).collect());
+            }
+            is_rows = true;
+        } else if words.len().is_multiple_of(na + 1)
+            // `99` is a hand too
+            && (number(words[0]).is_err() || Range::parse(words[0]).is_ok())
+        {
+            for group in words.chunks(na + 1) {
+                let named = Range::parse(group[0])?;
+                let freqs: Vec<f32> = numbers(&group[1..].join(" "))?;
+                let mut found = false;
+                for (hand, play) in hands.iter().zip(&mut play) {
+                    if named.weights[combo_index(hand.c1, hand.c2)] > 0.0 && self.can_hold(hand) {
+                        *play = Some(freqs.clone());
+                        found = true;
+                    }
+                }
+                if !found {
+                    return Err(format!("no {} in {}'s range here", group[0], PLAYERS[p]));
+                }
+            }
+        } else {
+            return Err(format!(
+                "expected {na} frequencies, {na} rows of {NUM_COMBOS}, \
+                 or hands with {na} frequencies each; got {} words",
+                words.len()
+            ));
+        }
+        // Validate and normalize every live hand BEFORE mirror averaging so
+        // invalid, negative, all-zero, or opposite unnormalized rows are never
+        // masked by averaging across suit mirrors.
+        for (hand, slot) in hands.iter().zip(&mut play) {
+            if !self.can_hold(hand) {
+                *slot = None;
+                continue;
+            }
+            let Some(freqs) = slot.as_mut() else {
+                continue;
+            };
+            let combo = combo_to_string(hand.c1, hand.c2);
+            if freqs.iter().any(|x| !x.is_finite() || *x < 0.0) {
+                return Err(format!("{combo} has invalid or negative frequency"));
+            }
+            let sum: f64 = freqs.iter().map(|&x| x as f64).sum();
+            if sum <= 1e-9 {
+                return Err(format!("{combo} takes no action at all"));
+            }
+            for x in freqs.iter_mut() {
+                *x = (*x as f64 / sum) as f32;
+            }
+        }
+        if is_rows && solver.use_isomorphism && spot.suit_perms.len() > 1 {
+            self.even_out_mirrors(spot, p, &mut play);
+        }
+        let mut edits = Vec::new();
+        for (hand, play) in hands.iter().zip(play) {
+            let Some(freqs) = play else {
+                continue;
+            };
+            edits.push(HandEdit {
+                combo: combo_to_string(hand.c1, hand.c2),
+                freqs,
+            });
+        }
+        Ok(edits)
+    }
+
+    /// Hands the board's suits make alike must be locked alike, but a solve
+    /// leaves them a little apart. Give such hands their common average, so
+    /// that rows from `show_strategy` can go back in. Hands further apart were
+    /// meant to differ, which `Solver::lock_node` refuses.
+    fn even_out_mirrors(&self, spot: &Spot, p: usize, play: &mut [Option<Vec<f32>>]) {
+        let swaps = spot.perms_fixing(&self.dealt);
+        let given = play.to_vec();
+        for (i, play) in play.iter_mut().enumerate() {
+            let Some(own) = play else { continue };
+            let alike: Vec<&Vec<f32>> = (swaps.iter())
+                .filter_map(|&k| given[spot.hand_perm[p][k][i] as usize].as_ref())
+                .collect();
+            for (a, x) in own.iter_mut().enumerate() {
+                let near = |other: &&Vec<f32>| (other[a] - *x).abs() <= MIRROR_SLACK;
+                if alike.iter().all(near) {
+                    let sum: f64 = alike.iter().map(|other| other[a] as f64).sum();
+                    *x = (sum / alike.len() as f64) as f32;
+                }
+            }
+        }
+    }
+}
+
+/// The way a word of a node id names: by `Way::word`, an action also by its
+/// number (`a0`), a card also with a `c` before it (`c9d`), and a bet that is
+/// not exactly there as the nearest one within `BET_SLACK`.
+fn pick(ways: &[Way], word: &str) -> Option<usize> {
+    let is = |word: &str| ways.iter().position(|w| w.word.eq_ignore_ascii_case(word));
+    let word = word.to_ascii_lowercase();
+    if let Some(i) = is(&word) {
+        return Some(i);
+    }
+    if let PathStep::Card { .. } = ways.first()?.step {
+        return is(word.strip_prefix('c')?);
+    }
+    if let Some(index) = word.strip_prefix('a') {
+        return index.parse().ok().filter(|i| *i < ways.len());
+    }
+    let bet = |word: &str| number(word.strip_prefix('b')?).ok();
+    let wanted = bet(&word)?;
+    (ways.iter().enumerate())
+        .filter_map(|(i, w)| Some((i, (bet(&w.word)? - wanted).abs())))
+        .filter(|(_, off)| *off <= BET_SLACK)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// Do heavy work on the threads the script asked for.
+fn on<R: Send>(pool: &Option<Arc<ThreadPool>>, work: impl FnOnce() -> R + Send) -> R {
+    match pool {
+        Some(pool) => pool.install(work),
+        None => work(),
+    }
+}
+
+fn manual_memory_cap() -> Option<f64> {
+    std::env::var("SOLVER_MEM_MB")
+        .ok()
+        .and_then(|mb| mb.parse::<f64>().ok())
+        .filter(|mb| mb.is_finite() && *mb > 0.0)
+        .map(|mb| mb * 1e6)
+}
+
+/// Bytes a new tree may take, by the server's rule: SOLVER_MEM_MB, or four
+/// fifths of the memory that is free or comes `back` with the old tree.
+fn memory_cap(back: u64) -> f64 {
+    manual_memory_cap().unwrap_or_else(|| {
+        let free = sysmem::avail_mem_mb().map_or(48_000.0, |mb| (mb * 0.8).min(48_000.0));
+        (free + 0.8 * back as f64 / 1e6) * 1e6
+    })
+}
+
+/// Nodes after which a tree is given up while it is being built, because
+/// `check_room` would refuse it: about 100 bytes each, and arenas for the
+/// smaller range at a quarter of what they usually take.
+fn node_budget(cap: f64, config: &SpotConfig, storage: Storage) -> usize {
+    let hands = [&config.range_oop, &config.range_ip]
+        .into_iter()
+        .filter_map(|text| Range::parse(text).ok())
+        .map(|range| range.weights.iter().filter(|w| **w > 0.0).count())
+        .min();
+    let entry = match storage {
+        Storage::F32 => 8.0,
+        Storage::Compressed => 4.0,
+    };
+    // at least two actions on at least a quarter of the nodes
+    let arena = 0.5 * entry * hands.unwrap_or(1) as f64 / 4.0;
+    ((cap / arena.max(100.0)) as usize).max(1000)
+}
+
+fn check_room(
+    spot: &Spot,
+    storage: Storage,
+    algo: Algorithm,
+    more: u64,
+    cap: f64,
+) -> Result<(), String> {
+    let need = (spot.arena_bytes_for_algo(storage, algo) + spot.tree_bytes() + more) as f64;
+    if need > cap {
+        return Err(format!(
+            "the tree is too large: it needs {:.1} MB, there is room for {:.1} MB \
+             (set SOLVER_MEM_MB to override)",
+            need / 1e6,
+            cap / 1e6
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse a save there is no room for before its arenas are allocated. Whether
+/// the file is sound, the loader finds out.
+fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
+    /// The part of a save's header that says how large it gets.
+    #[derive(Deserialize)]
+    struct Header {
+        config: SpotConfig,
+        #[serde(default)]
+        free_villain: Option<usize>,
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut file = io::BufReader::new(file);
+    let mut magic = [0u8; 10];
+    if file.read_exact(&mut magic).is_err() || !known_magic(&magic) {
+        return Err("not a solver save file".to_string());
+    }
+    let mut header = Vec::new();
+    file.read_until(b'\n', &mut header)
+        .map_err(|e| e.to_string())?;
+    let header: Header = serde_json::from_slice(&header).map_err(|e| format!("bad header: {e}"))?;
+    let mut config = header.config;
+    // as the loader takes a save from before this switch
+    (config.tree.carry_aggressor_through_checks).get_or_insert(true);
+    let cap = memory_cap(0);
+    let most = node_budget(cap, &config, storage);
+    let spot = Spot::new_lenient_with_limit(config, Some(most))?;
+    let entry_bytes: u64 = match storage {
+        Storage::F32 => 8,
+        Storage::Compressed => 4,
+    };
+    let free_bytes = header
+        .free_villain
+        .filter(|&v| v < 2)
+        .map_or(0, |v| spot.tree.data_size[v] * entry_bytes);
+    // the loader reads a full save one player at a time, four bytes a number
+    let copy = match is_small(&magic) {
+        true => 0,
+        false => spot.tree.data_size[0].max(spot.tree.data_size[1]) * 4,
+    };
+    check_room(&spot, storage, Algorithm::Dcfr, copy + free_bytes, cap)
+}
+
+/// The app's version: the newest entry of the change log, which alone holds it.
+/// Read when asked and never built in: a new entry must not rebuild the solver.
+fn version() -> String {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../CHANGELOG.md");
+    let log = std::fs::read_to_string(path).unwrap_or_default();
+    let newest = log.lines().find_map(|line| {
+        let (version, _date) = line.strip_prefix("## ")?.split_once(" - ")?;
+        version
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then_some(version)
+    });
+    format!(
+        "GTOpen {}",
+        newest.unwrap_or("(version unknown, no change log)")
+    )
+}
+
+/// The 1326 combos in the order of every row of numbers.
+fn hand_order() -> String {
+    let combos: Vec<String> = (0..NUM_COMBOS)
+        .map(combo_from_index)
+        .map(|(c1, c2)| combo_to_string(c1, c2))
+        .collect();
+    combos.join(" ")
+}
+
+/// A range as the engine's text: from that text, or from 1326 weights in the
+/// order of `hand_order`.
+fn range_text(text: &str) -> Result<String, String> {
+    let weights: Result<Vec<f32>, _> = text.split_whitespace().map(str::parse).collect();
+    let (range, listed) = match weights {
+        Ok(weights) if weights.len() == NUM_COMBOS => {
+            if let Some(w) = weights.iter().find(|w| !(0.0..=1.0).contains(*w)) {
+                return Err(format!("a weight is a number from 0 to 1, not {w}"));
+            }
+            (Range { weights }, true)
+        }
+        // `99 88` is a range, `0 0.5` a list that is too short
+        weights => match (Range::parse(text), weights) {
+            (Ok(range), _) => (range, false),
+            (Err(_), Ok(w)) => {
+                return Err(format!("expected {NUM_COMBOS} weights, got {}", w.len()))
+            }
+            (Err(e), Err(_)) => return Err(e),
+        },
+    };
+    if range.is_empty() {
+        return Err("the range has no hands".to_string());
+    }
+    if !listed {
+        return Ok(text.to_string());
+    }
+    let short = range.to_string_compact();
+    if Range::parse(&short).is_ok_and(|same| same.weights == range.weights) {
+        return Ok(short);
+    }
+    // that rounds weights to three decimals: name every combo with its own
+    let combos: Vec<String> = (range.weights.iter().enumerate())
+        .filter(|(_, w)| **w > 0.0)
+        .map(|(i, w)| {
+            let (c1, c2) = combo_from_index(i);
+            format!("{}:{w}", combo_to_string(c1, c2))
+        })
+        .collect();
+    Ok(combos.join(","))
+}
+
+/// A donk bet leads into the last street's aggressor, so there is none on the
+/// first street and none by the player who acts last.
+fn can_donk(player: usize, street: usize) -> bool {
+    player == 0 && street > 0
+}
+
+fn size_text(size: &BetSize) -> String {
+    match size {
+        BetSize::PotPct(percent) => percent.to_string(),
+        BetSize::PrevMult(times) => format!("{times}x"),
+        BetSize::AllIn => "a".to_string(),
+        BetSize::AllInUpTo(percent) => format!("a{percent}"),
+        BetSize::Geometric(streets, most) => {
+            let streets = match streets {
+                0 => String::new(),
+                n => n.to_string(),
+            };
+            let most = most.map_or_else(String::new, |percent| percent.to_string());
+            format!("{streets}e{most}")
+        }
+    }
+}
+
+fn storage_name(storage: Storage) -> &'static str {
+    match storage {
+        Storage::F32 => "f32",
+        Storage::Compressed => "i16",
+    }
+}
+
+/// The first word and what comes after it.
+fn cut(text: &str) -> (&str, &str) {
+    let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    (word, rest.trim_start())
+}
+
+fn player(word: &str) -> Result<usize, Wrong> {
+    (PLAYERS.iter().position(|p| p.eq_ignore_ascii_case(word))).ok_or(Wrong::Usage)
+}
+
+fn number(word: &str) -> Result<f64, String> {
+    let x = word.parse().ok().filter(|x: &f64| x.is_finite());
+    x.ok_or_else(|| format!("{word:?} is not a number"))
+}
+
+fn numbers<T: std::str::FromStr>(text: &str) -> Result<Vec<T>, String> {
+    let read = |word: &str| {
+        word.parse()
+            .map_err(|_| format!("{word:?} is not a number"))
+    };
+    text.split_whitespace().map(read).collect()
+}
+
+/// Amounts of chips: numbers, none below 0.
+fn chips(text: &str) -> Result<Vec<f64>, String> {
+    (text.split_whitespace())
+        .map(|word| match number(word)? {
+            x if x < 0.0 => Err(format!("{word} is below 0")),
+            x => Ok(x),
+        })
+        .collect()
+}
+
+fn above_zero(x: f64, what: &str) -> Result<f64, String> {
+    if !x.is_finite() {
+        Err(format!("{what} must be finite"))
+    } else if x > 0.0 {
+        Ok(x)
+    } else {
+        Err(format!("{what} must be above 0"))
+    }
+}
+
+/// `5%`, `5` and `0.05` are five percent: a number with the sign or above 1 is
+/// a percentage, any other a fraction, as the weights in a range's text.
+fn share(word: &str) -> Result<f64, String> {
+    match word.strip_suffix('%') {
+        Some(percent) => Ok(number(percent)? / 100.0),
+        None => number(word).map(|x| if x > 1.0 { x / 100.0 } else { x }),
+    }
+}
+
+/// At most six decimals, so that a third of 100 has an id that can be typed.
+fn round(x: f64) -> f64 {
+    if !x.is_finite() || x.abs() >= 1e15 {
+        x
+    } else {
+        (x * 1e6).round() / 1e6 + 0.0
+    }
+}
+
+/// `text` without the quotes around it, if it has any.
+fn unquoted(text: &str) -> &str {
+    let inside = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+    inside.unwrap_or(text)
+}
+
+/// The path of a save and what comes after it. Only quotes let spaces into a
+/// path: without them a slip in `full` would pass for a part of the name.
+fn file_path(text: &str) -> Result<(&str, &str), Wrong> {
+    let (path, rest) = match text.strip_prefix('"') {
+        Some(text) => text.split_once('"').ok_or(Wrong::Usage)?,
+        None => cut(text),
+    };
+    match path.is_empty() {
+        true => Err(Wrong::Usage),
+        false => Ok((path, rest.trim_start())),
+    }
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> &str {
+    let text = panic.downcast_ref::<String>().map(String::as_str);
+    text.or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("no message")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crashed_solve_is_reported_and_the_session_goes_on() {
+        let mut session = UpiSession::new(UpiOptions::default());
+        session.run = Some(Run {
+            worker: std::thread::spawn(|| -> Game { panic!("out\nof luck") }),
+            stop: Arc::default(),
+            endless: false,
+        });
+        let mut answer = |line: &str| {
+            let mut out = Vec::new();
+            session.execute(line, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let crashed = "ERROR: the solve crashed and its tree is gone: out of luck\nEND\n";
+        for line in ["wait_for_solver", "stop", "calc_results", "go"] {
+            assert_eq!(answer(line), crashed, "{line}");
+        }
+        assert_eq!(answer("free_tree"), "free_tree ok!\nEND\n");
+        assert_eq!(answer("go"), format!("ERROR: {NO_TREE}\nEND\n"));
+    }
+
+    #[test]
+    fn gpu_mode_and_small_spot_cutoff() {
+        assert_eq!(gpu_mode_from(Some("0")), GpuMode::Off);
+        assert_eq!(gpu_mode_from(Some("1")), GpuMode::Force);
+        assert_eq!(gpu_mode_from(None), GpuMode::Auto);
+        assert_eq!(gpu_mode_from(Some("auto")), GpuMode::Auto);
+
+        let mut cfg = SpotConfig {
+            board: "Th9h2c4c5d".to_string(),
+            range_oop: "AA,KK".to_string(),
+            range_ip: "QQ,JJ".to_string(),
+            tree: TreeConfig {
+                starting_pot: 20.0,
+                effective_stack: 40.0,
+                ..Default::default()
+            },
+        };
+        cfg.tree.oop[2].bet = parse_sizes("50").unwrap();
+        let solver = Solver::with_storage(Arc::new(Spot::new(cfg).unwrap()), Storage::Compressed);
+        let goal = Goal {
+            percent: 0.3,
+            rounds: Some(200),
+            time: None,
+        };
+        assert!(work_per_round(&solver) < GPU_MIN_ROUND_WORK);
+        assert!(!worth_gpu(&solver, &goal));
+    }
+
+    #[test]
+    fn mid_solve_offload_failure_falls_back_cleanly_to_cpu() {
+        struct FailingDevice {
+            inner: Solver,
+            fail_at: u32,
+            checkpoint_at: u32,
+            sync_after_fail: bool,
+            failed: bool,
+        }
+        impl OffloadDevice for FailingDevice {
+            fn iteration(&self) -> u32 {
+                self.inner.iteration
+            }
+            fn iterate(&mut self) -> Result<(), String> {
+                if self.inner.iteration >= self.fail_at {
+                    // Model `GpuSolver::iterate`, which bumps `iteration` before
+                    // completing both sweeps so a failed round leaves torn state.
+                    self.inner.iteration += 1;
+                    self.failed = true;
+                    return Err("simulated device loss".into());
+                }
+                self.inner.iterate();
+                Ok(())
+            }
+            fn exploitability(&mut self, _solver: &Solver) -> Result<f64, String> {
+                Ok(self.inner.exploitability())
+            }
+            fn synchronize(&self) -> Result<(), String> {
+                Ok(())
+            }
+            fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+                if self.failed {
+                    self.sync_after_fail = true;
+                    return Err("must not sync torn device state".into());
+                }
+                let src = &self.inner;
+                solver.regrets = [src.regrets[0].duplicate(), src.regrets[1].duplicate()];
+                solver.strat = [src.strat[0].duplicate(), src.strat[1].duplicate()];
+                solver.iteration = src.iteration;
+                solver.average_epoch = src.average_epoch;
+                Ok(())
+            }
+        }
+
+        let mut cfg = SpotConfig {
+            board: "Th9h2c4c".to_string(),
+            range_oop: "AA,KK,QJs".to_string(),
+            range_ip: "JJ,TT,AQs".to_string(),
+            tree: TreeConfig {
+                starting_pot: 20.0,
+                effective_stack: 60.0,
+                ..Default::default()
+            },
+        };
+        cfg.tree.oop[1].bet = parse_sizes("50").unwrap();
+        cfg.tree.ip[1].bet = parse_sizes("50").unwrap();
+        cfg.tree.oop[2].bet = parse_sizes("75").unwrap();
+        let spot = Arc::new(Spot::new(cfg).unwrap());
+
+        let mut reference = Solver::with_storage(spot.clone(), Storage::F32);
+        for _ in 0..12 {
+            reference.iterate();
+        }
+        let ref_gap = reference.exploitability();
+
+        let mut game = Game {
+            solver: Solver::with_storage(spot.clone(), Storage::F32),
+            gap: None,
+        };
+        let mut dev = FailingDevice {
+            inner: Solver::with_storage(spot.clone(), Storage::F32),
+            fail_at: 8,
+            checkpoint_at: 5,
+            sync_after_fail: false,
+            failed: false,
+        };
+        // Pre-seed a coherent checkpoint at round 5 to model periodic sync.
+        for _ in 0..dev.checkpoint_at {
+            dev.inner.iterate();
+        }
+        dev.sync_to_cpu(&mut game.solver).unwrap();
+        assert_eq!(game.solver.iteration, 5);
+
+        let goal = Goal {
+            percent: 0.0,
+            rounds: Some(12),
+            time: None,
+        };
+        let mut checks = CheckPlan::postflop(0, 0.0);
+        let stopped = || false;
+        let outcome = run_offload_or_fallback(
+            &mut dev,
+            &mut game.solver,
+            &mut game.gap,
+            20.0,
+            &goal,
+            12,
+            None,
+            &mut checks,
+            &stopped,
+        );
+        assert_eq!(outcome, Offload::Fallback);
+        assert!(
+            !dev.sync_after_fail,
+            "fallback must not download torn device arenas after a mid-solve error"
+        );
+        assert_eq!(game.solver.iteration, 5);
+        assert!(game.gap.is_none());
+
+        game.solve_cpu(&goal, 20.0, 12, &mut checks, &stopped);
+        assert_eq!(game.solver.iteration, 12);
+        assert!((game.solver.exploitability() - ref_gap).abs() < 1e-9);
+    }
+
+    /// A card that is lost while it copies its answer back leaves some of the
+    /// four arrays new and the others as they were. The processor goes on from
+    /// that as from any start: it needs about as many rounds as from the last
+    /// whole copy, and what it reports is measured on what it holds.
+    #[test]
+    fn a_copy_that_breaks_off_does_no_harm() {
+        struct Lost {
+            inner: Solver,
+            arrays: usize,
+        }
+        impl OffloadDevice for Lost {
+            fn iteration(&self) -> u32 {
+                self.inner.iteration
+            }
+            fn iterate(&mut self) -> Result<(), String> {
+                self.inner.iterate();
+                Ok(())
+            }
+            fn exploitability(&mut self, _: &Solver) -> Result<f64, String> {
+                Ok(self.inner.exploitability())
+            }
+            fn synchronize(&self) -> Result<(), String> {
+                Ok(())
+            }
+            // in the order of `GpuSolver::sync_to_cpu`
+            fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String> {
+                for k in 0..self.arrays {
+                    let p = k / 2;
+                    match k % 2 {
+                        0 => solver.regrets[p] = self.inner.regrets[p].duplicate(),
+                        _ => solver.strat[p] = self.inner.strat[p].duplicate(),
+                    }
+                }
+                Err("lost".into())
+            }
+        }
+        let mut cfg = SpotConfig {
+            board: "Ks7s2d9h".to_string(),
+            range_oop: "99+,AJs+,KQs,QJs,AQo+".to_string(),
+            range_ip: "66-JJ,ATs+,KTs+,QJs,JTs,T9s,AJo+,KQo".to_string(),
+            tree: TreeConfig {
+                starting_pot: 60.0,
+                effective_stack: 200.0,
+                ..Default::default()
+            },
+        };
+        for street in 1..3 {
+            for side in [&mut cfg.tree.oop, &mut cfg.tree.ip] {
+                side[street].bet = parse_sizes("50 100").unwrap();
+                side[street].raise = parse_sizes("60").unwrap();
+            }
+        }
+        let spot = Arc::new(Spot::new(cfg).unwrap());
+        let fresh = || Solver::with_storage(spot.clone(), Storage::Compressed);
+        let goal = |percent, rounds| Goal {
+            percent,
+            rounds,
+            time: None,
+        };
+        // the last whole copy is of round 30, the card is lost at round 90
+        let rounds: Vec<u32> = (0..4)
+            .map(|arrays| {
+                let mut game = Game {
+                    solver: fresh(),
+                    gap: None,
+                };
+                let mut lost = Lost {
+                    inner: fresh(),
+                    arrays,
+                };
+                for _ in 0..30 {
+                    game.solver.iterate();
+                    lost.inner.iterate();
+                }
+                let mut checks = CheckPlan::postflop(30, 0.0);
+                let outcome = run_offload_or_fallback(
+                    &mut lost,
+                    &mut game.solver,
+                    &mut game.gap,
+                    60.0,
+                    &goal(0.0, Some(60)),
+                    90,
+                    None,
+                    &mut checks,
+                    &|| false,
+                );
+                assert_eq!(outcome, Offload::Fallback);
+                assert_eq!((game.solver.iteration, game.gap), (30, None));
+                let mut checks = CheckPlan::postflop(30, 0.3);
+                game.solve_cpu(&goal(0.3, None), 60.0, u32::MAX, &mut checks, &|| false);
+                let told = game.gap.unwrap();
+                assert!((told - game.solver.exploitability()).abs() < 1e-9);
+                assert!(told / 60.0 * 100.0 <= 0.3);
+                game.solver.iteration
+            })
+            .collect();
+        assert!(rounds.iter().all(|r| *r <= rounds[0] + 20), "{rounds:?}");
+    }
+}

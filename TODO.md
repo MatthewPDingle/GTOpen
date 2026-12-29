@@ -510,9 +510,9 @@ same exploitability, before keeping any of them.
 - **Report export, the rest.** A report can be saved as CSV, per flop and
   per hand class. Open: per combo (a report keeps no combos), and the
   layout other tools already read.
-- **A text interface for scripts.** A solver that can be driven line by
-  line over stdin and stdout with the commands study scripts already
-  use. `solve-cli` covers batch work; this is for people with scripts.
+- **A text interface for scripts, the rest.** `solve-cli upi`
+  (`docs/upi.md`) covers two players. Open: three players, trees given
+  line by line (`add_line`), and the tool in the installers.
 - **A same-machine benchmark against PioSOLVER**, speed and equilibrium
   EVs on a few standard trees, published in `docs/`. Professional players
   ask for exactly this before they trust a new solver.
