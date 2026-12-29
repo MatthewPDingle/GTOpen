@@ -47,7 +47,7 @@ assert.deepEqual(labBrowseContext({ pot_bb: 3, eff_stack_bb: 50 }),
 
 // the line before the flop: who put money in. Folds are left out, and a seat has the name the results give it
 const steps = [{ pos: 'UTG', label: 'Straddle 2 bb', kind: 'straddle' }, { pos: 'CO', label: 'Fold', kind: 'fold' },
-  { pos: 'BTN', label: 'Raise 5 bb', kind: 'raise', phrase: 'raise to 5 bb' }, { pos: 'SB', label: 'Call 4.5 bb', kind: 'call' },
+  { pos: 'BTN', label: 'Raise 5 bb', kind: 'raise' }, { pos: 'SB', label: 'Call 4.5 bb', kind: 'call' },
   { pos: 'BB', label: 'Fold', kind: 'fold' }, { pos: 'UTG', label: 'Call 3 bb', kind: 'call' }];
 assert.deepEqual(labSegments(steps, pos => (pos === 'UTG' ? 'UTG (str)' : pos)), [{ pos: 'UTG (str)', label: 'Straddle 2 bb' },
   { pos: 'BTN', label: 'Raise 5 bb' }, { pos: 'SB', label: 'Call 4.5 bb' }, { pos: 'UTG (str)', label: 'Call 3 bb' }]);

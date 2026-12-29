@@ -57,7 +57,7 @@ assert.equal(note.title, 'Not solved from here on');
 assert.match(note.text, /^UTG almost never takes Limp 1 bb here \(0\.004% of the time\), so this line is not part of the solution\./);
 assert.match(note.text, /in proportion to how often hands reach it/);
 assert.match(note.text, /not a strategy: two solves of this game can disagree completely here\.$/);
-assert.equal(note.fix, 'To study this line, tell the solver that UTG is a player who takes Limp 1 bb, then solve again. "How to study this line" beside the title gives the steps.');
+assert.equal(note.fix, 'To study this line, tell the solver that UTG is a player who takes Limp 1 bb, then solve again. "How to study this line" above the chart gives the steps.');
 
 // a common line carries no note, and neither does the root
 const common = [
