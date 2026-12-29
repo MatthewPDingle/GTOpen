@@ -10,14 +10,14 @@ use solver::check_plan::CheckPlan;
 
 use super::{Game, ROUNDS, TARGET};
 
-#[cfg(all(test, feature = "gpu"))]
+#[cfg(all(test, feature = "card"))]
 mod tests;
 
 pub(super) struct Run<'a> {
     pub pot: f64,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub spare_mb: f64,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub wanted: bool,
     pub going: &'a dyn Fn() -> bool,
     pub stop: &'a Arc<AtomicBool>,
@@ -29,7 +29,7 @@ impl Run<'_> {
         self.stop.load(Ordering::Relaxed) || !(self.going)()
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     fn should_use_card(&self, game: &Game) -> bool {
         self.wanted
             && crate::gpu_enabled()
@@ -42,7 +42,7 @@ impl Run<'_> {
         if self.stopped() {
             return Ok(None);
         }
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         if self.should_use_card(game) {
             match self.card(game) {
                 Ok(done) => return Ok(done.then_some(true)),
@@ -78,7 +78,7 @@ impl Run<'_> {
         }
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     fn card(&self, game: &mut Game) -> Result<bool, String> {
         let mut downloading = false;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -96,19 +96,26 @@ impl Run<'_> {
         result
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     fn on_card(&self, game: &mut Game, downloading: &mut bool) -> Result<bool, String> {
         use solver::{
             gpu::GpuSolver,
             multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
         };
 
-        let Some(_turn) = solver::gpu_turn::take_until(|| self.stopped()) else {
-            return Ok(false);
-        };
+        // Like every solve somebody asks for: the card is shared with a data
+        // generator on this machine, whose turns (`gpu_turn`) can take minutes.
         let _card = crate::card::take(self.stop, || {});
         if self.stopped() {
             return Ok(false);
+        }
+        // (an AMD card that is not used is asked first: nothing is planned for it)
+        let refused = match game {
+            Game::Two(_) => solver::device::refused(),
+            Game::Three(_) => solver::device::refused_three(),
+        };
+        if let Some(why) = refused {
+            return Err(why);
         }
         let (mb, available) = crate::gpu_budget();
         if !available {
@@ -195,7 +202,7 @@ impl Run<'_> {
 
 /// Heads-up stages one arena at a time. Three-player sync first downloads
 /// a complete solver, possibly in a different storage mode.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn download_mb(game: &Game) -> f64 {
     use solver::Storage;
     let bytes = match game {
@@ -216,7 +223,7 @@ fn download_mb(game: &Game) -> f64 {
 
 /// A river, and short turns where setup costs more than the rounds,
 /// stay on the processor. The two engines have different setup costs.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn worthwhile(game: &Game) -> bool {
     use solver::cfr::Algorithm;
     let (algo, street, entries, min) = match game {

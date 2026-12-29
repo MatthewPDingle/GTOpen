@@ -36,6 +36,7 @@ use solver::{
     LockHistoryView,
 };
 
+use crate::practice_three::solve_name;
 use crate::{bad_request, lock_unpoisoned, panic_msg, share, time_left, ApiError, AppState};
 
 /// Largest tree the builder will attempt (nodes).
@@ -1526,17 +1527,21 @@ struct NodeReply {
     view: MwNodeView,
     /// PRACTICE can deal hands at this decision (`MwSolver::can_deal_at`).
     drill: bool,
-    /// The solve it was read from, for the drill and size comparisons.
+    /// The solve it was read from, for the drill and the other bet sizes, and
+    /// how that stood (`standing`).
     solve: String,
     state: String,
 }
 
-fn name(gen: u64) -> String {
-    format!("3-{}", crate::practice::solve_name(gen))
-}
-
+/// A name for the open solve as it stands, as `resize::standing` has it for
+/// two players.
 fn standing(st: &MwStatus) -> String {
-    format!("{}/{}/{}", name(st.session_gen), st.solves, st.lock_edits)
+    format!(
+        "{}/{}/{}",
+        solve_name(st.session_gen),
+        st.solves,
+        st.lock_edits
+    )
 }
 
 pub(crate) fn still_open(state: &str) -> bool {
@@ -1556,7 +1561,7 @@ pub(crate) fn resize_source(
         return Err(crate::why::conflict(crate::resize::RUNNING));
     }
     st.comparing = Arc::downgrade(app);
-    Ok((solver, name(gen), standing(&st)))
+    Ok((solver, solve_name(gen), standing(&st)))
 }
 
 async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
@@ -1578,7 +1583,7 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiEr
         Ok(NodeReply {
             view,
             drill,
-            solve: name(gen),
+            solve: solve_name(gen),
             state: standing(&st),
         })
     })

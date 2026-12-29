@@ -367,7 +367,7 @@ the bettor's name ("Find best size JsTh6d BB").
 Under it, "Other bet sizes" (`web/js/resize.js`) solves on from the decision on
 screen with other sizes for the player to act: one solve per word typed, a plus
 puts sizes in one menu ("33+75"). Two players since server level 61, three
-since level 75. See `solver/src/resize.rs`, `solver/src/multiway/resize.rs`
+since level 76. See `solver/src/resize.rs`, `solver/src/multiway/resize.rs`
 and `server/src/resize.rs` (`GET` / `POST /api/resize`, `/stop`, `/node`).
 
 It is not "find best size", which solves the whole game once per size with the
@@ -438,6 +438,10 @@ call the box's number the exploitability of the game.
   stopping plan. A failed card run can finish on the processor. STOP also
   leaves the queue for the card. The row's `gpu` is true when the card
   finished every pass.
+- WITH A PLAYER MODEL the solve's own sizes are solved here first, the same way
+  as the menus (`own_again`), and the rows are held against that. A model takes
+  its play from the solve under it, and two close solves of one turn, or one in
+  16 and one in 32 bits, gave EVs 3 to 20% of the pot apart for the same size.
 - Tests: `cargo test --release -p solver --test resize` (some minutes),
   `cargo test --release -p server resize::`, `node tools/test_resize.mjs`.
   With the card free, run `cargo test --release --features gpu -p server

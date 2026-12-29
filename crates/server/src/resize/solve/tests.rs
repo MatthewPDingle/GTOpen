@@ -64,7 +64,7 @@ fn three(path: &[PathStep]) -> Decision {
 }
 
 fn make(b: &Decision, menu: &str) -> Game {
-    let tree = build(b, &parse_sizes(menu).unwrap(), 4000.).unwrap();
+    let tree = build(b, Some(&parse_sizes(menu).unwrap()), 4000.).unwrap();
     (tree.start)()
 }
 
@@ -226,7 +226,7 @@ fn device_of_finished_rows() {
         let state = ResizeState::default();
         let stop = Arc::new(AtomicBool::new(false));
         let menus = menus_of(&[menu.into()]).unwrap();
-        let first = build(&branch, &menus[0].1, 4000.).unwrap();
+        let first = build(&branch, Some(&menus[0].1), 4000.).unwrap();
         let request = Request {
             state: &state,
             id: 1,

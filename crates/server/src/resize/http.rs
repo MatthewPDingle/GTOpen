@@ -152,12 +152,12 @@ async fn a_model_is_reapplied_to_each_menu_and_the_parent_is_read_only() {
         let spot = b.spot(Some(&sizes), None).unwrap();
         let room = (b.solve_bytes(&spot, Storage::Compressed) + spot.tree_bytes()) as f64 / 1e6;
         let decision = Decision::Two(b);
-        let tight = build(&decision, &sizes, room).unwrap();
+        let tight = build(&decision, Some(&sizes), room).unwrap();
         let Game::Two(r) = (tight.start)() else {
             unreachable!()
         };
         assert_eq!(r.solver.storage, Storage::Compressed);
-        assert!(build(&decision, &sizes, room / 2.).is_err());
+        assert!(build(&decision, Some(&sizes), room / 2.).is_err());
     }
     // Validate all menus up front. The missing lock is in the second.
     let bad = call(
@@ -208,4 +208,33 @@ async fn a_model_is_reapplied_to_each_menu_and_the_parent_is_read_only() {
     assert!(stop.load(Ordering::Relaxed));
     assert_eq!(state.resize.held_mb(), 0.0);
     assert_eq!(ok(&app, "/api/resize", Value::Null).await["id"], 0);
+}
+
+/// A model takes its play from the solve it is put on, and the loaded one came
+/// to other play than a new one. So the solve's own size is solved here too: the
+/// same size is never better or worse than itself.
+#[tokio::test]
+async fn with_a_model_the_solves_own_size_is_level_with_itself() {
+    let (state, solver) = tests::session(100);
+    let app = routes()
+        .route("/api/profile_locks", post(crate::profile_locks))
+        .route("/api/node", post(crate::get_node))
+        .with_state(state.clone());
+    let read = json!({"player":1,"name":"Nit","aggressor":0,
+        "stats":{"cbet":[75,60,45],"fold_to_bet":[65,60,50],"raise_bet":12,"donk":15}});
+    ok(&app, "/api/profile_locks", read).await;
+    for _ in 0..30 {
+        browse_lock(&solver).iterate();
+    }
+    let root = ok(&app, "/api/node", json!({"path":[]})).await;
+    let own = json!({"path":[],"solve":root["solve"],"menus":["25","50"]});
+    ok(&app, "/api/resize", own).await;
+    let st = done(&app, "/api/resize").await;
+    assert_eq!(st["own_again"], false);
+    assert_eq!(st["rows"].as_array().unwrap().len(), 2);
+    let own = &st["rows"][1];
+    assert_eq!(own["actions"], st["own"]["actions"]);
+    assert_eq!(own["freqs"], st["own"]["freqs"]);
+    assert_eq!((&own["ev"], &own["gap"]), (&st["ev"], &st["gap"]));
+    assert_ne!(st["rows"][0]["ev"], st["ev"]);
 }

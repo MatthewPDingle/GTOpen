@@ -20,7 +20,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c =>
 
 /** The first server that compares sizes (see version.js). */
 export const SIZES_LEVEL = 61;
-export const THREE_SIZES_LEVEL = 75;
+export const THREE_SIZES_LEVEL = 76;
 export const canResize = (players, level) =>
   (players === 2 && level >= SIZES_LEVEL) || (players === 3 && level >= THREE_SIZES_LEVEL);
 /** What the box compares until something else is typed, % of the pot. */
@@ -78,16 +78,13 @@ export function verdict(st, who) {
 }
 
 function sizesTip(three, level) {
-  const players = three ? 'All three players' : 'Both players';
-  const locks = level >= THREE_SIZES_LEVEL
-    ? ' A manual lock keeps each hand’s play. Keep the bet leading to it in every menu. A locked decision needs its original menu.' : '';
-  const model = !three && level >= THREE_SIZES_LEVEL
-    ? ' A player model answers each new size from the play solved for that menu. Your trust setting guides the response. EV is against the model, as in Browse.' : '';
+  const more = level >= THREE_SIZES_LEVEL;
   return 'Solves on from this decision with other sizes for the player to act, one solve per menu. ' +
     'Put a plus between sizes to give both at once (33+75), "a" is all-in, 3x is a raise to three times the bet. ' +
-    `${players} keep the ranges they bring here in the solve, and later decisions keep the sizes from Setup. ` +
-    'So it compares sizes at this decision. It does not say how good the whole game would be with them. ' +
-    'With other sizes the players might get here with other hands. Your solve stays as it is.' + locks + model;
+    `${three ? 'All three players' : 'Both players'} keep the ranges they bring here, and later decisions keep the sizes from Setup. ` +
+    'So it compares sizes at this decision, not the whole game with them. Your solve stays as it is.' +
+    (more ? ' Locks stay as you set them: keep the bet that leads to a locked decision in every menu.' : '') +
+    (more && !three ? ' A player model answers each size at its price. The sizes in the solve are then solved here again in the same way, so their EV can differ from the one in Browse.' : '');
 }
 
 /** The box for the loaded solve. `ctx`: posLabel(p); running(), the
@@ -251,7 +248,8 @@ export function initResize(el, ctx) {
     const n = run.menus.length, k = Math.min((run.at ?? 0) + 1, n);
     const how = run.exploit_pct != null ? `: accurate to ${run.exploit_pct.toFixed(2)}% of the pot, going to ${run.target_pct}%` : '';
     const doing = run.answering ? 'answering the model at' : 'solving';
-    return `${doing} ${esc(menuName(run.menus[k - 1]))}${n > 1 ? ` (${k}/${n})` : ''}${how}` +
+    const what = run.own_again ? 'the sizes in the solve, to compare with' : `${esc(menuName(run.menus[k - 1]))}${n > 1 ? ` (${k}/${n})` : ''}`;
+    return `${doing} ${what}${how}` +
       (n > 1 ? `<div class="bsb-bar" role="progressbar" aria-label="Sizes solved" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${k - 1}"><i style="width:${(100 * (k - 1) / n).toFixed(1)}%"></i></div>` : '');
   }
 

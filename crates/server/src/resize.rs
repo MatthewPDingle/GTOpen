@@ -249,13 +249,16 @@ pub(crate) struct ResizeStatus {
     player: u8,
     pot: f64,
     /// EV of the player to act in the loaded solve, how far that play is from
-    /// the best at this decision (chips), and the bets it has there.
+    /// the best at this decision (chips), and the bets it has there. With a
+    /// player model on: once solved here again like the menus (`own_again`).
     ev: f64,
     gap: f64,
     own: Bets,
     /// Rebuild the model from the play with each menu, then answer it.
     model: bool,
     answering: bool,
+    /// The solve's own sizes are being solved, before the menus.
+    own_again: bool,
     rows: Vec<Row>,
     /// Index of the row with the highest EV.
     best: Option<usize>,
@@ -413,7 +416,8 @@ struct Built {
     start: Box<dyn FnOnce() -> Game + Send>,
 }
 
-fn build(branch: &Decision, sizes: &[BetSize], room: f64) -> Result<Built, String> {
+/// `sizes`: None keeps those of the solve.
+fn build(branch: &Decision, sizes: Option<&[BetSize]>, room: f64) -> Result<Built, String> {
     let too_big = || {
         format!(
         "This needs more memory than is free now ({room:.0} MB). Try it on a later street, or with fewer sizes in Setup."
@@ -431,7 +435,7 @@ fn build(branch: &Decision, sizes: &[BetSize], room: f64) -> Result<Built, Strin
     let policy = crate::batch_storage_policy();
     let built = match branch {
         Decision::Two(b) => {
-            let spot = b.spot(Some(sizes), limit).map_err(error)?;
+            let spot = b.spot(sizes, limit).map_err(error)?;
             let b = b.clone();
             let need = |storage| (b.solve_bytes(&spot, storage) + spot.tree_bytes()) as f64 / 1e6;
             // A model moves only mixed hands. Rounding a small share to
@@ -449,7 +453,7 @@ fn build(branch: &Decision, sizes: &[BetSize], room: f64) -> Result<Built, Strin
             }
         }
         Decision::Three(b) => {
-            let spot = b.spot(Some(sizes), limit).map_err(error)?;
+            let spot = b.spot(sizes, limit).map_err(error)?;
             let b = b.clone();
             let storage = policy.budget_storage();
             Built {
@@ -581,7 +585,7 @@ fn begin(
         job.make_room();
     }
     // the first menu's tree says at once whether this can be done
-    let first = build(&branch, &menus[0].1, room_mb(held)).map_err(bad_request)?;
+    let first = build(&branch, Some(&menus[0].1), room_mb(held)).map_err(bad_request)?;
     if !wanted && first.work > BY_ITSELF {
         return Ok(ResizeStatus::default());
     }
@@ -674,7 +678,7 @@ fn begin(
             let job = Request {
                 state: &app.resize,
                 id,
-                #[cfg(feature = "gpu")]
+                #[cfg(feature = "card")]
                 wanted,
                 going: &going,
                 stop: &stop,
@@ -697,10 +701,78 @@ fn begin(
 struct Request<'a> {
     state: &'a ResizeState,
     id: u64,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     wanted: bool,
     going: &'a dyn Fn() -> bool,
     stop: &'a Arc<AtomicBool>,
+}
+
+/// A menu that was solved, and what that came to for the player to act.
+#[derive(Clone)]
+struct Solved {
+    game: Arc<Game>,
+    bets: Bets,
+    ev: f64,
+    gap: f64,
+    gpu: bool,
+}
+
+/// Solve one menu and, with a player model on, the answer to it. `spare_mb`:
+/// memory that is free beside `game`. None when the work was ended.
+fn solve_menu(
+    request: &Request<'_>,
+    branch: &Decision,
+    mut game: Game,
+    #[cfg_attr(not(feature = "card"), allow(unused_variables))] spare_mb: f64,
+    began: Instant,
+) -> Result<Option<Solved>, String> {
+    let (state, id) = (request.state, request.id);
+    let (player, pot, _) = branch.about();
+    let watch = |pct: f64| {
+        state.update(id, |job| {
+            job.status.exploit_pct = Some(pct);
+            job.status.seconds = began.elapsed().as_secs_f64();
+        });
+    };
+    let run = solve::Run {
+        pot,
+        #[cfg(feature = "card")]
+        spare_mb,
+        #[cfg(feature = "card")]
+        wanted: request.wanted,
+        going: request.going,
+        stop: request.stop,
+        watch: &watch,
+    };
+    let Some(mut gpu) = run.menu(&mut game)? else {
+        return Ok(None);
+    };
+    if !(request.going)() {
+        return Ok(None);
+    }
+    if let Game::Two(r) = &mut game {
+        if r.apply_model()? {
+            state.update(id, |job| {
+                job.status.answering = true;
+                job.status.exploit_pct = None;
+            });
+            let Some(on_card) = run.menu(&mut game)? else {
+                return Ok(None);
+            };
+            gpu &= on_card;
+        }
+    }
+    if !(request.going)() {
+        return Ok(None);
+    }
+    let (ev, gap) = game.value(player as usize)?;
+    Ok(Some(Solved {
+        bets: game.bets()?,
+        game: Arc::new(game),
+        ev,
+        gap,
+        gpu,
+    }))
 }
 
 /// Solve the menus one after the other, as long as `going` says so.
@@ -712,11 +784,39 @@ fn run(
     first: Built,
 ) -> Result<(), String> {
     let (state, id, going) = (request.state, request.id, request.going);
-    let (player, pot, model) = branch.about();
+    let (_, _, model) = branch.about();
     let began = Instant::now();
     let mut last: Option<(f64, Arc<Game>)> = None;
     let mut kept_mb = 0.0;
     let mut first = Some(first);
+    // A player model is built from the play of a solve, and two solves of one
+    // spot that are both close come to different play where it matters little.
+    // The model makes that much: its EV moves by some percent of the pot. So
+    // the menus are held against the solve's own sizes solved the same way,
+    // not against the loaded solve.
+    let mut own: Option<Solved> = None;
+    if model {
+        if !state.update(id, |job| job.status.own_again = true) {
+            return Ok(());
+        }
+        let room = room_mb(held);
+        let built = build(branch, None, room)?;
+        let spare = room - built.mb;
+        let Some(done) = solve_menu(request, branch, (built.start)(), spare, began)? else {
+            return Ok(());
+        };
+        state.update(id, |job| {
+            job.status.own_again = false;
+            job.status.ev = done.ev;
+            job.status.gap = done.gap;
+            job.status.own = done.bets.clone();
+        });
+        // often one of the menus: it is not solved twice
+        if done.game.mb() <= room / 4.0 {
+            kept_mb += done.game.mb();
+            own = Some(done);
+        }
+    }
     for (at, (menu, sizes)) in menus.iter().enumerate() {
         if !going() {
             break;
@@ -724,7 +824,7 @@ fn run(
         let room = room_mb(held + kept_mb);
         let built = match first.take() {
             Some(tree) => tree,
-            None => build(branch, sizes, room)?,
+            None => build(branch, Some(sizes), room)?,
         };
         let mb = built.mb;
         let mut sub = (built.start)();
@@ -755,85 +855,54 @@ fn run(
             [BetSize::PotPct(x)] => Some(x),
             _ => None,
         };
-        if let (Game::Two(sub), Some(x), Some((y, near))) = (&mut sub, size, &last) {
-            if let Game::Two(near) = &**near {
-                let fits = mb + near.solver.regret_bytes() as f64 / 1e6 <= room;
-                // A model's answer cannot seed the baseline. Avoid copying
-                // regrets for a locked or predictive solve that rejects them.
-                if !model
-                    && sub.solver.locks.is_empty()
-                    && sub.solver.algo == solver::cfr::Algorithm::Dcfr
-                    && warm_enabled()
-                    && fits
-                    && (x / y).max(y / x) <= WARM_REACH
-                {
-                    let _ = sub
-                        .solver
-                        .warm_start(&near.solver.warm_source(), WARM_CLOCK);
+        let done = if let Some(done) = own.take_if(|o| o.bets.amounts == amounts) {
+            kept_mb -= done.game.mb(); // counted below, if it is kept
+            done
+        } else {
+            if let (Game::Two(sub), Some(x), Some((y, near))) = (&mut sub, size, &last) {
+                if let Game::Two(near) = &**near {
+                    let fits = mb + near.solver.regret_bytes() as f64 / 1e6 <= room;
+                    // A model's answer cannot seed the baseline. Avoid copying
+                    // regrets for a locked or predictive solve that rejects them.
+                    if !model
+                        && sub.solver.locks.is_empty()
+                        && sub.solver.algo == solver::cfr::Algorithm::Dcfr
+                        && warm_enabled()
+                        && fits
+                        && (x / y).max(y / x) <= WARM_REACH
+                    {
+                        let _ = sub
+                            .solver
+                            .warm_start(&near.solver.warm_source(), WARM_CLOCK);
+                    }
                 }
             }
-        }
-        let watch = |pct: f64| {
-            state.update(id, |job| {
-                job.status.exploit_pct = Some(pct);
-                job.status.seconds = began.elapsed().as_secs_f64();
-            });
-        };
-        let solve = solve::Run {
-            pot,
-            #[cfg(feature = "gpu")]
-            spare_mb: room - mb,
-            #[cfg(feature = "gpu")]
-            wanted: request.wanted,
-            going,
-            stop: request.stop,
-            watch: &watch,
-        };
-        let Some(mut gpu) = solve.menu(&mut sub)? else {
-            break;
-        };
-        if !going() {
-            break;
-        }
-        if let Game::Two(r) = &mut sub {
-            if r.apply_model()? {
-                state.update(id, |job| {
-                    job.status.answering = true;
-                    job.status.exploit_pct = None;
-                });
-                let Some(on_card) = solve.menu(&mut sub)? else {
-                    break;
-                };
-                gpu &= on_card;
+            match solve_menu(request, branch, sub, room - mb, began)? {
+                Some(done) => done,
+                None => break,
             }
-        }
-        if !going() {
-            break;
-        }
-        let (ev, gap) = sub.value(player as usize)?;
-        let bets = sub.bets()?;
-        let mb = sub.mb();
-        let sub = Arc::new(sub);
+        };
+        let mb = done.game.mb();
         // held to be shown, as long as that leaves plenty; one can be solved
         // again by itself at a click
         let keep = menus.len() == 1 || kept_mb + mb <= room_mb(held) / 4.0;
         if keep {
             kept_mb += mb;
         }
-        last = size.filter(|_| keep).map(|x| (x, sub.clone()));
+        last = size.filter(|_| keep).map(|x| (x, done.game.clone()));
         let row = Row {
             menu: menu.clone(),
             same: Vec::new(),
-            bets,
-            ev,
-            gap,
-            gpu,
+            bets: done.bets,
+            ev: done.ev,
+            gap: done.gap,
+            gpu: done.gpu,
             tie: false,
             kept: keep,
         };
         let mine = state.update(id, |job| {
             job.status.rows.push(row);
-            job.kept.push(keep.then_some(sub));
+            job.kept.push(keep.then_some(done.game));
             job.status.seconds = began.elapsed().as_secs_f64();
             rank(&mut job.status);
         });
@@ -1333,7 +1402,7 @@ mod tests {
         let branch = s.branch_at(&[]).unwrap();
         let e = build(
             &Decision::Two(Arc::new(branch)),
-            &parse_sizes("50").unwrap(),
+            Some(&parse_sizes("50").unwrap()),
             0.0001,
         )
         .err()
