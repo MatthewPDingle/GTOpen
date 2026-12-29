@@ -303,7 +303,7 @@ Have a computer that sits idle? GTOpen pools solves from many people to train th
 | Topic | Guide |
 | --- | --- |
 | Using the app | [Using GTOpen](docs/using_gtopen.md) · [Straddles](docs/straddles.md) · [Updating on Windows](docs/windows_updates.md) · [Change log](CHANGELOG.md) |
-| Player models | [Player types](docs/player_types.md) · [Folds by bet size](docs/bet_sizes.md) · [Ignition](docs/ignition_models.md) · [CoinPoker](docs/coinpoker_models.md) · [Evidence labels](docs/model_evidence.md) · [Raise corrections](docs/raise_corrections.md) |
+| Player models | [Player types](docs/player_types.md) · [Folds by bet size](docs/bet_sizes.md) and [by raise size](docs/raise_sizes.md) · [Ignition](docs/ignition_models.md) · [CoinPoker](docs/coinpoker_models.md) · [Evidence labels](docs/model_evidence.md) · [Raise corrections](docs/raise_corrections.md) |
 | How it works | [Engine, settings, CLI and API](docs/technical_reference.md) · [Driving the solver from a script](docs/upi.md) · [Preflop values and rake](docs/preflop_balanced_model.md) · [Raise sizing](docs/preflop_action_sizing.md) |
 | Running studies | [Overnight reports](docs/overnight_reports.md) · [Contribute compute](docs/contribute-compute.md) |
 | Development and research | [Notes for developers](docs/development.md) |

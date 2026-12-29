@@ -2,6 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.121.0 - 2026-12-29
+
+- Preflop Lab: player models now fold more to a big raise than to a small one. One number used to stand for every size, so a solve against a model found that the smallest re-raise folds out just as many hands, and played little else. The numbers of a model are now for a usual size. A player with 45% in "fold to 3-bet+" who opened to 2.5 in the hijack folds 43% to a 3-bet to 8, 15% to one to 5 and 64% to one to 12.
+- "Fold to 4-bet" works the same way. Its number is for a 4-bet to about 2.5 times the 3-bet, such as 20 bb over 8.
+- Where a raise comes from counts too. The big blind folds less than the button to the same raise, because its call costs less. Everyone folds less to a raise from the small blind, and more to one from an early seat or over limpers. A button that opened folds more to a 3-bet than an early seat that did.
+- An ante does not change how often a model folds.
+- This goes for the measured types as well ("Data · Whale" and the others). They used to fold as many hands in the big blind against a small steal as anywhere else; each number is now for an ordinary raise of its sizes and moves from there.
+- Hands you paint in the model editor do what you painted against every size. The other hands make up for them.
+- Models and games you saved keep the answers they had. Generate a model again to give it the new ones. The counts are in docs/raise_sizes.md.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 547).
+
 ## 1.120.0 - 2026-12-29
 
 - Three players: flop reports work. Set up a three-player spot, open REPORTS and press RUN REPORT. The report solves the spot on many flops, in the queue like any other, and shows for each flop and each kind of flop how often every action is played and the EV and equity of all three players. You can walk the hand action by action, onto the turn and river too, and open any flop in Browse.

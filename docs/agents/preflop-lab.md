@@ -454,6 +454,29 @@ What the editor has to say goes to the dialog's own line (`managerStatus`), not
 to the first `role="status"`: the editor above it has hidden ones
 (`node tools/test_model_editor.mjs`).
 
+A model's answer to a raise moves with what the call costs
+(`crates/solver/src/preflop/price.rs`, counted in
+[raise_sizes.md](../raise_sizes.md)). The policies in a profile are for an
+ordinary raise. `ProfileResponse.usual_prices` says what that costs, by
+situation, and `generate_profile` writes it. A situation that is not listed
+answers every size alike: that is every profile saved before 1.121.0, so a
+saved game keeps the answers it was solved with. A band by size
+(`cont_vs_raise_bands`) has a price of its own there (`raise_3.5`) and moves
+around it. Measured `raise_tilts` and `contextual_reraise` go first. The seats
+move the folds too (`PreflopSolver::seats`), not heads-up. `fold_to_3bet` is the
+raiser's own rate; who came in otherwise has `REBET`, `CALLED` or `LIMPED`.
+`fold_to_4bet` (`response.vs_4bet`) is the 3-bettor's and moves the same way.
+Antes and a splash are not in the price.
+The share is one of the hands the seat has left there: `range_at` plays the
+model through the line, every earlier decision at the price it had. Answers are
+kept by `PNode::past`, one number for all the model looked at on the way, so a
+new input of `profile_sigma` goes into `past` too (a test asks every node alone
+and after all others: `--lib preflop::price`).
+A lock on one of the seat's earlier decisions goes before the model there, and
+its key holds it too (`locks_above`).
+Hands painted in the editor are listed in `ProfileResponse.painted_hands` and
+stay as painted. Tests: `--test preflop_price`.
+
 ## Pre-solved GTO charts (Range Lab data)
 
 The Preflop Lab's "Ranges from" choice can walk ready-made charts instead of

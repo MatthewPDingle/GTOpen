@@ -188,6 +188,8 @@ fn profile(adaptive: bool) -> SeatProfile {
         limp_defense: None,
         response: adaptive.then(|| ProfileResponse {
             raise_tilts: Default::default(),
+            usual_prices: Default::default(),
+            painted_hands: Default::default(),
             contextual_reraise: None,
             limp_unopened: None,
             adaptive_from: Some(0.25),

@@ -25,6 +25,15 @@ fn game() -> PreflopSolver {
     s
 }
 
+/// The profile with one answer to every size, as those saved before 1.121.0 have:
+/// its numbers then come out exactly. How they move with the size is tested in
+/// `preflop_price.rs`.
+fn alike(mut profile: SeatProfile) -> SeatProfile {
+    let response = profile.response.as_mut().unwrap();
+    response.usual_prices.clear();
+    profile
+}
+
 fn legacy_stats() -> HudStats {
     serde_json::from_str(
         r#"{"vpip":42,"pfr":38,"threebet":12,"fold_to_3bet":35,"squeeze":10,
@@ -41,8 +50,9 @@ fn legacy_shared_range_matches_v199_bit_for_bit() {
     let profiles = (0..2)
         .map(|seat| {
             let (p, implied) = s.generate_profile(seat, &stats, "legacy").unwrap();
-            let saved = serde_json::to_value(p).unwrap();
+            let saved = serde_json::to_value(alike(p)).unwrap();
             let response = &saved["response"];
+            assert!(response.get("usual_prices").is_none());
             assert!(response["source_stats"].get("fold_to_4bet").is_none());
             assert!(response.get("vs_4bet").is_none());
             assert_eq!(implied.cont_vs_4bet, None);
@@ -144,7 +154,7 @@ fn separate_folds_are_conditional_on_the_actual_raises() {
         let (sb, _) = s.generate_profile(0, &stats, "SB").unwrap();
         let (bb, imp) = s.generate_profile(1, &stats, "BB").unwrap();
         assert!((imp.cont_vs_4bet.unwrap() - (100.0 - fold)).abs() < 1e-4);
-        s.set_table(vec![false; 2], vec![Some(sb), Some(bb)])
+        s.set_table(vec![false; 2], vec![Some(alike(sb)), Some(alike(bb))])
             .unwrap();
         let opener = freq(&s, &[1, 2], "fold");
         let three_bettor = freq(&s, &[1, 2, 2], "fold");
@@ -200,7 +210,7 @@ fn ordinary_three_bets_and_squeezes_count_in_proportion_to_their_reach() {
     let squeeze = reach("raise call") * stats.squeeze / 100.0;
     assert!(normal > squeeze && squeeze > 0.0);
     let (sb, _) = s.generate_profile(2, &stats, "SB").unwrap();
-    s.set_table(vec![false; 4], vec![None, None, Some(sb), None])
+    s.set_table(vec![false; 4], vec![None, None, Some(alike(sb)), None])
         .unwrap();
     let fold = |line| freq(&s, &actions(&s, line), "fold");
     let f3 = fold("raise fold raise fold raise");
@@ -222,7 +232,8 @@ fn same_seat_opens_three_bets_and_squeezes_without_changing_cold_or_called_play(
     cold.call.fill(1.0);
     cold.raise.fill(0.0);
     p.response.as_mut().unwrap().cold_reraise = Some(cold);
-    s.set_table(vec![false; 4], vec![Some(p); 4]).unwrap();
+    s.set_table(vec![false; 4], vec![Some(alike(p)); 4])
+        .unwrap();
     let path = |line| actions(&s, line);
     for (line, fold) in [
         ("fold fold raise raise", 0.35),
@@ -261,7 +272,7 @@ fn saved_range_respects_adaptive_and_point_lock_precedence() {
     let path = &[1, 2, 2];
     let mut stats = legacy_stats();
     stats.fold_to_4bet = Some(75.0);
-    let (mut bb, _) = s.generate_profile(1, &stats, "BB").unwrap();
+    let mut bb = alike(s.generate_profile(1, &stats, "BB").unwrap().0);
     s.set_table(vec![false; 2], vec![None, Some(bb.clone())])
         .unwrap();
     let file = std::env::temp_dir().join(format!("gtopen_f4b_{}.gtop", std::process::id()));

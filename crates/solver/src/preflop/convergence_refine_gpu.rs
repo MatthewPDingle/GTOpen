@@ -272,6 +272,9 @@ impl PreflopSolver {
                 bucket: nd.bucket,
                 raises: nd.raises,
                 raised: nd.raised,
+                line: nd.line,
+                past: nd.past,
+                price: nd.price,
                 side_pots: nd.side_pots.clone(),
             });
             arena_len += nd.actions.len() * NUM_CLASSES;
@@ -315,6 +318,7 @@ impl PreflopSolver {
             leaf: None,
             leaf3: None,
             balanced_cache: Default::default(),
+            ranks: Default::default(),
         };
         let learning: std::collections::HashSet<usize> = plan["learning_node_indices"]
             .as_array()
@@ -337,6 +341,20 @@ impl PreflopSolver {
                     .copy_from_slice(&self.regrets.slice()[src.data_off..src.data_off + len]);
                 compact.strat_sum.slice_mut()[dst.data_off..dst.data_off + len]
                     .copy_from_slice(&self.strat_sum.slice()[src.data_off..src.data_off + len]);
+            }
+        }
+        // (a model's answers rest on what its seat did above the branch too,
+        // which only the whole tree knows)
+        for &node in &original {
+            if self.nodes[node].kind == KIND_ACTION {
+                self.forced_sigma(node);
+            }
+        }
+        for (part, whole) in compact.seat_profiles.iter().zip(&self.seat_profiles) {
+            if let (Some(part), Some(whole)) = (part, whole) {
+                if let (Some(part), Some(whole)) = (&part.response, &whole.response) {
+                    part.usual_prices.go_on_from(&whole.usual_prices);
+                }
             }
         }
         for (local, &node) in original.iter().enumerate() {

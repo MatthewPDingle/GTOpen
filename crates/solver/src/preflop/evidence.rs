@@ -762,6 +762,9 @@ fn inspect_profile(
     {
         e.details.push("This editor grid is the pooled vs-raise policy. Actual game nodes select the applicable size band or after-entry defense first.".into());
     }
+    if let Some(price) = response.and_then(|r| r.usual_prices.get(&policy_key)) {
+        e.details.push(format!("This is the answer to an ordinary raise, one whose call costs {:.0}% of the pot. In the game more hands fold to a bigger raise and fewer to a smaller one. Hands you painted do the same against every size.",100.0*price));
+    }
     if response.and_then(|r| r.adaptive_from).is_some() {
         e.details.push("At the configured adaptive threshold the game uses a solver response instead of forcing this range.".into());
     }
@@ -835,7 +838,7 @@ impl PreflopSolver {
             let profile = self.seat_profiles[self.nodes[node].actor as usize].as_ref()?;
             self.raise_tilt(node, profile, key)
         });
-        if let Some((_, spot)) = tilted {
+        if let Some((_, spot)) = &tilted {
             e.details.insert(
                 0,
                 format!(
@@ -843,6 +846,25 @@ impl PreflopSolver {
                     self.cfg.positions[self.nodes[node].aggressor as usize],
                     spot.faced,
                     spot.effective
+                ),
+            );
+        }
+        if let Some(moved) = e
+            .policy_key
+            .as_deref()
+            .filter(|_| tilted.is_none())
+            .and_then(|key| self.answer_at_price(node, key))
+        {
+            e.details.insert(
+                0,
+                format!(
+                    "A call costs {:.0}% of the pot here (as if only the raiser and the blinds were in), and {:.0}% of this seat's hands fold to that. The model's number, {:.0}%, is for a raise that costs {:.0}%.{}{}",
+                    100.0 * moved.price,
+                    100.0 * moved.fold,
+                    100.0 * moved.usual,
+                    100.0 * moved.about,
+                    if moved.seats.is_some() { " " } else { "" },
+                    moved.seats.unwrap_or_default()
                 ),
             );
         }
@@ -936,16 +958,10 @@ impl PreflopSolver {
             }
         }
         if (nd.bucket == BUCKET_VS_RAISE || nd.bucket == BUCKET_SQUEEZE) && !self.is_cold(nd) {
-            let behind = (0..self.n)
-                .filter(|&i| self.cfg.acts_before(i, seat))
-                .any(|i| nd.invested[i] > self.cfg.posts[i] + self.cfg.ante_of(i) + 1e-9);
-            let p = if behind {
-                profile.limp_defense.as_ref()
-            } else {
-                response
-                    .and_then(|r| r.limp_unopened.as_ref())
-                    .or(profile.limp_defense.as_ref())
-            };
+            let p = response
+                .and_then(|r| r.limp_unopened.as_ref())
+                .filter(|_| self.first_in(nd))
+                .or(profile.limp_defense.as_ref());
             if let Some(p) = p {
                 return Some(fixed(&self.cfg, seat, profile, p, "limp_defense", false));
             }
