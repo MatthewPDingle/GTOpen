@@ -1676,9 +1676,8 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
                 match gpu_solve_loop(&solver, &stop, &lock_gen, &app, &req, &mut base) {
                     Ok(()) => return,
                     Err(err) => {
-                        // gpu_solve_loop leaves the CPU solver on a COHERENT
-                        // regret+strategy checkpoint (see its doc comment);
-                        // the CPU loop resumes from that iteration.
+                        // the CPU loop resumes from the iteration of the last
+                        // whole copy (see gpu_solve_loop's doc comment)
                         let resume_it = lock_unpoisoned(&solver).iteration;
                         println!(
                             "gpu solve unavailable ({err}); falling back to CPU \
@@ -1688,9 +1687,10 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
                         st.gpu = false;
                         st.gpu_note = format!("GPU unavailable: {err} — running on CPU");
                         // don't leave the counter/chart ahead of the state we
-                        // actually resume from
+                        // actually resume from; a copy that broke off may have
+                        // changed that state, so STOP measures it again
                         st.iteration = resume_it;
-                        st.history.retain(|h| h.iteration <= resume_it);
+                        st.history.retain(|h| h.iteration < resume_it);
                         st.run.new_pace(base);
                     }
                 }
@@ -2017,13 +2017,13 @@ fn cpu_solve_loop(
 /// at stop/finish, so between syncs the CPU always holds a coherent
 /// (regret, strategy, iteration) triple from the same GPU checkpoint.
 ///
-/// Fallback guarantee: on any mid-solve GPU error this function attempts one
-/// final full sync before returning Err. If that sync succeeds the CPU solver
-/// is at the exact failure point; if the context is too broken even for the
-/// download, the CPU solver still holds the last full checkpoint. Either way
-/// the CPU fallback resumes from a coherent regret+strategy pair — never a
-/// mix of a converged average with pre-solve regrets (the old strategy-only
-/// sync could leave exactly that).
+/// Fallback: on any mid-solve GPU error this function attempts one final full
+/// sync before returning Err. If that sync succeeds the CPU solver is at the
+/// exact failure point; if the context is too broken even for the download,
+/// the CPU solver still holds the last full checkpoint. A sync that breaks off
+/// half way leaves arrays of both rounds side by side (`sync_to_cpu`): the CPU
+/// solves on from there as from any start, and its accuracy counts only once
+/// it is measured again.
 #[cfg(feature = "gpu")]
 fn gpu_solve_loop(
     solver: &Arc<Mutex<Solver>>,
