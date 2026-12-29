@@ -4,7 +4,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.113.0 - 2026-12-29
 
-- On Apple silicon you can try solving two-player flops and turns on the Mac's graphics processor. This needs the [experimental Metal build](docs/metal.md). The downloadable app and normal launcher still solve on the processor.
+- Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
+- For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
+- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor. Thanks to gag0712, who built it (pull request 507).
 
 ## 1.108.0 - 2026-12-29
 

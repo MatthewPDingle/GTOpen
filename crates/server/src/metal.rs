@@ -50,8 +50,9 @@ pub(crate) fn solve(
     req: &SolveRequest,
     base: u32,
 ) -> bool {
-    // small trees are the CPU's: nothing to tell the user
-    if !enabled() || !worthwhile(&lock_unpoisoned(solver).spot) {
+    // small trees are the CPU's, and so is all on a Mac without a GPU for this:
+    // nothing to tell the user
+    if !enabled() || budget().is_none() || !worthwhile(&lock_unpoisoned(solver).spot) {
         return false;
     }
     match solve_loop(solver, stop, lock_gen, app, req, base) {
@@ -250,7 +251,11 @@ pub(crate) fn report_solve(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> Option<(u32, f64, &'static str)> {
-    if !enabled() || !worthwhile(&solver.spot) || MetalSolver::unsupported(solver).is_some() {
+    if !enabled()
+        || budget().is_none()
+        || !worthwhile(&solver.spot)
+        || MetalSolver::unsupported(solver).is_some()
+    {
         return None;
     }
     let mut run = || -> Result<(u32, f64), String> {

@@ -186,27 +186,6 @@ impl Device {
     }
 }
 
-/// Memory other programs do not need right now, in bytes: free pages, and
-/// those macOS gives up without writing to disk.
-#[allow(deprecated)] // the libc crate points to `mach2` for two calls
-pub(super) fn available_memory() -> Option<u64> {
-    // SAFETY: plain counters are written into `stats`, `count` words at most.
-    unsafe {
-        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
-        let mut count = libc::HOST_VM_INFO64_COUNT;
-        let got = libc::host_statistics64(
-            libc::mach_host_self(),
-            libc::HOST_VM_INFO64,
-            (&raw mut stats).cast(),
-            &mut count,
-        );
-        let page = libc::sysconf(libc::_SC_PAGESIZE);
-        let pages =
-            stats.free_count as u64 + stats.inactive_count as u64 + stats.purgeable_count as u64;
-        (got == libc::KERN_SUCCESS && page > 0).then(|| pages * page as u64)
-    }
-}
-
 /// Bytes of `data` that macOS does not count as used, by whole pages: nobody
 /// has read or written them since they were asked for, or they were squeezed.
 pub(crate) fn untouched_bytes<T>(data: &[T]) -> u64 {

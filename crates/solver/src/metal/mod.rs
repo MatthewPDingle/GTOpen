@@ -51,8 +51,9 @@ const BUFFER_WORK: u64 = 60_000_000;
 /// Command buffers in flight before the caller waits for the oldest.
 const MAX_PENDING: usize = 16;
 
-/// Memory left to the rest of the machine, in bytes.
-const MARGIN: u64 = 2_000_000_000;
+/// Share of the memory that macOS can still give this program that a solve may
+/// take, as for the CPU's solves (`mem_cap_of` in the server).
+const SHARE: f64 = 0.8;
 
 /// The least `tree_work` that goes to the GPU. On a quiet M1 Max (2026-12-26) a
 /// river of 210,000 had nothing to gain (0.44 ms a round against 0.62, and 20 ms
@@ -207,13 +208,13 @@ struct Level {
 }
 
 /// GPU memory a solve may take now, in bytes: what macOS recommends for the
-/// GPU, and no more than is not in use, less a margin for everything else.
+/// GPU, and no more than a share of what this program can still have (`sysmem`).
 /// None without an Apple silicon GPU.
 pub fn budget() -> Option<u64> {
     static WORKING_SET: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let most = (*WORKING_SET.get_or_init(|| Device::open().ok().map(|d| d.working_set())))?;
-    let free = device::available_memory().unwrap_or(most);
-    Some(most.min(free.saturating_sub(MARGIN)))
+    let free = crate::sysmem::avail_mem_beside_mb();
+    Some(free.map_or(most, |mb| most.min((mb * SHARE * 1024.0 * 1024.0) as u64)))
 }
 
 /// What the CPU's copy of a solve will still take of the memory that is free, in

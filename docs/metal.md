@@ -1,8 +1,8 @@
 # Postflop solving on an Apple silicon GPU
 
-To try the experimental build on an Apple silicon Mac, run
-`cargo build --release -p server --features metal` and then
-`./target/release/gto-server`. `start.sh` and the installer still use the CPU.
+On an Apple silicon Mac `start.sh` builds with this (feature `metal`). The Mac
+app that is downloaded (`installer/build.py`) does not have it yet: it waits for
+a few people to run it on their own Macs.
 
 ## What it covers
 
@@ -17,7 +17,9 @@ To try the experimental build on an Apple silicon Mac, run
   My Hands' "GPU only" still asks for an NVIDIA card.
 - The server picks the engine by the size of the tree, `WORTHWHILE` in
   `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges).
-- Needs an M1 or newer and macOS 13. Tested on one machine: M1 Max, 64 GB.
+- Needs an M1 or newer and macOS 13. On any other Mac the build solves on the
+  CPU and says nothing of it. Tested on an M1 Max with 64 GB, and on the virtual
+  M1 with 7 GB that GitHub lends (2026-12-29).
 
 ## How it works
 
