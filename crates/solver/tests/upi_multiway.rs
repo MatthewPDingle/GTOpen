@@ -370,6 +370,37 @@ fn three_way_unequal_stacks_side_pots_solve_and_metadata_round_trip() {
     assert_eq!(cmds(&twin.ok("show_metadata")), cmds(&meta));
 }
 
+/// The settings of a two-player tree make it again in a session that was on
+/// three players, too.
+#[test]
+fn two_player_settings_replay_after_three_players() {
+    let mut two = Chat::new();
+    for line in [
+        "set_board Ks 9d 4c 2h 8d",
+        "set_pot 30",
+        "set_eff_stack 60",
+        "set_range OOP AA,KK",
+        "set_range IP TT,99",
+        "set_bet_sizes OOP river bet 50%",
+    ] {
+        two.ok(line);
+    }
+    let size = two.ok("build_tree");
+    let settings = two.ok("show_metadata");
+
+    let mut chat = Chat::new();
+    setup_river_three_way(&mut chat);
+    chat.ok("set_bet_sizes OOP river raise none");
+    chat.ok("set_bet_sizes IP river bet none");
+    chat.ok("set_bet_sizes IP river raise none");
+    for line in settings.iter().filter(|line| !line.starts_with('#')) {
+        chat.ok(line);
+    }
+    assert_eq!(chat.ok("build_tree"), size);
+    assert_eq!(chat.ok("show_metadata"), settings);
+    assert_eq!(chat.ok("show_node r:0")[3], "0 0 30");
+}
+
 #[test]
 fn three_way_locks_real_suit_symmetry_restart_and_validation() {
     // 2-suit turn `Kh 9h 4c 2c`: spades <-> diamonds is a live suit symmetry (suit_perms.len() == 2).

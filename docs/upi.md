@@ -5,8 +5,8 @@ language that can start a program can build a tree, solve it and read it. The
 commands follow PioSOLVER's text interface (UPI). It solves spots for two or
 three players from the flop, turn or river on. In a build for a graphics card
 it uses the card by itself when there is one, the tree fits and the card is
-faster than the processor; small spots, two-player `pcfr+` and trees that do
-not fit stay on the processor.
+usually faster than the processor; small spots, three players with few hands
+each, two-player `pcfr+` and trees that do not fit stay on the processor.
 
 ```bash
 cargo build --release -p solver                  # CPU only: target/release/solve-cli
@@ -190,12 +190,12 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 
 | Command | What it does |
 | --- | --- |
-| `dump_tree spot.gto` | Saves the solve as the app does (shares to about a tenth of a percent; two-player or three-player). `dump_tree spot.gto full` keeps every number and takes 20 times the space or more. A file of that name is replaced. A path with spaces needs quotes around it. |
+| `dump_tree spot.gto` | Saves the solve as the app does (shares to about a tenth of a percent; two-player or three-player). `dump_tree spot.gto full` keeps every number and takes 20 times the space or more. A file of that name is replaced. To open it in the app too, save two players as `saves/NAME.gto` and three as `saves/3way/NAME.gtomw` in GTOpen's folder. A path with spaces needs quotes around it. |
 | `load_tree spot.gto` | Opens a two-player or three-player save of this program or of the app, with its settings and locks. The old tree stays until the new one is there: call `free_tree` first if memory is short. |
 | `set_end_string DONE` | The line that ends each reply, this one included. |
 | `is_ready` | Answers `is_ready ok!`. |
 | `show_version` | The version of GTOpen, from the change log of the folder it was built in. |
-| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it unless `set_players` switches between two and three players or a new session starts. |
+| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it unless `set_players` switches between two and three players or a new session starts. A tree from an older version is marked as well, because `build_tree` may make another one. |
 | `exit` or `quit` | Stops a running solve and ends the program. |
 
 `SOLVER_STORAGE`, `SOLVER_ALGO`, `SOLVER_ISO` and `SOLVER_THREADS` set what a
