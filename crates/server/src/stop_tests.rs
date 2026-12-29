@@ -214,3 +214,28 @@ fn a_new_spot_waits_for_a_solve_that_is_being_stopped() {
     });
     assert_eq!(lock_unpoisoned(&state.status).state, "ready");
 }
+
+/// Where nobody can bet there is nothing to gain, and rounding can read that
+/// as a hair under zero: an accuracy of zero, not the -1 that says STOP.
+#[test]
+fn a_spot_without_bets_is_solved_not_stopped() {
+    let config: SpotConfig = serde_json::from_str(
+        r#"{
+        "board":"Ks7d2c", "range_oop":"TT+,AQs+,AKo", "range_ip":"22+,A2s+,K5s+,QTs+,JTs,A8o+,KTo+",
+        "tree":{"starting_pot":6.0,"effective_stack":97.0,"oop":[{},{},{}],"ip":[{},{},{}]}
+    }"#,
+    )
+    .unwrap();
+    let mut solver = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    assert!(
+        solver.exploitability() < 0.0,
+        "rounds to {}",
+        solver.exploitability()
+    );
+    let stop = AtomicBool::new(false);
+    let done = report_solve_cpu(&mut solver, 200, 0.3, &stop, &|_, _| {});
+    assert_eq!(done, (20, 0.0, "cpu"));
+    stop.store(true, Ordering::Relaxed);
+    let (_, pct, _) = report_solve_cpu(&mut solver, 200, 0.3, &stop, &|_, _| {});
+    assert_eq!(pct, -1.0);
+}

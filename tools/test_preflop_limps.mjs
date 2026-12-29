@@ -96,5 +96,5 @@ assert.equal(select.value, 'sb');
 assert.ok(box.hidden);
 
 // ----- a GTOpen program from before the setting would build limps for everyone -----
-assert.deepEqual(unsupportedPreflopFeatures({ server_level: 79 }, { limpSeats: true }), ['limps for some seats only']);
-assert.deepEqual(unsupportedPreflopFeatures({ server_level: 80 }, { limpSeats: true }), []);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 81 }, { limpSeats: true }), ['limps for some seats only']);
+assert.deepEqual(unsupportedPreflopFeatures({ server_level: 82 }, { limpSeats: true }), []);

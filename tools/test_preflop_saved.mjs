@@ -8,6 +8,7 @@ import test from 'node:test';
 import { reply, until, wait, words } from './mini_dom.mjs';
 import { scenarioConfig } from '../web/js/preflop_scenarios.js';
 import { SITE_SCENARIOS } from '../web/js/preflop_sites.js';
+import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
 const web = f => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
 const html = web('index.html').replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$|<script[\s\S]*?<\/script>/g, '');
@@ -44,7 +45,7 @@ const view = path => {
 const ok = data => reply(200, data);
 const refused = (status, why) => ({ ok: false, status, headers: { get: () => 'text/plain' }, text: async () => why });
 function answer(path, body, expected) {
-  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : 80 });
+  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : NEEDS_SERVER_LEVEL });
   if (path === 'status') {
     return ok(open ? { ...stamp(), state: open.state, iteration: open.iteration, published_iteration: open.iteration, hero: null, ...says() } : { session_id: 'none', revision: 0 });
   }

@@ -305,7 +305,10 @@ player's range is opened for painting. The EVs are
 `PreflopSolver::measured_node_evs_for` (`preflop/ev_view.rs`) through POST
 `action-evs`, which needs server level 56. They are asked for only while EV is
 on, one question at a time (each holds the solver), and kept by `publication`
-and line. For every non-seven-deuce game, `actions` and `hands` are computed in
+and line. The grid asks with `"give_way": true` (server level 80): when a click, a
+solve or another window waits for the game, the server breaks off (`chart_evs`) and
+the reply is null. That is no failure: the grid asks again (`ASK_AGAIN`), or when the
+player comes back to the decision. My Hands does not give way. For every non-seven-deuce game, `actions` and `hands` are computed in
 one paired `traverse_checkpoint` pass over the decision's children (sharing all
 terminal evaluations instead of traversing the subtree twice); only seven-deuce
 games run a separate `avg` pass when `hands` are needed, and My Hands passes
@@ -313,9 +316,12 @@ games run a separate `avg` pass when `hands` are needed, and My Hands passes
 
 - The grid counts from a fold, as Browse does (`foldEvs` in the page): a fold is 0,
   green beats folding. Counted from the deal, four in five of the hands the big blind
-  rightly defends against a button raise were red. A seat that can only check loses what it has in when it
-  gives up; with prizes or a side game nobody has priced that, so there the grid stays
-  with the server's count and the line under it says so.
+  rightly defends against a button raise were red. The reply's `zero` (169, server
+  level 80) says what giving the hand up is worth: the fold where there is one, else
+  (checking is free) what the seat has in. With payouts or a side game that is what the
+  seat ends with when the hand is checked down and each of the others takes the pot alike
+  often (`give_up_values`), as Browse counts it after the flop. The line under the grid
+  says which zero it is. An older server sends none: `foldEvs`.
 - The server sends both numbers counted from the start of the hand, like `status.evs` and My Hands:
   in a game for chips a fold is worth exactly minus what the seat has in (0 with
   nothing in, -0.5 for the small blind, -1 for the big blind). Prizes and side

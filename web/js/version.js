@@ -15,7 +15,7 @@
 // crates/server/src/version.rs); when that is below what this page needs,
 // the header asks for a restart. Raise both together whenever the page
 // starts to need something new from the server.
-export const NEEDS_SERVER_LEVEL = 80;
+export const NEEDS_SERVER_LEVEL = 82;
 
 export const RESTART_LABEL = '\u26a0 restart GTOpen';
 export const RESTART_TIP = 'This page is newer than the GTOpen program that is running, so some things will be missing or wrong. ' +
@@ -130,6 +130,6 @@ export function unsupportedPreflopFeatures(info, { sizing, bbAnte, splash, three
     threeBetRake && level < 21 ? 'GG Network rake' : null,
     sideGame && level < 42 ? 'a side game' : sevenDeuce && level < 45 ? 'the seven-deuce game' : null,
     coldCalls && level < 79 ? 'the cold call setting' : null,
-    limpSeats && level < 80 ? 'limps for some seats only' : null,
+    limpSeats && level < 82 ? 'limps for some seats only' : null,
   ].filter(Boolean);
 }
