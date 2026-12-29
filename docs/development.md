@@ -43,7 +43,7 @@ those hold research records with very long file names.
 # CPU tests
 cargo test --release -p solver
 
-# GPU integration tests (requires CUDA)
+# GPU integration tests (NVIDIA; for an AMD card write rocm instead of gpu)
 cargo test --release --features gpu --test gpu --test preflop_gpu -- --test-threads=1
 
 # Three-player GPU tests (marked ignored, so the plain command skips them)

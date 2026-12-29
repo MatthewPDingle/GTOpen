@@ -219,6 +219,19 @@ impl MwSolver {
         true
     }
 
+    /// The part of a round in which player p learns, and nobody else.
+    #[cfg(all(test, feature = "card"))]
+    pub(super) fn learn(&mut self, p: usize) {
+        self.sym_dirty = true;
+        self.iteration += 1;
+        let ahead = self.regrets_ahead;
+        let disc = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
+        let mut out = Buf::zeroed(self.spot.hands[p].len());
+        let w = &self.spot.weights;
+        let (reach, exit) = ([&w[0][..], &w[1], &w[2]], Exit::when(&|| false));
+        self.cfr(0, p, reach, Dealt::default(), &disc, &exit, &mut out);
+    }
+
     pub fn current_strategy(&self, node_idx: u32, node: &MwNode, sigma: &mut [f32]) {
         if let Some(lock) = self.locks.get(&node_idx) {
             sigma.copy_from_slice(lock);

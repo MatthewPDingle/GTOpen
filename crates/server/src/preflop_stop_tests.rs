@@ -123,10 +123,14 @@ async fn join(state: &Arc<AppState>) -> PreflopStatus {
     pf_session(state).unwrap().2.lock().unwrap().clone()
 }
 
+/// How far apart two measurements of the same strategies may be: a graphics
+/// card measures in single precision.
+const CLOSE: f64 = if cfg!(feature = "card") { 1e-4 } else { 1e-9 };
+
 fn assert_close(a: &[f64], b: &[f64]) {
     assert_eq!(a.len(), b.len());
     for (x, y) in a.iter().zip(b) {
-        assert!((x - y).abs() < 1e-9, "{a:?} vs {b:?}");
+        assert!((x - y).abs() < CLOSE, "{a:?} vs {b:?}");
     }
 }
 
@@ -266,7 +270,7 @@ async fn stop_with_learned_flop_values_measures_and_settles_at_the_final_strateg
     // the reported gaps are the ones that pricing gives
     let (gaps, evs, drift) = s.consistent_gaps_and_evs().expect("learned model");
     assert!(
-        drift < 1e-9,
+        drift < CLOSE,
         "left priced {drift} of the pot away from the net's output"
     );
     assert_close(&st.gaps, &gaps);

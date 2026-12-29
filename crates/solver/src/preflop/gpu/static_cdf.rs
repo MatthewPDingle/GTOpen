@@ -879,14 +879,15 @@ fn fault(g: &PreflopGpu, stage: u32) -> Result<(), String> {
         return Ok(());
     }
     FAIL_STAGE.set(0);
-    let error = unsafe { g.stream.alloc::<u8>(1usize << 50) }.unwrap_err();
+    let error = g.stream.alloc_zeros::<u8>(1usize << 50).unwrap_err();
+    #[cfg(not(feature = "rocm"))]
     assert_eq!(error.0, sys::CUresult::CUDA_ERROR_OUT_OF_MEMORY);
     Err(format!(
         "C23 injected allocation stage {stage}: {}",
         e(error)
     ))
 }
-fn integrated_source() -> Result<String, String> {
+pub(super) fn integrated_source() -> Result<String, String> {
     integrated(&exact_reuse::kernel_source(true)?)
 }
 /// `integrated_source` from the exact-reuse program.
@@ -965,13 +966,13 @@ pub(super) fn promote(
     fault(&g, 3)?;
     let (major, minor) = g._ctx.compute_capability().map_err(e)?;
     let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-    static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
+    static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
         std::sync::OnceLock::new();
     let ptx = PTX
         .get_or_init(|| {
-            cudarc::nvrtc::compile_ptx_with_opts(
+            crate::device::nvrtc::compile_ptx_with_opts(
                 integrated_source()?,
-                cudarc::nvrtc::CompileOptions {
+                crate::device::nvrtc::CompileOptions {
                     arch: Some(arch),
                     ..Default::default()
                 },

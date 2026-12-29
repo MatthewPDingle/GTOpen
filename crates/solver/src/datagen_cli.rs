@@ -249,7 +249,7 @@ fn detected_cap_gb() -> f64 {
 /// `share` of the GPU's memory in whole GB (at least 2), or 8 GB on a CPU-only machine.
 #[allow(unused_variables)]
 fn detected_share_gb(share: f64) -> f64 {
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     if use_gpu() {
         if let Some((_free, total_mb)) = solver::gpu::vram_info_mb() {
             return ((total_mb as f64 / 1000.0) * share).floor().max(2.0);
@@ -272,7 +272,7 @@ fn vram_cap3(o: &Opts) -> Option<f64> {
 }
 
 fn use_gpu() -> bool {
-    cfg!(feature = "gpu")
+    cfg!(feature = "card")
         && std::env::var("SOLVER_GPU")
             .map(|v| v != "0")
             .unwrap_or(true)

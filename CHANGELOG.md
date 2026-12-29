@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.108.0 - 2026-12-29
+
+- GTOpen solves on AMD graphics cards too: spots after the flop with two or three players, reports, My Hands and Preflop Lab games. The newest graphics driver from AMD is all it needs.
+- This is for a GTOpen you build yourself. Start it as always: it finds the card and builds itself for it, which takes a few minutes once. The app from the download page does not solve on AMD cards yet.
+- One card has been tried so far, a Radeon RX 9070 XT with Windows 11. A two-player flop is solved about as fast there as on an RTX 3090, and about 5 times as fast as on the processor of that PC. Other Radeons from the RX 5000 series on may work too, but nobody has tried them. [The page about AMD cards](docs/amd-cards.md) has more speeds and a check that says what works on yours.
+- Before its first solve an AMD card has to get a few small spots and games right. If it gets one wrong, or its driver crashes, the processor solves instead and the page says why.
+- A game or a video beside GTOpen can hold much of an AMD card's memory. GTOpen then solves in what is left, instead of slowing down many times.
+- Nothing changes for NVIDIA cards, or without a graphics card.
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

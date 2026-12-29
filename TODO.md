@@ -426,8 +426,14 @@ method from the machine), and nothing ships that makes a solve slower.
 
 ### Hardware
 
-- **Graphics cards that are not NVIDIA.** GPU solving is CUDA only, so
-  Apple silicon and AMD / Intel cards solve on the CPU. The kernels
+- **AMD cards.** All three card engines run on a Radeon RX 9070 XT with Windows
+  (feature `rocm`, `docs/amd-cards.md`). Not tried: any other card, above all a
+  slow one with little memory, Windows' usual two seconds for a driver to answer
+  (that PC allows 20), and Linux with ROCm. The installed app has no AMD part yet
+  (`docs/agents/releases.md`). Games of the Preflop Lab with prizes or the trust
+  dial cannot be solved a part at a time, on no card.
+- **Graphics cards of other makes.** GPU solving is CUDA (and HIP), so
+  Apple silicon and Intel cards solve on the CPU. The kernels
   (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are close to plain C:
   see how much of one kernel source can serve CUDA and OpenCL, and what a
   Metal port costs. Start with the heads-up postflop engine and keep the

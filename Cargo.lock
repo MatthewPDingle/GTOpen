@@ -1826,6 +1826,7 @@ version = "0.1.0"
 dependencies = [
  "cudarc",
  "libc",
+ "libloading",
  "mimalloc",
  "rayon",
  "serde",

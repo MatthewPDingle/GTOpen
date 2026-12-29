@@ -728,27 +728,27 @@ impl PreflopSolver {
 
     /// True when the standard on-device Leafnet refresh path covers this game's
     /// settings (no research pin/blocking rules and no external correction file).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_can_run_on_gpu(&self) -> bool {
         self.leaf.as_ref().is_some_and(|st| {
             !st.nodes.is_empty() && st.books == LeafBooks::default() && st.fix.is_none()
         })
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_net_arc(&self) -> Option<&Arc<LeafNet>> {
         self.leaf.as_ref().map(|st| &st.net)
     }
 
     /// The payout net of this game and its flops (leaf_icm.rs).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_payout_net(&self) -> Option<&LeafPayouts> {
         self.leaf.as_ref()?.payout.as_ref()
     }
 
     /// `(replace, weight)` for the next scheduled refresh, matching
     /// `refresh_leaf_values`.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_refresh_params(&self) -> Option<(bool, f32)> {
         let st = self.leaf.as_ref()?;
         let first = st.refreshes == 0 && st.corr.is_empty();
@@ -759,7 +759,7 @@ impl PreflopSolver {
 
     /// Record metadata for a scheduled refresh computed directly on the GPU
     /// (without downloading `d_leaf_corr` until the next host snapshot).
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_record_gpu_refresh(&mut self, iteration: u32) {
         if let Some(st) = self.leaf.as_mut() {
             st.aside = None;
@@ -770,7 +770,7 @@ impl PreflopSolver {
     }
 
     /// Populate host `LeafState` corrections downloaded from the GPU.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_apply_gpu_snapshot(
         &mut self,
         corr: Vec<f32>,
@@ -793,7 +793,7 @@ impl PreflopSolver {
 
     /// Static per-leaf metadata for GPU feature construction:
     /// `(meta_10_per_leaf, room_per_leaf, rake_scale_per_leaf)`.
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub(crate) fn leaf_static_metadata(&self) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>)> {
         let st = self.leaf.as_ref()?;
         let n = st.nodes.len();

@@ -11,7 +11,7 @@ use solver::tree::{parse_sizes, StreetSizing, TreeConfig};
 use solver::{Algorithm, PathStep, Solver, Spot, SpotConfig};
 use std::sync::Arc;
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 use solver::gpu::GpuSolver;
 
 const STARTING_POT: f64 = 100.0;
@@ -502,7 +502,7 @@ fn pcfr_plus_cpu_matches_independent_river_matrix_lp() {
     cpu_matches_oracle(Algorithm::PcfrPlus);
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn gpu_matches_oracle(algo: Algorithm) {
     let mut host = Solver::new(Arc::new(oracle_spot()));
     host.use_isomorphism = false;
@@ -525,13 +525,13 @@ fn gpu_matches_oracle(algo: Algorithm) {
     );
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn dcfr_gpu_matches_independent_river_matrix_lp() {
     gpu_matches_oracle(Algorithm::Dcfr);
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 #[test]
 fn cfr_plus_gpu_matches_independent_river_matrix_lp() {
     gpu_matches_oracle(Algorithm::CfrPlus);

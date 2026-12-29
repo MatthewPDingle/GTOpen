@@ -55,6 +55,11 @@ jobs:
       # compiles on a GPU-less runner and still catches breakage Windows users hit.
       - name: Check the gpu feature
         run: cargo check -p solver -p server --all-targets --features gpu --locked
+      # AMD's libraries are loaded at runtime too. A build can have both.
+      - name: Check the rocm feature
+        run: |
+          cargo check -p solver -p server --all-targets --features rocm --locked
+          cargo check -p solver -p server --all-targets --features gpu,rocm --locked
 
   clippy:
     name: cargo clippy

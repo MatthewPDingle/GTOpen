@@ -7,11 +7,14 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+#[cfg(all(feature = "preflop-research", feature = "rocm"))]
+compile_error!("the research engines are written for CUDA only: build them without `rocm`");
+
 pub mod best_response;
 pub mod cards;
 pub mod cfr;
 pub mod check_plan;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub mod clusters;
 mod contextual_postflop;
 pub mod datagen;
@@ -19,20 +22,24 @@ pub mod datagen3;
 pub mod datagen_mix;
 pub mod datagen_turn;
 pub mod deal;
+#[cfg(feature = "card")]
+pub mod device;
 pub mod evaluator;
 mod exit;
 pub mod files;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub mod first_pass;
 pub mod fit;
 pub mod game;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub mod gpu;
 pub mod gpu_turn;
-#[cfg(all(test, not(feature = "gpu")))]
+#[cfg(all(test, not(feature = "card")))]
 #[path = "gpu/wddm.rs"]
 mod gpu_wddm_tests;
 pub mod hand_runouts;
+#[cfg(feature = "rocm")]
+pub mod hip;
 pub mod icm;
 pub mod lock_history;
 pub mod multiway;

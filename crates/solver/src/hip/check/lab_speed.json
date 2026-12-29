@@ -1,0 +1,16 @@
+{
+  "positions": ["UTG", "HJ", "CO", "BTN", "SB", "BB"],
+  "posts": [0, 0, 0, 0, 0.5, 1],
+  "stack": 100,
+  "open_raises": [2.5],
+  "raise_mults": [3],
+  "max_raises": 4,
+  "add_allin": true,
+  "allin_threshold": 0.85,
+  "rake_pct": 5,
+  "rake_cap": 2,
+  "realization": "leafnet",
+  "leaf_net": "v4",
+  "leaf_net_3p": "v1",
+  "card_removal": true
+}

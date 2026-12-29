@@ -515,6 +515,7 @@ fn side_pot_packing_fallback_preserves_frozen_seats_and_skips_stale_rows() {
 
 /// Break down a full check of the same saved strategy. The projected path
 /// pays for building its shared rows here as well as reading them.
+#[cfg(not(feature = "rocm"))]
 #[test]
 #[ignore = "manual CUDA event timing on a mixed-stack PF_SAVE"]
 fn side_pot_check_phases() {
