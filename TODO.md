@@ -524,8 +524,9 @@ same exploitability, before keeping any of them.
   header) into Setup, and a folder of ranges with one file per action,
   named by its line, into the Preflop Lab as a range set. (Ranges copied
   as text can be pasted into Setup since 1.83.0.)
-- **Report export.** CSV of a report per flop, per hand class and per
-  combo, in the layout other tools already read.
+- **Report export, the rest.** A report can be saved as CSV, per flop and
+  per hand class. Open: per combo (a report keeps no combos), and the
+  layout other tools already read.
 - **A text interface for scripts.** A solver that can be driven line by
   line over stdin and stdout with the commands study scripts already
   use. `solve-cli` covers batch work; this is for people with scripts.

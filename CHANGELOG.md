@@ -2,13 +2,33 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.92.0 - 2026-12-29
+## 1.94.0 - 2026-12-29
 
 - Browse has a new box, "Other bet sizes", under "Find best size". At any decision after the flop it solves on from there with other sizes for the player to act and shows which one earns more. SHOW puts a size on the same page, with its hands, the answers to it and the streets after it. BACK TO THE SOLVE brings you back to where you were.
 - On the turn and the river an open box compares 25, 33, 50, 75 and 125% of the pot by itself where that is quick. On the flop, and in bigger spots, press COMPARE. Type your own sizes, "a" for all-in, or "33+75" to give both at once.
 - Both players keep the hands they bring to that decision in your solve. So it says which size does better there, and not how good the whole game would be with it: for that, "Find best size" solves the whole game once per size. Sizes too close to tell apart are called level.
 - Your solve, your locks and your saves stay as they are. It is for two players, and it says so when it cannot compare: while a solve runs, where the decision or one after it is locked, with a player model on, or after an action the solve hardly ever takes.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 444).
+
+## 1.93.0 - 2026-12-29
+
+- Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
+- Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
+- Browse: another turn or river card picked with the mouse keeps the line behind it as well. The line used to end there.
+- After a click on a hand in the grid, ← and → now go along the line. To move from hand to hand, press ↑ or ↓ first: the hand gets a ring, and while it has one, all four arrows move there.
+- The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
+- Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
+- Browse: the FILTER tag on an action you picked no longer covers its name.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
+
+## 1.92.0 - 2026-12-29
+
+- Reports: take a report into a spreadsheet. FLOPS AS CSV, at the top right of an open report, saves a line for each flop: both players' equity, EV and EQR, and how often each action is taken. The first line is all the flops together, as on the page.
+- In the Hand classes view the button gives the hand classes instead: every kind of hand on each flop, for both players, with its share of the range, EV, equity and actions.
+- You get the point of the hand you are reading and only the flops your filter shows, in the order of the table. The file also says which report it is, the actions before that point, and whether a player model played.
+- With tournament payouts or a side game the columns say that the EV is not in chips, and there is no EQR, as on the page.
+- It works on reports you already have. Compare, best size results and turn and river reports do not have the button.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 436).
 
 ## 1.91.1 - 2026-12-29
 

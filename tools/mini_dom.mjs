@@ -134,6 +134,8 @@ export class El {
   focus() { focused = this; }
   blur() { if (focused === this) focused = null; }
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  /** Empty in a part that is hidden or not on the page, as in a browser. */
+  getClientRects() { return this.offsetParent && document.contains(this) ? [this.getBoundingClientRect()] : []; }
   getContext() { return new Proxy({}, { get: (t, k) => t[k] ?? (() => ({ width: 1, addColorStop() {} })) }); }
   scrollIntoView() {}
   scrollTo() {}

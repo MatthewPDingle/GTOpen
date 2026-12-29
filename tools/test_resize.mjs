@@ -436,6 +436,26 @@ const { Browser } = await import('../web/js/browse.js');
   b.backToSolve();
   assert.equal(went.length, 3, 'a second step back does nothing');
 
+  // another card (+ and −) under the decision or after it
+  const [was, now] = ['9h', 'Th'].map(card => ({ type: 'card', card }));
+  const below = [...act(0), was, ...act(0)], shown = { id: 3, row: 1, i: 1, path: below, name: 'BB bets 75%' };
+  const deal = (at, path) => {
+    Object.assign(b, { sizes: null, line: [...below, ...act(1)], lineHistory: null, path: below, refresh(how) { went.push(how?.same); } });
+    b.showSizes(shown);
+    b.path = path;
+    b.line = path;
+    b.dealCard(at, now.card);
+  };
+  deal(1, [...below, ...act(2)]);
+  assert.equal(b.sizes, null, 'before the decision: the sizes were solved on the card before');
+  assert.deepEqual([b.path, b.line], [[...act(0), now, ...act(0)], [...act(0), now, ...act(0, 1)]], 'the same decision of the solve, and its own line');
+  assert.equal(went.at(-1), false, 'with the actions of the solve');
+  deal(4, [...below, ...act(2), was, ...act(0)]);
+  assert.equal(b.sizes.row, 1, 'after it: still the other sizes');
+  assert.deepEqual(b.path, [...below, ...act(2), now, ...act(0)]);
+  assert.equal(went.at(-1), true);
+  b.sizes = null;
+
   // the line above the grid says which of the two is on screen
   b.sizesNote = { style: {}, innerHTML: '', querySelector: () => null };
   const note = name => { b.sizes = name && { name }; b.renderSizesNote(); return b.sizesNote.innerHTML.replace(/<[^>]*>/g, ' ').trim(); };

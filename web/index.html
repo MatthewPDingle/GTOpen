@@ -262,7 +262,7 @@
     <h1 class="sr-only">Browse Postflop</h1>
     <div id="history-wrap">
       <button id="hist-left" class="hist-nav hidden" aria-label="scroll history left">‹</button>
-      <div id="history-bar" tabindex="0" data-tip="Each box is one decision, and the name on it is the player who acts there. Click an action to go down that line, including ones not taken, or a turn or river card to change it. A padlock marks a locked decision. Scroll with the arrows, wheel, or drag."></div>
+      <div id="history-bar" tabindex="0" data-tip="Each box is one decision, and the name on it is the player who acts there. Click an action to go down that line, including ones not taken, or a turn or river card to change it. The keys ← and → go along the line, + and − change the last card in it. A padlock marks a locked decision. Scroll with the buttons at the ends, the wheel, or a drag."></div>
       <button id="hist-right" class="hist-nav hidden" aria-label="scroll history right">›</button>
     </div>
     <div class="browse-top">
@@ -393,9 +393,12 @@
       <section class="panel hidden" id="rep-viewer">
         <div class="pfl-nodehead"><h1 id="rep-title"></h1></div>
         <div id="rep-context"></div>
+        <div class="rep-settings-line">
+        <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
         <details class="rep-settings"><summary>Report settings</summary>
         <div id="rep-subtitle" class="mono dim" style="font-size:10px;margin-bottom:6px"></div>
         </details>
+        </div>
         <div id="rep-ribbon" class="hidden"></div>
         <div id="rep-short" class="hidden"></div>
         <div id="rep-display" class="seg rep-display" aria-label="Report view"></div>
@@ -518,7 +521,9 @@
         <div class="pfl-step">5 · SET UP THE PREFLOP ACTION</div>
         <p id="pfl-step5" class="dim" style="font-size:11px;line-height:1.5;margin:2px 0 0">
           Click an action in the strip above the chart to follow the hand, or an earlier one to
-          try another line. Use NODE LOCKING by the chart to change a decision, then RE-SOLVE.
+          try another line. <span class="with-keyboard">With the keyboard: F folds, C checks or calls, R raises
+          (1, 2 or 3 where there are several sizes), A goes all-in, ← and → go along the line.</span>
+          Use NODE LOCKING by the chart to change a decision, then RE-SOLVE.
           A line that reaches the flop with two or three players can be sent postflop.
         </p>
         <div class="pfl-step">6 · SEND IT POSTFLOP</div>
