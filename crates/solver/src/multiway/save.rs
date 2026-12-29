@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     game::{MwSpot, MwSpotConfig},
     locks::{check_lock_symmetry, path_to_node_in},
+    profile::check_model,
     solver::{Dealt, MwSolver},
     tree::{KIND_ACTION, KIND_CHANCE, NP},
 };
@@ -25,7 +26,7 @@ use crate::{
     cfr::Algorithm,
     game::HandInfo,
     pack::{self, PackedSolve, Step},
-    query::PathStep,
+    query::{PathStep, PlayerModel},
     store::Storage,
     tree::SENTINEL,
 };
@@ -161,6 +162,10 @@ pub struct MwSaveHeader {
     /// are not in `locks`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     models: Option<ModelLocks>,
+    /// The stats behind the locks of each player's model, in either kind of
+    /// save. Older ones have the exact locks but no read for a new bet size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reads: Option<[Option<PlayerModel>; NP]>,
     /// Nodes of the tree and numbers held for each player (small saves).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<[u64; 4]>,
@@ -356,6 +361,8 @@ fn header(s: &MwSolver, exploit_pct_pot: Option<f64>, packed: Option<ModelLocks>
     let mut config = s.spot.config.clone();
     config.tree.old_unequal_stacks.get_or_insert(false);
     config.tree.old_chip_limit.get_or_insert(false);
+    let reads: [Option<PlayerModel>; NP] =
+        std::array::from_fn(|p| s.model_of(p).map(|model| PlayerModel::clone(model)));
     MwSaveHeader {
         config,
         iteration: s.iteration,
@@ -366,6 +373,7 @@ fn header(s: &MwSolver, exploit_pct_pot: Option<f64>, packed: Option<ModelLocks>
         lock_labels,
         locks_moved: s.locks_moved().then_some(true),
         models: packed,
+        reads: reads.iter().any(Option::is_some).then_some(reads),
         shape: None,
         regret_sizes: None,
         rules: None,
@@ -516,6 +524,9 @@ fn read_head(r: &mut impl BufRead) -> Result<(Kind, MwSaveHeader), String> {
     let (kind, line) = read_header_line(r)?;
     let mut hdr: MwSaveHeader =
         serde_json::from_str(&line).map_err(|e| format!("bad save header: {e}"))?;
+    for model in hdr.reads.iter().flatten().flatten() {
+        check_model(model).map_err(|e| format!("bad save header: {e}"))?;
+    }
     // a save that does not say was built the old way (see the fields)
     let (old_stacks, old_limit) = match &hdr.rules {
         Some(rules) => (!rules.threshold_of_stake, !rules.growing_limit),
@@ -554,6 +565,11 @@ pub fn load_with_limit(
     s.iteration = hdr.iteration;
     s.algo = algo;
     s.use_isomorphism = use_iso;
+    s.models = hdr
+        .reads
+        .take()
+        .unwrap_or_default()
+        .map(|m| m.map(Arc::new));
     for (idx, mut sigma) in std::mem::take(&mut hdr.locks) {
         if kind != Kind::Full {
             // as it was, to the last digit

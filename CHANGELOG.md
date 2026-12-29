@@ -2,10 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.122.5 - 2026-12-30
+## 1.123.1 - 2026-12-30
 
 - Preflop Lab: six-handed games solve 10 to 15% faster on an NVIDIA or AMD graphics card, the biggest ones gain the most. Eight-handed tournament games gain a few percent, two and three players take as long as before. The answers are the same to the last digit.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 571).
+
+## 1.123.0 - 2026-12-30
+
+- Other bet sizes, the box in Browse that tries other sizes at the decision on screen, works with player models on in a three-player solve too: one, two or all three seats. Each model answers every size at its own price, and whoever has no model answers the models. The sizes in the solve are solved again beside the others so that the rows compare. A solve saved before this has to have its models put on again first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 569).
 
 ## 1.122.4 - 2026-12-30
 

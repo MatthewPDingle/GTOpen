@@ -6,7 +6,11 @@ use super::*;
 use crate::resize::{build, menus_of, run, Decision, Request, ResizeState};
 use solver::{
     cfr::Algorithm,
-    multiway::{MwSolver, MwSpot, MwSpotConfig},
+    multiway::{
+        gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
+        resize::MwResized,
+        MwSolver, MwSpot, MwSpotConfig,
+    },
     parse_sizes,
     query::PostflopStats,
     LockMode, PathStep, Solver, Spot, SpotConfig, Storage,
@@ -51,6 +55,11 @@ fn hu(board: &str, path: &[PathStep], model: bool) -> Decision {
 }
 
 fn three(path: &[PathStep]) -> Decision {
+    three_with(path, &[])
+}
+
+/// The same with a model on each of `seats`.
+fn three_with(path: &[PathStep], seats: &[usize]) -> Decision {
     let mut c: MwSpotConfig =
         serde_json::from_str(include_str!("../../../../../bench/multiway/turn_srp.json")).unwrap();
     c.tree.stacks = [360., 220., 300.];
@@ -59,8 +68,25 @@ fn three(path: &[PathStep]) -> Decision {
     for _ in 0..3 {
         s.iterate();
     }
+    for &p in seats {
+        let read: PostflopStats = serde_json::from_str(
+            r#"{"cbet":[70,54,49],"fold_to_bet":[57,51,48],"raise_bet":11,"donk":15}"#,
+        )
+        .unwrap();
+        s.lock_profile(p, &read, Some(2)).unwrap();
+        s.iterate();
+    }
     s.ensure_symmetric();
     Decision::Three(Arc::new(s.branch_at(path).unwrap()))
+}
+
+/// The last player's bet after two checks from players with a model.
+fn three_models(storage: Storage) -> MwResized {
+    let Decision::Three(b) = three_with(&[act(0), act(0)], &[0, 1]) else {
+        unreachable!()
+    };
+    let sizes = parse_sizes("33 75 100").unwrap();
+    b.solver(b.spot(Some(&sizes), None).unwrap(), storage)
 }
 
 fn make(b: &Decision, menu: &str) -> Game {
@@ -124,8 +150,7 @@ fn measure(b: &Decision, menu: &str, card: bool, auto: bool) -> ResultRow {
     };
     pass(&mut g);
     if model {
-        let Game::Two(r) = &mut g else { unreachable!() };
-        assert!(r.apply_model().unwrap());
+        assert!(g.apply_model().unwrap());
         pass(&mut g);
     }
     let (ev, gap) = g.value(player as usize).unwrap();
@@ -179,6 +204,8 @@ fn middle_of_a_street_and_player_model() {
         (hu("Ks7h2d5c", &[act(1)], false), "2.5x"),
         (hu("Ks7h2d5c", &[act(0)], true), "50 75 100"),
         (three(&[act(1), act(0)]), "2.5x"),
+        (three_with(&[act(0), act(0)], &[1]), "33 75"),
+        (three_with(&[act(0), act(0)], &[0, 1]), "33 75"),
     ] {
         let cpu = measure(&b, menu, false, false);
         let gpu = measure(&b, menu, true, false);
@@ -222,6 +249,7 @@ fn device_of_finished_rows() {
     for (branch, menu) in [
         (hu("Ks7h2d", &[act(0)], true), "25 33"),
         (three(&[act(0), act(0)]), "33 75 100"),
+        (three_with(&[act(0), act(0)], &[0, 1]), "33 75 100"),
     ] {
         let state = ResizeState::default();
         let stop = Arc::new(AtomicBool::new(false));
@@ -250,12 +278,20 @@ fn device_of_finished_rows() {
         assert!(row.ev.is_finite() && row.gap.is_finite());
         let g = job.kept[0].as_deref().unwrap();
         assert!(worthwhile(g));
-        if let Game::Two(r) = g {
-            assert!(job.status.answering);
-            assert_eq!(r.solver.trust(), Some(0.7));
-            let idx = r.solver.walk_path(&[act(2)]).unwrap().node_idx;
-            assert_eq!(r.solver.lock_labels[&idx], "kept");
-            assert!(r.view(&[act(1)]).unwrap().locked);
+        assert_eq!(job.status.answering, branch.about().2);
+        match g {
+            Game::Two(r) => {
+                assert_eq!(r.solver.trust(), Some(0.7));
+                let idx = r.solver.walk_path(&[act(2)]).unwrap().node_idx;
+                assert_eq!(r.solver.lock_labels[&idx], "kept");
+                assert!(r.view(&[act(1)]).unwrap().locked);
+            }
+            Game::Three(r) => {
+                let held = r.solver.profile_lock_counts().map(|n| n > 0);
+                let on = branch.about().2;
+                assert_eq!(held, [on, on, false]);
+                assert_eq!(r.view(&[act(1)]).unwrap().locked, on);
+            }
         }
         assert!(!crate::card::in_use());
     }
@@ -332,6 +368,80 @@ fn a_compressed_model_uses_the_same_baseline_on_both_builds() {
     r.solver.iterate();
     assert!(r.apply_model().unwrap());
     assert!(worthwhile(&game));
+
+    // the same with three players, two of them with a model
+    let mut game = Game::Three(Box::new(three_models(Storage::Compressed)));
+    assert!(!worthwhile(&game));
+    let Game::Three(r) = &mut game else {
+        unreachable!()
+    };
+    r.solver.iterate();
+    assert!(r.apply_model().unwrap());
+    assert!(worthwhile(&game));
+    let full = Game::Three(Box::new(three_models(Storage::F32)));
+    assert!(worthwhile(&full), "in full numbers the card can learn it");
+}
+
+/// The card goes over to 16 bits by itself when a three-player solve does not
+/// fit in full numbers. The play that the models read must not.
+#[test]
+fn the_card_keeps_full_numbers_for_the_play_a_model_reads() {
+    let mut r = three_models(Storage::F32);
+    let opts = three_options(&r, Some(7));
+    assert_eq!(opts.storage, Some(Storage::F32));
+    assert_eq!(opts.small, SmallNumbers::Never);
+    assert_eq!(opts.budget_bytes, Some(7));
+    r.solver.iterate();
+    let game = Game::Three(Box::new(r));
+    let before = download_mb(&game);
+    let Game::Three(mut r) = game else {
+        unreachable!()
+    };
+    assert!(r.apply_model().unwrap());
+    let opts = three_options(&r, None);
+    assert_eq!((opts.storage, opts.budget_bytes), (None, None));
+    assert_eq!(opts.small, SmallNumbers::ToFit);
+    // the way back has the locks twice: in the card's solver and in its copy
+    let locks: usize = r.solver.locks.values().map(Vec::len).sum();
+    assert!(locks > 0);
+    let after = download_mb(&Game::Three(r));
+    assert!((after - before - 2.0 * locks as f64 * 4.0 / 1e6).abs() < 1e-6);
+}
+
+/// With room for 16 bits alone, the first pass is refused by the card and the
+/// processor does it; the answer to the models still goes to the card.
+#[test]
+#[ignore = "real card, serial"]
+fn a_card_without_room_for_full_numbers_leaves_the_first_pass() {
+    solver::gpu::ensure_cuda().unwrap();
+    let mut r = three_models(Storage::F32);
+    let by_itself = |r: &MwResized, budget: u64| {
+        let opts = MwGpuOptions {
+            budget_bytes: Some(budget),
+            ..Default::default()
+        };
+        MwGpuSolver::from_solver_with(&r.solver, &opts).map(|g| g.storage)
+    };
+    // the most memory with which it takes 16 bits
+    let (mut lo, mut hi) = (0, 2_000_000_000);
+    assert_eq!(by_itself(&r, hi), Ok(Storage::F32));
+    while hi - lo > 1_000_000 {
+        let mid = (lo + hi) / 2;
+        match by_itself(&r, mid) {
+            Ok(Storage::F32) => hi = mid,
+            _ => lo = mid,
+        }
+    }
+    assert_eq!(by_itself(&r, lo), Ok(Storage::Compressed), "at {lo} bytes");
+    let taken = |r: &MwResized| {
+        let opts = three_options(r, Some(lo));
+        MwGpuSolver::from_solver_with(&r.solver, &opts).map(|g| g.storage)
+    };
+    let refused = taken(&r).unwrap_err();
+    println!("with {lo} bytes: {refused}");
+    r.solver.iterate();
+    assert!(r.apply_model().unwrap());
+    assert_eq!(taken(&r), Ok(Storage::Compressed));
 }
 
 #[test]
