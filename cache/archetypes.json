@@ -5,10 +5,10 @@
       "vpip": 10.5,
       "pfr": 7.1,
       "threebet": 3.0,
-      "fold_to_3bet": 46.6,
+      "fold_to_3bet": 46.5,
       "squeeze": 2.6,
-      "fourbet": 15.1,
-      "fold_to_4bet": 44.4,
+      "fourbet": 15.0,
+      "fold_to_4bet": 44.1,
       "flatten": 0.3,
       "raise_size": "max",
       "cont_vs_raise": 7.0,
@@ -22,8 +22,8 @@
           4.0
         ]
       ],
-      "cont_squeeze": 8.7,
-      "cont_vs_raise_limped": 42.5,
+      "cont_squeeze": 8.8,
+      "cont_vs_raise_limped": 42.4,
       "open_raise": 9.6,
       "open_limp": 2.0,
       "iso_raise": 7.3,
@@ -44,13 +44,13 @@
       "donk": 15.7,
       "bet_size": "min"
     },
-    "note": "Nit: plays under 14% of hands, almost never limps, raises most of what he plays. Measured from 3,299 real players / 10,191,930 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 10% / limps 2%; vs limpers: iso-raises 7% / limps behind 7%; folds to a raise 93% cold / 58% after limping; folds to a 3-bet as the raiser 47%, to a 4-bet as the 3-bettor 44%; c-bets the flop 72% and folds to a flop bet 72%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 63%.",
+    "note": "Nit: plays under 14% of hands, almost never limps, raises most of what he plays. Measured from 3,352 real players / 10,295,875 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 10% / limps 2%; vs limpers: iso-raises 7% / limps behind 7%; folds to a raise 93% cold / 58% after limping; folds to a 3-bet as the raiser 46%, to a 4-bet as the 3-bettor 44%; c-bets the flop 72% and folds to a flop bet 72%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 63%.",
     "source": {
       "group": "micro",
       "type": "Nit",
       "mod": null,
-      "players": 3299,
-      "hands": 10191930
+      "players": 3352,
+      "hands": 10295875
     }
   },
   {
@@ -59,10 +59,10 @@
       "vpip": 10.4,
       "pfr": 7.0,
       "threebet": 3.0,
-      "fold_to_3bet": 48.1,
+      "fold_to_3bet": 48.0,
       "squeeze": 2.5,
       "fourbet": 14.9,
-      "fold_to_4bet": 44.4,
+      "fold_to_4bet": 44.1,
       "flatten": 0.3,
       "raise_size": "max",
       "cont_vs_raise": 6.8,
@@ -76,8 +76,8 @@
           3.8
         ]
       ],
-      "cont_squeeze": 8.5,
-      "cont_vs_raise_limped": 41.9,
+      "cont_squeeze": 8.6,
+      "cont_vs_raise_limped": 41.8,
       "open_raise": 9.4,
       "open_limp": 2.0,
       "iso_raise": 7.2,
@@ -86,34 +86,34 @@
     "postflop": {
       "cbet": [
         72.3,
-        51.4,
+        51.3,
         43.9
       ],
       "fold_to_bet": [
         65.8,
-        65.2,
+        65.1,
         64.9
       ],
       "raise_bet": 8.1,
       "donk": 15.1,
       "bet_size": "min"
     },
-    "note": "Nit: plays under 14% of hands, almost never limps, raises most of what he plays; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,900 real players / 8,083,352 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 9% / limps 2%; vs limpers: iso-raises 7% / limps behind 7%; folds to a raise 93% cold / 58% after limping; folds to a 3-bet as the raiser 48%, to a 4-bet as the 3-bettor 44%; c-bets the flop 72% and folds to a flop bet 74%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 66%.",
+    "note": "Nit: plays under 14% of hands, almost never limps, raises most of what he plays; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,935 real players / 8,180,156 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 9% / limps 2%; vs limpers: iso-raises 7% / limps behind 7%; folds to a raise 93% cold / 58% after limping; folds to a 3-bet as the raiser 48%, to a 4-bet as the 3-bettor 44%; c-bets the flop 72% and folds to a flop bet 74%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 66%.",
     "source": {
       "group": "micro",
       "type": "Nit",
       "mod": "folder",
-      "players": 1900,
-      "hands": 8083352
+      "players": 1935,
+      "hands": 8180156
     }
   },
   {
     "name": "Data · Tight-passive",
     "stats": {
-      "vpip": 18.7,
+      "vpip": 18.8,
       "pfr": 7.1,
       "threebet": 2.2,
-      "fold_to_3bet": 49.7,
+      "fold_to_3bet": 49.8,
       "squeeze": 2.0,
       "fourbet": 7.8,
       "fold_to_4bet": 24.0,
@@ -127,38 +127,38 @@
         ],
         [
           999.0,
-          5.5
+          5.6
         ]
       ],
-      "cont_squeeze": 16.5,
-      "cont_vs_raise_limped": 42.3,
+      "cont_squeeze": 16.7,
+      "cont_vs_raise_limped": 42.4,
       "open_raise": 10.4,
       "open_limp": 10.3,
-      "iso_raise": 6.9,
-      "limp_behind": 20.9
+      "iso_raise": 7.0,
+      "limp_behind": 21.0
     },
     "postflop": {
       "cbet": [
         66.8,
-        53.9,
-        48.0
+        53.8,
+        47.9
       ],
       "fold_to_bet": [
-        54.6,
-        53.5,
+        54.5,
+        53.4,
         58.0
       ],
       "raise_bet": 8.9,
       "donk": 21.5,
       "bet_size": "min"
     },
-    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises. Measured from 4,101 real players / 6,658,699 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 10% / limps 10%; vs limpers: iso-raises 7% / limps behind 21%; folds to a raise 87% cold / 58% after limping; folds to a 3-bet as the raiser 50%, to a 4-bet as the 3-bettor 24%; c-bets the flop 67% and folds to a flop bet 64%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 55%.",
+    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises. Measured from 4,147 real players / 6,663,781 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 10% / limps 10%; vs limpers: iso-raises 7% / limps behind 21%; folds to a raise 87% cold / 58% after limping; folds to a 3-bet as the raiser 50%, to a 4-bet as the 3-bettor 24%; c-bets the flop 67% and folds to a flop bet 64%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 54%.",
     "source": {
       "group": "micro",
       "type": "Tight-passive",
       "mod": null,
-      "players": 4101,
-      "hands": 6658699
+      "players": 4147,
+      "hands": 6663781
     }
   },
   {
@@ -167,52 +167,52 @@
       "vpip": 20.5,
       "pfr": 7.7,
       "threebet": 2.4,
-      "fold_to_3bet": 29.5,
-      "squeeze": 2.3,
-      "fourbet": 10.5,
+      "fold_to_3bet": 30.5,
+      "squeeze": 2.4,
+      "fourbet": 10.1,
       "fold_to_4bet": 24.0,
       "flatten": 0.35,
       "raise_size": "min",
-      "cont_vs_raise": 16.2,
+      "cont_vs_raise": 16.3,
       "cont_vs_raise_bands": [
         [
           3.5,
-          18.5
+          18.8
         ],
         [
           999.0,
           9.1
         ]
       ],
-      "cont_squeeze": 18.2,
+      "cont_squeeze": 18.5,
       "cont_vs_raise_limped": 59.4,
-      "open_raise": 10.9,
-      "open_limp": 11.9,
-      "iso_raise": 7.9,
-      "limp_behind": 19.9
+      "open_raise": 11.0,
+      "open_limp": 11.8,
+      "iso_raise": 8.0,
+      "limp_behind": 20.0
     },
     "postflop": {
       "cbet": [
-        65.8,
-        64.8,
-        63.0
+        65.7,
+        64.3,
+        62.3
       ],
       "fold_to_bet": [
         30.5,
-        36.3,
-        51.7
+        36.4,
+        51.6
       ],
-      "raise_bet": 11.0,
-      "donk": 28.5,
+      "raise_bet": 11.1,
+      "donk": 28.4,
       "bet_size": "min"
     },
-    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises; STATION: folds to a flop bet under 45% of the time. Measured from 135 real players / 105,757 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 11% / limps 12%; vs limpers: iso-raises 8% / limps behind 20%; folds to a raise 84% cold / 41% after limping; folds to a 3-bet as the raiser 30%, to a 4-bet as the 3-bettor 24%; c-bets the flop 66% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 30%.",
+    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises; STATION: folds to a flop bet under 45% of the time. Measured from 136 real players / 106,940 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 11% / limps 12%; vs limpers: iso-raises 8% / limps behind 20%; folds to a raise 84% cold / 41% after limping; folds to a 3-bet as the raiser 30%, to a 4-bet as the 3-bettor 24%; c-bets the flop 66% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 30%.",
     "source": {
       "group": "micro",
       "type": "Tight-passive",
       "mod": "station",
-      "players": 135,
-      "hands": 105757
+      "players": 136,
+      "hands": 106940
     }
   },
   {
@@ -221,7 +221,7 @@
       "vpip": 18.0,
       "pfr": 6.5,
       "threebet": 2.0,
-      "fold_to_3bet": 53.7,
+      "fold_to_3bet": 54.0,
       "squeeze": 1.8,
       "fourbet": 7.4,
       "fold_to_4bet": 24.0,
@@ -235,57 +235,57 @@
         ],
         [
           999.0,
-          4.5
+          4.6
         ]
       ],
-      "cont_squeeze": 15.2,
+      "cont_squeeze": 15.3,
       "cont_vs_raise_limped": 37.4,
       "open_raise": 9.4,
       "open_limp": 10.5,
       "iso_raise": 6.2,
-      "limp_behind": 21.4
+      "limp_behind": 21.5
     },
     "postflop": {
       "cbet": [
-        65.7,
+        65.9,
         52.4,
-        45.9
+        46.0
       ],
       "fold_to_bet": [
         62.2,
         59.0,
         61.0
       ],
-      "raise_bet": 8.0,
+      "raise_bet": 8.1,
       "donk": 20.0,
       "bet_size": "min"
     },
-    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,751 real players / 3,212,779 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 9% / limps 11%; vs limpers: iso-raises 6% / limps behind 21%; folds to a raise 89% cold / 63% after limping; folds to a 3-bet as the raiser 54%, to a 4-bet as the 3-bettor 24%; c-bets the flop 66% and folds to a flop bet 71%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 62%.",
+    "note": "Tight-passive: plays 14–24% of hands and limps or calls more than he raises; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,760 real players / 3,194,724 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 9% / limps 10%; vs limpers: iso-raises 6% / limps behind 21%; folds to a raise 89% cold / 63% after limping; folds to a 3-bet as the raiser 54%, to a 4-bet as the 3-bettor 24%; c-bets the flop 66% and folds to a flop bet 71%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 62%.",
     "source": {
       "group": "micro",
       "type": "Tight-passive",
       "mod": "folder",
-      "players": 1751,
-      "hands": 3212779
+      "players": 1760,
+      "hands": 3194724
     }
   },
   {
     "name": "Data · TAG",
     "stats": {
       "vpip": 18.3,
-      "pfr": 14.0,
+      "pfr": 13.9,
       "threebet": 4.7,
       "fold_to_3bet": 56.0,
       "squeeze": 4.0,
       "fourbet": 8.9,
-      "fold_to_4bet": 49.9,
+      "fold_to_4bet": 50.4,
       "flatten": 0.15,
       "raise_size": "min",
       "cont_vs_raise": 13.1,
       "cont_vs_raise_bands": [
         [
           3.5,
-          14.6
+          14.5
         ],
         [
           999.0,
@@ -294,87 +294,87 @@
       ],
       "cont_squeeze": 15.7,
       "cont_vs_raise_limped": 37.6,
-      "open_raise": 20.5,
-      "open_limp": 1.0,
-      "iso_raise": 14.6,
+      "open_raise": 20.4,
+      "open_limp": 0.9,
+      "iso_raise": 14.7,
       "limp_behind": 9.2
     },
     "postflop": {
       "cbet": [
-        68.6,
-        45.4,
+        68.5,
+        45.3,
         38.8
       ],
       "fold_to_bet": [
-        54.7,
-        56.8,
+        54.8,
+        56.9,
         59.5
       ],
       "raise_bet": 9.4,
       "donk": 18.8,
       "bet_size": "min"
     },
-    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%. Measured from 4,436 real players / 10,327,425 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 20% / limps 1%; vs limpers: iso-raises 15% / limps behind 9%; folds to a raise 87% cold / 62% after limping; folds to a 3-bet as the raiser 56%, to a 4-bet as the 3-bettor 50%; c-bets the flop 69% and folds to a flop bet 64%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 55%.",
+    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%. Measured from 4,475 real players / 10,334,445 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 20% / limps 1%; vs limpers: iso-raises 15% / limps behind 9%; folds to a raise 87% cold / 62% after limping; folds to a 3-bet as the raiser 56%, to a 4-bet as the 3-bettor 50%; c-bets the flop 68% and folds to a flop bet 64%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 55%.",
     "source": {
       "group": "micro",
       "type": "TAG",
       "mod": null,
-      "players": 4436,
-      "hands": 10327425
+      "players": 4475,
+      "hands": 10334445
     }
   },
   {
     "name": "Data · TAG · station",
     "stats": {
-      "vpip": 20.7,
-      "pfr": 15.1,
-      "threebet": 5.4,
+      "vpip": 20.5,
+      "pfr": 15.0,
+      "threebet": 5.2,
       "fold_to_3bet": 42.1,
-      "squeeze": 5.0,
-      "fourbet": 10.0,
-      "fold_to_4bet": 49.9,
+      "squeeze": 4.8,
+      "fourbet": 9.6,
+      "fold_to_4bet": 50.4,
       "flatten": 0.15,
       "raise_size": "min",
-      "cont_vs_raise": 17.3,
+      "cont_vs_raise": 16.8,
       "cont_vs_raise_bands": [
         [
           3.5,
-          19.0
+          18.3
         ],
         [
           999.0,
-          9.7
+          10.1
         ]
       ],
-      "cont_squeeze": 18.8,
+      "cont_squeeze": 18.4,
       "cont_vs_raise_limped": null,
-      "open_raise": 21.9,
+      "open_raise": 21.6,
       "open_limp": 1.4,
       "iso_raise": 17.3,
       "limp_behind": 9.2
     },
     "postflop": {
       "cbet": [
-        68.0,
-        49.7,
-        45.0
+        67.6,
+        49.4,
+        44.2
       ],
       "fold_to_bet": [
         32.1,
-        40.3,
-        46.6
+        41.5,
+        47.0
       ],
-      "raise_bet": 14.0,
-      "donk": 23.5,
+      "raise_bet": 13.9,
+      "donk": 23.8,
       "bet_size": "min"
     },
-    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%; STATION: folds to a flop bet under 45% of the time. Measured from 111 real players / 98,703 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 22% / limps 1%; vs limpers: iso-raises 17% / limps behind 9%; folds to a raise 83% cold / n/a after limping; folds to a 3-bet as the raiser 42%, to a 4-bet as the 3-bettor 50%; c-bets the flop 68% and folds to a flop bet 41%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 32%.",
+    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%; STATION: folds to a flop bet under 45% of the time. Measured from 113 real players / 102,663 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 22% / limps 1%; vs limpers: iso-raises 17% / limps behind 9%; folds to a raise 83% cold / n/a after limping; folds to a 3-bet as the raiser 42%, to a 4-bet as the 3-bettor 50%; c-bets the flop 68% and folds to a flop bet 42%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 32%.",
     "source": {
       "group": "micro",
       "type": "TAG",
       "mod": "station",
-      "players": 111,
-      "hands": 98703
+      "players": 113,
+      "hands": 102663
     }
   },
   {
@@ -383,10 +383,10 @@
       "vpip": 17.6,
       "pfr": 13.5,
       "threebet": 4.5,
-      "fold_to_3bet": 59.8,
-      "squeeze": 3.7,
-      "fourbet": 8.5,
-      "fold_to_4bet": 49.9,
+      "fold_to_3bet": 59.7,
+      "squeeze": 3.8,
+      "fourbet": 8.4,
+      "fold_to_4bet": 50.4,
       "flatten": 0.15,
       "raise_size": "min",
       "cont_vs_raise": 12.0,
@@ -397,632 +397,632 @@
         ],
         [
           999.0,
-          6.1
+          6.2
         ]
       ],
-      "cont_squeeze": 14.7,
+      "cont_squeeze": 14.8,
       "cont_vs_raise_limped": 33.8,
       "open_raise": 19.9,
       "open_limp": 0.9,
-      "iso_raise": 14.0,
+      "iso_raise": 14.1,
       "limp_behind": 9.1
     },
     "postflop": {
       "cbet": [
-        67.8,
+        67.7,
         43.7,
         37.4
       ],
       "fold_to_bet": [
-        61.2,
-        61.4,
-        62.3
+        61.1,
+        61.3,
+        62.2
       ],
       "raise_bet": 8.3,
       "donk": 17.5,
       "bet_size": "min"
     },
-    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,718 real players / 5,073,134 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 20% / limps 1%; vs limpers: iso-raises 14% / limps behind 9%; folds to a raise 88% cold / 66% after limping; folds to a 3-bet as the raiser 60%, to a 4-bet as the 3-bettor 50%; c-bets the flop 68% and folds to a flop bet 70%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 61%.",
+    "note": "TAG: plays 14–24% of hands, raises 60%+ of them, open-limps ~2%; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,739 real players / 5,121,193 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 20% / limps 1%; vs limpers: iso-raises 14% / limps behind 9%; folds to a raise 88% cold / 66% after limping; folds to a 3-bet as the raiser 60%, to a 4-bet as the 3-bettor 50%; c-bets the flop 68% and folds to a flop bet 70%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 61%.",
     "source": {
       "group": "micro",
       "type": "TAG",
       "mod": "folder",
-      "players": 1718,
-      "hands": 5073134
+      "players": 1739,
+      "hands": 5121193
     }
   },
   {
     "name": "Data · Loose-passive fish",
     "stats": {
-      "vpip": 33.3,
-      "pfr": 10.0,
-      "threebet": 3.1,
-      "fold_to_3bet": 46.7,
+      "vpip": 33.2,
+      "pfr": 9.8,
+      "threebet": 3.0,
+      "fold_to_3bet": 46.9,
       "squeeze": 2.8,
-      "fourbet": 6.3,
-      "fold_to_4bet": 16.6,
+      "fourbet": 6.2,
+      "fold_to_4bet": 16.4,
       "flatten": 0.55,
       "raise_size": "min",
-      "cont_vs_raise": 25.0,
+      "cont_vs_raise": 24.7,
       "cont_vs_raise_bands": [
         [
           3.5,
-          28.3
+          28.0
         ],
         [
           999.0,
           10.2
         ]
       ],
-      "cont_squeeze": 28.8,
-      "cont_vs_raise_limped": 52.4,
-      "open_raise": 14.1,
-      "open_limp": 23.9,
-      "iso_raise": 10.5,
-      "limp_behind": 35.6
+      "cont_squeeze": 28.9,
+      "cont_vs_raise_limped": 52.2,
+      "open_raise": 13.8,
+      "open_limp": 23.8,
+      "iso_raise": 10.6,
+      "limp_behind": 35.8
     },
     "postflop": {
       "cbet": [
-        66.2,
-        58.6,
-        52.8
+        66.5,
+        58.8,
+        52.9
       ],
       "fold_to_bet": [
-        46.0,
+        46.1,
         45.7,
         54.1
       ],
       "raise_bet": 9.7,
-      "donk": 27.3,
+      "donk": 27.4,
       "bet_size": "min"
     },
-    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling. Measured from 9,661 real players / 7,603,273 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 14% / limps 24%; vs limpers: iso-raises 11% / limps behind 36%; folds to a raise 75% cold / 48% after limping; folds to a 3-bet as the raiser 47%, to a 4-bet as the 3-bettor 17%; c-bets the flop 66% and folds to a flop bet 56%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 46%.",
+    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling. Measured from 9,440 real players / 7,394,802 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 14% / limps 24%; vs limpers: iso-raises 11% / limps behind 36%; folds to a raise 75% cold / 48% after limping; folds to a 3-bet as the raiser 47%, to a 4-bet as the 3-bettor 16%; c-bets the flop 66% and folds to a flop bet 56%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 46%.",
     "source": {
       "group": "micro",
       "type": "Loose-passive fish",
       "mod": null,
-      "players": 9661,
-      "hands": 7603273
+      "players": 9440,
+      "hands": 7394802
     }
   },
   {
     "name": "Data · Loose-passive fish · station",
     "stats": {
-      "vpip": 36.5,
-      "pfr": 11.5,
-      "threebet": 4.1,
-      "fold_to_3bet": 33.6,
+      "vpip": 36.3,
+      "pfr": 11.3,
+      "threebet": 3.9,
+      "fold_to_3bet": 33.4,
       "squeeze": 3.6,
-      "fourbet": 7.9,
-      "fold_to_4bet": 16.6,
+      "fourbet": 8.0,
+      "fold_to_4bet": 16.4,
       "flatten": 0.55,
       "raise_size": "min",
-      "cont_vs_raise": 31.0,
+      "cont_vs_raise": 30.6,
       "cont_vs_raise_bands": [
         [
           3.5,
-          34.8
+          34.4
         ],
         [
           999.0,
-          14.8
+          15.0
         ]
       ],
-      "cont_squeeze": 33.3,
-      "cont_vs_raise_limped": 68.5,
-      "open_raise": 15.9,
-      "open_limp": 25.3,
-      "iso_raise": 12.4,
-      "limp_behind": 35.3
+      "cont_squeeze": 33.4,
+      "cont_vs_raise_limped": 68.6,
+      "open_raise": 15.5,
+      "open_limp": 25.2,
+      "iso_raise": 12.5,
+      "limp_behind": 35.5
     },
     "postflop": {
       "cbet": [
-        68.8,
-        62.9,
-        56.6
+        69.0,
+        63.0,
+        57.1
       ],
       "fold_to_bet": [
         30.9,
-        36.0,
-        49.2
+        35.9,
+        49.1
       ],
-      "raise_bet": 11.6,
-      "donk": 29.7,
+      "raise_bet": 11.5,
+      "donk": 29.9,
       "bet_size": "min"
     },
-    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling; STATION: folds to a flop bet under 45% of the time. Measured from 1,356 real players / 867,973 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 16% / limps 25%; vs limpers: iso-raises 12% / limps behind 35%; folds to a raise 69% cold / 32% after limping; folds to a 3-bet as the raiser 34%, to a 4-bet as the 3-bettor 17%; c-bets the flop 69% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 31%.",
+    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling; STATION: folds to a flop bet under 45% of the time. Measured from 1,304 real players / 832,375 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 15% / limps 25%; vs limpers: iso-raises 13% / limps behind 35%; folds to a raise 69% cold / 31% after limping; folds to a 3-bet as the raiser 33%, to a 4-bet as the 3-bettor 16%; c-bets the flop 69% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 31%.",
     "source": {
       "group": "micro",
       "type": "Loose-passive fish",
       "mod": "station",
-      "players": 1356,
-      "hands": 867973
+      "players": 1304,
+      "hands": 832375
     }
   },
   {
     "name": "Data · Loose-passive fish · folder",
     "stats": {
       "vpip": 30.4,
-      "pfr": 8.4,
-      "threebet": 2.5,
-      "fold_to_3bet": 57.9,
+      "pfr": 8.3,
+      "threebet": 2.4,
+      "fold_to_3bet": 57.6,
       "squeeze": 2.2,
-      "fourbet": 5.0,
-      "fold_to_4bet": 16.6,
+      "fourbet": 4.8,
+      "fold_to_4bet": 16.4,
       "flatten": 0.55,
       "raise_size": "min",
-      "cont_vs_raise": 19.3,
+      "cont_vs_raise": 19.1,
       "cont_vs_raise_bands": [
         [
           3.5,
-          21.9
+          21.8
         ],
         [
           999.0,
-          7.1
+          7.0
         ]
       ],
-      "cont_squeeze": 24.2,
-      "cont_vs_raise_limped": 37.2,
+      "cont_squeeze": 24.3,
+      "cont_vs_raise_limped": 37.0,
       "open_raise": 12.0,
-      "open_limp": 23.1,
+      "open_limp": 22.9,
       "iso_raise": 8.5,
-      "limp_behind": 36.5
+      "limp_behind": 36.6
     },
     "postflop": {
       "cbet": [
-        66.2,
-        55.3,
-        49.1
+        66.1,
+        55.2,
+        48.9
       ],
       "fold_to_bet": [
         60.3,
-        55.8,
+        55.9,
         59.2
       ],
       "raise_bet": 7.8,
       "donk": 24.4,
       "bet_size": "min"
     },
-    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,474 real players / 1,269,507 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 12% / limps 23%; vs limpers: iso-raises 8% / limps behind 36%; folds to a raise 81% cold / 63% after limping; folds to a 3-bet as the raiser 58%, to a 4-bet as the 3-bettor 17%; c-bets the flop 66% and folds to a flop bet 69%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 60%.",
+    "note": "Loose-passive fish: plays 24–48% of hands, mostly by limping and calling; FOLDER: folds to a flop bet over 65% of the time. Measured from 1,460 real players / 1,251,603 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 12% / limps 23%; vs limpers: iso-raises 8% / limps behind 37%; folds to a raise 81% cold / 63% after limping; folds to a 3-bet as the raiser 58%, to a 4-bet as the 3-bettor 16%; c-bets the flop 66% and folds to a flop bet 69%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 60%.",
     "source": {
       "group": "micro",
       "type": "Loose-passive fish",
       "mod": "folder",
-      "players": 1474,
-      "hands": 1269507
+      "players": 1460,
+      "hands": 1251603
     }
   },
   {
     "name": "Data · LAG",
     "stats": {
-      "vpip": 30.5,
-      "pfr": 22.7,
-      "threebet": 7.6,
-      "fold_to_3bet": 47.6,
-      "squeeze": 5.4,
-      "fourbet": 8.0,
-      "fold_to_4bet": 44.3,
+      "vpip": 28.4,
+      "pfr": 20.6,
+      "threebet": 6.5,
+      "fold_to_3bet": 49.8,
+      "squeeze": 5.5,
+      "fourbet": 8.1,
+      "fold_to_4bet": 43.2,
       "flatten": 0.2,
       "raise_size": "min",
-      "cont_vs_raise": 25.0,
+      "cont_vs_raise": 21.9,
       "cont_vs_raise_bands": [
         [
           3.5,
-          27.0
+          24.1
         ],
         [
           999.0,
-          11.8
+          11.7
         ]
       ],
-      "cont_squeeze": 24.4,
-      "cont_vs_raise_limped": 49.3,
-      "open_raise": 34.7,
-      "open_limp": 2.4,
-      "iso_raise": 20.9,
-      "limp_behind": 15.0
+      "cont_squeeze": 25.3,
+      "cont_vs_raise_limped": 49.5,
+      "open_raise": 30.4,
+      "open_limp": 2.1,
+      "iso_raise": 21.6,
+      "limp_behind": 15.7
     },
     "postflop": {
       "cbet": [
-        67.1,
-        46.7,
-        41.8
+        68.5,
+        47.5,
+        41.9
       ],
       "fold_to_bet": [
-        45.4,
-        49.4,
-        55.7
+        46.3,
+        50.0,
+        55.9
       ],
-      "raise_bet": 10.8,
-      "donk": 22.8,
+      "raise_bet": 10.9,
+      "donk": 23.5,
       "bet_size": "min"
     },
-    "note": "LAG: plays 24–48% of hands and raises 60%+ of them. Measured from 1,673 real players / 1,942,077 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 35% / limps 2%; vs limpers: iso-raises 21% / limps behind 15%; folds to a raise 75% cold / 51% after limping; folds to a 3-bet as the raiser 48%, to a 4-bet as the 3-bettor 44%; c-bets the flop 67% and folds to a flop bet 55%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 45%.",
+    "note": "LAG: plays 24–48% of hands and raises 60%+ of them. Measured from 1,245 real players / 1,424,648 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 30% / limps 2%; vs limpers: iso-raises 22% / limps behind 16%; folds to a raise 78% cold / 50% after limping; folds to a 3-bet as the raiser 50%, to a 4-bet as the 3-bettor 43%; c-bets the flop 69% and folds to a flop bet 56%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 46%.",
     "source": {
       "group": "micro",
       "type": "LAG",
       "mod": null,
-      "players": 1673,
-      "hands": 1942077
+      "players": 1245,
+      "hands": 1424648
     }
   },
   {
     "name": "Data · LAG · station",
     "stats": {
-      "vpip": 35.7,
-      "pfr": 26.4,
-      "threebet": 10.2,
-      "fold_to_3bet": 37.2,
-      "squeeze": 6.8,
-      "fourbet": 7.9,
-      "fold_to_4bet": 44.3,
+      "vpip": 31.8,
+      "pfr": 22.7,
+      "threebet": 8.2,
+      "fold_to_3bet": 39.0,
+      "squeeze": 7.1,
+      "fourbet": 9.2,
+      "fold_to_4bet": 43.2,
       "flatten": 0.2,
       "raise_size": "min",
-      "cont_vs_raise": 32.9,
+      "cont_vs_raise": 26.8,
       "cont_vs_raise_bands": [
         [
           3.5,
-          35.2
+          29.9
         ],
         [
           999.0,
-          14.5
+          14.4
         ]
       ],
-      "cont_squeeze": 27.4,
-      "cont_vs_raise_limped": 62.0,
-      "open_raise": 40.4,
-      "open_limp": 3.2,
-      "iso_raise": 24.3,
-      "limp_behind": 14.5
+      "cont_squeeze": 28.3,
+      "cont_vs_raise_limped": 66.7,
+      "open_raise": 32.3,
+      "open_limp": 3.3,
+      "iso_raise": 25.6,
+      "limp_behind": 15.1
     },
     "postflop": {
       "cbet": [
-        66.1,
-        51.9,
-        45.4
+        68.5,
+        55.2,
+        46.6
       ],
       "fold_to_bet": [
-        30.8,
-        39.4,
-        49.8
+        30.6,
+        39.6,
+        48.5
       ],
-      "raise_bet": 13.1,
-      "donk": 25.1,
+      "raise_bet": 13.7,
+      "donk": 27.3,
       "bet_size": "min"
     },
-    "note": "LAG: plays 24–48% of hands and raises 60%+ of them; STATION: folds to a flop bet under 45% of the time. Measured from 304 real players / 226,653 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 40% / limps 3%; vs limpers: iso-raises 24% / limps behind 14%; folds to a raise 67% cold / 38% after limping; folds to a 3-bet as the raiser 37%, to a 4-bet as the 3-bettor 44%; c-bets the flop 66% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 31%.",
+    "note": "LAG: plays 24–48% of hands and raises 60%+ of them; STATION: folds to a flop bet under 45% of the time. Measured from 194 real players / 135,070 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 32% / limps 3%; vs limpers: iso-raises 26% / limps behind 15%; folds to a raise 73% cold / 33% after limping; folds to a 3-bet as the raiser 39%, to a 4-bet as the 3-bettor 43%; c-bets the flop 69% and folds to a flop bet 40%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 31%.",
     "source": {
       "group": "micro",
       "type": "LAG",
       "mod": "station",
-      "players": 304,
-      "hands": 226653
+      "players": 194,
+      "hands": 135070
     }
   },
   {
     "name": "Data · LAG · folder",
     "stats": {
-      "vpip": 27.3,
-      "pfr": 20.2,
-      "threebet": 6.1,
-      "fold_to_3bet": 58.5,
-      "squeeze": 4.7,
-      "fourbet": 6.9,
-      "fold_to_4bet": 44.3,
+      "vpip": 26.9,
+      "pfr": 19.8,
+      "threebet": 5.9,
+      "fold_to_3bet": 62.2,
+      "squeeze": 4.8,
+      "fourbet": 6.7,
+      "fold_to_4bet": 43.2,
       "flatten": 0.2,
       "raise_size": "min",
-      "cont_vs_raise": 19.9,
+      "cont_vs_raise": 18.4,
       "cont_vs_raise_bands": [
         [
           3.5,
-          21.1
+          19.5
         ],
         [
           999.0,
-          9.8
+          9.3
         ]
       ],
-      "cont_squeeze": 22.2,
-      "cont_vs_raise_limped": 53.6,
-      "open_raise": 30.8,
-      "open_limp": 1.9,
-      "iso_raise": 19.3,
-      "limp_behind": 15.7
+      "cont_squeeze": 22.5,
+      "cont_vs_raise_limped": 57.0,
+      "open_raise": 29.8,
+      "open_limp": 1.7,
+      "iso_raise": 19.6,
+      "limp_behind": 17.2
     },
     "postflop": {
       "cbet": [
-        67.1,
-        42.2,
-        37.7
+        69.7,
+        41.1,
+        36.6
       ],
       "fold_to_bet": [
-        60.0,
-        58.7,
-        61.1
+        60.5,
+        59.7,
+        61.8
       ],
-      "raise_bet": 8.7,
-      "donk": 20.7,
+      "raise_bet": 8.6,
+      "donk": 20.2,
       "bet_size": "min"
     },
-    "note": "LAG: plays 24–48% of hands and raises 60%+ of them; FOLDER: folds to a flop bet over 65% of the time. Measured from 202 real players / 265,799 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 31% / limps 2%; vs limpers: iso-raises 19% / limps behind 16%; folds to a raise 80% cold / 46% after limping; folds to a 3-bet as the raiser 58%, to a 4-bet as the 3-bettor 44%; c-bets the flop 67% and folds to a flop bet 69%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 60%.",
+    "note": "LAG: plays 24–48% of hands and raises 60%+ of them; FOLDER: folds to a flop bet over 65% of the time. Measured from 183 real players / 220,163 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 30% / limps 2%; vs limpers: iso-raises 20% / limps behind 17%; folds to a raise 82% cold / 43% after limping; folds to a 3-bet as the raiser 62%, to a 4-bet as the 3-bettor 43%; c-bets the flop 70% and folds to a flop bet 70%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 60%.",
     "source": {
       "group": "micro",
       "type": "LAG",
       "mod": "folder",
-      "players": 202,
-      "hands": 265799
+      "players": 183,
+      "hands": 220163
     }
   },
   {
     "name": "Data · Whale",
     "stats": {
-      "vpip": 57.1,
-      "pfr": 13.1,
-      "threebet": 5.4,
-      "fold_to_3bet": 39.0,
-      "squeeze": 4.4,
-      "fourbet": 6.3,
-      "fold_to_4bet": 8.0,
+      "vpip": 56.8,
+      "pfr": 11.9,
+      "threebet": 4.5,
+      "fold_to_3bet": 41.1,
+      "squeeze": 4.5,
+      "fourbet": 6.5,
+      "fold_to_4bet": 8.6,
       "flatten": 0.75,
       "raise_size": "min",
-      "cont_vs_raise": 49.2,
+      "cont_vs_raise": 46.5,
       "cont_vs_raise_bands": [
         [
           3.5,
-          53.8
+          52.3
         ],
         [
           999.0,
-          22.9
+          22.5
         ]
       ],
-      "cont_squeeze": 50.6,
-      "cont_vs_raise_limped": 64.7,
-      "open_raise": 17.1,
-      "open_limp": 50.8,
-      "iso_raise": 14.2,
-      "limp_behind": 57.3
+      "cont_squeeze": 51.0,
+      "cont_vs_raise_limped": 65.1,
+      "open_raise": 15.2,
+      "open_limp": 49.9,
+      "iso_raise": 14.1,
+      "limp_behind": 57.7
     },
     "postflop": {
       "cbet": [
-        67.6,
-        65.1,
-        60.5
+        69.7,
+        66.9,
+        61.4
       ],
       "fold_to_bet": [
-        38.7,
-        38.8,
+        38.5,
+        38.9,
         51.5
       ],
-      "raise_bet": 10.3,
-      "donk": 32.7,
+      "raise_bet": 10.2,
+      "donk": 33.2,
       "bet_size": "min"
     },
-    "note": "Whale: plays half the hands or more, mostly by limping and calling. Measured from 2,515 real players / 1,429,705 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 17% / limps 51%; vs limpers: iso-raises 14% / limps behind 57%; folds to a raise 51% cold / 35% after limping; folds to a 3-bet as the raiser 39%, to a 4-bet as the 3-bettor 8%; c-bets the flop 68% and folds to a flop bet 49%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 39%.",
+    "note": "Whale: plays half the hands or more, mostly by limping and calling. Measured from 2,140 real players / 1,175,301 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 15% / limps 50%; vs limpers: iso-raises 14% / limps behind 58%; folds to a raise 53% cold / 35% after limping; folds to a 3-bet as the raiser 41%, to a 4-bet as the 3-bettor 9%; c-bets the flop 70% and folds to a flop bet 48%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 38%.",
     "source": {
       "group": "micro",
       "type": "Whale",
       "mod": null,
-      "players": 2515,
-      "hands": 1429705
+      "players": 2140,
+      "hands": 1175301
     }
   },
   {
     "name": "Data · Whale · station",
     "stats": {
-      "vpip": 59.5,
-      "pfr": 13.9,
-      "threebet": 6.2,
-      "fold_to_3bet": 34.5,
+      "vpip": 59.2,
+      "pfr": 12.5,
+      "threebet": 5.2,
+      "fold_to_3bet": 37.0,
       "squeeze": 5.5,
-      "fourbet": 7.6,
-      "fold_to_4bet": 8.0,
+      "fourbet": 7.9,
+      "fold_to_4bet": 8.6,
       "flatten": 0.75,
       "raise_size": "min",
-      "cont_vs_raise": 54.5,
+      "cont_vs_raise": 51.9,
       "cont_vs_raise_bands": [
         [
           3.5,
-          59.4
+          57.6
         ],
         [
           999.0,
-          30.3
+          28.3
         ]
       ],
-      "cont_squeeze": 55.3,
-      "cont_vs_raise_limped": 73.2,
-      "open_raise": 17.7,
-      "open_limp": 51.7,
+      "cont_squeeze": 55.4,
+      "cont_vs_raise_limped": 73.9,
+      "open_raise": 15.6,
+      "open_limp": 51.3,
       "iso_raise": 14.9,
-      "limp_behind": 57.9
+      "limp_behind": 58.1
     },
     "postflop": {
       "cbet": [
-        68.9,
-        67.0,
-        62.4
+        71.2,
+        69.4,
+        63.8
       ],
       "fold_to_bet": [
         29.5,
         33.6,
-        48.8
+        48.7
       ],
       "raise_bet": 11.2,
-      "donk": 33.7,
+      "donk": 34.4,
       "bet_size": "min"
     },
-    "note": "Whale: plays half the hands or more, mostly by limping and calling; STATION: folds to a flop bet under 45% of the time. Measured from 930 real players / 503,978 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 18% / limps 52%; vs limpers: iso-raises 15% / limps behind 58%; folds to a raise 45% cold / 27% after limping; folds to a 3-bet as the raiser 34%, to a 4-bet as the 3-bettor 8%; c-bets the flop 69% and folds to a flop bet 39%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 30%.",
+    "note": "Whale: plays half the hands or more, mostly by limping and calling; STATION: folds to a flop bet under 45% of the time. Measured from 775 real players / 412,767 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 16% / limps 51%; vs limpers: iso-raises 15% / limps behind 58%; folds to a raise 48% cold / 26% after limping; folds to a 3-bet as the raiser 37%, to a 4-bet as the 3-bettor 9%; c-bets the flop 71% and folds to a flop bet 39%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 30%.",
     "source": {
       "group": "micro",
       "type": "Whale",
       "mod": "station",
-      "players": 930,
-      "hands": 503978
+      "players": 775,
+      "hands": 412767
     }
   },
   {
     "name": "Data · Whale · folder",
     "stats": {
-      "vpip": 53.6,
-      "pfr": 7.6,
-      "threebet": 3.9,
-      "fold_to_3bet": 74.0,
-      "squeeze": 2.6,
+      "vpip": 54.3,
+      "pfr": 8.8,
+      "threebet": 3.0,
+      "fold_to_3bet": 73.8,
+      "squeeze": 2.4,
       "fourbet": 4.7,
-      "fold_to_4bet": 8.0,
+      "fold_to_4bet": 8.6,
       "flatten": 0.75,
       "raise_size": "min",
-      "cont_vs_raise": 43.3,
+      "cont_vs_raise": 33.4,
       "cont_vs_raise_bands": [
         [
           3.5,
-          40.5
+          38.5
         ],
         [
           999.0,
           10.3
         ]
       ],
-      "cont_squeeze": 38.1,
-      "cont_vs_raise_limped": 41.2,
-      "open_raise": 9.9,
-      "open_limp": 65.8,
-      "iso_raise": 10.1,
-      "limp_behind": 64.2
+      "cont_squeeze": 38.0,
+      "cont_vs_raise_limped": 40.4,
+      "open_raise": 11.5,
+      "open_limp": 55.3,
+      "iso_raise": 10.0,
+      "limp_behind": 64.1
     },
     "postflop": {
       "cbet": [
-        72.2,
-        65.7,
+        71.9,
+        67.0,
         58.9
       ],
       "fold_to_bet": [
-        67.5,
-        51.9,
-        60.8
+        58.8,
+        51.1,
+        59.8
       ],
-      "raise_bet": 7.8,
-      "donk": 36.6,
+      "raise_bet": 8.4,
+      "donk": 31.0,
       "bet_size": "min"
     },
-    "note": "Whale: plays half the hands or more, mostly by limping and calling; FOLDER: folds to a flop bet over 65% of the time. Measured from 77 real players / 54,669 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 10% / limps 66%; vs limpers: iso-raises 10% / limps behind 64%; folds to a raise 57% cold / 59% after limping; folds to a 3-bet as the raiser 74%, to a 4-bet as the 3-bettor 8%; c-bets the flop 72% and folds to a flop bet 76%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 68%.",
+    "note": "Whale: plays half the hands or more, mostly by limping and calling; FOLDER: folds to a flop bet over 65% of the time. Measured from 68 real players / 39,491 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 11% / limps 55%; vs limpers: iso-raises 10% / limps behind 64%; folds to a raise 67% cold / 60% after limping; folds to a 3-bet as the raiser 74%, to a 4-bet as the 3-bettor 9%; c-bets the flop 72% and folds to a flop bet 68%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 59%.",
     "source": {
       "group": "micro",
       "type": "Whale",
       "mod": "folder",
-      "players": 77,
-      "hands": 54669
+      "players": 68,
+      "hands": 39491
     }
   },
   {
     "name": "Data · Maniac",
     "stats": {
-      "vpip": 56.0,
-      "pfr": 38.0,
-      "threebet": 14.3,
-      "fold_to_3bet": 38.0,
-      "squeeze": 7.9,
-      "fourbet": 7.1,
-      "fold_to_4bet": 15.6,
+      "vpip": 56.9,
+      "pfr": 33.4,
+      "threebet": 10.3,
+      "fold_to_3bet": 34.8,
+      "squeeze": 8.6,
+      "fourbet": 6.9,
+      "fold_to_4bet": 12.1,
       "flatten": 0.6,
       "raise_size": "min",
-      "cont_vs_raise": 54.1,
+      "cont_vs_raise": 49.2,
       "cont_vs_raise_bands": [
         [
           3.5,
-          54.9
+          56.7
         ],
         [
           999.0,
-          25.4
+          26.6
         ]
       ],
-      "cont_squeeze": 47.0,
-      "cont_vs_raise_limped": 54.2,
-      "open_raise": 59.6,
-      "open_limp": 13.4,
-      "iso_raise": 34.2,
-      "limp_behind": 30.8
+      "cont_squeeze": 52.0,
+      "cont_vs_raise_limped": 58.2,
+      "open_raise": 46.8,
+      "open_limp": 16.7,
+      "iso_raise": 38.3,
+      "limp_behind": 31.7
     },
     "postflop": {
       "cbet": [
-        64.2,
-        51.2,
-        48.5
+        69.5,
+        61.4,
+        54.4
       ],
       "fold_to_bet": [
-        35.3,
-        39.9,
-        52.4
+        35.8,
+        39.8,
+        52.6
       ],
-      "raise_bet": 12.2,
-      "donk": 27.9,
+      "raise_bet": 12.7,
+      "donk": 37.7,
       "bet_size": "min"
     },
-    "note": "Maniac: plays half the hands or more and raises most of them. Measured from 579 real players / 409,405 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 60% / limps 13%; vs limpers: iso-raises 34% / limps behind 31%; folds to a raise 46% cold / 46% after limping; folds to a 3-bet as the raiser 38%, to a 4-bet as the 3-bettor 16%; c-bets the flop 64% and folds to a flop bet 45%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 35%.",
+    "note": "Maniac: plays half the hands or more and raises most of them. Measured from 141 real players / 88,181 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 47% / limps 17%; vs limpers: iso-raises 38% / limps behind 32%; folds to a raise 51% cold / 42% after limping; folds to a 3-bet as the raiser 35%, to a 4-bet as the 3-bettor 12%; c-bets the flop 69% and folds to a flop bet 45%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 36%.",
     "source": {
       "group": "micro",
       "type": "Maniac",
       "mod": null,
-      "players": 579,
-      "hands": 409405
+      "players": 141,
+      "hands": 88181
     }
   },
   {
     "name": "Data · Maniac · station",
     "stats": {
-      "vpip": 57.4,
-      "pfr": 38.9,
-      "threebet": 15.4,
-      "fold_to_3bet": 34.4,
-      "squeeze": 10.0,
-      "fourbet": 8.1,
-      "fold_to_4bet": 15.6,
+      "vpip": 58.7,
+      "pfr": 34.3,
+      "threebet": 12.2,
+      "fold_to_3bet": 30.5,
+      "squeeze": 9.8,
+      "fourbet": 9.0,
+      "fold_to_4bet": 12.1,
       "flatten": 0.6,
       "raise_size": "min",
-      "cont_vs_raise": 57.5,
+      "cont_vs_raise": 52.6,
       "cont_vs_raise_bands": [
         [
           3.5,
-          58.4
+          60.2
         ],
         [
           999.0,
-          27.0
+          26.1
         ]
       ],
-      "cont_squeeze": 50.2,
-      "cont_vs_raise_limped": 61.1,
-      "open_raise": 60.5,
-      "open_limp": 13.1,
-      "iso_raise": 35.0,
-      "limp_behind": 31.2
+      "cont_squeeze": 51.6,
+      "cont_vs_raise_limped": 60.8,
+      "open_raise": 47.2,
+      "open_limp": 18.2,
+      "iso_raise": 39.5,
+      "limp_behind": 30.8
     },
     "postflop": {
       "cbet": [
-        65.0,
-        53.2,
-        50.6
+        72.0,
+        63.5,
+        56.0
       ],
       "fold_to_bet": [
-        28.4,
-        35.9,
-        50.1
+        27.6,
+        35.8,
+        51.1
       ],
-      "raise_bet": 13.7,
-      "donk": 28.7,
+      "raise_bet": 14.2,
+      "donk": 39.1,
       "bet_size": "min"
     },
-    "note": "Maniac: plays half the hands or more and raises most of them; STATION: folds to a flop bet under 45% of the time. Measured from 283 real players / 190,142 hands of 25–50NL online cash, all table sizes (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 61% / limps 13%; vs limpers: iso-raises 35% / limps behind 31%; folds to a raise 42% cold / 39% after limping; folds to a 3-bet as the raiser 34%, to a 4-bet as the 3-bettor 16%; c-bets the flop 65% and folds to a flop bet 37%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 28%.",
+    "note": "Maniac: plays half the hands or more and raises most of them; STATION: folds to a flop bet under 45% of the time. Measured from 62 real players / 41,104 hands of 25–50NL online cash, hands with three players or more (HandHQ July 2009 via the U of Toronto PHH dataset). First-in: raises 47% / limps 18%; vs limpers: iso-raises 39% / limps behind 31%; folds to a raise 47% cold / 39% after limping; folds to a 3-bet as the raiser 30%, to a 4-bet as the 3-bettor 12%; c-bets the flop 72% and folds to a flop bet 36%, of the bets of 2009; to the smaller ones of today, about 40% of the pot, that is 28%.",
     "source": {
       "group": "micro",
       "type": "Maniac",
       "mod": "station",
-      "players": 283,
-      "hands": 190142
+      "players": 62,
+      "hands": 41104
     }
   },
   {

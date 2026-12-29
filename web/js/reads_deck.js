@@ -48,7 +48,7 @@ export const say = name => SAY[name].a;
 const Say = name => say(name)[0].toUpperCase() + say(name).slice(1);
 
 /** Players of each type in the pool they were measured in (docs/player_types.md, section 1). */
-const PLAYERS = { Nit: 3299, 'Tight-passive': 4101, TAG: 4436, 'Loose-passive fish': 9661, LAG: 1673, Whale: 2515, Maniac: 579 };
+const PLAYERS = { Nit: 3352, 'Tight-passive': 4147, TAG: 4475, 'Loose-passive fish': 9440, LAG: 1245, Whale: 2140, Maniac: 141 };
 
 /**
  * What the wrong read costs, in bb/100: `COST[said][is]`, playing the best

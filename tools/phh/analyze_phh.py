@@ -13,7 +13,8 @@ opportunities, and fold / call / raise when facing a bet, per street.
 
 Counters are kept per player id (the dataset anonymizes names but keeps them
 consistent), so players can be clustered into types by VPIP/PFR and the
-conditional stats pooled per type.
+conditional stats pooled per type. Hands dealt to two players are in the pool
+tables only.
 
 Usage: python analyze_phh.py <zip-or-dir> [--limit N] [--out stats.json]
 """
@@ -115,6 +116,10 @@ def replay(h, per_player, pool, dealt_hist):
     # player is the button and posts it.
     if n == 2:
         blinds, antes = blinds[::-1], antes[::-1]
+        # The player types are for tables of three or more. Two players raise far
+        # more hands, and most of those who would be a maniac there play nothing
+        # else, so these hands count for the pool only, not for a player.
+        names = [None] * n
     # seat i (0-based) = p(i+1). Blinds list marks SB/BB seats; with n>=3 the
     # button is the seat before the SB (last seat when SB is p1).
     if n == 2:

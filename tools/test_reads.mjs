@@ -300,12 +300,12 @@ for (const [n, said, came] of bins) if (n > 100) near(said / n, came / n, 4.2 * 
 {
   // a maniac nobody could take for another type: what the hands say is no less than in a closer case
   const hand = (k, a, more = {}) => ({ seat: 3, pre: [{ k, i: 3, l: 0, to: 3, by: 1, c: 0, a, mine: 4 }], post: [], won: true, board: null, cards: null, ...more });
-  const shown = hand('first', 'raise', { won: false, board: ['As', 'Kd', '8s', '7h', '2d'].map(cardFromString), cards: ['Qh', '2c'].map(cardFromString) });
+  const shown = hand('first', 'raise', { won: false, board: ['As', 'Kd', '8s', '7h', '2d'].map(cardFromString), cards: ['Qh', '7c'].map(cardFromString) });
   const sheet = { is: 'Maniac', watched: 60, folded: { first: 6, over: 2, cold: 7 },
     hands: [shown, ...Array(19).fill(hand('first', 'raise')), ...Array(8).fill(hand('first', 'limp')), ...Array(7).fill(hand('cold', 'raise')), ...Array(10).fill(hand('cold', 'call'))] };
   const ev = evidence(table, sheet), cues = cuesFor(table, sheet, ev, judge(ev.chance, 'Maniac', 'Maniac'));
   assert.ok(ev.chance[TYPES.indexOf('Maniac')] > 1 - 1e-9);
-  assert.deepEqual(cues.map(c => c.key), ['style', 'plays', 'cards']);
+  assert.deepEqual(cues.map(c => c.key), ['plays', 'style', 'cards']);
   assert.match(cues[2].words, /^They raised first in with \{cards\}\. Of the hands a maniac raises first in with, \d+% are that weak; of a (LAG|whale)’s, (under )?\d+%\.$/);
 }
 

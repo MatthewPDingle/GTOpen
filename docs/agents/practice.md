@@ -138,15 +138,15 @@ types apart best, and only where the two numbers it writes show it (`POINTS`,
 and 4 there: add no advice the study does not have. Station and folder are said
 by type, since the file's flop number is for smaller bets than the study's.
 
-How often the likeliest type is the right one (3,000, 2,000, 1,000 and 300
+How often the likeliest type is the right one (3,000, 1,500, 600 and 240
 players of each type). The start page promises the first three of "all":
 
 | hands | all | nit | tight-passive | TAG | fish | LAG | whale | maniac |
 |---|---|---|---|---|---|---|---|---|
-| 12 | 56.5% | 63 | 38 | 36 | 50 | 51 | 79 | 79 |
-| 25 | 72.1% | 71 | 58 | 51 | 72 | 69 | 91 | 93 |
-| 60 | 88.8% | 83 | 84 | 74 | 93 | 89 | 98 | 100 |
-| 150 | 97.6% | 95 | 98 | 93 | 100 | 97 | 100 | 100 |
+| 12 | 55% | 61 | 41 | 36 | 49 | 47 | 76 | 76 |
+| 25 | 71% | 71 | 58 | 51 | 72 | 64 | 90 | 91 |
+| 60 | 87% | 80 | 83 | 71 | 92 | 85 | 98 | 100 |
+| 150 | 98% | 96 | 98 | 92 | 100 | 98 | 100 | 100 |
 
 **The round** is ten players, kept like the others (`readsRecord`): `kind:
 'reads'`, players for `hands`, and `lost` in bb a hand (bb/100 over 100), so a
