@@ -8,6 +8,11 @@ import { BOUNTY_KINDS, bountiesConfig, bountiesFromConfig } from './preflop_boun
 
 const parseNums = text => String(text || '').split(/[\s,]+/).filter(Boolean);
 
+/** What a spot with tournament payouts is called where its pot and stacks are
+ *  named ('' for a cash game). */
+export const payoutsText = icm =>
+  (!icm ? '' : icm.bounties ? 'tournament payouts and bounties' : 'tournament payouts');
+
 /** The tournament payouts of a spot request as one canonical string, or null
  *  when it has none. The page sends empty lists and its own field order; the
  *  server's echo drops empty lists and orders fields its own way. Comparing
