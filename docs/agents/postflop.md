@@ -128,11 +128,11 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
 max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
 side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `exploit {path, exploiter}`,
+(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `runouts {path}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
-preserving suit isomorphism), `profile_locks` ([player models](#models-with-three-players)), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits, runouts or reports. STOP leaves the round
+preserving suit isomorphism), `profile_locks` ([player models](#models-with-three-players)), `save|load {name}` ([Saves](#saves)), `saves`. No full least-exploitable fits or flop reports. STOP leaves the round
 it comes in ([solving.md](solving.md#stop-in-the-middle-of-a-round-and-the-solve-after-it)). ONE postflop spot is
 loaded at a time: `spot` and `load` under `/api/`, `/api/mw/` and `/api/mw4/`
 each drop the other kinds' session. Per-hand `eq` is showdown equity against
@@ -149,6 +149,25 @@ does (issue 347: the all-in threshold and short all-ins with different stacks)
 and `old_chip_limit`. With the latter unset "no chips left" grows with the
 amounts (`eps`): from 8.4 million chips on, rounding leaves more of an all-in
 than any fixed limit that suits a spot in bb, and that player would act for ever.
+
+Runouts with three players: `/api/mw/runouts {path}` is `/api/runouts` with
+three players' numbers: a row per card (`freqs`, `eq[3]`, `ev[3]`, null for a
+player who folded), made from the node after that card, so it is what Browse
+shows there (reach x valid throughout; the two-player `freqs` weigh by reach
+alone). The page reads nodes instead, for the hands
+([reports.md](reports.md#turn-and-river-reports)).
+- The solver is let go after each card, so a running solve and Browse wait for
+  one card at most.
+- Below the first street no EV is skipped. A 5.5 GB flop (1.3 billion entries)
+  took about 0.6 s a turn card on a busy M1 Max (a few threads).
+- `node` with `strategy_only: true` leaves out equities and EVs (3 ms there):
+  use it wherever only the strategy is read. `next` says what each action leads
+  to (`action`, `chance`, `terminal_fold`, `terminal_showdown`).
+- Suit twins: a node is read on the branch the solver visits, where the locks
+  are, and turned back to the card on the path, so a card that mirrors a locked
+  one reads as locked.
+- Tests: `cargo test --release -p solver --lib multiway::runout_tests`,
+  `cargo test --release -p server --test three_player_runouts`.
 
 ## Four players
 

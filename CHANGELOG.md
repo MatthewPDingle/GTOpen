@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.114.0 - 2026-12-29
+
+- Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
+- Barrel paths with three players asks who calls the bet: one of the other two, or both. The rivers that follow are read for that case.
+- A player who has folded shows as "folded". Cards that are the same but for the suit read the same, also when you locked how someone plays on one of them.
+- The report is read from the solve that is open, once it has finished or you stopped it. On a small solve that takes seconds, on a big flop up to a minute or so.
+- Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.

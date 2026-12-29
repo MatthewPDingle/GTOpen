@@ -164,6 +164,9 @@ const MODE_TIPS = {
   ],
 };
 
+/** The server level that came with the turn and river reports of three players. */
+const THREE_STREET_LEVEL = 69;
+
 export class Browser {
   constructor(els, hooks = {}) {
     this.els = els;
@@ -1820,14 +1823,17 @@ export class Browser {
       rep.className = 'btn primary';
       rep.style.marginTop = '12px';
       rep.textContent = `${street.toUpperCase()} REPORT`;
-      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card, who keeps barreling, and why. Read from this solve in a few seconds.`;
+      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card${this.threeWay ? ' and who keeps barreling. Read from this solve; a big one takes a little while' : ', who keeps barreling, and why. Read from this solve in a few seconds'}.`;
       const path = (this.viewPath || this.path).slice(); // the decision on screen, also while the next one is read
       rep.addEventListener('click', () => this.onStreetReport?.(path));
-      if (this.multiway || this.solveInfo?.().running) {
+      if (this.np === 4 || this.solveInfo?.().running) {
         rep.disabled = true;
         // (a report of a solve that goes on meanwhile is thrown away at its end)
-        rep.dataset.tip = this.multiway ? `The ${street} report is for two players only for now.`
+        rep.dataset.tip = this.np === 4 ? `The ${street} report is for two and three players only for now.`
           : `A solve is running. The ${street} report is read from a finished one, so it waits until the solve stops or finishes.`;
+      } else if (this.threeWay && (this.serverLevel ?? 0) < THREE_STREET_LEVEL) {
+        rep.disabled = true;
+        rep.dataset.tip = `Restart GTOpen to get the ${street} report for three players: the GTOpen that is running is older than this page.`;
       }
       if (!this.sizes) el.appendChild(rep); // it reads the loaded solve
     } else {

@@ -164,7 +164,10 @@ export const api = {
   version: () => req('GET', '/api/version'),
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
-  node: path => (players === 4 ? fourNode(path) : req('POST', postflop('node'), { path })),
+  // `light`: only the strategy is wanted. A three-player node can then leave
+  // out its EVs, which take minutes at the flop of a big solve.
+  node: (path, light = false) => (players === 4 ? fourNode(path)
+    : req('POST', postflop('node'), players === 3 && light ? { path, strategy_only: true } : { path })),
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
    *  labels the other player's hands. Two-player spots only. */
@@ -286,7 +289,7 @@ export const api = {
   locks: () => readLocks('locks', []),
   locksList: () => readLocks('locks/list', { locks: [], profile: [0, 0] }),
   locksClear: () => req('POST', postflop('locks/clear')),
-  runouts: path => req('POST', '/api/runouts', { path }),
+  runouts: path => req('POST', postflop('runouts'), { path }),
   /** One hand ("AsKs") on every runout from `path` on (server level 65). */
   handRunouts: (path, player, hand) => req('POST', '/api/hand_runouts', { path, player, hand }),
   parseRange: text => req('POST', '/api/range/parse', { text }),
