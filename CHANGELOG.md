@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.3 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: pots with two players left are priced faster. A heads-up game needs about a tenth less processor time. The results are the same to the last digit.
+- Pots that three or more players see are priced as before, so games with many callers gain little.
+- Restart GTOpen to rebuild it.
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
