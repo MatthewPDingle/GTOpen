@@ -30,6 +30,8 @@ use crate::{
 /// The three players' reaches, once or several times over: a walk gives a row
 /// of values for each (`EvalMode::Both` gives two rows for one).
 pub(super) type Reaches<'a> = &'a [[&'a [f32]; NP]];
+/// The player model put on each of the three, if any.
+pub(super) type Models = [Option<Arc<crate::query::PlayerModel>>; NP];
 /// The walk that goes on below a dealt card.
 type Below<'a> = &'a (dyn Fn(&MwSolver, u32, Reaches, Dealt, &mut [f32]) + Sync);
 
@@ -117,8 +119,10 @@ pub struct MwSolver {
     pub locks: std::collections::HashMap<u32, Vec<f32>>,
     /// Human-readable label per locked node (shown in the Browse lock list).
     pub lock_labels: std::collections::HashMap<u32, String>,
+    /// The model put on each player, read through `MwSolver::model_of`.
+    pub(super) models: Models,
     /// Undo/redo journal for UI/API lock edits (session-only, not saved).
-    pub(crate) lock_history: crate::lock_history::LockHistory,
+    pub(crate) lock_history: crate::lock_history::LockHistory<Models>,
     /// A lock was set, changed or removed since the last solve step: what the
     /// averages hold answers another game (`restart_after_locks`).
     pub(crate) locks_moved: bool,
@@ -149,6 +153,7 @@ impl MwSolver {
             use_isomorphism: true,
             locks: Default::default(),
             lock_labels: Default::default(),
+            models: Default::default(),
             lock_history: Default::default(),
             locks_moved: false,
             sym_dirty: false,
@@ -1003,6 +1008,7 @@ impl MwSolver {
         if !same_locks {
             self.locks = fresh.locks;
             self.lock_labels = fresh.lock_labels;
+            self.models = fresh.models;
             self.lock_history.clear();
         } else if !same_iso {
             // Undo/redo entries store canonical node indices for the previous

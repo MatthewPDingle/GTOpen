@@ -98,10 +98,7 @@ impl Run<'_> {
 
     #[cfg(feature = "card")]
     fn on_card(&self, game: &mut Game, downloading: &mut bool) -> Result<bool, String> {
-        use solver::{
-            gpu::GpuSolver,
-            multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
-        };
+        use solver::{gpu::GpuSolver, multiway::gpu::MwGpuSolver};
 
         // Like every solve somebody asks for: the card is shared with a data
         // generator on this machine, whose turns (`gpu_turn`) can take minutes.
@@ -140,11 +137,8 @@ impl Run<'_> {
             }
             Game::Three(r) => {
                 solver::gpu::ensure_cuda()?;
-                let opts = MwGpuOptions {
-                    budget_bytes: crate::gpu_manual_mb().map(|m| m.saturating_mul(1_000_000)),
-                    small: SmallNumbers::ToFit,
-                    ..Default::default()
-                };
+                let budget = crate::gpu_manual_mb().map(|m| m.saturating_mul(1_000_000));
+                let opts = three_options(r, budget);
                 let s = &mut r.solver;
                 let mut gpu = MwGpuSolver::from_solver_with(s, &opts)?;
                 let quit = || self.stop.load(Ordering::Relaxed);
@@ -200,8 +194,32 @@ impl Run<'_> {
     }
 }
 
+/// How the card takes a three-player menu. It goes over to 16 bits by itself
+/// when full numbers do not fit, and that would round the play a model is about
+/// to read (`worthwhile`): it refuses that pass instead, and the processor
+/// does it.
+#[cfg(feature = "card")]
+fn three_options(
+    r: &solver::multiway::resize::MwResized,
+    budget_bytes: Option<u64>,
+) -> solver::multiway::gpu::MwGpuOptions {
+    use solver::multiway::gpu::{MwGpuOptions, SmallNumbers};
+    let (storage, small) = if r.preparing_model() {
+        (Some(solver::Storage::F32), SmallNumbers::Never)
+    } else {
+        (None, SmallNumbers::ToFit)
+    };
+    MwGpuOptions {
+        storage,
+        budget_bytes,
+        small,
+        ..Default::default()
+    }
+}
+
 /// Heads-up stages one arena at a time. Three-player sync first downloads
-/// a complete solver, possibly in a different storage mode.
+/// a complete solver, possibly in a different storage mode, and the card's
+/// solver keeps the locks as well: a model has one at each of its decisions.
 #[cfg(feature = "card")]
 fn download_mb(game: &Game) -> f64 {
     use solver::Storage;
@@ -216,6 +234,7 @@ fn download_mb(game: &Game) -> f64 {
                     .values()
                     .map(|l| l.len() as u64 * 4)
                     .sum::<u64>()
+                    * 2
         }
     };
     bytes as f64 / 1e6
@@ -243,6 +262,10 @@ fn worthwhile(game: &Game) -> bool {
             )
         }
         Game::Three(r) => {
+            // (the same for the play that one or two models are to read)
+            if r.solver.storage == solver::Storage::Compressed && r.preparing_model() {
+                return false;
+            }
             let t = &r.solver.spot.tree;
             (
                 r.solver.algo,
