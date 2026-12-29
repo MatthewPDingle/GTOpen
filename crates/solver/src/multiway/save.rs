@@ -38,6 +38,11 @@ const MAGIC_SIDE_GAME: &str = "GTOMW3";
 /// Saves carrying node locks or explicit isomorphism settings: older binaries
 /// would silently drop the locks or solve with the wrong symmetry mode.
 const MAGIC_LOCKS: &str = "GTOMW4";
+/// Saves where the players have different bet or raise sizes, whatever else is
+/// in them: older binaries would show such a spot with the first player's sizes
+/// for all three, and build it again that way. (5 to 8 were lines of the fork
+/// gag0712/GTOpen.)
+const MAGIC_SIZES: &str = "GTOMW9";
 /// Small saves, and small saves of a cash game with a side game, whatever else
 /// is in them. Letters, as with two players (`crate::save`).
 const MAGIC_SMALL: &str = "GTOMWP";
@@ -46,6 +51,8 @@ const MAGIC_SIDE_GAME_SMALL: &str = "GTOMWS";
 /// rarest actions are, which a player model put on later goes by, and pack the
 /// play of the models that are on (`ModelPlay`).
 const MAGIC_SMALL_MODELS: &str = "GTOMWT";
+/// ... and those where the players have different sizes (`MAGIC_SIZES`).
+const MAGIC_SMALL_SIZES: &str = "GTOMWM";
 
 /// What a save holds behind its header.
 #[derive(Clone, Copy, PartialEq)]
@@ -59,9 +66,9 @@ enum Kind {
 
 fn kind(magic: &str) -> Option<Kind> {
     match magic.trim_end() {
-        MAGIC | MAGIC_ICM | MAGIC_SIDE_GAME | MAGIC_LOCKS => Some(Kind::Full),
+        MAGIC | MAGIC_ICM | MAGIC_SIDE_GAME | MAGIC_LOCKS | MAGIC_SIZES => Some(Kind::Full),
         MAGIC_SMALL | MAGIC_SIDE_GAME_SMALL => Some(Kind::Small { traces: false }),
-        MAGIC_SMALL_MODELS => Some(Kind::Small { traces: true }),
+        MAGIC_SMALL_MODELS | MAGIC_SMALL_SIZES => Some(Kind::Small { traces: true }),
         _ => None,
     }
 }
@@ -391,7 +398,11 @@ pub fn save_small(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> 
         regret_sizes: Some(true),
         ..header(s, exploit_pct_pot, models)
     };
-    write_head(&mut w, MAGIC_SMALL_MODELS, &hdr)?;
+    let magic = match s.spot.config.tree.shared_sizing() {
+        Some(_) => MAGIC_SMALL_MODELS,
+        None => MAGIC_SMALL_SIZES,
+    };
+    write_head(&mut w, magic, &hdr)?;
     if let Some(play) = play {
         play.save(&mut w)?;
     }
@@ -404,7 +415,9 @@ pub fn save(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> Result
     let mut w = BufWriter::new(w);
     let io = |e: std::io::Error| e.to_string();
     let hdr = header(s, exploit_pct_pot, None);
-    let magic = if hdr.use_isomorphism.is_some() {
+    let magic = if s.spot.config.tree.shared_sizing().is_none() {
+        MAGIC_SIZES
+    } else if hdr.use_isomorphism.is_some() {
         MAGIC_LOCKS
     } else if s.spot.config.tree.icm.is_some() {
         MAGIC_ICM

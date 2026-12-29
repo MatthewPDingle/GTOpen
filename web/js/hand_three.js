@@ -141,7 +141,7 @@ export function threeJob(hand, exp, { held = [], offset = 0, game = null } = {})
 
 /**
  * The sizes OPEN IN BROWSE may fill in for a job of three, widest first: its
- * menus from the `from`-th on (the one the check solved). Setup has one list
+ * menus from the `from`-th on (the one the check solved). Setup gets one list
  * a street for all three players, so each is theirs together.
  */
 export function browseThree(job, from = 0) {
