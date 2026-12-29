@@ -160,7 +160,7 @@ most combos share is left untagged, to keep the popup short.
 ## Three players
 
 The same question, what a bet earns a hand more than a check, but split by what
-the two others DO after it (the owner's choice; server level 56,
+the two others do after it (server level 69,
 `crates/solver/src/multiway/reasons.rs`, `crates/server/src/why_three.rs`,
 `web/js/why_three.js`). Never say value, bluff or denial here: when one player
 folds and the other calls, both earned the bet its money together (44 to 78% of
