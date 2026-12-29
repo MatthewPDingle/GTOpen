@@ -88,11 +88,17 @@ assert.match(times.notes[0], /^Raises like 2\.5x: PioSOLVER counts a re-raise fr
 assert.deepEqual(read({ Board: 'QsJh2h5c5d', 'FlopConfig.RaiseSize': '3x' }).notes, []);
 
 // a size GTOpen does not have is named once with every place, and so is where that leaves none
-const geometric = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '3e', 'FlopConfigIP.BetSize': '33, 3e', 'TurnConfig.RaiseSize': '2e 50c', 'TurnConfig.DonkBetSize': '2e', 'RiverConfigIP.BetSize': '3x' });
-assert.deepEqual([geometric.spot.oop[0].bet, geometric.spot.ip[0].bet, geometric.spot.oop[1].raise, geometric.spot.oop[1].donk, geometric.spot.ip[2].bet], ['', '33', '', '', 'a300']);
-assert.deepEqual(geometric.notes, [
-  'Sizes GTOpen does not have were left out: “3e” (flop OOP bet, flop IP bet), “2e” (turn OOP raise, turn OOP donk), “50c” (turn OOP raise), “3x” (river IP bet).']);
-assert.equal(geometric.missing, 'No size is left for: flop OOP bet, turn OOP raise, turn OOP donk. Type one under Bet sizing, or that play is not in the tree.');
+const chips = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '30c', 'FlopConfigIP.BetSize': '33, 30c', 'TurnConfig.RaiseSize': '20c 50c', 'TurnConfig.DonkBetSize': '20c', 'RiverConfigIP.BetSize': '3x' });
+assert.deepEqual([chips.spot.oop[0].bet, chips.spot.ip[0].bet, chips.spot.oop[1].raise, chips.spot.oop[1].donk, chips.spot.ip[2].bet], ['', '33', '', '', 'a300']);
+assert.deepEqual(chips.notes, [
+  'Sizes GTOpen does not have were left out: “30c” (flop OOP bet, flop IP bet), “20c” (turn OOP raise, turn OOP donk), “50c” (turn OOP raise), “3x” (river IP bet).']);
+assert.equal(chips.missing, 'No size is left for: flop OOP bet, turn OOP raise, turn OOP donk. Type one under Bet sizing, or that play is not in the tree.');
+
+// the geometric size has the same letter in both; four streets are none, nor is a limit of nothing
+const geometric = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '3e', 'FlopConfigIP.BetSize': '33, 3E200', 'TurnConfig.RaiseSize': '2e87.5 4e', 'TurnConfig.DonkBetSize': 'e', 'RiverConfigIP.BetSize': 'e0 75' });
+assert.deepEqual([geometric.spot.oop[0].bet, geometric.spot.ip[0].bet, geometric.spot.oop[1].raise, geometric.spot.oop[1].donk], ['3e', '33 3e200', '2e87.5', 'e']);
+assert.deepEqual(geometric.notes, ['Sizes GTOpen does not have were left out: “4e” (turn OOP raise), “e0” (river IP bet).']);
+assert.equal(geometric.missing, '');
 
 // a bet of nothing is no size, nor a raise to the bet itself
 const nothing = read({ AllinThreshold: '100', 'FlopConfig.BetSize': '0 33', 'TurnConfig.RaiseSize': '1x 50' });

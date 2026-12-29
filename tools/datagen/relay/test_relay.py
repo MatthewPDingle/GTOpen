@@ -203,6 +203,7 @@ class Version2(Check):
             with_street(bet=[{"PrevMult": 3.0}]),                # a multiple is a raise size only
             with_street(**{"raise": [{"PrevMult": 1.0}]}), with_street(**{"raise": [{"PrevMult": 1e6}]}),
             with_street(bet=["allin"]), with_street(bet=[{"Exec": "rm"}]), with_street(extra=[]),
+            with_street(bet=[{"Geometric": [0, None]}]),         # the app never sends its size "e"
             {k: v for k, v in street.items() if k != "donk"},
         ]
         for t in bad:

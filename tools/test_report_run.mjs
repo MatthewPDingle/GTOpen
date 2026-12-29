@@ -51,6 +51,16 @@ const failed = [];
 initReports({ els, toast: text => told.push(text), onError: (e, retry) => { failed.push(retry); told.push(e.message || e); }, currentSpot: () => ({ ...spot }), villains: () => null, openInBrowse() {}, openLine() {} });
 await wait(30);
 
+// ----- the best bet size: "e" is a size of SETUP, not one to compare -----
+const sweep = document.getElementById('rep-sweep'), sizes = document.getElementById('rep-sweep-sizes');
+sweep.checked = true;
+sizes.value = '33 e';
+els.run.click();
+await wait(60);
+assert.match(told.splice(0).join(), /^find the best bet size: “e” is not a percentage/);
+assert.deepEqual(queued, []);
+sweep.checked = false;
+
 // ----- two clicks, the second after the server has answered the first -----
 els.name.value = 'my report';
 els.run.click();

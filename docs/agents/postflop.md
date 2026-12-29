@@ -32,6 +32,35 @@ warm start brought along; SPEED shows it when the solve is over
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
 
+## Bet sizes
+
+A size list (`parse_sizes`, `crates/solver/src/tree.rs`) reads the same with two,
+three and four players: `33` (% of the pot, a raise counted after the call),
+`2.5x` (raises only), `a` (all-in), `a300` (all-in where that is at most 300% of
+the pot, `BetSize::AllInUpTo`) and the geometric `e`, `2e`, `e150`
+(`BetSize::Geometric`: a number of streets, 0 for all that are left, and the most
+it may be in % of the pot). Its rule: a bet and one call on each of these streets
+are the same share of the pot every time and put the last chip in.
+`geometric_to` works it out for all three tree builders at each decision, from
+the pot and from what can still go in there (with different stacks, what the
+deepest opponent can call). It counts one caller a street with three and four
+players too, leaves the rake out, and with one street left gives the all-in
+amount itself, not a sum that comes close to it. `2e` stays two streets on the
+river.
+
+A save holds the size, not its chips, and builds its tree from it again. A change
+of what a size comes to therefore needs a switch, as under
+[Three players](#three-players). An older GTOpen that does not know a kind of
+size refuses the file (`unknown variant`) and keeps the open spot.
+
+The data pool knows no `e` and no `a300` (`tools/datagen/relay/space/check.py`), so
+`OwnTree::check` (`crates/solver/src/share.rs`) keeps such a solve here. The boxes
+that compare bet sizes take numbers only and refuse a word (`typedSizes` in
+`web/js/best_size.js`). The rest of the tree keeps its `e` there. Tests:
+`cargo test --release -p solver --test geometric_sizes`,
+`cargo test --release -p server --bins -- geometric` and
+`node tools/test_best_size_box.mjs`.
+
 ## Seven-deuce
 
 `seven_deuce: {gain, pay, suited?}` in `/api/spot` and `TreeConfig` (two
@@ -159,7 +188,7 @@ but for these differences, each said in the notes where it applies:
   chip by the river, with 12 to 5, so the notes say it for a small pot only.
 - The cap on raises is not carried over (with a cap of 4 the fourth bet or
   raise of a street is only an all-in there), nor are rules such as "no
-  3-bet", lines changed by hand and sizes GTOpen does not have (`2e`, `20c`).
+  3-bet", lines changed by hand and sizes GTOpen does not have (`20c`).
 - From the manual only: a re-raise of `3x` counts from what is left to call
   there (a bet of 50, then raises of 2x and 3x in turn, are 100, 200, 300 and
   500), here from the whole bet (100, 300, 600 and 1800).

@@ -1038,6 +1038,55 @@ async fn one_live_postflop_session_across_all_build_and_load_routes() {
     close().await;
 }
 
+/// The geometric size as the page sends it, with two, three and four players:
+/// a save gives back what was typed, and the same tree.
+#[tokio::test]
+async fn a_geometric_size_comes_back_from_a_save_as_it_was_typed() {
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    let name = format!("geometric-{}", std::process::id());
+    let _cleanup = Files(vec![
+        saves_dir().join(format!("{name}.gto")),
+        saves_dir().join("3way").join(format!("{name}.gtomw")),
+        saves_dir().join(format!("{name}.gto4")),
+    ]);
+    let save = json!({"name":name});
+    // a river: "e" is all-in there and "2e" the bet with a street to come
+    let typed = json!({"bet":"2e 3e45.5 e","raise":"e150"});
+    let mut two = hu();
+    two["oop"][2] = json!({"bet":"2e 3e45.5 e","raise":"e150","donk":""});
+    let (mut three, mut four) = (three(), river());
+    three["sizes"][2] = typed.clone();
+    four["sizes"][2] = typed.clone();
+
+    let built = send(&r, "/api/spot", two).await;
+    send(&r, "/api/save", save.clone()).await;
+    let back = send(&r, "/api/load", save.clone()).await;
+    let status = read(&r, "/api/status").await;
+    let row = &status["spot_request"]["oop"][2];
+    assert_eq!(
+        (&row["bet"], &row["raise"]),
+        (&typed["bet"], &typed["raise"])
+    );
+    assert_eq!(back["nodes"], built["nodes"]);
+
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    for (api, spot) in [("/api/mw", three), ("/api/mw4", four)] {
+        let built = send(&r, &format!("{api}/spot"), spot).await;
+        let root = |r: Router| async move {
+            let node = send(&r, &format!("{api}/node"), json!({"path":[]})).await;
+            node["actions"].clone()
+        };
+        let offered = root(r.clone()).await;
+        assert_eq!(offered.as_array().unwrap().len(), 4, "{offered}");
+        send(&r, &format!("{api}/save"), save.clone()).await;
+        let back = send(&r, &format!("{api}/load"), save.clone()).await;
+        assert_eq!(back["spot_request"]["sizes"][2], typed);
+        assert_eq!(back["tree"]["nodes"], built["nodes"]);
+        assert_eq!(root(r.clone()).await, offered);
+    }
+    close().await;
+}
+
 #[tokio::test]
 async fn racing_three_and_four_player_builds_install_just_one_session() {
     let _guard = multiway_api::MW_TEST_LOCK.lock().await;
