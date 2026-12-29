@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.101.2 - 2026-12-29
+
+- Preflop Lab: games in which the players have different stacks solve faster on the graphics card: final tables and other tournament tables, bounty tournaments, and cash games with a short or a deep stack. A final table of nine took 61 seconds instead of 93 on the card we tried, other games 1.25 to 1.5 times as fast as before.
+- The answers are the same to the last digit, and these solves need less graphics memory. Games with equal stacks had this already, so nothing changes for them.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 438).
+
 ## 1.101.1 - 2026-12-29
 
 - My Hands: without a graphics card GTOpen now also checks the big flops that three players saw. How big a flop may be goes by how many cores your processor has. It was the same for every computer, so a flop after a normal raise and two calls with 100 bb stacks was always left out as "too big for the processor".
