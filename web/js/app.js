@@ -415,6 +415,7 @@ async function labContextOfOpenSpot(ex) {
   if (!state.built || !fp || !req) return;
   const same = await findLabExport([ex], req, setupTextOf).catch(() => null);
   if (!same || state.builtFingerprint !== fp) return;
+  if (!ex.segments && browser.preflop) return; // an entry from before three players had a line
   browser.preflop = labBrowseContext(ex);
   if ($('view-browse').classList.contains('active')) browser.refresh();
 }

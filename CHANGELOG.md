@@ -4,9 +4,10 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.109.1 - 2026-12-29
 
-- Browse: a flop three players took shows how the hand went before the flop, in the boxes left of the board ("BTN Raise 2.5 bb", "SB Call 2 bb", "BB Call 1.5 bb"). Until now only two-player spots did. It comes back after a refresh or a loaded save too, as long as the spot is one you sent from the Preflop Lab.
+- Browse: a flop three players took shows how the hand went before the flop, in the boxes left of the board ("BTN Raise 2.5 bb", "SB Call 2 bb", "BB Call 1.5 bb"). Until now only two-player spots did. It comes back after a refresh or a loaded save too, as long as the spot is one you sent from the Preflop Lab. A three-player spot you sent before this version has no line yet: send it again.
 - "from Preflop Lab…" in Setup names a three-player spot by its preflop line, so two lines with the same players and pot no longer replace each other. Under the ranges it says how far the preflop solve was, as it does for two players.
 - The date on a turn or river report is written like every other date in the app.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 502).
 
 ## 1.109.0 - 2026-12-29
 

@@ -146,6 +146,9 @@ const lines = [];
   page.browser.preflop = labBrowseContext(three);
   await open(sent);
   assert.deepEqual(page.browser.preflop.segments, sent.segments);
+  // ... and does not take the line away again when it is picked from the list
+  await open(three);
+  assert.deepEqual(page.browser.preflop.segments, sent.segments);
   // an export of another spot waits for its tree: what is open keeps its own
   const mine = page.browser.preflop;
   await open({ ...sent, pot_bb: 9, segments: [] });
