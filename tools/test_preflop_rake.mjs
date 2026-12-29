@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { unsupportedPreflopFeatures } from '../web/js/version.js';
-import { RAKE_TYPES, RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, sameRakeType, usesThreeBetRake } from '../web/js/preflop_rake.js';
+import { RAKE_TYPES, RAKE_TYPE_TIPS, effectiveRakeType, rakeTypeConfig, rakeTypeOf, scenarioRakeType, usesThreeBetRake } from '../web/js/preflop_rake.js';
 
 // The three choices map to the engine's two switches.
 assert.deepEqual(rakeTypeConfig('noflop'), { no_flop_no_drop: true });
@@ -26,11 +26,6 @@ for (const bad of ['', null, undefined, 'GG', 'nonsense']) {
   assert.equal(scenarioRakeType({ rakeType: bad }), 'noflop', String(bad));
   assert.deepEqual(rakeTypeConfig(bad), { no_flop_no_drop: true });
 }
-// A scenario still matches when its saved choice is the form's, including
-// scenarios from before the choice existed.
-assert.equal(sameRakeType({}, { rakeType: 'noflop' }), true);
-assert.equal(sameRakeType({}, { rakeType: 'full' }), false);
-assert.equal(sameRakeType({ rakeType: 'gg' }, { rakeType: 'gg' }), true);
 
 // Only GG asks for the server that knows the flag.
 assert.equal(usesThreeBetRake(rakeTypeConfig('gg')), true);

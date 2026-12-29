@@ -28,7 +28,7 @@ pub(crate) fn warm_enabled() -> bool {
 /// and every such pair tested took fewer rounds warm. At twice the size 20
 /// of 21 did, at three times 12 of 14, and a size five times the other was
 /// no head start at all, so further apart than this a solve starts cold.
-const WARM_REACH: f64 = 2.0;
+pub(crate) const WARM_REACH: f64 = 2.0;
 
 /// What a size comparison keeps of a board's finished solves, so that the
 /// next size starts from a neighbour's solve and not from nothing
@@ -501,7 +501,7 @@ fn run(
     // claim the files up front (empty partials), like report_run
     let _ = write_all(&rows, &boards, variants, false);
     let storage = batch_storage_policy();
-    let cap_mb = mem_cap_mb();
+    let cap_mb = mem_cap_beside_mb();
     let mut carry = Carry::default();
     let stop = &app.report_stop;
     let status = |i: usize, board: &str, step: String| {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { wait } from './mini_dom.mjs';
-import { rangeText, classEntries, initRangeCopy } from '../web/js/range_copy.js';
+import { rangeText, classEntries, initRangeCopy, toRoom } from '../web/js/range_copy.js';
 import { Browser } from '../web/js/browse.js';
 import { cardFromString, comboIndex } from '../web/js/cards.js';
 
@@ -103,6 +103,23 @@ assert.deepEqual(lines(), ['BB: Check50.0%', 'BB: Bet 45 (75%)50.0%'], 'the line
 list = () => [];
 follow();
 assert.equal(menu.classList.contains('hidden'), true, 'nothing to copy any more');
+
+// ---- in a narrow window a menu opens to the side that has room; the display menu too ----
+{
+  const wide = document.documentElement.clientWidth;
+  document.documentElement.clientWidth = 390;
+  const box = document.createElement('div');
+  const opens = (left, right) => {
+    box.className = 'view-menu flip';
+    box.getBoundingClientRect = () => ({ left, right });
+    toRoom(box);
+    return box.classList.contains('flip') ? 'right' : 'left';
+  };
+  assert.equal(opens(40, 240), 'left', 'as in a wide window');
+  assert.equal(opens(-51, 109), 'right');
+  assert.equal(opens(230, 430), 'right');
+  document.documentElement.clientWidth = wide;
+}
 
 // ---- both pages have the button with its menu behind it ----
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');

@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size and other bet sizes boxes, tips for a mouse and a finger, text on the hand grids, screen sizes, the tab the page opens on and what stands where there is nothing to show yet. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -89,7 +89,31 @@ Preflop Lab cell tip) are placed by `web/js/tip_place.js`
 (`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over
 the panel beside it; never on the hovered hand; on a side that covers no hand
 of the range when there is one (`.cell.empty` is free space), else on the
-usual side (Browse right, Lab below) unless another covers two hands less.
+usual side (Browse right, Lab below) unless another covers two hands less. On a
+phone a long one (WHY) may go on past the panel's end, and over the bars at the
+top last.
+
+## Tips and a finger
+
+A finger cannot point, so a tap opens a tip (`web/js/tooltip.js`,
+`node tools/test_tap_tips.mjs`): that of a `.info-dot` or a `data-tip-click`
+control, and that of anything that is not a control itself, a number, a word or
+the heading of a column. `TAP_DOES` lists what a tap is for already: buttons,
+fields, rows that open, the boxes of the line over a grid, the range editors.
+Those do their job and show no tip. The next touch or a scroll closes it, and a
+tap on the tip itself goes no further. A browser sends the mouse's events too
+after a tap; they are not taken for a hover.
+
+- The Preflop Lab's chart: where a tap picks a hand for a lock (the cell then has
+  `role="button"`) no tip opens: it would lie over the hands to pick next. The
+  line under the chart gives the exact numbers of the hand picked last instead
+  (`web/js/hand_line.js`). While a solve runs, and on the ready-made charts, a tap
+  picks nothing and opens the tip.
+- Browse: a tap on a hand picks it and opens its popup, and the same hand again
+  closes it (`watchFinger` in `browse.js`). With the lock box open the taps only
+  pick: the popup would lie over the hands that come next.
+- A press on a hand draws its bars anew. A browser ends a tap whose element is
+  gone, so `.cell .bars` takes no pointer events.
 
 ## Text on the hand grids
 
@@ -116,6 +140,39 @@ says so. Normal phones keep `width=device-width`; desktop browsers ignore the
 tag. When the screen changes under an open page (the phone is unfolded), the
 tag names the fitting scale once so the browser zooms out to the whole page.
 
+## Phones and small windows
+
+A phone gets the page at its own width, and a laptop or half a big screen has
+1,000 to 1,400 px. From 320 to 1,500 px nothing may stand outside the window, be
+cut off or lie on other text: one row that does not wrap makes the whole page
+wide, and on a phone small. Above 1,500 px these rules change nothing.
+
+- Look at a new row, button or longer text at 320, 390, 768, 981, 1,100, 1,280
+  and 1,440 px in every state it has, opened fresh and made narrow from a wide
+  window. `pixel_grid.js` writes the width of a hand grid in pixels, and a grid
+  column of `1fr` stays that wide when the window gets narrower:
+  `minmax(0, 1fr)`.
+- `node tools/test_widths.mjs` reads the rules of `app.css` that keep it so. It
+  does not see the page.
+- The right end of the top bar holds the most: the solve button (longest:
+  REBUILD & SOLVE) or STOP, the state (longest: a My Hands check), SHARE SOLVES,
+  the note to restart and the version. Up to 1,270 px it takes two short lines
+  inside the bar's 46 px, up to 1,410 px while the note shows, up to 1,500 px with
+  a check beside a solve button. Look at its height too: a third line cuts STOP
+  off without making the page wider.
+- The list of My Hands needs up to 960 px, so up to 1,260 px the sessions stand
+  in a row above it.
+- A cell of a hand grid is under 30 px on a phone, so its text has sizes of its
+  own at 640 px and less. A word of WHY stands in a cell whole, in its short form
+  or not at all (`cellWord` in `browse.js`), in every window up to 1,500 px.
+- The tiles of a hand's combos stand two in a row on a phone and take the compact
+  names of the actions (`tileAction`); so do three in a row in a panel under
+  570 px. The popup's go from three to two in a row when their numbers would be
+  cut (`fitTiles` in `tip_place.js`). A new column on a tile needs a look at a
+  hand of 12 combos at 390 and 360 px: the last one, the EV, goes first.
+- A menu under a button opens to the side that has room (`toRoom` in
+  `range_copy.js`).
+
 ## The page opens on the Preflop Lab
 
 The page opens on the Preflop Lab (the user's wish, 2026-12-03), whatever the
@@ -123,6 +180,27 @@ server holds: `web/js/start_tab.js` (`node tools/test_start_tab.mjs`). Only a
 refresh of the page keeps the tab it was on (kept in `sessionStorage`, read
 with the navigation type `reload`), and a `/#line=...` link opens Browse.
 Do not send a fresh open to another tab because a solve is finished.
+
+## While there is nothing to show
+
+`node tools/test_first_look.mjs`. Both places stay empty until the server has
+said what it holds, so that nothing flashes up while a page loads.
+
+- Browse: `#browse-empty` says what to do and hides the rest of the tab
+  (`#view-browse.no-solve`); `nothingOpen` in `app.js` is the rule. Opened
+  before there is a tree, Browse reads once as soon as there is one
+  (`browser.waiting`, the end of `pollStatus`), also when another window built
+  it. A decision that cannot be read makes the page ask what the server holds
+  (`recheck`), so a restarted GTOpen brings up the panel.
+- Browse, a tree nobody has solved (`neverSolved` in `live_solve.js`): the line
+  over the grid says that every action is played equally often. It names SOLVE
+  only while SETUP holds that spot, because the button solves what SETUP holds.
+- Preflop Lab: `noChart` in `preflop_status.js` has the words for the chart's
+  place and `renderNoChart` puts them there. Where the line above already says
+  what is wrong (GTOpen was restarted, another game is open), it says nothing.
+- An empty size box says in grey what it means: "all-in" with All-in ticked and
+  a raise still allowed there, else "no raise", "no 3-bet" or "no 4-bet"
+  (`without` in `preflop_sizing.js`).
 
 ## Browse while a solve runs
 
@@ -201,6 +279,65 @@ best size is at an edge, so the result can show with the bar near 60%. The box
 and the sweep's Reports view name the players by seat (BB, BTN) when the
 sweep's saved `spot.positions` has them, else OOP / IP; the saved name ends in
 the bettor's name ("Find best size JsTh6d BB").
+
+## The "other bet sizes" box
+
+Under it, "Other bet sizes" (`web/js/resize.js`) solves on from the decision on
+screen with other sizes for the player to act: one solve per word typed, a plus
+puts sizes in one menu ("33+75"). Two players only. Engine:
+`solver/src/resize.rs`; server: `server/src/resize.rs` (`GET` / `POST
+/api/resize`, `/stop`, `/node`).
+
+It is not "find best size", which solves the whole game once per size with the
+report runner (`sweep.rs`), so both players get to every decision as they would
+with that size. Here both ranges stay as they get there in the solve. That is
+quick on a turn or river, works at any decision and shows the result in place,
+but it compares sizes at this decision only. The tip on the box's "?" says so (the
+owner wants such notes in a tip, not on the page) and must keep saying it: never
+call the box's number the exploitability of the game.
+
+- `Solver::branch_at` reads the decision out of the loaded solve and only
+  reads. `Branch::spot` builds the tree from the middle of the street
+  (`tree::Start`), with amounts counted from the whole tree's root, so stacks,
+  rake, prizes, side games, the raise limit and the donk rule carry over and
+  its EVs can be put next to those of `/api/node`. Only the first decision gets
+  the typed sizes, exactly as typed (no added all-in). With the solve's own
+  sizes it gives the solve's own answer (`tests/resize.rs`).
+- It refuses, with a sentence, what it would get wrong: a lock at or below the
+  decision (on the card of its suit group too), locks that changed since the
+  last solve, an unfinished "Least exploitable" lock, any player model (it
+  plays at the decisions of this solve only), a line behind a step that is
+  hardly ever taken (`rare_step`), a size that is no bet there and too little
+  memory. A lock above the decision is in the ranges.
+- Accuracy is 0.15% of the pot at the decision. Two rows, or a row and the
+  loaded solve, are level when their EVs are closer than the two gaps together.
+  The loaded solve's gap is measured at the decision, not taken from its
+  accuracy over the whole game: it can be far larger on a rare line.
+- `state` in a node's reply names the solve as it stands (`resize::standing`):
+  a new spot, a solve that ended and every lock edit give a new one. The page
+  uses numbers only while it is the same as in the view on screen, and the
+  server lets go of its solves when it changes.
+- While a solve runs the box says that it waits, as WHY does. A solve that
+  starts drops what was compared and brings the page back to the solve.
+- One request is worked on at a time, over all windows. One that is pressed for
+  takes over: the other window keeps its rows and says why it ended. STOP ends
+  only the window's own (`id`).
+- On the turn and river an open box starts by itself after a short rest, when
+  the first size is small enough (`BY_ITSELF`). That makes way for all else: it
+  does not start beside a report, WHY, a My Hands check or another window's
+  comparison, and waits while one runs. A pressed one runs beside WHY. Shared
+  solves (`share.rs`) wait for both kinds. On the flop it always waits for the
+  button.
+- SHOW sets `browser.sizes`: `readNode` then reads `/api/resize/node`, with the
+  same paths. What reads the loaded solve (locks, WHY, EXPLOIT, best size, DRILL
+  HERE, the street report) is off until BACK TO THE SOLVE. A step to before the
+  decision, a lock edit and a line opened from a report or Practice go back by
+  themselves (`leaveSizes`). The server holds the solves of its newest request
+  only; SHOW has another one solved again and the table stays.
+- It solves on the processor. The card's solver was never tried on a tree that
+  starts in the middle of a street or with IP to act.
+- Tests: `cargo test --release -p solver --test resize` (some minutes),
+  `cargo test --release -p server resize::`, `node tools/test_resize.mjs`.
 
 ## Files of the page, site data and messages
 

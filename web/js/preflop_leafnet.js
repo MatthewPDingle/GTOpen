@@ -93,6 +93,11 @@ export function createLeafNet() {
     }),
     // whether the game on the form has the three-player net, where the server takes it
     three: () => !!net3,
+    // whether a new game of this kind would be valued by the same nets
+    // (heads-up there is no flop with three players)
+    today: (players, icm = null) => net === DEFAULT_NET
+      && (players < 3 || !(icm ? known3Icm : known3) || net3 === DEFAULT_NET_3P)
+      && (!icm || !knownIcm || netIcm === DEFAULT_NET_ICM),
     // a loaded game keeps its nets; no game (a fresh scenario) goes back to the defaults
     load(cfg) {
       net = netOf(cfg);

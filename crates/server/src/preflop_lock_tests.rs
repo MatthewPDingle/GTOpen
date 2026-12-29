@@ -1169,3 +1169,112 @@ async fn write_reservation_excludes_solves_and_swaps_and_rechecks_after_waiting(
         true
     );
 }
+
+/// What a page is told of the save of its game: its name, and whether the
+/// game was opened from it and not solved since.
+async fn on_disk(state: &Arc<AppState>) -> (Value, Value) {
+    let status = get_json(state, "/api/preflop/status").await.1;
+    let session = get_json(state, "/api/preflop/session").await.1;
+    assert_eq!(status["saved"], session["saved"]);
+    (status["saved"].clone(), status["opened"].clone())
+}
+
+async fn save_as(state: &Arc<AppState>, name: &str) -> Value {
+    let (code, reply) = post_raw(state, "/api/preflop/save", json!({ "name": name })).await;
+    assert_eq!(code, StatusCode::OK, "{reply}");
+    assert_eq!(on_disk(state).await.0, reply["saved"]);
+    reply["saved"].clone()
+}
+
+/// A page that is opened again, or a second one, finds the game on the server
+/// and asks whether it is on the disk.
+#[tokio::test]
+async fn a_game_has_the_name_of_its_save_until_something_in_it_changes() {
+    let (state, answer) = session_with_iters(30, &[2.5]);
+    assert_eq!(on_disk(&state).await, (Value::Null, json!(false)));
+    for (route, body) in [
+        ("lock", json!({"path": &answer})),
+        ("locks/undo", Value::Null),
+        (
+            "table",
+            json!({"seats": [{"frozen": true}, {}], "keep_learned": true}),
+        ),
+        ("trust", json!({"trust": 1.0})),
+        ("hero", json!({"seat": 1})),
+        ("hero", json!({"seat": null})),
+    ] {
+        assert_eq!(save_as(&state, "my game").await, "my game");
+        post_json(&state, &format!("/api/preflop/{route}"), body).await;
+        assert_eq!(on_disk(&state).await.0, Value::Null, "{route}");
+    }
+
+    // An opened game is the one in its file. As soon as a solve starts it is not.
+    save_as(&state, "my game").await;
+    post_json(&state, "/api/preflop/load", json!({"name": "my game"})).await;
+    assert_eq!(on_disk(&state).await, (json!("my game"), json!(true)));
+    let long = json!({"iterations": 1_000_000, "target_gap": 0.0});
+    post_json(&state, "/api/preflop/solve", long).await;
+    assert_eq!(on_disk(&state).await, (Value::Null, json!(false)));
+    pf_stop_and_join(&state, None).await.unwrap();
+    assert_eq!(on_disk(&state).await, (Value::Null, json!(false)));
+}
+
+/// A solve after a change of the locks starts over at round 20 and can end at
+/// the very round the save was made at. It is another solve all the same.
+#[tokio::test]
+async fn a_game_solved_again_to_the_same_round_is_not_the_saved_one() {
+    let (state, answer) = session_with_iters(30, &[2.5]);
+    save_as(&state, "round 30").await;
+    let before = pf_session(&state)
+        .unwrap()
+        .0
+        .lock()
+        .unwrap()
+        .arena_snapshot();
+    for route in ["lock", "unlock"] {
+        change(&state, route, json!({"path": &answer})).await;
+        assert_eq!(solve_for(&state, 10, 0.0).await.iteration, 30);
+    }
+    let after = pf_session(&state)
+        .unwrap()
+        .0
+        .lock()
+        .unwrap()
+        .arena_snapshot();
+    assert!(before != after);
+    assert_eq!(on_disk(&state).await.0, Value::Null);
+}
+
+#[tokio::test]
+async fn a_save_that_is_gone_or_another_one_does_not_name_the_game() {
+    let (state, _) = session_with_iters(5, &[2.5]);
+    let file = pf_game_path(state.pf_games_dir(), "my game").unwrap();
+    save_as(&state, "my game").await;
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(on_disk(&state).await.0, Value::Null);
+
+    // another game copied over it
+    save_as(&state, "my game").await;
+    std::fs::write(&file, "another game").unwrap();
+    assert_eq!(on_disk(&state).await.0, Value::Null);
+}
+
+/// macOS and Windows keep "Mine" and "MINE" as one file, under the name it was
+/// given first. The page looks the name up in the list of saves.
+#[tokio::test]
+async fn a_save_has_the_name_it_has_in_the_list() {
+    let (state, _) = session_with_iters(5, &[2.5]);
+    for typed in ["Mine", "MINE", "mine"] {
+        let saved = save_as(&state, typed).await;
+        let (_, list) = get_json(&state, "/api/preflop/saves").await;
+        assert!(list.as_array().unwrap().contains(&saved), "{saved}: {list}");
+    }
+    // a link keeps its own name
+    #[cfg(unix)]
+    {
+        let dir = state.pf_games_dir();
+        std::os::unix::fs::symlink(dir.join("Mine.gtop"), dir.join("link.gtop")).unwrap();
+        post_json(&state, "/api/preflop/load", json!({"name": "link"})).await;
+        assert_eq!(on_disk(&state).await.0, "link");
+    }
+}

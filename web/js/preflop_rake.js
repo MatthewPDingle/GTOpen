@@ -53,8 +53,5 @@ export function scenarioRakeType(scenario) {
   return known(scenario?.rakeType);
 }
 
-/** Whether a saved scenario's choice is the form's (`cur` is the form). */
-export const sameRakeType = (scenario, cur) => scenarioRakeType(scenario) === scenarioRakeType(cur);
-
 /** Whether a config asks for the 3-bet rule (a program older than the page ignores it). */
 export const usesThreeBetRake = (cfg) => cfg?.rake_threebet === true;

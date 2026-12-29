@@ -106,10 +106,6 @@ export const usesSideGame = cfg => !!cfg?.side_game;
 /** Whether it needs one that knows seven-deuce, which came later. */
 export const usesSevenDeuce = cfg => cfg?.side_game?.kind === 'seven_deuce';
 
-/** Whether a saved scenario's side game is the form's (`cur` is the form). */
-export const sameSideGame = (scenario, cur, positions) =>
-  JSON.stringify(sideGameOf(scenario?.sideGame, positions)) === JSON.stringify(sideGameOf(cur?.sideGame, positions));
-
 /** The game's name for a line of text, or '' without one. */
 export const sideGameName = cfg => ({
   stand_up: 'stand-up game', squid: 'squid game', seat_prize: 'a prize for one seat', seven_deuce: 'seven-deuce game',
