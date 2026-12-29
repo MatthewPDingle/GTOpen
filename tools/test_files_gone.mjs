@@ -23,7 +23,7 @@ const gone = name => `"${name}" is not there any more`;
   let disk = [{ name: 'a', players: 2 }, { name: 'b', players: 2 }, { name: 'a', players: 3 }], fails = gone('a'), retry;
   const told = [], asked = [];
   const page = {
-    $: () => select, document: { createElement: () => ({}) }, state: {}, syncRunState() {}, syncSolveActions() {}, confirm: () => true,
+    $: () => select, document: { createElement: () => ({}) }, state: {}, syncRunState() {}, syncSolveActions() {}, browser: { renderEmptyState() {} }, confirm: () => true,
     api: { saves: async () => disk, load: async (name, players) => { asked.push([name, players]); throw new Error(fails); } },
     reportError: (e, again) => { told.push(e.message); retry = again; },
   };

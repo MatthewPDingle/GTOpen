@@ -68,7 +68,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
   const state = {}, button = { textContent: 'LOAD' };
   let loads = 0, opened;
   const page = {
-    state, $: () => button, syncRunState() {}, syncSolveActions() {},
+    state, $: () => button, syncRunState() {}, syncSolveActions() {}, browser: { renderEmptyState() {} },
     loadPicked: () => { loads++; return new Promise(done => { opened = done; }); },
   };
   const names = ['whileBusy', 'loadSolve', 'buildTree', 'startSolve'];

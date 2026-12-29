@@ -22,7 +22,7 @@ export const TAB_STORE = 'gtopen.tab';
 export function startTab({ navType, saved, hasTree, deepLink } = {}) {
   if (deepLink && hasTree) return 'browse';
   if (navType !== 'reload' || !TABS.includes(saved)) return DEFAULT_TAB;
-  // Browse with no tree is an empty page (GTOpen was restarted meanwhile)
+  // Browse with no tree has nothing to show (GTOpen was restarted meanwhile)
   if (saved === 'browse' && !hasTree) return DEFAULT_TAB;
   return saved;
 }

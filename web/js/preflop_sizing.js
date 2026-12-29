@@ -109,16 +109,23 @@ export function createPositionSizing(els, positionsFor, changed) {
   details.append(table);
   const rebuild = document.createElement('p'); rebuild.textContent = 'Build and solve again for new sizes to count.'; details.append(rebuild);
   els.mult.closest('.pfl-grid2').after(details);
+  // An empty main box is a choice too: with it a raise is all-in or not there.
+  const without = () => {
+    const jam = !!els.allin?.checked, most = +(els.maxRaises?.value || 9);
+    return {open: jam ? 'all-in' : 'no raise', three: jam && most > 1 ? 'all-in' : 'no 3-bet', later: jam && most > 2 ? 'all-in' : 'no 4-bet'};
+  };
   // An empty box shows, in grey, the main setting that seat will use.
   // With an out-of-position size set, the grey text shows both: "3 / 4".
   const mainSizes = () => {
     const three = els.mult.value.trim(), threeOop = multOop.value.trim() || three;
     const four = later.value.trim() || three, fourOop = laterOop.value.trim() || (later.value.trim() ? four : threeOop);
-    const pair = (inPos, out) => !inPos ? 'none' : out === inPos ? inPos : `${inPos} / ${out}`;
-    return {open: els.opens.value.trim() || 'none', three: pair(three, threeOop), later: pair(four, fourOop), threeOop, fourOop};
+    const none = without();
+    const pair = (inPos, out, no) => !inPos ? no : out === inPos ? inPos : `${inPos} / ${out}`;
+    return {open: els.opens.value.trim() || none.open, three: pair(three, threeOop, none.three), later: pair(four, fourOop, none.later), threeOop, fourOop};
   };
   function placeholders() {
-    const main = mainSizes();
+    const main = mainSizes(), none = without();
+    els.opens.placeholder = none.open; els.mult.placeholder = none.three;
     table.querySelectorAll('input').forEach(input => { input.placeholder = main[input.dataset.size]; });
     // an empty out-of-position box shows, in grey, the size it will use
     multOop.placeholder = main.threeOop || 'same'; laterOop.placeholder = main.fourOop || 'same';
@@ -144,7 +151,7 @@ export function createPositionSizing(els, positionsFor, changed) {
   callers.addEventListener('change',changed);
   els.players.addEventListener('change',render); render();
   for (const el of [els.opens, els.mult, later, multOop, laterOop]) el.addEventListener('input', placeholders);
-  els.limp?.addEventListener('change', placeholders);
+  for (const el of [els.limp, els.allin, els.maxRaises]) el?.addEventListener('change', placeholders);
   const setBy = value => {
     limper.value = value?.limperExtra ?? ''; callers.checked = !!value?.callerMoney;
     multOop.value = value?.multOop ?? ''; laterOop.value = value?.laterOop ?? '';

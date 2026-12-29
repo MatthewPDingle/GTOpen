@@ -14,7 +14,7 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey,
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
-import { liveNote, rereadDue, shownPct } from './live_solve.js';
+import { liveNote, neverSolved, rereadDue, shownPct } from './live_solve.js';
 import { actionKeys, nextCard, otherCard, pressed, walkByKeys } from './line_keys.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
@@ -169,6 +169,9 @@ export class Browser {
      *  a toast when the browser is constructed on its own. */
     this.onError = hooks.onError || null;
     this.currentSpot = hooks.currentSpot; // the open solve, even if SETUP has changed
+    this.nothingOpen = hooks.nothingOpen; // is there nothing to browse?
+    this.recheck = hooks.recheck;         // ask the server again what it holds
+    this.waiting = false;  // opened with nothing to read: app.js reads as soon as there is
     this.path = [];        // the node currently VIEWED (a prefix of `line`)
     this.line = [];        // the full navigated line (cursor can sit anywhere on it)
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
@@ -440,28 +443,16 @@ export class Browser {
     cell.focus();
   }
 
-  /** Browse-owned chrome: pending-lock bar, no-spot panel and the filtered-share
-   *  line. Built here so every element the view reads has one owner. */
+  /** Browse-owned chrome: pending-lock bar and the filtered-share line. Built
+   *  here so every element the view reads has one owner. */
   buildBrowseChrome() {
     // a button held down (a click, a drag over the grid): no repaint under it
     window.addEventListener('pointerdown', () => { this._pressed = true; }, true);
     for (const ev of ['pointerup', 'pointercancel', 'blur']) {
       window.addEventListener(ev, () => { this._pressed = false; }, true);
     }
-    if (this.els.matrix?.after) {
-      this.emptyEl = document.createElement('div');
-      this.emptyEl.style.cssText =
-        'display:flex;align-items:center;gap:10px;padding:26px 8px;font-size:12px;color:var(--ink-dim)';
-      const txt = document.createElement('span');
-      txt.textContent = 'no spot loaded';
-      const setup = document.createElement('button');
-      setup.className = 'btn sm';
-      setup.textContent = 'OPEN SETUP';
-      setup.addEventListener('click', () =>
-        document.querySelector('.tab[data-tab="setup"]')?.click());
-      this.emptyEl.append(txt, setup);
-      this.els.matrix.after(this.emptyEl);
-    }
+    this.els.empty?.querySelector('button').addEventListener('click', () =>
+      document.querySelector('.tab[data-tab="setup"]')?.click());
     if (this.els.legend?.after) {
       this.filterStateEl = document.createElement('div');
       this.filterStateEl.style.cssText =
@@ -541,12 +532,14 @@ export class Browser {
     }
   }
 
-  /** The tab's no-spot state before a build: a node fetch in flight is
-   *  "loading", not "no spot". */
+  /** No solve is open: say what to do, in place of the parts that would be
+   *  empty (CSS hides them). Not before the server said what it holds, and not
+   *  while a solve is being built, opened or read. */
   renderEmptyState() {
-    if (!this.emptyEl) return;
-    const empty = !this.view && !this.loadingNode;
-    this.emptyEl.style.display = empty ? 'flex' : 'none';
+    const empty = !this.view && !this.loadingNode && !!this.nothingOpen?.();
+    if (empty) this.waiting = true;
+    this.els.empty?.classList.toggle('hidden', !empty);
+    this.els.empty?.parentElement.classList.toggle('no-solve', empty);
     if (this.filterStateEl && !this.view) this.filterStateEl.style.display = 'none';
   }
 
@@ -1047,13 +1040,17 @@ export class Browser {
     const el = this.liveNoteEl;
     if (!el) return;
     const { st, target, shown, ended } = this.live;
+    const even = neverSolved(st) && !this.view?.locked;
     // after a lock change the line about the locks stands there (renderStaleNote)
-    const text = st && this.view && !this.staleSolve() && !this.sizes
-      ? liveNote(st, target, shown, ended != null && solvesEnded(st) > ended) : '';
+    const text = !st || !this.view || this.staleSolve() || this.sizes ? ''
+      // (with another spot in SETUP the button would solve that one)
+      : even ? `This spot is not solved yet: every action is played equally often.${this.solveInfo?.().drift ? '' : ' Press SOLVE.'}`
+        : liveNote(st, target, shown, ended != null && solvesEnded(st) > ended);
     if (el._text === text) return;
     el._text = text;
     el.style.display = text ? 'flex' : 'none';
-    const tag = { running: 'SOLVING', done: 'SOLVED' }[st?.state] || 'STOPPED';
+    el.classList.toggle('live', !even); // no answer yet: the warning's yellow, not the green of a solve
+    const tag = even ? 'NOT SOLVED' : { running: 'SOLVING', done: 'SOLVED' }[st?.state] || 'STOPPED';
     el.innerHTML = text ? `<b class="sn-tag">${tag}</b><span>${esc(text)}</span>` : '';
   }
 
@@ -1145,6 +1142,7 @@ export class Browser {
 
   async readNode({ still = false, same = false } = {}) {
     still = still && !!this.view;
+    this.waiting = false;
     same = same || still;
     // a step back to before the decision leaves the other sizes behind
     if (this.sizes && !isPrefix(this.sizes.path, this.path)) this.leaveSizes();
@@ -1198,7 +1196,8 @@ export class Browser {
       }
       this.loadingNode = false;
       this.walk?.forget();
-      this.fail(e, () => this.refresh());
+      // GTOpen was restarted and holds nothing: the page says that in its own words
+      if (!/spot built yet$/.test(e.message)) this.fail(e, () => this.refresh());
       if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
       this.view = null;
       this.viewPath = [];
@@ -1206,6 +1205,7 @@ export class Browser {
       if (this.els.matrix) this.els.matrix.style.opacity = '';
       if (this.els.pot) this.els.pot.textContent = '—';
       this.renderEmptyState();
+      this.recheck?.();
       return;
     }
     if (late()) return; // stale response: user navigated again mid-flight

@@ -60,6 +60,7 @@ pub use compare::StrategyDistance;
 mod save;
 #[cfg(feature = "preflop-research")]
 pub use convergence_refine_gpu::AncestorResearchState;
+pub use save::Measured;
 #[cfg(feature = "preflop-research")]
 mod convergence_fixed_units;
 use std::{
