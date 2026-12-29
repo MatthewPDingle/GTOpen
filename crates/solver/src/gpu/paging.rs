@@ -26,10 +26,17 @@
 //! the next one starts, and the post-solve readouts drain before they touch
 //! an image.
 
-use super::{e, plan::PageLayout, PinnedBuf};
+use super::plan::PageLayout;
+#[cfg(feature = "gpu")]
+use super::{e, PinnedBuf};
+#[cfg(feature = "gpu")]
 use cudarc::driver::{sys, CudaContext, CudaEvent, CudaStream};
+#[cfg(feature = "gpu")]
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+
+#[cfg(not(feature = "gpu"))]
+pub(super) use none::Pager;
 
 /// What a paged sweep moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +47,7 @@ pub(super) enum PageKind {
     Eval,
 }
 
+#[cfg(feature = "gpu")]
 impl PageKind {
     /// (which, player) uploaded; which: 0 regrets, 1 strategy sums.
     fn uploads(self) -> &'static [(usize, usize)] {
@@ -120,6 +128,7 @@ impl PageTiming {
 }
 
 /// Timing events of one iteration: (start, end) pairs.
+#[cfg(feature = "gpu")]
 #[derive(Default)]
 struct Timer {
     iter: Vec<CudaEvent>,
@@ -128,6 +137,7 @@ struct Timer {
     d2h: Vec<(CudaEvent, CudaEvent, u64)>,
 }
 
+#[cfg(feature = "gpu")]
 pub(super) struct Pager {
     ctx: Arc<CudaContext>,
     /// The solver's compute stream (drained with the copy streams).
@@ -139,8 +149,8 @@ pub(super) struct Pager {
     of_sweep: Vec<Option<usize>>,
     /// Paged host images [which][player] (regrets, strategy sums).
     host: [[Option<PinnedBuf>; 2]; 2],
-    /// Device arenas [which][player] (raw pointers, set by `GpuSolver`).
-    pub(super) dev: [[u64; 2]; 2],
+    /// Device arenas [which][player] (raw pointers).
+    dev: [[u64; 2]; 2],
     ev_fork: CudaEvent,
     ev_up: [CudaEvent; 2],
     ev_done: [CudaEvent; 2],
@@ -155,20 +165,33 @@ pub(super) struct Pager {
 
 // The pinned images and events are owned and only used under &mut / the
 // solver's single-threaded stream discipline (like the rest of GpuSolver).
+#[cfg(feature = "gpu")]
 unsafe impl Send for Pager {}
 
+#[cfg(feature = "gpu")]
 impl Pager {
+    /// `dev`: the device arenas [which][player].
     pub(super) fn new(
-        ctx: &Arc<CudaContext>,
-        cs: &Arc<CudaStream>,
+        ctx: &Arc<crate::device::driver::CudaContext>,
+        cs: &Arc<crate::device::driver::CudaStream>,
         layout: PageLayout,
         sweeps: usize,
+        dev: [[u64; 2]; 2],
     ) -> Result<Pager, String> {
+        let shared = ctx;
+        #[cfg(feature = "rocm")]
+        let (
+            crate::device::driver::CudaContext::Nvidia(ctx),
+            crate::device::driver::CudaStream::Nvidia(cs),
+        ) = (&**ctx, &**cs)
+        else {
+            return Err("Host paging needs an NVIDIA card".into());
+        };
         let a = layout.arenas;
         let mut host: [[Option<PinnedBuf>; 2]; 2] = Default::default();
         for images in host.iter_mut() {
             for (p, image) in images.iter_mut().enumerate() {
-                let mut buf = PinnedBuf::new(ctx, a.paged[p].max(1))?;
+                let mut buf = PinnedBuf::new(shared, a.paged[p].max(1))?;
                 // page-locked memory is not zeroed; fresh arenas are
                 use rayon::prelude::*;
                 buf.as_mut_slice()
@@ -190,7 +213,7 @@ impl Pager {
             layout,
             of_sweep,
             host,
-            dev: [[0; 2]; 2],
+            dev,
             ev_fork: ev()?,
             ev_up: [ev()?, ev()?],
             ev_done: [ev()?, ev()?],
@@ -253,10 +276,10 @@ impl Pager {
 
     /// Start of a sweep: fork the copy streams off the compute stream and
     /// upload the first two paged groups (one per window).
-    pub(super) fn begin(&self, cs: &CudaStream, kind: PageKind) -> Result<(), String> {
+    pub(super) fn begin(&self, kind: PageKind) -> Result<(), String> {
         self.settle()?; // entry points settle first; this covers direct callers
         self.open.set(true);
-        self.ev_fork.record(cs).map_err(e)?;
+        self.ev_fork.record(&self.cs).map_err(e)?;
         self.h2d.wait(&self.ev_fork).map_err(e)?;
         self.d2h.wait(&self.ev_fork).map_err(e)?;
         for j in 0..self.layout.groups.len().min(2) {
@@ -266,7 +289,8 @@ impl Pager {
     }
 
     /// Before sweep s: wait for its group's upload.
-    pub(super) fn before(&self, cs: &CudaStream, s: usize) -> Result<(), String> {
+    pub(super) fn before(&self, s: usize) -> Result<(), String> {
+        let cs = &self.cs;
         let Some(j) = self.of_sweep[s] else {
             return Ok(());
         };
@@ -285,7 +309,8 @@ impl Pager {
 
     /// After sweep s: download what it updated, then refill its window with
     /// the paged group two ahead.
-    pub(super) fn after(&self, cs: &CudaStream, s: usize, kind: PageKind) -> Result<(), String> {
+    pub(super) fn after(&self, s: usize, kind: PageKind) -> Result<(), String> {
+        let cs = &self.cs;
         let Some(j) = self.of_sweep[s] else {
             return Ok(());
         };
@@ -343,7 +368,8 @@ impl Pager {
     }
 
     /// End of a sweep: join the copy streams back into the compute stream.
-    pub(super) fn end(&self, cs: &CudaStream) -> Result<(), String> {
+    pub(super) fn end(&self) -> Result<(), String> {
+        let cs = &self.cs;
         self.ev_join[0].record(&self.h2d).map_err(e)?;
         self.ev_join[1].record(&self.d2h).map_err(e)?;
         let mut t = self.timer.borrow_mut();
@@ -402,16 +428,17 @@ impl Pager {
     }
 
     /// Start timing (the next sweeps until `stop_timer`).
-    pub(super) fn start_timer(&self, cs: &CudaStream) -> Result<(), String> {
+    pub(super) fn start_timer(&self) -> Result<(), String> {
         let t = Timer {
-            iter: vec![self.timing_event(cs)?],
+            iter: vec![self.timing_event(&self.cs)?],
             ..Default::default()
         };
         *self.timer.borrow_mut() = Some(t);
         Ok(())
     }
 
-    pub(super) fn stop_timer(&self, cs: &CudaStream) -> Result<PageTiming, String> {
+    pub(super) fn stop_timer(&self) -> Result<PageTiming, String> {
+        let cs = &self.cs;
         let end = self.timing_event(cs)?;
         let mut t = self.timer.borrow_mut().take().ok_or("timer not started")?;
         t.iter.push(end);
@@ -466,6 +493,7 @@ impl Pager {
     }
 }
 
+#[cfg(feature = "gpu")]
 impl Drop for Pager {
     fn drop(&mut self) {
         // no copy may still touch an image when its page-locked memory is
@@ -476,22 +504,91 @@ impl Drop for Pager {
 
 /// A page-locked host image that keeps its CUDA context alive, so it can
 /// outlive the device solver inside a `CompactStrategy`.
+#[cfg(feature = "gpu")]
 pub(super) struct PinnedArena {
     buf: Option<PinnedBuf>,
     len: usize,
     ctx: Arc<CudaContext>,
 }
 
+#[cfg(feature = "gpu")]
 impl crate::compact::HostArena for PinnedArena {
     fn as_f32(&self) -> &[f32] {
         self.buf.as_ref().map_or(&[], |b| &b.as_slice()[..self.len])
     }
 }
 
+#[cfg(feature = "gpu")]
 impl Drop for PinnedArena {
     fn drop(&mut self) {
         // free_host with the context current
         let _ = self.ctx.bind_to_thread();
         self.buf = None;
+    }
+}
+
+/// A build for AMD cards alone: the names of the above and a `Pager` that
+/// cannot exist, so that `GpuSolver` is one text for every build.
+#[cfg(not(feature = "gpu"))]
+mod none {
+    use super::*;
+    use crate::device::driver::{CudaContext, CudaStream};
+    use std::convert::Infallible;
+
+    pub struct Pager {
+        pub layout: PageLayout,
+        never: Infallible,
+    }
+
+    impl Pager {
+        pub fn new(
+            _: &Arc<CudaContext>,
+            _: &Arc<CudaStream>,
+            _: PageLayout,
+            _sweeps: usize,
+            _dev: [[u64; 2]; 2],
+        ) -> Result<Pager, String> {
+            Err("Host paging needs an NVIDIA card".into())
+        }
+        pub fn begin(&self, _: PageKind) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn before(&self, _: usize) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn after(&self, _: usize, _: PageKind) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn end(&self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn settle(&self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn drain(&self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn synchronize(&self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn start_timer(&self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn stop_timer(&self) -> Result<PageTiming, String> {
+            match self.never {}
+        }
+        pub fn take_strategy(&mut self, _: usize) -> Result<Vec<f32>, String> {
+            match self.never {}
+        }
+        pub fn drop_regrets(&mut self) -> Result<(), String> {
+            match self.never {}
+        }
+        pub fn image(&self, _which: usize, _p: usize) -> Result<&[f32], String> {
+            match self.never {}
+        }
+        #[cfg(test)]
+        pub fn sweep_open(&self) -> bool {
+            match self.never {}
+        }
     }
 }

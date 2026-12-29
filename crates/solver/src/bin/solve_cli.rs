@@ -1140,7 +1140,11 @@ fn run_gpu(_solver: &mut Solver, _opts: &RunOptions, _host_paging: Option<HostPa
 
 /// SOLVER_GPU=1 on an Apple silicon GPU, whatever the size of the tree.
 #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
-fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
+fn run_gpu(solver: &mut Solver, opts: &RunOptions, host_paging: Option<HostPaging>) {
+    if host_paging.is_some() {
+        eprintln!("Host paging needs an NVIDIA card");
+        std::process::exit(2);
+    }
     let result = (|| -> Result<(), String> {
         let pot = solver.spot.tree.config.starting_pot;
         let mut gpu = solver::metal::MetalSolver::for_solve(solver)?;
@@ -1308,7 +1312,7 @@ fn parse_budget_mb(v: &str) -> Result<u64, String> {
 }
 
 /// A positive whole number of MB in variable `var`, in bytes.
-#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn parse_mb(var: &str, v: &str) -> Result<u64, String> {
     let mb = match v.parse::<u64>() {
         Ok(mb) if mb > 0 => mb,
@@ -1368,7 +1372,7 @@ fn grouped_gpu_options(budget_bytes: u64) -> Result<Option<solver::gpu::HuGpuOpt
 /// The layout options of a host-paged solve (SOLVER_GPU_HOST_PAGING):
 /// SOLVER_GPU_MAX_CARDS_PER_GROUP (default `auto`) and SOLVER_GPU_BUDGET_MB
 /// as for the grouped layout.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn host_paged_gpu_options(
     mode: HostPaging,
     budget_bytes: u64,
@@ -1396,13 +1400,13 @@ fn host_paged_gpu_options(
 
 /// 80% of the available RAM (the server's arena cap uses the same share);
 /// None where it cannot be read.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn default_host_budget_bytes() -> Option<u64> {
     solver::sysmem::avail_mem_mb().map(|mb| (mb * 0.8 * 1e6) as u64)
 }
 
 /// Construction for a solver without host arenas (SOLVER_GPU_HOST_PAGING).
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn build_host_paged(
     solver: &Solver,
     mode: HostPaging,
@@ -1445,7 +1449,7 @@ fn build_host_paged(
 
 /// Hand the solve back to the host solver: its arenas, or the compact
 /// average strategy of a solver without host arenas.
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn finish_gpu(mut gpu: solver::gpu::GpuSolver, solver: &mut Solver) {
     if gpu.compact_host() {
         gpu_ok(gpu.finish_compact(solver), "gpu finish failed");

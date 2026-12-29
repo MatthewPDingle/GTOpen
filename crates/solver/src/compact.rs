@@ -69,7 +69,7 @@ pub fn compact_layout(spot: &Spot, use_iso: bool) -> (Vec<u64>, [u64; 2]) {
     let mut off = vec![u64::MAX; spot.tree.nodes.len()];
     let mut next = [0u64; 2];
     for (i, n) in spot.tree.nodes.iter().enumerate() {
-        if reached[i] && n.kind == KIND_ACTION {
+        if reached[i] && n.has_data() {
             let p = n.player as usize;
             off[i] = next[p];
             next[p] += n.num_children as u64 * spot.hands[p].len() as u64;
@@ -197,7 +197,7 @@ impl Builder<'_> {
         match node.kind {
             KIND_ACTION => {
                 let h = self.host_off[ni as usize];
-                if h == u64::MAX && self.error.is_none() {
+                if node.has_data() && h == u64::MAX && self.error.is_none() {
                     self.error = Some(format!("reached action node {ni} has no compact block"));
                 }
                 self.off[ni as usize] = h;
@@ -306,7 +306,7 @@ impl CompactStrategy {
             elements[p] = parts[p].iter().map(|x| x.data.as_f32().len() as u64).sum();
         }
         for (i, node) in spot.tree.nodes.iter().enumerate() {
-            let is_action = node.kind == KIND_ACTION;
+            let is_action = node.has_data();
             // dead nodes (below a chance slot of an already dealt card) are
             // never traversed; the full store keeps them at zero
             if live[i] && is_action != (b.off[i] != u64::MAX) {

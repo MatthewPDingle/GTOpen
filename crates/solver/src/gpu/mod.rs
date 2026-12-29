@@ -471,7 +471,18 @@ fn whole_layout(
         clusters: None,
     };
     let plan = GpuPlan::build_with(spot, use_iso, &options);
-    match choose_layout(spot, &plan, o, u64::MAX, f32_store, false, read, None, 0) {
+    match choose_layout(
+        spot,
+        &plan,
+        o,
+        u64::MAX,
+        f32_store,
+        false,
+        read,
+        None,
+        0,
+        false,
+    ) {
         Ok(c) => c.bytes,
         Err(n) => n.bytes,
     }
@@ -1445,7 +1456,6 @@ impl GpuSolver {
         legacy_budget: bool,
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
-        ensure_cuda()?;
         if solver.algo == Algorithm::PcfrPlus {
             return Err("GPU solver supports dcfr/cfr+ only".into());
         }
@@ -1471,7 +1481,7 @@ impl GpuSolver {
         let (o, paging) = host_store_options(o, compact_host)?;
         let o = &o;
         // (what is refused above needs no card to be refused)
-        ensure_nvrtc()?;
+        ensure_cuda()?;
 
         let small = o.small_for(solver.spot.tree.root_street);
         if small.is_some() && solver.storage != crate::store::Storage::Compressed {
@@ -1529,7 +1539,7 @@ impl GpuSolver {
         let mut host_off = compact_host.then(|| {
             (0..plan.num_nodes)
                 .map(|i| {
-                    let action = solver.spot.tree.nodes[i].kind == crate::tree::KIND_ACTION;
+                    let action = solver.spot.tree.nodes[i].has_data();
                     if action && plan.cfv_slot[i] != u32::MAX {
                         plan.node_data_off[i]
                     } else {
@@ -1839,8 +1849,7 @@ impl GpuSolver {
         };
         if let Some(pl) = page_layout {
             let sweeps = gpu.sweeps.len();
-            let mut pager = Pager::new(&gpu._ctx, &gpu.stream, pl, sweeps)?;
-            pager.dev = [
+            let dev = [
                 [
                     dptr(&gpu.d_regrets[0], &gpu.stream),
                     dptr(&gpu.d_regrets[1], &gpu.stream),
@@ -1850,7 +1859,7 @@ impl GpuSolver {
                     dptr(&gpu.d_strat[1], &gpu.stream),
                 ],
             ];
-            gpu.pager = Some(pager);
+            gpu.pager = Some(Pager::new(&gpu._ctx, &gpu.stream, pl, sweeps, dev)?);
         }
         // the free villain's arenas: the CPU solver's, or copies of the
         // villain's main arenas when it has none yet
@@ -2010,22 +2019,25 @@ impl GpuSolver {
         if let Some(small) = &mut self.small {
             small.set_iteration(&self.stream, self.iteration)?;
         }
-        let timed = sys::CUevent_flags::CU_EVENT_DEFAULT;
+        // without paging there is one stream: the clock says it
         let start = match &self.pager {
             Some(pg) => {
-                pg.start_timer(&self.stream)?;
+                pg.start_timer()?;
                 None
             }
-            None => Some(self.stream.record_event(Some(timed)).map_err(e)?),
+            None => {
+                self.stream.synchronize().map_err(e)?;
+                Some(std::time::Instant::now())
+            }
         };
         for (p, reuse, free_pass) in self.sweep_list() {
             self.paired_sweep(p, None, reuse, free_pass)?;
         }
         match (&self.pager, start) {
-            (Some(pg), _) => pg.stop_timer(&self.stream),
+            (Some(pg), _) => pg.stop_timer(),
             (None, Some(start)) => {
-                let end = self.stream.record_event(Some(timed)).map_err(e)?;
-                let ms = start.elapsed_ms(&end).map_err(e)? as f64;
+                self.stream.synchronize().map_err(e)?;
+                let ms = start.elapsed().as_secs_f64() * 1e3;
                 Ok(PageTiming {
                     iter_ms: ms,
                     compute_ms: ms,
@@ -2247,23 +2259,23 @@ impl GpuSolver {
         let down = self.eval_down_args(false);
         let pager = self.pager.as_ref();
         if let Some(pg) = pager {
-            pg.begin(&self.stream, PageKind::Eval)?;
+            pg.begin(PageKind::Eval)?;
         }
         for s in 1..self.sweeps.len() {
             if let Some(pg) = pager {
-                pg.before(&self.stream, s)?;
+                pg.before(s)?;
             }
             if regroup {
                 self.down_sweep(s, &down, &mut None)?;
             }
             self.up_sweep(s, &up, &mut None)?;
             if let Some(pg) = pager {
-                pg.after(&self.stream, s, PageKind::Eval)?;
+                pg.after(s, PageKind::Eval)?;
             }
         }
         self.up_sweep(0, &up, &mut None)?;
         if let Some(pg) = pager {
-            pg.end(&self.stream)?;
+            pg.end()?;
         }
         Ok(())
     }
@@ -2807,7 +2819,7 @@ impl GpuSolver {
             }
         };
         if let Some(pg) = &self.pager {
-            pg.begin(&self.stream, PageKind::Iterate(p))?;
+            pg.begin(PageKind::Iterate(p))?;
         }
         self.copy_root(reach, down_nh, &mut prof)?;
         self.down_sweep(0, &root, &mut prof)?;
@@ -2849,17 +2861,17 @@ impl GpuSolver {
         let pager = self.pager.as_ref();
         for s in 1..self.sweeps.len() {
             if let Some(pg) = pager {
-                pg.before(&self.stream, s)?;
+                pg.before(s)?;
             }
             self.down_sweep(s, &group, &mut prof)?;
             self.up_sweep(s, &up, &mut prof)?;
             if let Some(pg) = pager {
-                pg.after(&self.stream, s, PageKind::Iterate(p))?;
+                pg.after(s, PageKind::Iterate(p))?;
             }
         }
         self.up_sweep(0, &up, &mut prof)?;
         if let Some(pg) = pager {
-            pg.end(&self.stream)?;
+            pg.end()?;
         }
         // once per iteration, after its last sweep
         let last_sweep = p == 1 && !(matches!(rnr, Some(r) if r.villain == 1) && !free_pass);
@@ -3971,9 +3983,18 @@ pub fn vram_info_mb() -> Option<(u64, u64)> {
 /// more lets host paging upload and download at the same time; None if it
 /// can't be queried.
 pub fn copy_engines() -> Option<i32> {
-    let ctx = CudaContext::new(0).ok()?;
-    ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT)
-        .ok()
+    #[cfg(feature = "gpu")]
+    if !crate::device::is_amd() {
+        use cudarc::driver::{sys::CUdevice_attribute, CudaContext};
+        if !cuda_driver_available() {
+            return None;
+        }
+        return CudaContext::new(0)
+            .ok()?
+            .attribute(CUdevice_attribute::CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT)
+            .ok();
+    }
+    None
 }
 
 /// Per-node offsets (-1 = unlocked) for every lock and for the free
@@ -4793,6 +4814,7 @@ mod tests {
                 s.rnr_active().map(|r| r.villain),
                 locked.then_some("node locks"),
                 payload_bytes(s) - PAYLOAD_PLACEHOLDER,
+                false,
             )
             .is_ok()
         })
@@ -6314,6 +6336,9 @@ mod tests {
                     for level in &sweep.levels {
                         let sp = level.action;
                         for &ni in &plan.action_nodes[sp.start as usize..][..sp.count as usize] {
+                            if !spot.tree.nodes[ni as usize].has_data() {
+                                continue;
+                            }
                             let (p, data) = block(ni as usize);
                             let at = plan.node_data_off[ni as usize] as usize;
                             let there = &mut dev[p][at..at + data.len()];
@@ -6377,6 +6402,9 @@ mod tests {
     /// invalid). Dropping the solver with a sweep open drains it first.
     #[test]
     fn gpu_paged_abandoned_sweep_recovers() {
+        if crate::device::is_amd() {
+            return;
+        }
         let s = scratch_solver("KsQs2d", 0.0);
         let resident_o = HuGpuOptions {
             host_paging: Some(false),
@@ -6391,8 +6419,8 @@ mod tests {
         let mut pg = GpuSolver::with_options(&sp, &all_o).unwrap();
         let abandon = |g: &GpuSolver, p: usize| {
             let pager = g.pager.as_ref().unwrap();
-            pager.begin(&g.stream, PageKind::Iterate(p)).unwrap();
-            pager.before(&g.stream, 1).unwrap();
+            pager.begin(PageKind::Iterate(p)).unwrap();
+            pager.before(1).unwrap();
             assert!(pager.sweep_open());
         };
         abandon(&pg, 0);
@@ -6428,6 +6456,9 @@ mod tests {
     /// host stores read identically after `finish_compact`.
     #[test]
     fn gpu_paged_groups_match_resident() {
+        if crate::device::is_amd() {
+            return;
+        }
         let mut cases: Vec<(String, Solver)> = Vec::new();
         // a paired board: setwise isomorphism (the paired suits swap)
         for (board, iso) in [
