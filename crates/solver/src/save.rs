@@ -565,6 +565,7 @@ impl Solver {
             pack::at_end(&mut r)?;
             // it holds the branches the solver walks and no others
             solver.mark_sym_dirty();
+            crate::subgame::restore_average_epoch(&mut solver);
             return Ok(solver);
         }
         let mut arenas = vec![
@@ -579,6 +580,7 @@ impl Solver {
         for (store, p) in arenas {
             solver.read_arena(&mut r, store, p)?;
         }
+        crate::subgame::restore_average_epoch(&mut solver);
         Ok(solver)
     }
 

@@ -156,6 +156,10 @@ export const api = {
     ...(players > 2 && algorithm ? { algorithm } : {}),
   }),
   stop: () => req('POST', postflop('stop')),
+  subgameSolve: opts => req('POST', '/api/subgame/solve', opts),
+  subgameStatus: () => req('GET', '/api/subgame/status'),
+  subgameStop: () => req('POST', '/api/subgame/stop'),
+  subgameUndo: () => req('POST', '/api/subgame/undo'),
   status: () => players === 3 ? req('GET', postflop('status')).then(mwStatus) : req('GET', postflop('status')),
   version: () => req('GET', '/api/version'),
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */

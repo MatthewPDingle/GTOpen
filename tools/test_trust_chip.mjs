@@ -29,6 +29,11 @@ assert.equal(trustChipLabel(1, { running: true, current: 2, levels: [1, 0.9, 0.8
   dial.update({ trust_readout, spot_request: { starting_pot: 10, icm: { payouts: [1] } } });
   assert.match(panel.innerHTML, /chips at 50%/);
   assert.doesNotMatch(panel.innerHTML, /ICM bb/);
+  dial.update({ state: 'done', refining: true, spot_request: { starting_pot: 10 } });
+  assert.match(panel.innerHTML, /class="trust-slider"[^>]*disabled/);
+  assert.match(panel.innerHTML, /class="btn ghost sm trust-sweep"[^>]*disabled/);
+  dial.update({ state: 'done', refining: false, spot_request: { starting_pot: 10 } });
+  assert.doesNotMatch(panel.innerHTML, /class="trust-slider"[^>]*disabled/);
 }
 
 console.log('test_trust_chip: ok');

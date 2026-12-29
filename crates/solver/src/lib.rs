@@ -50,6 +50,7 @@ pub mod share;
 pub mod side_game;
 pub mod size_sweep;
 pub mod store;
+pub mod subgame;
 pub mod sysmem;
 pub mod tree;
 pub mod warm;
