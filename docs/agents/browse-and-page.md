@@ -2,6 +2,29 @@
 
 The Compare and Runouts tabs, copying a range, undo in Setup's range grid, the keys that walk a line, the best size and other bet sizes boxes, tips for a mouse and a finger, text on the hand grids, screen sizes, the tab the page opens on and what stands where there is nothing to show yet. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
+## Solve further
+
+On server level 66 or newer, heads-up action and deal nodes below the root
+have a **Solve further** row under the actions or card picker: one SOLVE
+button, STOP while it runs, UNDO after it. There is nothing to set (the app
+has no technical settings): the server aims at 0.05% of the pot at that node
+within 500 extra rounds and chooses the engine. A shared suit decision changes
+together with its twins. The row says how far off the line was and is. The
+header's whole-spot accuracy goes blank until the whole spot is solved again.
+
+`web/js/subgame.js` keeps the job independent of the Browse cursor. STOP
+and UNDO still belong to that line after navigation. STOP discards
+the private result. On application and undo, refresh whichever node the
+user is viewing and restart the main status poll to retire older replies.
+Reset the row on a session change. A line solved further after a lock change
+is no longer an OLD SOLVE (`covers`), the rest of the spot still is.
+It is not there until the spot was solved once, nor while the page shows
+[other bet sizes](#the-other-bet-sizes-box): starting it drops those.
+See [the API notes](postflop.md#solve-further-from-a-node).
+Run `node tools/test_subgame.mjs`, `node tools/test_browse_locks.mjs`,
+`node tools/test_open_in_browse.mjs` and `node tools/test_version.mjs`.
+Check both the deal and action views at 360px and on desktop.
+
 ## Compare tab
 
 Browse's COMPARE tab (`web/js/range_compare.js`, `renderComparePanel` in

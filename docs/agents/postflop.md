@@ -61,6 +61,50 @@ that compare bet sizes take numbers only and refuse a word (`typedSizes` in
 `cargo test --release -p server --bins -- geometric` and
 `node tools/test_best_size_box.mjs`.
 
+## Solve further from a node
+
+For heads-up play, POST `/api/subgame/solve` with the Browse `path`, optional
+`max_iterations` (500 extra rounds), `target_exploit_pct` (0.05) and `engine`
+(`auto`, `cpu`, `gpu`). GET `/api/subgame/status` gives the path, label,
+pot, number of suit twins, engine, iteration, elapsed seconds, `before_pct`,
+`subtree_exploit_pct`, `applied`, `can_undo` and any error. Both numbers are
+the mean of the two best-response gains against the ranges reaching this
+node, as a percentage of the pot **here**, including any outstanding bet.
+The host measures what was actually downloaded from the card.
+
+`solver/src/subgame.rs` cuts the depth-first subtree and both players'
+arena intervals out of the parent. The board and reach weights come from
+the average strategy on the canonical path. Keep the original chip origin,
+contributions, actions, hand indices, rake, prizes and ICM/PKO payoff tables.
+Rebuilding from the pot here loses information such as a prior raise, the
+last aggressor and what a player gives up by folding. A shared card and its
+suit twins are one decision. Only permutations fixing the dealt cards remain
+inside the cut. On publication, copy the changed orbit back with the composed
+card and hand permutations. With symmetry off, change just the chosen deal.
+Freeze, range and hand locks stay in force. Refuse an active fit, a second
+villain strategy, an unreachable line, the root or a line with no play left.
+
+`server/src/subgame_api.rs` uses the session's one worker and stop flag.
+The RAM check includes working data and mirrors. The card checks its plan
+against the VRAM budget before allocation. A main solve, another refinement,
+edits, saving, WHY and undo conflict with a running refinement. Browse keeps
+reading the parent. POST `/api/subgame/stop` or the shared stop discards the
+private work. Stopping, missing an improvement or already meeting the target
+preserves the previous undo. A better result at the iteration limit can apply
+even above target. The exchange retains only the original native blocks for
+POST `/api/subgame/undo`. Applying clears the whole-spot accuracy and history,
+preserving its round count. Undo restores those measurements as well as play.
+Both change WHY's generation. A fresh main solve, lock or model edit, build,
+load or player-count change retires the undo. Saves hold the resulting play.
+An edited tree can already carry regrets. Start their discount clock only in
+the private solve. After a refinement before the first whole-tree round,
+keep the parent at round zero and mark its averages as populated. Restore
+that marker on load so the GPU cannot skip uploading the studied line.
+
+Run `cargo test -p solver --lib --release --locked -- subgame::` and
+`cargo test -p server --bin gto-server --release --locked -- --test-threads=2 subgame`.
+On a CUDA host also run `cargo test -p solver --lib --release --features gpu --locked -- subgame:: --ignored --test-threads=1 --nocapture`.
+
 ## Seven-deuce
 
 `seven_deuce: {gain, pay, suited?}` in `/api/spot` and `TreeConfig` (two

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.103.0 - 2026-12-29
+
+- Browse, two players: "Solve further", under the actions. Go to a turn, a river or any decision you want to study in depth and press SOLVE. Only what comes after that point is solved on, until it is very accurate. On a turn that is mostly a matter of a second, where the whole flop would take minutes.
+- All play before that point stays as it is, and so do your locks. After a lock it is also the quick way to see how the rest of the line answers it. UNDO puts the old play back. RE-SOLVE goes on with the whole spot from there.
+- How accurate the whole spot is does not show after it, until you press RE-SOLVE or UNDO. SAVE keeps the better play.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 442).
+
 ## 1.102.1 - 2026-12-29
 
 - Preflop Lab: games in which the players have different stacks solve faster on the graphics card: final tables and other tournament tables, bounty tournaments, and cash games with a short or a deep stack. A final table of nine took 61 seconds instead of 93 on the card we tried, other games 1.25 to 1.5 times as fast as before.

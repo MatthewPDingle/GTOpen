@@ -123,7 +123,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, goTab }) {
       if (!st.tree || !spot) return none;
       const names = seatNames(spot.positions || ['OOP', 'IP']);
       const out = { names, board: two(spot.board), stack: spot.effective_stack, spot, off: st.exploit_pct };
-      if (st.state === 'running') return { ...out, why: 'This spot is being solved. Practice can deal from it when it has stopped.', wait: true };
+      if (st.state === 'running' || st.refining) return { ...out, why: 'This spot is being solved. Practice can deal from it when it has stopped.', wait: true };
       if (!(st.iteration > 0)) return { ...out, why: 'This spot is not solved yet.', tab: 'setup', go: 'GO TO SETUP' };
       return out;
     } catch (e) { return { why: sentence(e) }; }

@@ -316,6 +316,17 @@
           <h2 id="actions-title">Actions</h2>
           <div id="action-list"></div>
           <div id="card-picker" class="deck-picker hidden"></div>
+          <div id="subgame-browse" class="bs-browse sg-box hidden">
+            <div class="bs-browse-head">
+              <b class="sg-title">Solve further</b>
+              <button type="button" class="info-dot" aria-label="What solving further does" data-tip="Solves only what comes after this point, until it is very accurate. Mostly a matter of seconds. All play before it stays as it is, and so do your locks. UNDO puts the old play back.">?</button>
+              <span class="sg-summary" role="status"></span>
+              <button type="button" class="sg-stop btn danger xs hidden" data-tip="Ends it. The play stays as it was before.">STOP</button>
+              <button type="button" class="sg-undo btn ghost xs hidden">UNDO</button>
+              <button type="button" class="sg-go btn xs" data-tip="Solves on from the point on screen. The play here changes only if it gets better.">SOLVE</button>
+            </div>
+            <div class="sg-error bs-error" role="alert"></div>
+          </div>
           <div id="bestsize-browse" class="bs-browse hidden"></div>
           <div id="resize-browse" class="bs-browse rz-box hidden"></div>
         </section>

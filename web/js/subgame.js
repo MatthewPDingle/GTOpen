@@ -1,0 +1,172 @@
+// A refinement belongs to the open solve. Moving the Browse cursor never
+// moves the job or its Undo. Replacing the solve retires all pending replies.
+import { api } from './api.js';
+import { neverSolved } from './live_solve.js';
+
+const show = (el, yes) => el.classList.toggle('hidden', !yes);
+const pct = n => !Number.isFinite(n) ? '…' : n > 0 && n < 0.01 ? 'under 0.01%' : n.toFixed(2) + '%';
+const samePath = (a, b) => a?.length === b?.length &&
+  a.every((s, i) => s.type === b[i].type && s.index === b[i].index && s.card === b[i].card);
+/** It ended before its first round: the play is as accurate as it aims for. */
+const accurate = s => s.state === 'done' && !s.error && !s.applied && s.iteration === 0;
+
+export class Subgame {
+  constructor(host, onChange) {
+    this.host = host;
+    this.onChange = onChange;
+    const find = sel => host.querySelector(sel);
+    this.go = find('.sg-go');
+    this.stop = find('.sg-stop');
+    this.undo = find('.sg-undo');
+    this.summary = find('.sg-summary');
+    this.error = find('.sg-error');
+    this.epoch = this.undoTo = 0;
+    this.reset();
+    // how accurate, how many rounds and where it runs is the server's to choose
+    this.go.addEventListener('click', () => {
+      if (!this.go.disabled && !this.running && !this.pending) this.request('solve', { path: this.path.slice() });
+    });
+    this.stop.addEventListener('click', () => this.request('stop'));
+    this.undo.addEventListener('click', () => this.request('undo'));
+  }
+
+  reset() {
+    this.epoch++;
+    clearTimeout(this.timer);
+    this.info = null;
+    this.lines = [];
+    this.available = this.eligible = this.pending = this.reading = false;
+    this.path = [];
+    this.error.textContent = '';
+    this.paint();
+  }
+
+  // Drop a retired result or undo (e.g. after a trust edit) while keeping the current node.
+  clear() {
+    this.epoch++;
+    clearTimeout(this.timer);
+    this.info = null;
+    this.lines = [];
+    this.pending = this.reading = false;
+    this.error.textContent = '';
+    this.paint();
+  }
+
+  get running() { return this.info?.state === 'running'; }
+
+  /** Was the play at `path` solved further since the last lock change, or found
+   *  accurate as it is? A lock change resets this object, so every line it
+   *  knows is newer than the locks. */
+  covers(path) {
+    return this.lines.some(line => samePath(line, path.slice(0, line.length)));
+  }
+
+  /** Browse shows something else than the open solve. The job, its UNDO and the
+   *  lines it knows stay for when the solve is back. */
+  hide() {
+    this.available = this.eligible = false;
+    this.paint();
+  }
+
+  // A stale node must never start work while its successor is loading.
+  loading() {
+    this.eligible = false;
+    this.paint();
+  }
+
+  node(view, path, level, spot) {
+    if (!(level >= 66) || view?.players?.length !== 2) {
+      this.reset();
+      return;
+    }
+    const allIn = view.node_type === 'chance' &&
+      view.pot >= spot?.starting_pot + 2 * spot?.effective_stack - 1e-8;
+    this.available = true;
+    if (!samePath(this.path, path)) this.error.textContent = '';
+    this.path = path.slice();
+    this.eligible = path.length > 0 && !allIn && ['action', 'chance'].includes(view.node_type);
+    this.paint();
+    if (!this.mainRunning && !this.running && !this.pending && !this.reading) this.request('read');
+  }
+
+  main(st) {
+    this.mainRunning = st.state === 'running';
+    this.unsolved = neverSolved(st); // no play leads here yet that is worth solving on from
+    if (this.mainRunning) {
+      this.clear();
+      return;
+    }
+    if (this.available && !this.pending && !this.reading && st.refining && !this.running) this.request('read');
+    this.paint();
+  }
+
+  async request(kind, opts) {
+    if (this.pending || !this.available || this.mainRunning) return;
+    const id = ++this.epoch;
+    clearTimeout(this.timer);
+    const wasRunning = this.running;
+    this.pending = kind !== 'read';
+    this.reading = !this.pending;
+    this.error.textContent = '';
+    this.paint();
+    let changed = false, notify = false;
+    try {
+      const info = await (kind === 'solve' ? api.subgameSolve(opts)
+        : kind === 'stop' ? api.subgameStop() : kind === 'undo' ? api.subgameUndo() : api.subgameStatus());
+      if (id !== this.epoch) return;
+      this.info = info;
+      if (info.error) this.error.textContent = info.error;
+      const ended = (wasRunning || kind === 'solve') && !this.running;
+      changed = kind === 'undo' || ended && info.applied;
+      // UNDO takes the last change back, and all that was measured after it
+      if (kind === 'undo') this.lines.length = Math.min(this.lines.length, this.undoTo);
+      else if (changed) this.undoTo = this.lines.push(info.path) - 1;
+      else if (ended && accurate(info)) this.lines.push(info.path);
+      notify = changed || this.running !== wasRunning;
+    } catch (e) {
+      if (id !== this.epoch) return;
+      this.error.textContent = e.message;
+      // A refused start can also mean another tab is already refining.
+      if (kind !== 'read' && (e.status === 409 || !e.status)) {
+        this.timer = setTimeout(() => this.request('read'), 1000);
+      }
+    } finally {
+      if (id === this.epoch) {
+        this.pending = this.reading = false;
+        this.paint();
+        if (this.running) {
+          clearTimeout(this.timer);
+          // A river can finish while the launch reply is still in flight.
+          const delay = this.error.textContent ? 1000 : kind === 'solve' ? 0 : 150;
+          this.timer = setTimeout(() => this.request('read'), delay);
+        }
+        if (notify) this.onChange(changed);
+      }
+    }
+  }
+
+  paint() {
+    const s = this.info, running = this.running, undo = !!s?.can_undo && !running, can = this.eligible && !this.unsolved;
+    show(this.host, this.available && !this.mainRunning && (can || running || undo || this.pending));
+    show(this.go, can && !running);
+    show(this.stop, running);
+    show(this.undo, undo);
+    this.go.disabled = this.pending || !can || running || !!this.mainRunning;
+    this.stop.disabled = this.undo.disabled = this.pending;
+    this.stop.textContent = running && this.pending ? 'STOPPING…' : 'STOP';
+    this.undo.dataset.tip = undo ? 'Puts back the play from before this was solved further: ' + s.undo_label : '';
+    this.summary.textContent = this.say(s, running, undo);
+  }
+
+  /** The one line beside the buttons, about the last line solved further. */
+  say(s, running, undo) {
+    if (!s || s.state === 'idle') return '';
+    const here = samePath(s.path, this.path), where = here ? '' : s.label + ': ';
+    if (running) return where + (s.before_pct == null ? 'starting…' : pct(s.before_pct) + ' → ' + pct(s.subtree_exploit_pct) + ' of the pot');
+    // what is left of an older line is only its UNDO
+    if (!s.applied && !here) return undo ? 'UNDO puts back ' + s.undo_label : '';
+    if (s.state === 'stopped') return 'stopped, nothing changed';
+    if (!s.applied) return accurate(s) ? 'already this accurate: ' + pct(s.before_pct) + ' of the pot' : 'no better play found, nothing changed';
+    return where + 'off by ' + pct(s.before_pct) + ' of the pot before, ' + pct(s.subtree_exploit_pct) + ' now';
+  }
+}
