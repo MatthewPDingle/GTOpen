@@ -84,11 +84,20 @@ const ROW: usize = 64;
 struct Grid<R>([[R; ROW]; ROW]);
 
 impl<R: Real> Grid<R> {
+    // The rows are padded, so the last vector can run to the end.
+    const VECTORIZED: bool = cfg!(target_feature = "avx2") && size_of::<R>() == 4;
+    const COLUMNS: usize = if Self::VECTORIZED {
+        CARDS.next_multiple_of(8)
+    } else {
+        CARDS
+    };
     const EMPTY: Grid<R> = Grid([[R::ZERO; ROW]; ROW]);
 
-    fn clear(&mut self) {
-        for row in &mut self.0[..CARDS] {
-            row[..CARDS].fill(R::ZERO);
+    fn clear(&mut self, mut rows: u64) {
+        while rows != 0 {
+            let i = rows.trailing_zeros() as usize;
+            self.0[i][..Grid::<R>::COLUMNS].fill(R::ZERO);
+            rows &= rows - 1;
         }
     }
 }
@@ -106,6 +115,9 @@ pub struct Pairs<R> {
     rest: f64,
     /// -Sx, for `pair_up`.
     less: [R; ROW],
+    /// Cards written to each side's `w` and rows written to `g` since `clear`.
+    dirty: [u64; 2],
+    dirty_g: u64,
 }
 
 #[inline(always)]
@@ -123,12 +135,16 @@ impl<R: Real> Pairs<R> {
             g: Grid::EMPTY,
             rest: 0.0,
             less: [R::ZERO; ROW],
+            dirty: [0; 2],
+            dirty_g: 0,
         })
     }
 
     pub fn clear(&mut self) {
-        self.w.iter_mut().for_each(Grid::clear);
-        self.g.clear();
+        let [a, b] = self.dirty;
+        self.w[0].clear(a);
+        self.w[1].clear(b);
+        self.g.clear(self.dirty_g);
         self.clear_sums();
     }
 
@@ -138,6 +154,8 @@ impl<R: Real> Pairs<R> {
         self.v = [R::ZERO; ROW];
         self.rest = 0.0;
         self.less = [R::ZERO; ROW];
+        self.dirty = [0; 2];
+        self.dirty_g = 0;
     }
 
     /// `clear` when `hands` are all there is.
@@ -148,8 +166,8 @@ impl<R: Real> Pairs<R> {
                 w.0[c][d] = R::ZERO;
                 w.0[d][c] = R::ZERO;
             }
-            self.g.0[c][..CARDS].fill(R::ZERO);
-            self.g.0[d][..CARDS].fill(R::ZERO);
+            self.g.0[c][..Grid::<R>::COLUMNS].fill(R::ZERO);
+            self.g.0[d][..Grid::<R>::COLUMNS].fill(R::ZERO);
         }
         self.clear_sums();
     }
@@ -159,6 +177,7 @@ impl<R: Real> Pairs<R> {
     pub fn load(&mut self, side: usize, cards: [u8; 2], w: f32) {
         let (c, d) = both(cards);
         let w = w as f64;
+        self.dirty[side] |= (1u64 << c) | (1u64 << d);
         self.w[side].0[c][d] = R::new(w);
         self.w[side].0[d][c] = R::new(w);
         self.s[side][c] += w;
@@ -172,11 +191,18 @@ impl<R: Real> Pairs<R> {
         let (c, d) = both(cards);
         let other = &self.w[1 - side].0;
         let so = &self.s[1 - side];
+        // With neither card in the other set, all cross terms are zero.
+        let rows = (1u64 << c) | (1u64 << d);
+        if self.dirty[1 - side] & rows == 0 {
+            self.load(side, cards, w);
+            return;
+        }
+        self.dirty_g |= rows;
         let (oc, od) = (&other[c], &other[d]);
         let w = w as f64;
         let wr = R::new(w);
         if let Ok([gc, gd]) = self.g.0.get_disjoint_mut([c, d]) {
-            for j in 0..CARDS {
+            for j in 0..Grid::<R>::COLUMNS {
                 let (x, y) = (oc[j], od[j]);
                 self.v[j] = wr.times_plus(x.plus(y), self.v[j]);
                 gc[j] = wr.times_plus(y, gc[j]);
@@ -209,6 +235,7 @@ impl<R: Real> Pairs<R> {
     #[inline(always)]
     pub fn weigh(&mut self, cards: [u8; 2], was: f64, now: f64) {
         let (c, d) = both(cards);
+        self.dirty[0] |= (1u64 << c) | (1u64 << d);
         self.w[0].0[c][d] = R::new(now);
         self.w[0].0[d][c] = R::new(now);
         for j in [c, d] {
@@ -222,11 +249,12 @@ impl<R: Real> Pairs<R> {
     #[inline(always)]
     pub fn pair_up(&mut self, cards: [u8; 2], w: f32) {
         let (c, d) = both(cards);
+        self.dirty_g |= (1u64 << c) | (1u64 << d);
         let (wc, wd) = (&self.w[0].0[c], &self.w[0].0[d]);
         let w = w as f64;
         let wr = R::new(w);
         if let Ok([gc, gd]) = self.g.0.get_disjoint_mut([c, d]) {
-            for j in 0..CARDS {
+            for j in 0..Grid::<R>::COLUMNS {
                 let n = wc[j].plus(wd[j]).plus(self.less[j]);
                 self.v[j] = wr.times_plus(n, self.v[j]);
                 gc[j] = wr.times_plus(n, gc[j]);
@@ -247,6 +275,7 @@ impl<R: Real> Pairs<R> {
     #[inline(always)]
     pub fn only(&mut self, cards: [u8; 2], more: f64) {
         let (c, d) = both(cards);
+        self.dirty_g |= 1u64 << c;
         self.g.0[c][d] = self.g.0[c][d].plus(R::new(-more));
     }
 

@@ -2,10 +2,42 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.121.2 - 2026-12-29
+## 1.122.6 - 2026-12-30
 
-- Preflop Lab: games with six players or more solve about 10% faster on an NVIDIA or AMD graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
+- Preflop Lab: games with six players or more solve about 10% faster on a graphics card, tournament final tables included. Games with two or three players take as long as before. The answers are the same to the last digit.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 574).
+
+## 1.122.4 - 2026-12-30
+
+- Three players: solves after the flop are faster on the processor, with the same answers to the last digit. In our tests rivers took 35 to 55% less time, turns about 30% less and flops 20 to 30% less. Macs and very old PCs gain less.
+- Browse also reads three-player spots faster, whether they were solved on the graphics card or not.
+- Three-player tournament spots with a large field open sooner.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 570).
+
+## 1.122.3 - 2026-12-30
+
+- Preflop Lab: the EV view no longer holds up the rest of the Lab. A click on another decision, or SOLVE, used to wait until the EVs on screen were worked out, which takes seconds in a big game on a slower computer. Now the EVs stand back at once, and the chart works them out when you are done.
+- With tournament payouts, bounties or a side game, the EV view counts from giving up the hand also where a player can check for free. The big blind after a limp used to be mostly red there, although a free check costs nothing.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 565).
+
+## 1.122.2 - 2026-12-30
+
+- Solves after the flop are faster, with the same answers. On a graphics card two-player rivers take a little over half the time they did and two-player turns up to a quarter less. Three-player flops and turns take 10 to 15% less, three-player rivers 15 to 45% less. Two-player flops on the card take as long as before.
+- On the processor, flops and turns take about 10% less time, for two players and for three.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 560).
+
+## 1.122.1 - 2026-12-30
+
+- My Hands and reports no longer end early, without saying why, on a flop where neither player can do any better: rounding could make GTOpen take such a solve for a stopped one. This holds on the graphics card and on the processor.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712 for the fix.
+
+## 1.122.0 - 2026-12-29
+
+- Preflop Lab: choose who may cold call. The new **Cold calls** list under the scenario says everyone (as before), the big blind only, nobody, or the seats you pick. A seat that may not raises or folds against a raise it has not acted before, and the solve finds which hands raise.
+- Such a seat still calls an all-in, or a raise that comes after its own limp or raise.
+- Fewer callers make a smaller game that needs less memory and solves faster. With the hijack, cutoff and small blind on raise or fold, a 6-max 100 bb game without limps is a fifth of its usual size.
+- **SAVE SCENARIO** keeps the choice, and so does a saved game. A GTOpen from before this version cannot open a game that uses it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Cardio200 for the idea (issue 558).
 
 ## 1.121.1 - 2026-12-29
 
