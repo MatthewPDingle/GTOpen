@@ -2,9 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.115.2 - 2026-12-29
+## 1.115.3 - 2026-12-29
 
 - Preflop Lab: the two lines between the action strip and the chart are gone ("UTG to act, first to act" and the box for each seat), because the strip already shows who acts and what they face. Evidence and copy range now sit beside STRATEGY / EV, so the chart starts higher up. At the flop, and when everyone folds, that row still shows the players and the pot.
+
+## 1.115.2 - 2026-12-29
+
+- Setup: when undo brings back a range from before the solve you opened, a line under the grid says so. Building a tree for another number of players no longer takes that line away. It goes when you build a tree with that range.
+- Refreshing the page is enough, no restart. Thanks to gag0712, who found and fixed it (pull request 525).
 
 ## 1.115.1 - 2026-12-29
 
