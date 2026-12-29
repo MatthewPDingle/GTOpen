@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.93.2 - 2026-12-29
+## 1.94.1 - 2026-12-29
 
 - Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
 - A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
@@ -16,6 +16,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Browse, node locking: the closed box says "K7s picked", not "K7S PICKED".
 - Postflop Reports on a phone: the button that turns the sort order around was partly outside the screen and made the page wider than the phone. It is back beside the sort menu.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 441).
+
+## 1.94.0 - 2026-12-29
+
+- Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.
+- The line on the form says how many of the flops. Hover it for how much memory they need, how much there is and what would help. RUN REPORT says it too and asks whether to run it anyway. When a game, another program or a solve of GTOpen's holds the memory, it says that as well.
+- With "Against a player model" or "Explain the bets (WHY)" it also counts the second solve of a flop, which needs more memory than the first one. Against a player model it can count too few when the card is nearly big enough.
+- Nothing changes for a report that fits, or without an NVIDIA card. Solving is as fast as before.
+- On a phone or in a narrow window, what did not fit beside the New report form lay under the open report: the library, and with "Find the best bet size" ticked RUN REPORT and STOP too. Now all of it can be reached.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 439).
 
 ## 1.93.1 - 2026-12-29
 
