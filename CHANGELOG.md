@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.97.0 - 2026-12-29
+## 1.99.0 - 2026-12-29
 
 - Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.
 - It says "unsaved" as soon as the game is solved on, locked or changed, in whatever window that happens, and when its file was deleted or replaced. A page you come back to looks by itself. If its game was closed meanwhile, it says so then and not at your next click.
@@ -11,6 +11,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A game you open says "opened" and no longer "stopped". SAVE offers the name of the solved game, also when you have typed another stack into the form since.
 - Browse, WHY: the words in the grid are in a narrower font, so "semi-bluff" and "eq. denial" stand there in full on a laptop too. On a phone they are still the short ones, "semi" and "denial".
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 445).
+
+## 1.98.0 - 2026-12-29
+
+- Browse has a new box, "Other bet sizes", under "Find best size". At any decision after the flop it solves on from there with other sizes for the player to act and shows which one earns more. SHOW puts a size on the same page, with its hands, the answers to it and the streets after it. BACK TO THE SOLVE brings you back to where you were.
+- On the turn and the river an open box compares 25, 33, 50, 75 and 125% of the pot by itself where that is quick. On the flop, and in bigger spots, press COMPARE. Type your own sizes, "a" for all-in, or "33+75" to give both at once.
+- Both players keep the hands they bring to that decision in your solve. So it says which size does better there, and not how good the whole game would be with it: for that, "Find best size" solves the whole game once per size. Sizes too close to tell apart are called level.
+- Your solve, your locks and your saves stay as they are. It is for two players, and it says so when it cannot compare: while a solve runs, where the decision or one after it is locked, with a player model on, or after an action the solve hardly ever takes.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 444).
 
 ## 1.97.0 - 2026-12-29
 
