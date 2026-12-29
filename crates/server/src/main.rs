@@ -42,6 +42,7 @@ mod page_files;
 mod pipeline;
 mod practice;
 mod practice_flops;
+mod practice_three;
 mod preflop_locks;
 use preflop_locks::*;
 mod preflop_saved;
@@ -57,6 +58,7 @@ mod sweep;
 mod time_left;
 mod version;
 mod why;
+mod why_three;
 
 #[cfg(all(
     test,

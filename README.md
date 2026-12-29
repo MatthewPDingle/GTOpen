@@ -172,7 +172,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 
 ![Browse Postflop, WHY view: what each of the button's hands gains by betting after the big blind checks, the story by hand class, and the popup of 54s with its gains, costs and a line per combo](docs/screenshots/why.png)
 
-**Three- and four-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for every range, the per-combo tiles, filters and blockers, node locking (the whole range or single hands), and **Exploit** as one seat's best response to all the others. Best size, other bet sizes, Why, the turn and river reports and Reports are heads-up only for now.
+**Three- and four-player spots (beta)** use the same page: strategy, EV, equity and the equity graph for every range, the per-combo tiles, filters and blockers, node locking (the whole range or single hands), and **Exploit** as one seat's best response to all the others. With three players, **Why** splits what a bet earns more than a check by what the other two do after it: both fold, one stays in, or both do. For each it shows how often it happens, what the bet and the check make then, and what the others mostly have. The parts add up to the difference between the hand's two EVs, as with two players. The turn and river reports work with three players too. Best size, other bet sizes and flop reports are heads-up only for now, and four players have no Why or reports yet.
 
 ![Browse Postflop: a solved three-player turn spot, the button to act after two checks](docs/screenshots/three-way-browse.png)
 
@@ -197,7 +197,7 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 
 ![Postflop Reports, Why view: what the bets gain and cost by hand class over the 47 flops](docs/screenshots/reports-why.png)
 
-**Turn and river reports.** Where Browse asks for the next card, **TURN REPORT** or **RIVER REPORT** opens that decision on every card that can come. It is read from the solve you have open in a few seconds, and nothing is solved again.
+**Turn and river reports.** Where Browse asks for the next card, **TURN REPORT** or **RIVER REPORT** opens that decision on every card that can come. It is read from the solve you have open in a few seconds, and nothing is solved again. It works for two and three players.
 
 - **Chart.** One bar per card, grouped by kind of card (overcard, high card, blank, straight card, flush card, pairs the board), by rank or by suit, as strategy, EV, equity or EQR.
 - **Grids.** One hand grid per kind of card side by side, colored by strategy, by the change from the average card, by kind of bet (the WHY colors) or by EV, with a hand-class filter panel like Browse's.
@@ -243,7 +243,7 @@ It reads the files as your poker site writes them: PokerStars, GGPoker, CoinPoke
 The table is dealt, you act, and the solve's answer comes after you do: its mix with your cards, what each action gives up, ODDS and WHY, laid out as in the replay of My Hands.
 
 - **Your leaks.** Decisions from hands you played, dealt again as they were at the table. A round takes one leak or a mix of all of them, and mixes the mistakes with decisions you got right, so the spot alone does not give the answer away.
-- **After the flop.** Whole hands from the flop, turn or river on, against the other seat of a postflop solve. The solve acts at its own frequencies with its own cards, and each of your decisions is priced as it comes. Play the solve you have open, or a new flop every hand: for the spot you have open or for any two-player line of the game in the Preflop Lab, with the next flop solved while you play. Without a graphics card a flop can take minutes, and hands then stay on one until the next is ready.
+- **After the flop.** Whole hands from the flop, turn or river on, against the other seat of a postflop solve. The solve acts at its own frequencies with its own cards, and each of your decisions is priced as it comes. Play the solve you have open, or a new flop every hand: for the spot you have open or for any two-player line of the game in the Preflop Lab, with the next flop solved while you play. Without a graphics card a flop can take minutes, and hands then stay on one until the next is ready. An open solve of three players is played on its own board: you play one seat and the solve plays the other two. There is no WHY there, and on the first street of a very big spot your answer is judged by how often the solve makes the play, not by its price.
 - **Before the flop.** Single decisions from the game in the Preflop Lab, by seat and by spot.
 - **Close ones.** Deals only cards whose two best actions are nearly equal in EV.
 - **How it went.** The share played as the solve, the big blinds given up beside what the same hands cost at the table, and the misses, which can be dealt again on their own.

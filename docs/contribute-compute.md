@@ -372,7 +372,8 @@ Anyone can upload, so every upload is checked before it is merged:
 - **A sample is re-solved.** The maintainer's machine re-solves three
   examples of every job and compares the values. For a job of turn spots it
   also solves one of the flops again and checks that the ranges come out the
-  same. A failed check rejects
+  same. Another version of GTOpen may price a rare hand of a turn spot
+  differently, so what counts there is the whole range. A failed check rejects
   the upload, and a contributor caught sending bad data has all of their
   data removed.
 - **Versions are pinned.** Each file records the generator version, the

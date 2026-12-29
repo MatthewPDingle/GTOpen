@@ -32,7 +32,8 @@ next to the CPU solver's own copy. A round is cut into command buffers of
 bounded work, so that macOS neither stops them nor freezes the screen. The
 server's side is `crates/server/src/metal.rs`.
 Whether a tree fits, in both copies, is asked before each solve: a flop with
-6 GB of GPU buffers takes about 8 GB in all. The CPU's copy counts only as far
+6 GB of GPU buffers takes about 8 GB in all. A solve may take 80% of what macOS
+can still give GTOpen (`sysmem.rs`), as on the CPU. The CPU's copy counts only as far
 as it is not in memory yet, which macOS is asked page by page (`copy_to_come`):
 a solve that starts anew after a lock has all of it there, and so has a new
 solver that got the memory of the one before. macOS counts the memory of the
@@ -77,9 +78,17 @@ same accuracy; that does not change the time of a round.
 
 An M1 with 8 GPU cores has a quarter of these and a little more than half of
 the processor, so it should still gain on turns and flops, but less. That has
-not been measured. `SOLVER_GPU=0` is there for comparing.
+not been measured on a whole one. GitHub's virtual M1 (3 processor cores, 7 GB,
+2026-12-29) solved two turns and three flops of 9,000 to 500,000 nodes 1.9 to 2.6
+times faster in the app than its processor, to the same accuracy, and did not
+swap. `SOLVER_GPU=0` is there for comparing.
 
 ## Tests
+
+GitHub checks with every pull request that the engine compiles for a Mac. The
+tests need a Mac. GitHub's `macos-15` and `macos-26` machines can run them, but
+their virtual GPU calls itself older than it is (family Apple5, no Metal 3):
+take that check in `Device::open` out for the try, and expect a queue.
 
 ```sh
 cargo test --release -p solver --features metal --test metal -- --test-threads=1

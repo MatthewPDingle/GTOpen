@@ -2,6 +2,9 @@
 //! CFR. Independent of the heads-up engine so heads-up saves, kernels and
 //! results are untouched.
 
+pub mod deal;
+#[cfg(test)]
+mod deal_tests;
 pub mod eval;
 pub mod game;
 #[cfg(feature = "gpu")]
@@ -12,6 +15,9 @@ mod pairs;
 pub mod played;
 pub mod profile;
 pub mod query;
+pub mod reasons;
+#[cfg(test)]
+mod reasons_tests;
 pub mod save;
 pub mod solver;
 #[cfg(test)]

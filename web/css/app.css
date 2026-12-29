@@ -819,8 +819,8 @@ textarea {
 .why-pop .pr .l { color: var(--ink); }
 .why-pop .pr .v { font: 600 11.5px var(--font-data); text-align: right; color: var(--ink); }
 .why-pop .pr .v.cost { color: var(--ink-dim); }
-.why-pop .pr .bar { height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
-.why-pop .pr .bar i { display: block; height: 100%; }
+.why-pop .pr .bar, .why-pop .ways .bar { height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
+.why-pop .pr .bar i, .why-pop .ways .bar i { display: block; height: 100%; }
 .why-pop .pr .w { color: var(--ink-dim); font-size: 11px; line-height: 1.3; }
 /* a reason that is only some combos': which ones, before the words */
 .why-pop .pr .w .only { font-weight: 600; color: var(--ink); }
@@ -834,6 +834,23 @@ textarea {
 @media (max-width: 480px) {   /* a phone: no room for the words beside the bar */
   .why-row { grid-template-columns: 1fr 44px 92px; row-gap: 5px; }
   .why-row .t { grid-column: 1 / -1; }
+}
+/* three players: what the bet and the check make each way it can go, with the words below */
+.why-pop .ways {
+  display: grid; grid-template-columns: 1fr repeat(4, auto) 50px; gap: 0 9px; align-items: center;
+  font: 11.5px var(--font-data); text-align: right; color: var(--ink);
+}
+.why-pop .ways b { font-weight: 600; }
+.why-pop .ways b.cost { color: var(--ink-dim); }
+.why-pop .ways .l { text-align: left; }
+.why-pop .ways .h { max-width: 40px; font-size: 9.5px; line-height: 1.15; color: var(--ink-dim); justify-self: end; align-self: end; padding-bottom: 3px; }
+.why-pop .ways .h.l { max-width: none; justify-self: start; }
+.why-pop .ways .w { grid-column: 1 / -1; text-align: left; padding: 1px 0 6px; font: 11px/1.3 var(--font-body); color: var(--ink-dim); }
+.why-pop .ways .sum { grid-column: 1 / -1; border-top: 1px solid var(--line); margin-bottom: 4px; }
+@media (max-width: 760px) {
+  .why-wrap.three .why-row { grid-template-columns: 1fr 44px 92px; row-gap: 5px; }
+  .why-wrap.three .why-row .t { grid-column: 1 / -1; }
+  .why-pop .ways { grid-template-columns: 1fr repeat(4, auto) 36px; column-gap: 7px; }
 }
 /* one line per combo: name, how often, gains bar, gains, costs, what is left */
 .why-pop .pc-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
@@ -1749,7 +1766,8 @@ button.lb-go:hover { background: var(--panel2); }
   margin-right: 6px; border-radius: 2px; }
 #tip .rep-tip-metrics { display: grid; grid-template-columns: minmax(50px, 1fr) auto auto;
   gap: 3px 18px; margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line2); }
-#tip .rep-tip-metrics > :not(:nth-child(3n + 1)) { text-align: right;
+#tip .rep-tip-metrics.three { grid-template-columns: minmax(50px, 1fr) auto auto auto; }
+#tip .rep-tip-metrics:not(.three) > :not(:nth-child(3n + 1)), #tip .rep-tip-metrics.three > :not(:nth-child(4n + 1)) { text-align: right;
   font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .rep-tip-metrics > b { font-size: 10px; color: var(--ink-dim); }
 /* turn and river reports: plain numbers under the action rows, and a closing note */

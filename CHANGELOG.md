@@ -2,12 +2,55 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.110.0 - 2026-12-29
+## 1.114.0 - 2026-12-29
 
 - Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
 - For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
 - The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor.
 - This arrives the next time you start GTOpen on such a Mac (it rebuilds itself). Thanks to gag0712, who built it (pull request 507).
+
+## 1.112.0 - 2026-12-29
+
+- WHY works with three players. Open a decision of a solved three-player spot in Browse and press WHY: it shows what a bet earns each hand more than a check, split by what the other two do after it. Both fold, one of them stays in and you play heads-up, or both stay in. With one opponent left it is folds or stays. Facing a bet, it compares the raise with the call.
+- Point at a hand for the numbers. For each way it can go you see how often it happens, what the bet makes, what a check would have made against the same hands, and what that adds. Below that it says how often you are ahead, or how often a better hand folds, and what the others mostly have. The HANDS tab shows this for every combo, and the WHY tab has one line per kind of hand.
+- With three players a bet is not called value or a bluff. When one player folds and the other calls, both earned the bet its money together.
+- A bet or a check that is made less than 5% of the time has no WHY with three players, because the play after it was never solved. WHY then says who hardly ever does it.
+- WHY facing a bet, with two players and with three: a hand that always folds now reads "Folding is best". Before, it could read "Raising is better", because only the raise and the call were compared. And two actions are called the same only where they are close for the size of the pot.
+- Turns and rivers take a second or two. A big flop can take up to a minute the first time, and coming back to it is instant. On the very biggest flops, where Browse has no EVs either, WHY works from the turn on.
+- My Hands and Practice have WHY for two players only, as before. Four players have no WHY yet.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 504).
+
+## 1.111.2 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.
+- Games where three or more players see many pots take as long as before. Nothing changes on Windows and Linux PCs.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 500).
+
+## 1.111.1 - 2026-12-29
+
+- The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
+- These player types are now counted from hands with three or more players only. The LAG limps less and the whale folds a little more; the nit, the tight-passive player, the TAG and the fish stay almost the same. READ THE PLAYER in Practice uses the new numbers too.
+- A player already in a seat keeps the old numbers: pick it from the list again, then solve again. Refreshing the page is enough, no restart. Thanks to gag0712, who found the mistake and counted 8 million hands again (pull request 509).
+
+## 1.111.0 - 2026-12-29
+
+- Practice works with three players. Open a solved three-player spot, go to PRACTICE and under "After the flop" pick your seat, or ANY to be dealt all three. The solve plays the other two with its own cards, and after each of your decisions you see how often it makes each play with your hand and what the others give up. Hands that go to showdown with a side pot are paid out the right way.
+- Every hand of a three-player solve is on the board of that solve. A new flop every hand stays for two players, and the page says so.
+- A seat that plays a player model is not dealt, because there is no answer to learn in it: ANY gives you one of the others. A decision you locked is played as you locked it and is not asked.
+- ODDS is there too, as in My Hands: with two opponents left it shows your equity against both, and how often both fold to a bet. MDF is left out for a bet made against two players, because no player has to defend against it alone. When one of the two is all-in there are no odds for a bluff, here and in My Hands, because no bet can win the whole pot at once. WHY and DRILL HERE are still for two players only.
+- On a very big three-player flop, working out what a flop play is worth takes too long to wait for. Your flop answers are then judged by how often the solve makes the play with your cards, with no price, and the page says so. The turn and river have their prices as usual.
+- On a phone held upright, the two other players at a table of three no longer cover the edges of the board.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 503).
+
+## 1.110.0 - 2026-12-29
+
+- Three players: the turn report and the river report work. In Browse, go to the point where the next card is dealt and press TURN REPORT or RIVER REPORT. You see one decision on every card that can come: how often each action is played, and each of the three players' EV, equity and EQR, as a chart, hand grids, a table and a comparison of two kinds of card.
+- Barrel paths with three players asks who calls the bet: one of the other two, or both. The rivers that follow are read for that case.
+- A player who has folded shows as "folded".
+- The report is read from the solve that is open, once it has finished or you stopped it. That takes a few seconds, on a very big flop a little longer.
+- Still for two players only: why a bet is made (WHY), trying bet sizes that are not in the solve, and flop reports.
+- Barrel paths, with two players too: "Every hand" can be picked again. It jumped back to one kind of hand.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 506).
 
 ## 1.109.3 - 2026-12-29
 
