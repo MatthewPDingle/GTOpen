@@ -26,7 +26,11 @@
 //! The file is the heads-up net's container (`tools/datagen/leafnet_io.py`)
 //! with 517 inputs and 507 outputs; `tools/leafnet3/pool3.py` defines the
 //! layout, and [`LeafNet3::features`] builds the same numbers.
-use std::{cmp::Ordering, path::Path, sync::Arc};
+use std::{
+    cmp::Ordering,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use rayon::prelude::*;
 
@@ -227,7 +231,12 @@ impl LeafNet3 {
                     b,
                 });
             }
-            members.push(Member { mu, sd, layers });
+            members.push(Member {
+                mu,
+                sd,
+                layers,
+                strips: OnceLock::new(),
+            });
         }
         if values.next().is_some() {
             return Err("leaf net data has unexpected trailing values".into());
@@ -320,6 +329,7 @@ pub(crate) fn constant_net3(bias: &[f32]) -> LeafNet3 {
                     b: bias.to_vec(),
                 },
             ],
+            strips: OnceLock::new(),
         }],
     }
 }
@@ -840,6 +850,57 @@ mod tests {
                         .zip(got)
                         .all(|(a, b)| a.to_bits() == b.to_bits()),
                     "{path}"
+                );
+            }
+        }
+    }
+
+    /// What runs leaves out the weights below leafnet::SILENT, and says the
+    /// same to the bit as every weight in the file does.
+    #[test]
+    fn the_shipped_three_player_nets_run_as_the_plain_loops_over_every_weight() {
+        let mut k = 7u32;
+        let mut next = move || {
+            k = k.wrapping_mul(1664525).wrapping_add(1013904223);
+            (k >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for shipped in SHIPPED_NETS_3P {
+            let path = format!("cache/{}", shipped.file);
+            let bytes = std::fs::read(crate::files::shipped(&path)).unwrap();
+            let raw = LeafNet3::parse(&bytes).unwrap();
+            let net = LeafNet3::from_bytes(&bytes).unwrap();
+            let used: Vec<usize> = (net.members.iter()).map(Member::weights_used).collect();
+            let held: Vec<usize> = (raw.members.iter())
+                .map(|m| m.layers.iter().map(|l| l.w.len()).sum())
+                .collect();
+            assert!(
+                used.iter().zip(&held).all(|(u, h)| 3 * u < 2 * h),
+                "{path}: {used:?} of {held:?} weights"
+            );
+            for n in 0..60 {
+                let hole = 0.18 * (n % 6) as f32; // the share of hands a range leaves out
+                let mut range = || -> Vec<f32> {
+                    (0..NUM_CLASSES)
+                        .map(|_| if next() < hole { 0.0 } else { next() })
+                        .collect()
+                };
+                let (a, b, c) = (range(), range(), range());
+                let (pot, stack) = (1.5 + 90.0 * next() as f64, 0.5 + 190.0 * next() as f64);
+                let rake = if n % 3 == 0 { 0.0 } else { 0.05 };
+                let x = LeafNet3::features([&a, &b, &c], pot, stack, rake, 3.0, n % 4);
+                let mut want = vec![0f32; OUTPUTS3];
+                for m in &raw.members {
+                    let h = m.residual_plain(&x);
+                    want.iter_mut().zip(h).for_each(|(s, v)| *s += v);
+                }
+                let inv = 1.0 / raw.members.len() as f32;
+                want.iter_mut().for_each(|s| *s *= inv);
+                let got = net.correction(&x);
+                assert!(
+                    want.iter()
+                        .zip(got)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{path}, case {n}"
                 );
             }
         }
