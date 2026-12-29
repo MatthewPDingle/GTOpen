@@ -220,10 +220,7 @@ impl Span {
             hands,
             weights,
             same_combo: src.same_combo.clone(),
-            river: RiverTable {
-                root_street,
-                entries,
-            },
+            river: RiverTable::new(root_street, entries),
             suit_perms: perms.iter().map(|&k| src.suit_perms[k]).collect(),
             hand_perm: [0, 1].map(|p| perms.iter().map(|&k| src.hand_perm[p][k].clone()).collect()),
             icm,
