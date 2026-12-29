@@ -905,6 +905,9 @@ def run_prs(args):
                         login, job = m.group(1), int(m.group(2))
                         errs, summary = check_job(args.solve_cli, login, job, plain, args.sample,
                                                   JOB_FOLDERS[path.split("/", 1)[0]])
+                        if summary.get("older_pace"):
+                            print(f"   {path}: matched at the pace of older versions: "
+                                  + ", ".join(f"#{i}" for i in summary["older_pace"]))
                         jobs.append((login, "pool", summary.get("examples", 0), kinds_in(plain)))
                         versions.append(generator_of(plain))
                     errors += [f"{path}: {e}" for e in errs]
