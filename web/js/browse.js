@@ -1,7 +1,7 @@
 // Strategy browser: navigate the tree, render the 13x13 strategy matrix,
 // action frequencies, per-combo detail, EV and equity displays.
 
-import { cellInfo, cellCombos, comboIndex, cardToString, cardFromString,
+import { cellInfo, cellCombos, comboIndex, comboName, cardToString, cardFromString,
          rank, suit, RANKS, SUIT_GLYPH, SUITS } from './cards.js';
 import { api, toast } from './api.js';
 import { cleanName, cleanPositions, positionLabel, samePositions } from './positions.js';
@@ -16,6 +16,7 @@ import { rangeStats, compareRows } from './range_compare.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { liveNote, neverSolved, rereadDue, shownPct } from './live_solve.js';
 import { actionKeys, nextCard, otherCard, pressed, walkByKeys } from './line_keys.js';
+import { RunoutMap, runoutMapShows } from './hand_runouts.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -210,6 +211,7 @@ export class Browser {
     api.version().then(v => {
       this.serverLevel = v?.server_level ?? 0;
       if (this.view && this.multiway) this.renderActions();
+      if (this.view) this.renderHandsPanel(); // the RUNOUTS tab needs a server that has the map
     }).catch(() => {
       this.serverLevel = 0;
       if (this.view && this.multiway) this.renderActions();
@@ -241,6 +243,7 @@ export class Browser {
     this.selectedCell = null; // pinned by click
     this.hoverCell = null;    // transient mouse-over
     this.handsTab = 'hands';
+    this.runouts = new RunoutMap({ ask: api.handRunouts, go: path => this.navigate(path) });
     // Filters tab state (persists across navigation)
     this.filterMode = 'include';
     this.filterCats = new Set();  // made/draw/eq bucket keys
@@ -524,6 +527,18 @@ export class Browser {
         if (this.filterCats.has(k)) this.filterCats.delete(k);
         else this.filterCats.add(k);
         this.applyFilters();
+      });
+      // A combo of the pinned hand opens on every turn and river to come. On
+      // the press, as in the grid: the grid lets go of the focus then, the
+      // tiles are painted anew, and a click on the old ones never comes.
+      content.addEventListener('mousedown', e => {
+        const tile = e.button === 0 && e.target.closest?.('.hand-tile[data-combo]');
+        if (!tile || !this.runoutsShow()) return;
+        // a finger reads the numbers of a tile's blocks with a tap: only the hand's name leads on
+        if (this.finger && e.target.closest('[data-tip]') !== tile) return;
+        this.runouts.picked = tile.dataset.combo;
+        this.handsTab = 'runouts';
+        this.renderHandsPanel();
       });
       content.addEventListener('focusin', enter);
       // defer: during focusout the browser has not moved focus to the next
@@ -1376,6 +1391,7 @@ export class Browser {
     this._exploitHands = null;
     this._exploitGen++;
     this.dropWhy();
+    this.runouts?.drop();
     this.preflop = null; // build handler re-sets this after reset when applicable
     this.villainLocked = null; // player index whose postflop profile is locked in
     this.villainLockEvidence = null;
@@ -3676,10 +3692,14 @@ export class Browser {
     // It stays put while the panel holds the pointer/keyboard (mid-edit).
     const flip = !this.panelBusy && this.hoverCell
       && (this.handsTab === 'filters' || this.handsTab === 'blockers');
-    const eff = flip ? 'hands' : this.handsTab;
+    // RUNOUTS is over once the river is out: the hand's tiles, and the map again on the way back
+    const runouts = this.runoutsShow();
+    const eff = flip || (this.handsTab === 'runouts' && !runouts) ? 'hands' : this.handsTab;
     if (this.els.handsTabs) {
-      this.els.handsTabs.querySelectorAll('.htab').forEach(x =>
-        x.classList.toggle('active', x.dataset.v === eff));
+      this.els.handsTabs.querySelectorAll('.htab').forEach(x => {
+        x.classList.toggle('active', x.dataset.v === eff);
+        if (x.dataset.v === 'runouts') x.style.display = runouts ? '' : 'none';
+      });
     }
     const filtersOn = () => {
       const n = this.filterCats.size + this.filterSuits.size;
@@ -3703,6 +3723,11 @@ export class Browser {
     if (eff === 'compare') {
       label.textContent = filtersOn(); // so are its equity rows
       this.renderComparePanel(content);
+      return;
+    }
+    if (eff === 'runouts') {
+      label.textContent = ''; // its buttons name the hand
+      this.renderRunouts(content);
       return;
     }
     const ref = this.hoverCell || this.selectedCell;
@@ -3732,6 +3757,22 @@ export class Browser {
       content.innerHTML = this.summaryHtml(
         d.cand.filter(x => x[3]), d.isActor, d.colors, d.acts);
     }
+  }
+
+  /** RUNOUTS is there for a pinned hand, while a turn or a river can come. Not
+   *  with other sizes on screen: the map is of the loaded solve, and the line
+   *  belongs to another tree then. */
+  runoutsShow() { return !!this.selectedCell && !this.sizes && runoutMapShows(this.view, this.serverLevel); }
+
+  /** RUNOUTS: the pinned hand on every turn and river that can still come. */
+  renderRunouts(content) {
+    const v = this.view, { cand, minReach } = this.cellHandData(...this.selectedCell);
+    this.runouts.render(content, {
+      hand: cellInfo(...this.selectedCell).label, view: v, path: this.viewPath, player: this.player, actor: v.player,
+      street: v.node_type === 'chance' ? v.street - 1 : v.street, // a card node has the street it deals
+      combos: cand.filter(([h]) => h.reach > 0)
+        .map(([h, a, b]) => ({ name: comboName(a, b), faint: h.reach < minReach })),
+    });
   }
 
   // Shared by the HANDS tab and the grid-hover popup: gather a cell's
@@ -3920,7 +3961,12 @@ export class Browser {
     const meta_html = mini
       ? (heads ? `<span class="hl-head">${heads}</span>` : '')
       : `<span class="meta">${meta}</span>`;
-    return `<div class="hand-tile${dimmed ? ' fdim' : ''}"><div class="hth"><span>${name}</span>${meta_html}</div>${body}</div>`;
+    const combo = comboName(a, b);
+    const samePinned = !this.hoverCell
+      || (this.selectedCell && this.hoverCell[0] === this.selectedCell[0] && this.hoverCell[1] === this.selectedCell[1]);
+    const map = !mini && samePinned && h.reach > 0 && this.runoutsShow?.()
+      ? ` data-combo="${combo}" data-tip="Click to see this hand on every turn and river that can still come."` : '';
+    return `<div class="hand-tile${dimmed ? ' fdim' : ''}${!mini && this.runouts?.picked === combo ? ' picked' : ''}"${map}><div class="hth"><span>${name}</span>${meta_html}</div>${body}</div>`;
   }
 
   // ----- Filters tab -----
