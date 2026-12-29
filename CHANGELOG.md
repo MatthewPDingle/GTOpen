@@ -6,6 +6,8 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
 
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
+
 ## 1.114.0 - 2026-12-29
 
 - Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.

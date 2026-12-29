@@ -228,5 +228,17 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
   await put.applySpotToSetup(two(['aa', 'kk']));
   await put.applySpotToSetup({ ranges: ['aa', 'kk', 'qq'] });
   assert.deepEqual([0, 1, 2, 3, 4].map(i => editor.textFor(i)), ['aa', 'kk', 'aa', 'kk', 'qq']);
+  const at = app.indexOf('const rangesReady = '), begin = app.slice(at, app.indexOf('\n})();', at) + 6);
+  for (const [bad, sizes] of [[[2], '2'], [[3], '3'], [[2, 3], '2 and 3']]) {
+    const errors = [];
+    Object.assign(page, { setupPlayers: 2, lastSpot: two(['aa', bad.includes(2) ? '??' : 'kk']),
+      lastSpot3: { ranges: ['aa', 'kk', bad.includes(3) ? '??' : 'qq'] }, reportError: (e, _, what) => errors.push(what) });
+    page.selectRangeTab(1);
+    await new Function('page', `with (page) { ${part('async function putRanges')} ${begin} return rangesReady; }`)(scope);
+    assert.deepEqual([0, 1].map(i => editor.textFor(i)), bad.includes(2) ? ['', ''] : ['aa', 'kk']);
+    assert.deepEqual([2, 3, 4].map(i => editor.textFor(i)), bad.includes(3) ? ['', '', ''] : ['aa', 'kk', 'qq']);
+    assert.deepEqual(errors, [`Could not restore the ranges for ${sizes} players`]);
+    assert.deepEqual([lit, editor.player], [1, 1]);
+  }
 }
 console.log('open in browse: ok');
