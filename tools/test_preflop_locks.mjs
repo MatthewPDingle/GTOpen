@@ -185,10 +185,24 @@ test('click, arrow keys and Space pick suited and offsuit hands, Esc clears', t 
   pick(0);
   assert.equal(cells[0].attrs['aria-pressed'], 'false');
   pick(0);
-  grid.fire('keydown',{ target:cells[0], key:'ArrowRight' });
-  assert.equal(doc.activeElement,cells[1]);
-  grid.fire('keydown',{ target:cells[13], key:'ArrowLeft' });
-  assert.equal(doc.activeElement,cells[13]);
+  // After a click there is no ring, and the arrows left and right go along the line (line_keys.js).
+  cells[0].focus();
+  let taken = false;
+  const arrow = (cell, key) => grid.fire('keydown',{ target:cell, key, preventDefault() { taken = true; } });
+  arrow(cells[0],'ArrowRight');
+  assert.ok(doc.activeElement === cells[0] && !taken);
+  assert.ok(!grid.classList.contains('keys'));
+  // With the keyboard on the chart they move from hand to hand.
+  grid.fire('keyup',{ target:cells[0], key:'Tab' });
+  arrow(cells[0],'ArrowRight');
+  assert.ok(doc.activeElement === cells[1] && taken);
+  arrow(cells[13],'ArrowLeft');
+  assert.ok(doc.activeElement === cells[13]);
+  grid.fire('pointerdown',{ target:cells[0] });
+  assert.ok(!grid.classList.contains('keys'));
+  arrow(cells[0],'ArrowDown');
+  assert.ok(doc.activeElement === cells[13] && grid.classList.contains('keys'));
+  grid.fire('pointercancel');
   grid.fire('keydown',{ target:cells[1], key:' ' });
   grid.fire('keydown',{ target:cells[13], key:'Enter' });
   assert.match(panel.textContent,/AA, AKs, AKo/);
@@ -393,7 +407,7 @@ test('chips, stale banner and strip differences follow the edit through re-solve
 });
 
 test('shortcut scope leaves text editing, hidden tabs and unavailable history alone', t => {
-  const { doc, tab, ctx, draw, calls } = tree(t);
+  const { doc, tab, draw, calls } = tree(t);
   const keys = { key:'z', ctrlKey:true };
   doc.fire('keydown',keys);
   draw({ ...bb(), publication:{...stamp, can_undo:true, can_redo:true} },[lock]);
@@ -401,15 +415,14 @@ test('shortcut scope leaves text editing, hidden tabs and unavailable history al
   const manager = new El('dialog'), close = new El('button');
   manager.append(close);
   tab.append(manager);
-  for (const key of ['z', 'y', 'Backspace']) doc.fire('keydown',{...keys, key, target:close});
+  for (const key of ['z', 'y']) doc.fire('keydown',{...keys, key, target:close});
   tab.classList.remove('active');
   doc.fire('keydown',keys);
   tab.classList.add('active');
   assert.deepEqual(calls,[]);
-  doc.fire('keydown',{key:'Backspace'});
-  assert.deepEqual(calls.pop(),['jump',ctx.path.slice(0,-1)]);
   let prevented = false;
-  doc.fire('keydown',{...keys,shiftKey:true, preventDefault() { prevented = true; }});
+  // (with Russian letters on, too)
+  doc.fire('keydown',{...keys,key:'я',code:'KeyZ',shiftKey:true, preventDefault() { prevented = true; }});
   assert.ok(prevented);
   assert.deepEqual(calls,[['redo','game.3']]);
 });
@@ -1068,4 +1081,199 @@ test('M-R3-1: Trust slider mid-drag cancels cleanly when HERO/revision changes e
   assert.equal(writes.filter(([r]) => r === 'trust').length, 0, 'stale Trust drag must not apply to new HERO');
   assert.equal(els.trust.querySelector('input').value, '100');
   assert.deepEqual(errors, ['409 — The preflop game changed.']);
+});
+
+// The keys that walk the line (web/js/line_keys.js), on the page as it is.
+const LONG = 5; // decisions before the flop in the game below, SB and BB in turn
+function longLine(path, publication) {
+  const kind = d => d < LONG ? 'action' : 'pot_share';
+  const step = d => ({ kind:kind(d), actor:d % 2, actor_pos:['SB','BB'][d % 2], chosen:path[d] ?? null, pot:1.5 + d,
+    actions: d < LONG ? [{kind:'fold',label:'Fold',freq:.2}, {kind:'call',label:'Call 1 bb',to:1,freq:.3}, {kind:'raise',label:'Raise 2.5',to:2.5,freq:.2},
+      {kind:'raise',label:'Raise 4',to:4,freq:.2}, {kind:'jam',label:'All-in 25',to:25,freq:.1}] : [] });
+  const v = step(path.length);
+  return {...v, positions:['SB','BB'], live:[true,true], invested:[.5,1], reach_prob:1, reach:Array(169).fill(1),
+    strategy:v.actions.flatMap(a => Array(169).fill(a.freq)), publication, history:Array.from({length:path.length + 1}, (_, d) => step(d))};
+}
+/** A key pressed anywhere on the page: whether the page took it. */
+function press(key, more = {}) {
+  let taken = false;
+  document.body.fire('keydown',{ key, code:'', target:document.body, preventDefault() { taken = this.defaultPrevented = true; }, ...more });
+  return taken;
+}
+/** What the strip shows: the actions taken on the line, and which box is the one on screen. */
+const strip = els => {
+  const boxes = els.ribbon.querySelectorAll('.hist-seg');
+  return [boxes.map(b => b.querySelectorAll('.hist-chip').findIndex(c => c.classList.contains('taken'))).join(' '),
+    boxes.findIndex(b => b.classList.contains('current'))];
+};
+const shows = (els, line, at) => until(`${line} at ${at}`, () => { const [l, a] = strip(els); return l === line && a === at; });
+
+test('the keys of Practice walk the line, one step each', async t => {
+  const asked = [];
+  let hold = null, release;
+  const holds = () => { hold = new Promise(done => { release = () => { hold = null; done(); }; }); };
+  const {els, page, errors, writes, adopted} = await lab(t, async ({route, data, game, ok}) => {
+    if (route !== 'node') return undefined;
+    asked.push(data.path.join(' '));
+    await hold;
+    return ok(longLine(data.path, game.meta));
+  });
+  await adopted();
+  const tips = () => els.ribbon.querySelectorAll('.hist-seg').map(b => b.querySelectorAll('.hist-chip')
+    .map(c => c.dataset.tip?.match(/Its key is (.)\./)?.[1] || '-').join(''));
+  assert.deepEqual(tips(), ['FC12A']);
+  press('1'); await shows(els, '2 -1', 1);
+  press('c'); await shows(els, '2 1 -1', 2);
+  assert.deepEqual(tips(), ['-----', '-----', 'FC12A'], 'only the decision on screen says them');
+  press('a'); await shows(els, '2 1 4 -1', 3);
+  assert.equal(press('r'), false, 'there are two raises here, so none is R');
+  assert.equal(press('+'), false, 'no card comes before the flop');
+
+  // Backspace has one place on this page: one press is one step
+  press('Backspace'); await shows(els, '2 1 4 -1', 2);
+  press('ArrowLeft'); await shows(els, '2 1 4 -1', 1);
+  press('ArrowRight'); await shows(els, '2 1 4 -1', 2);
+  press('ArrowLeft'); await shows(els, '2 1 4 -1', 1);
+  press('c'); await shows(els, '2 1 4 -1', 2); // on the line already: it stays
+  press('f'); await shows(els, '2 1 0 -1', 3); // another action: the line goes on from there
+
+  // two keys at once: the second means the next decision, and a new publication in between takes none of them away
+  holds();
+  asked.length = 0;
+  press('c'); press('c');
+  assert.deepEqual(asked, ['2 1 0 1']);
+  const again = page.refresh();
+  assert.deepEqual(asked, ['2 1 0 1', '2 1 0 1']);
+  release();
+  await again;
+  await until('the end of the line', () => strip(els)[1] === 5);
+  assert.deepEqual([strip(els)[0].split(' ').slice(0, 5).join(' '), asked.at(-1), asked.length], ['2 1 0 1 1', '2 1 0 1 1', 3]);
+  assert.equal(press('c'), false, 'the flop');
+  // steps along the line do not wait
+  holds();
+  for (let i = 0; i < 3; i++) press('Backspace');
+  release();
+  await until('three back', () => strip(els)[1] === 2);
+  assert.ok(!els.lockPanel.inert);
+
+  // a window over the page, or a box that is typed in, has the keys
+  const manager = document.querySelector('dialog');
+  manager.setAttribute('open','');
+  assert.ok(!press('c') && !press('Backspace'));
+  manager.removeAttribute('open');
+  assert.ok(!press('c',{ target:els.stack }));
+  // another tab
+  document.getElementById('view-preflop').classList.add('hidden');
+  assert.equal(press('c'), false);
+  document.getElementById('view-preflop').classList.remove('hidden');
+  await wait(10);
+  assert.equal(strip(els)[1], 2);
+  assert.deepEqual([errors, writes], [[], []]);
+});
+
+test('keys that wait for a decision are dropped with its game, and when it cannot be read', async t => {
+  let hold = null, release, fail = false, gone = false;
+  const holds = () => { hold = new Promise(done => { release = () => { hold = null; done(); }; }); };
+  const {els, game, errors, adopted, load} = await lab(t, async ({route, data, game, ok}) => {
+    if (route === 'load' && gone) return reply(500,'the file is gone');
+    if (route !== 'node') return undefined;
+    const failed = fail;
+    await hold;
+    return failed ? reply(503,'temporarily unavailable') : ok(longLine(data.path, game.meta));
+  });
+  await adopted();
+  // the read fails: what was pressed for the decision after it means nothing
+  fail = true;
+  holds();
+  press('c'); press('1');
+  release();
+  await until('a way to try again', () => els.nodeTitle.querySelector('button'));
+  assert.equal(press('c'), false, 'no decision is on screen');
+  fail = false;
+  await els.nodeTitle.querySelector('button').click();
+  await shows(els, '1 -1', 1);
+  assert.match(errors.splice(0).join(), /temporarily unavailable/);
+  // another game is asked for: the keys meant the one before, also when it stays because the other cannot be read
+  game.yes = true;
+  holds();
+  press('c'); press('c');
+  gone = true;
+  await load();
+  gone = false;
+  release();
+  await shows(els, '1 1 -1', 2);
+  await wait(30);
+  assert.deepEqual(strip(els), ['1 1 -1', 2]);
+  assert.match(errors.splice(0).join(), /the file is gone/);
+  holds();
+  press('c'); press('c');
+  const loading = load();
+  release();
+  await loading;
+  await until('the new game', () => strip(els)[1] === 0 && !els.lockPanel.inert);
+  await wait(30);
+  assert.deepEqual(strip(els), ['-1', 0]);
+});
+
+test('a key pressed while a lock is being set waits for the new numbers', async t => {
+  let release;
+  const {els, button, adopted} = await lab(t, async ({route, data, game, ok}) => {
+    if (route === 'node') return ok(longLine(data.path, game.meta));
+    if (route !== 'lock') return undefined;
+    await new Promise(done => { release = done; });
+    game.meta = {...game.meta, revision:game.meta.revision + 1};
+    return ok({changed:true, locks:game.locks, lock_state:game.meta});
+  });
+  await adopted();
+  const setting = button('LOCK RANGE').click();
+  await until('the lock is on its way', () => !!release);
+  press('1'); press('c');
+  assert.deepEqual(strip(els), ['-1', 0]);
+  release();
+  await setting;
+  await shows(els, '2 1 -1', 2);
+});
+
+test('in the ready-made charts the keys pass the seats that fold by themselves', async t => {
+  // six seats; after a raise of the first the next two have no chart
+  const SIX = ['UTG','HJ','CO','BTN','SB','BB'];
+  let first = false; // the first seat has none either
+  const chart = ({path, extend}) => {
+    path = [...path];
+    const forced = d => (first && d === 0) || (path[0] === 1 && (d === 1 || d === 2));
+    while (extend && forced(path.length)) path.push(0);
+    const step = d => ({ kind:'action', actor_pos:SIX[d], pot:1.5 + d, chosen:path[d] ?? null, strategy_note:null, forced:forced(d),
+      actions:[{kind:'fold',label:'Fold',freq:.5}, ...(forced(d) ? [] : [{kind:'raise',label:'Raise 2.5 bb',to:2.5,freq:.5}])] });
+    const v = step(path.length);
+    return {...v, path, actor:path.length, positions:SIX, posts:[0,0,0,0,.5,1], invested:[0,0,0,0,.5,1], live:SIX.map(() => true),
+      reach:Array(169).fill(1), strategy:v.actions.flatMap(a => Array(169).fill(a.freq)), note:null, chart:null, exportable:false, spr:null,
+      game:{label:'Reg', variant_label:'2.5', depth:100}, history:Array.from({length:path.length + 1}, (_, d) => step(d))};
+  };
+  const {els, adopted} = await lab(t, ({route, url, data, ok}) => {
+    if (route === 'rangelab') return ok({total:1, dirs:[], games:[{tag:'reg', label:'Reg', players:6, variants:[{key:'v', label:'v', open_bb:2.5, depths:[100]}]}]});
+    if (route === 'node' && url.includes('rangelab')) return ok(chart(data));
+  });
+  await adopted();
+  els.source.value = 'canonical';
+  await els.source.fire('change');
+  await shows(els, '-1', 0);
+  press('r');
+  await shows(els, '1 0 0 -1', 3);
+  press('ArrowLeft'); await shows(els, '1 0 0 -1', 0);
+  press('ArrowRight'); await shows(els, '1 0 0 -1', 3);
+  press('Backspace'); await shows(els, '1 0 0 -1', 0);
+  press('r'); await shows(els, '1 0 0 -1', 3); // on the line already
+  press('f'); await shows(els, '1 0 0 0 -1', 4);
+  // looking at such a seat after a click: it has no key of its own, and the next decision is one step on
+  await els.ribbon.querySelectorAll('.hist-seg')[1].click();
+  await shows(els, '1 0 0 0 -1', 1);
+  assert.doesNotMatch(els.ribbon.querySelectorAll('.hist-seg')[1].querySelector('.hist-chip').dataset.tip, /Its key/);
+  press('ArrowRight'); await shows(els, '1 0 0 0 -1', 3);
+  // nothing to go back to
+  first = true;
+  els.canonDepth.value = '100';
+  await els.canonDepth.fire('change');
+  await shows(els, '0 -1', 1);
+  assert.equal(press('ArrowLeft'), false);
+  assert.deepEqual(strip(els), ['0 -1', 1]);
 });

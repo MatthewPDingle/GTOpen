@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.93.0 - 2026-12-29
+## 1.94.0 - 2026-12-29
 
 - Reports: New report warns you before you start when some of the flops are too big for your graphics card. The processor solves those, which takes many times longer, and until now nothing told you.
 - The line on the form says how many of the flops. Hover it for how much memory they need, how much there is and what would help. RUN REPORT says it too and asks whether to run it anyway. When a game, another program or a solve of GTOpen's holds the memory, it says that as well.
@@ -10,6 +10,17 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Nothing changes for a report that fits, or without an NVIDIA card. Solving is as fast as before.
 - On a phone or in a narrow window, what did not fit beside the New report form lay under the open report: the library, and with "Find the best bet size" ticked RUN REPORT and STOP too. Now all of it can be reached.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 439).
+
+## 1.93.0 - 2026-12-29
+
+- Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
+- Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
+- Browse: another turn or river card picked with the mouse keeps the line behind it as well. The line used to end there.
+- After a click on a hand in the grid, ← and → now go along the line. To move from hand to hand, press ↑ or ↓ first: the hand gets a ring, and while it has one, all four arrows move there.
+- The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
+- Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
+- Browse: the FILTER tag on an action you picked no longer covers its name.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
 
 ## 1.92.0 - 2026-12-29
 
