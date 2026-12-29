@@ -9,7 +9,10 @@ def show(name):
     print(f"PICTURE {name} {base64.b64encode(to.read_bytes()).decode()}", flush=True)
 
 def sh(*a):
-    r = subprocess.run(a, capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return print("$", *a[:3], "-> too slow", flush=True)
     print("$", *a[:3], "->", r.returncode, r.stdout.strip()[:600], r.stderr.strip()[:600], flush=True)
 
 def wd(method, path, body=None):
@@ -19,15 +22,16 @@ def wd(method, path, body=None):
     except urllib.error.HTTPError as e:
         print("wd", path, e.read().decode()[:600]); return None
 
-tabs = 'tell application "Safari" to get {URL, name} of every tab of every window'
 sh("hdiutil", "attach", OUT / "GTOpen.dmg", "-nobrowse")
 sh("ditto", "/Volumes/GTOpen/GTOpen.app", "/Applications/GTOpen.app")
 sh("open", "/Applications/GTOpen.app"); time.sleep(20)
-sh("curl", "-sI", "http://127.0.0.1:3737/")
-sh("osascript", "-e", tabs); show("first")
-sh("open", "/Applications/GTOpen.app"); time.sleep(8)
-sh("osascript", "-e", tabs); show("second")
-sh("osascript", "-e", 'tell application "GTOpen" to activate'); time.sleep(3); show("front")
+show("first")
+sh("pkill", "Safari"); time.sleep(3)
+sh("pgrep", "-l", "Safari$")
+sh("open", "/Applications/GTOpen.app"); time.sleep(12)
+sh("pgrep", "-l", "Safari$"); show("second")
+sh("open", "-a", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", "http://127.0.0.1:3737/"); time.sleep(12); show("chrome")
+sh("pkill", "Safari")
 sh("sudo", "safaridriver", "--enable")
 d = subprocess.Popen(["safaridriver", "-p", "4444"]); time.sleep(3)
 s = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
@@ -38,8 +42,8 @@ if s:
     print("TEXT", wd("POST", p + "/execute/sync", {"script": "return JSON.stringify({t:document.title,b:document.body.innerText.slice(0,500),v:navigator.userAgent,ver:document.getElementById('app-version').innerText})", "args": []}))
     pic = wd("GET", p + "/screenshot")
     if pic: print("PICTURE driver", pic)
+    show("driverscreen")
     wd("DELETE", p)
 d.terminate()
-sh("tail", "-5", str(Path.home() / "Library/Application Support/GTOpen/logs/gtopen.log"))
 sh("osascript", "-e", 'tell application "GTOpen" to quit'); time.sleep(3); show("quit")
-sh("pgrep", "-fl", "gto-server")
+sh("pgrep", "-fl", "GTOpen")
