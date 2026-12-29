@@ -258,8 +258,8 @@ const TAKEN_OVER: &str = "Another window asked for something else, so this ended
 const REPLACED: &str = "Something else was asked for, or the solve has changed.";
 const GONE: &str = "These sizes are gone: the solve has changed, or others were compared since.";
 
-/// MB of memory a branch may take now, beside everything that is loaded.
-fn room_mb(in_use_mb: f64) -> f64 {
+/// MB of memory a solve may take now, beside everything that is loaded.
+pub(crate) fn room_mb(in_use_mb: f64) -> f64 {
     let cap = crate::mem_cap_beside_mb();
     if crate::mem_cap_is_manual() {
         (cap - in_use_mb).max(0.0)
@@ -436,7 +436,7 @@ fn begin(
         };
         let work = std::panic::AssertUnwindSafe(|| {
             if wanted {
-                app.share.stand_down();
+                share::make_way(&app);
             }
             run(&app.resize, id, &going, &branch, &menus, held)
         });

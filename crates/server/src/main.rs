@@ -39,6 +39,7 @@ mod other_sites;
 mod page_files;
 mod pipeline;
 mod practice;
+mod practice_flops;
 mod preflop_locks;
 use preflop_locks::*;
 mod preflop_saved;
@@ -283,6 +284,8 @@ struct AppState {
     resize: resize::ResizeState,
     /// My Hands: the run that checks played hands against their flop solves.
     hands: hands::HandsState,
+    /// Practice on a new flop every hand: the round and its solved flops.
+    flops: practice_flops::FlopsState,
     /// SHARE SOLVES: the opt-in gift of studied flops to the public pool.
     share: share::ShareState,
 }
@@ -1242,8 +1245,8 @@ fn mem_cap_is_manual() -> bool {
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
 /// before the old session is dropped, so the dynamic memory cap gets this
 /// credited back (dropping the session frees it before the new arena is
-/// allocated), and what Browse's other bet sizes hold, which goes with it. See
-/// `credit_mb`. Less what the open Preflop Lab game takes, where the cap does
+/// allocated), and what Browse's other bet sizes and a practice round's flops
+/// hold, which goes with it. See `credit_mb`. Less what the open Preflop Lab game takes, where the cap does
 /// not say so by itself (`lab_game_mb`).
 fn old_arena_credit_mb(state: &AppState) -> f64 {
     let old = lock_unpoisoned(&state.status)
@@ -1251,7 +1254,7 @@ fn old_arena_credit_mb(state: &AppState) -> f64 {
         .as_ref()
         .map(|t| t.arena_mb)
         .unwrap_or(0.0);
-    credit_mb(old + state.resize.held_mb()) - lab_game_mb(state)
+    credit_mb(old + state.resize.held_mb() + state.flops.held_mb()) - lab_game_mb(state)
 }
 
 /// What an open Preflop Lab game takes from the memory cap: it stays when a
@@ -1340,6 +1343,18 @@ const TREE_BYTES_PER_NODE: f64 = 100.0;
 /// happens first. Teardown, allocation and installation run in one blocking
 /// task, even if the request is cancelled while waiting for the old worker.
 async fn replace_postflop<T: Send + 'static>(
+    app: Arc<AppState>,
+    install: impl FnOnce(&Arc<AppState>, Option<Session>) -> Result<T, String> + Send + 'static,
+) -> Result<Json<T>, ApiError> {
+    replace_postflop_beside(app, |app, old| {
+        app.flops.forget();
+        install(app, old)
+    })
+    .await
+}
+
+/// `replace_postflop`, for a flop of a practice round: the round goes on.
+async fn replace_postflop_beside<T: Send + 'static>(
     app: Arc<AppState>,
     install: impl FnOnce(&Arc<AppState>, Option<Session>) -> Result<T, String> + Send + 'static,
 ) -> Result<Json<T>, ApiError> {
@@ -1488,7 +1503,7 @@ async fn start_solve(
     }
     start_solve_launch(&state, req)?;
     let app = state.clone();
-    let _ = tokio::task::spawn_blocking(move || app.share.stand_down()).await;
+    let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -1646,7 +1661,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         // "running" forever and every later /api/solve would 409 until a
         // rebuild. Catch it, record it, and always leave a resolvable state.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            app.share.stand_down();
+            share::make_way(&app);
             // Per-run iteration budget: the solver's counter is CUMULATIVE
             // (it survives stop/resume and save/load — DCFR discounting
             // needs it), so this run measures itself against max_iterations
@@ -2943,7 +2958,7 @@ async fn pf_solve(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     pf_solve_start(&state, req)?;
     let app = state.clone();
-    let _ = tokio::task::spawn_blocking(move || app.share.stand_down()).await;
+    let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -3002,7 +3017,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
         // instant too: even a panicked worker's last act is setting a
         // non-"running" state.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            app.share.stand_down();
+            share::make_way(&app);
             let max = req.iterations.max(1);
             let mut done = 0u32;
             // cooperative stop: the CPU traversal polls this at its fan-out
@@ -4803,7 +4818,7 @@ fn claim_report_with_variants(
         ..Default::default()
     };
     drop(r);
-    state.share.stand_down();
+    share::make_way(state);
     Ok(())
 }
 
@@ -7429,40 +7444,55 @@ async fn load_solve(
     replace_postflop(state, move |app, old| {
         drop(old);
         let mut solver = Solver::load_with_storage(&path_str, storage)?;
-        let positions = clean_positions(solver.positions.clone());
-        solver.positions = positions.clone();
-        let spot = &solver.spot;
-        let info = tree_info(spot, solver.arena_bytes() as f64 / 1e6);
-        let iteration = solver.iteration;
-        let trust = solver.trust();
-        let spot_pot = spot.tree.config.starting_pot;
+        solver.positions = clean_positions(solver.positions.take());
+        Ok(install_solved(
+            app,
+            Arc::new(Mutex::new(solver)),
+            exploit_pct,
+        ))
+    })
+    .await
+}
+
+/// Make a finished solve the open spot. `exploit_pct`: its accuracy (% of the
+/// pot), if it is known.
+fn install_solved(
+    app: &Arc<AppState>,
+    solver: Arc<Mutex<Solver>>,
+    exploit_pct: Option<f64>,
+) -> TreeInfo {
+    let (info, status) = {
+        let s = lock_unpoisoned(&solver);
+        let spot = &s.spot;
+        let info = tree_info(spot, s.arena_bytes() as f64 / 1e6);
         let mut spot_request = spot_request_from_config(&spot.config);
         if let Some(req) = spot_request.as_mut() {
-            req.positions = positions;
+            req.positions = s.positions.clone();
         }
-        let session = Session {
-            solver: Arc::new(Mutex::new(solver)),
-            stop: Arc::new(AtomicBool::new(false)),
-            worker: None,
-            lock_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        };
+        let pct = exploit_pct.unwrap_or(0.0);
         let status = StatusInfo {
             state: "done".to_string(),
-            iteration,
-            exploit_pct: exploit_pct.unwrap_or(0.0),
-            exploit_chips: exploit_pct.unwrap_or(0.0) / 100.0 * spot_pot,
-            history: (exploit_pct.map(|pct| HistoryPoint::now(iteration, pct)))
+            iteration: s.iteration,
+            exploit_pct: pct,
+            exploit_chips: pct / 100.0 * spot.tree.config.starting_pot,
+            history: (exploit_pct.map(|pct| HistoryPoint::now(s.iteration, pct)))
                 .into_iter()
                 .collect(),
             tree: Some(info.clone()),
             spot_request,
-            trust,
+            trust: s.trust(),
             ..Default::default()
         };
-        install_session(app, session, status);
-        Ok(info)
-    })
-    .await
+        (info, status)
+    };
+    let session = Session {
+        solver,
+        stop: Arc::new(AtomicBool::new(false)),
+        worker: None,
+        lock_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+    };
+    install_session(app, session, status);
+    info
 }
 
 fn sizes_to_string(sizes: &[solver::tree::BetSize]) -> String {
@@ -7683,6 +7713,7 @@ async fn main() {
         report_queue: Default::default(),
         why: Default::default(),
         resize: Default::default(),
+        flops: Default::default(),
         hands: Default::default(),
         share: Default::default(),
     });
@@ -7761,6 +7792,10 @@ async fn main() {
         .route("/api/practice/act", post(practice::act))
         .route("/api/practice/why", post(practice::why))
         .route("/api/practice/preflop", post(practice::preflop))
+        .route("/api/practice/lines", get(practice::lines))
+        .route("/api/practice/flops", post(practice_flops::start))
+        .route("/api/practice/flops/end", post(practice_flops::end))
+        .route("/api/practice/flops/open", post(practice_flops::open))
         .route("/api/hands", get(hands::list))
         .route("/api/hands/get", post(hands::get))
         // A session of a few thousand hands, each flop with its two ranges,

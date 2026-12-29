@@ -27,7 +27,7 @@ const gone = name => `"${name}" is not there any more`;
     api: { saves: async () => disk, load: async (name, players) => { asked.push([name, players]); throw new Error(fails); } },
     reportError: (e, again) => { told.push(e.message); retry = again; },
   };
-  const { refreshSaves, loadSolve } = new Function('page', `with (page) { ${part('let savedSolves')} ${part('async function whileBusy')} ${part('async function loadSolve')} ${part('async function loadPicked')} return { refreshSaves, loadSolve }; }`)(page);
+  const { refreshSaves, loadSolve } = new Function('page', `with (page) { ${part('let savedSolves')} ${part('async function whileBusy')} ${part('async function loadSolve')} ${part('async function whileOpening')} ${part('async function loadPicked')} ${part('async function mayGo')} ${part('async function showOpened')} return { refreshSaves, loadSolve }; }`)(page);
   await refreshSaves();
   const list = () => select.options.map(o => o.textContent).slice(1);
   assert.deepEqual(list(), ['a', 'b', 'a · 3 players']);

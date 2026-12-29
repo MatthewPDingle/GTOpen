@@ -2,13 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.105.0 - 2026-12-29
+## 1.106.0 - 2026-12-29
 
 - GTOpen can be installed. There is one file to download for Windows and one for Mac, and nothing else is needed: no Rust, no Git, no waiting for a build. On Windows it solves on your NVIDIA card with nothing to set up.
 - There is a new version to download every week. The top bar says so when it is there. Your saves are in a folder of your own, which an update does not touch.
 - The installed app runs as an icon beside the clock (Windows) or in the Dock (Mac), with a menu to open GTOpen, to open the folder with your saves and to quit.
 - If you built GTOpen yourself, nothing changes: you go on getting every feature as soon as it is there.
 - With an NVIDIA driver that is too old GTOpen says so in plain words, and which one to get.
+
+## 1.105.0 - 2026-12-29
+
+- Practice: a new flop for every hand. The box "After the flop" (before: "The solve you have open") now has two more choices. "The flop": ALWAYS NEW, or the flop you have open. "The line": the spot you have open, or any line of the game in the Preflop Lab that two players take to the flop, such as "BB 3-bets, BTN calls", the most common first.
+- GTOpen solves the next flop while you play the hand before, so only the first one takes a moment. Without a graphics card a flop can take minutes: you then play more hands on the same flop, and the line under the title says when the next one is ready. The bet sizes are the ones in Setup.
+- A hand of a Preflop Lab line shows the whole table and how it came to the flop. At the end HOW IT WENT also says on which kind of flop most of your loss was, when there is one.
+- SHOW IN BROWSE opens the flop of the hand. The flops of a round are not saved: they go when the round ends, when you open another spot, or when you have not played for 20 minutes. Any solve you start comes first.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.104.0 - 2026-12-29
 

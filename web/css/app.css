@@ -3689,6 +3689,8 @@ button.lh-step:hover { border-color: var(--accent); }
 .pr-dots i.ok { background: #5ca75f; } .pr-dots i.sm { background: #e0b84a; } .pr-dots i.bg { background: #e05548; }
 .pr-dots i.on { outline: 2px solid var(--ink); outline-offset: 2px; }
 .pr-blank { min-height: 300px; display: grid; place-content: center; justify-items: center; gap: 12px; font-size: 13px; text-align: center; }
+.pr-bar { width: 260px; max-width: 70vw; height: 6px; border-radius: 3px; background: #0c0c0c; overflow: hidden; }
+.pr-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s linear; }
 .pr-play { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 470px), 1fr)); gap: 0 18px; align-items: start; }
 .pr-play .pr-table { grid-column: 1; grid-row: 1; }
 .pr-dock { grid-column: 1; grid-row: 2; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 4px; }
