@@ -106,7 +106,11 @@ const grid = at('<div class="cell" role="button"><i></i></div><div class="cell" 
 const [kjo, a5s] = grid.children, out = new El('div');
 kjo.dataset.tip = 'KJo — 60% of combos still in range\nFold  10.0%\nRaise 2.5 bb  90.0%';
 a5s.dataset.tip = 'A5s\nFold  0.0%\nRaise 2.5 bb  100.0%';
+let redrawn; // what a browser does when the tip of the hand on the line changes
+const Watch = globalThis.MutationObserver;
+globalThis.MutationObserver = class { constructor(fn) { this.fn = fn; } observe(cell) { redrawn = () => { if (cell) this.fn(); }; } disconnect() { redrawn = () => {}; } };
 const hand = createHandLine(grid);
+globalThis.MutationObserver = Watch;
 const touch = async on => { await on.fire('pointerdown', { pointerType: 'touch' }); await on.click(); };
 await touch(kjo); // no chart yet
 hand.show(out, '0', 'Showing <b>BTN</b>.');
@@ -120,8 +124,14 @@ assert.equal(out.textContent, 'A5s · Fold\u00a00.0% · Raise 2.5 bb\u00a0100.0%
 a5s.dataset.tip = 'A5s\nFold  25.0%\nRaise 2.5 bb  75.0%';
 hand.show(out, '0', 'Showing <b>BTN</b>.');
 assert.equal(out.textContent, 'A5s · Fold\u00a025.0% · Raise 2.5 bb\u00a075.0%');
+// EV above the chart: the hand's tip changes, and the line with it
+a5s.dataset.tip = 'A5s: +0.31 bb\nFold: 0.00 bb  (25.0%)\nRaise 2.5 bb: +0.42 bb  (75.0%)';
+redrawn();
+assert.equal(out.textContent, 'A5s: +0.31 bb · Fold: 0.00 bb\u00a0(25.0%) · Raise 2.5 bb: +0.42 bb\u00a0(75.0%)');
 // another decision: its own words, and so when the first one is open again
 hand.show(out, '0/1', 'Showing <b>SB</b>.');
+assert.equal(out.textContent, 'Showing SB.');
+redrawn();
 assert.equal(out.textContent, 'Showing SB.');
 assert.equal(out.classList.contains('numbers'), false);
 hand.show(out, '0', 'Showing <b>BTN</b>.');

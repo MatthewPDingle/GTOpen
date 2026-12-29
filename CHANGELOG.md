@@ -11,9 +11,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - WHY's words in the grid are no longer cut off in a small window. Where a cell has no room for "eq. denial" it says "denial", and with less room nothing.
 - Tips open on a tap: the "?" buttons, and numbers, words and column names with a tip. The next touch closes them. Until now a phone could not open most of them.
 - Browse on a phone: tap a hand for its combos, and tap it again to close them. With the lock box open a tap only picks the hand.
-- Preflop Lab on a phone: where a tap picks a hand for a lock, no tip lies over the chart. The line under the chart shows the exact numbers of the hand you tapped.
+- Preflop Lab on a phone: where a tap picks a hand for a lock, no tip lies over the chart. The line under the chart shows the exact numbers of the hand you tapped. With EV pressed it shows the EVs.
 - Windows wider than 1,500 px look as before.
-- Refresh the page to get this.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 448).
 
 ## 1.93.0 - 2026-12-29
 
