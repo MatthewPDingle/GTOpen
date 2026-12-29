@@ -8,6 +8,51 @@ fn request() -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn separate_four_bet_editor_range_and_legacy_fallback() {
+    let mut value = request();
+    value["bucket"] = serde_json::json!(4);
+    value["vs_4bet"] = serde_json::json!(true);
+    for key in ["reraise", "vs_4bet"] {
+        if key == "vs_4bet" {
+            value["profile"]["response"] =
+                serde_json::json!({"vs_4bet":value["profile"]["buckets"][4]});
+        }
+        let Json(evidence) =
+            pf_model_evidence(Json(serde_json::from_value(value.clone()).unwrap()))
+                .await
+                .unwrap();
+        assert_eq!(evidence.policy_key.as_deref(), Some(key));
+    }
+    value["cold"] = serde_json::json!(true);
+    let err = pf_model_evidence(Json(serde_json::from_value(value).unwrap()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.0, StatusCode::BAD_REQUEST);
+}
+
+#[test]
+fn profile_files_accept_missing_or_null_four_bet_stats_and_check_new_fields() {
+    let mut profile = request()["profile"].take();
+    check_profile_file(&profile).unwrap();
+    for v in [serde_json::Value::Null, 0.into(), 100.into()] {
+        profile["stats"]["fold_to_4bet"] = v;
+        check_profile_file(&profile).unwrap();
+    }
+    for v in [(-1).into(), 101.into(), "75".into()] {
+        profile["stats"]["fold_to_4bet"] = v;
+        assert!(check_profile_file(&profile)
+            .unwrap_err()
+            .contains("fold_to_4bet"));
+    }
+    profile["stats"]["fold_to_4bet"] = 75.into();
+    profile["response"] = serde_json::json!({"vs_4bet":profile["buckets"][4]});
+    profile["response"]["vs_4bet"]["jam"] = serde_json::json!([]);
+    assert!(check_profile_file(&profile)
+        .unwrap_err()
+        .contains("vs_4bet"));
+}
+
+#[tokio::test]
 async fn model_evidence_needs_no_live_session_and_returns_a_direct_object() {
     let req = serde_json::from_value(request()).unwrap();
     let Json(evidence) = pf_model_evidence(Json(req)).await.unwrap();

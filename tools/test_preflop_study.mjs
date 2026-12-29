@@ -122,4 +122,21 @@ assert.match(studyEditorHint(big), /RAISE brush, then click the hands that shoul
 assert.equal(studyEditorHint(limpCall), 'To study UTG\'s Call 4 bb: this spot comes later in the hand, where single hands cannot be set. Lower "fold vs raise after limping %" to make UTG call more.');
 assert.equal(studyEditorHint(null), '');
 assert.equal(studyGuide(null), null);
+
+// The same tab covers two distinct HUD stats. Only a prior raiser gets
+// the 4-bet range, including when a later raise is all-in.
+const raise = pos => node(pos, [['Raise', 'raise', 0.1]], 0);
+const answer = (line, pos) => ({...stepSituation([...line, node(pos, [['Fold', 'fold', 0]])], line.length),
+  pos, label:'Fold', kind:'fold', single:true});
+const threeBet = [raise('BTN'), raise('SB')];
+const fourBet = [...threeBet, raise('BTN')];
+assert.match(studyEditorHint(answer(threeBet, 'BTN')), /fold to 3-bet %/);
+const vs4 = answer(fourBet, 'SB');
+assert.equal(vs4.vs4bet, true);
+assert.match(studyEditorHint(vs4), /fold to 4-bet %/);
+assert.match(studyGuide(vs4, undefined, ['Nit / OMC', 'LAG']).steps[0].text, /"LAG"/);
+assert.match(studyGuide(vs4).steps[1].text, /Vs 4-bet\+ after raising/);
+assert.equal(answer([...fourBet, node('SB', [['Jam','jam',0.1]], 0)], 'BTN').vs4bet, true);
+assert.equal(answer([raise('CO'), raise('BTN'), raise('SB')], 'BB').vs4bet, false);
+assert.equal(answer([raise('CO'), node('BTN', [['Call','call',0.1]], 0), raise('SB'), raise('BB')], 'BTN').vs4bet, false);
 console.log('preflop study steps tests passed');

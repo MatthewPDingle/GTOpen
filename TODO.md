@@ -198,9 +198,9 @@ lines — measures realization in the pots Matthew actually plays).
 P1–P4 are live and battle-tested (full design + phase history: git log
 2026-07-04..05 and the commit messages on `preflop/mod.rs`). In brief:
 seat modes live/frozen/ruled; five situation buckets (unopened / vs limps /
-vs raise / squeeze / vs 3-BET+, where 3-bet+ covers EVERY re-raise depth);
+vs raise / squeeze / vs 3-BET+, with an optional 4-bet response for prior raisers);
 stat-driven generation by equilibrium distortion (VPIP/PFR/3bet/
-fold-to-3bet+/squeeze, raise size min/max/jam); archetypes (Whale 60/8/2,
+fold-to-3bet/fold-to-4bet/squeeze, raise size min/max/jam); archetypes (Whale 60/8/2,
 Nit-OMC 12/1.5/1, Station, TAG, LAG, Maniac); inline sidebar editor with
 per-bucket painting grid; hero max-exploit mode; per-seat bleed readouts;
 profiles saved in saves/profiles/.
@@ -405,9 +405,12 @@ Archetypes are the seven-type scheme (Nit / Tight-passive / TAG / Loose-passive 
 Whale / Maniac) with `station` / `folder` postflop modifiers (docs/player_types.md). The
 cross-exploit study (tools/phh/xev_study.py; `keep_learned` table swaps + /api/preflop/evaluate)
 says: nits and maniacs are must-identify (80-460 bb/100 for a wrong read), the middle five
-collapse to the fish counter-strategy within ~12 bb/100. Still open: fold to 4-bet as its own
-stat (a 3-bettor facing a 4-bet reuses the VS 3-BET policy); postflop cross-exploit for the
-station/folder modifiers via the report engine; mixed-table studies.
+collapse to the fish counter-strategy within ~12 bb/100.
+
+Fold to 4-bet now has its own optional stat and range, fitted to the player's
+3-bets and squeezes. A blank field preserves the old VS 3-BET+ response.
+Still open are postflop cross-exploit for the station/folder modifiers via
+the report engine and mixed-table studies.
 
 ## 10. Things to add or improve (notes, 2026-12-18)
 
