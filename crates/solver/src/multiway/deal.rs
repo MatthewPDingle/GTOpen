@@ -46,6 +46,10 @@ const CARD_TRIES: usize = 20_000;
 /// actions that are worth the same.
 const MIXES: f32 = 0.2;
 
+/// Cards the solve brings to a decision less often than this have no mix
+/// there (`mixOf` in hand_check.js), so nothing without a price judges them.
+pub const HELD: f32 = 0.005;
+
 /// Where a dealt hand stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MwStand {
@@ -309,6 +313,73 @@ impl MwSolver {
         Err(why)
     }
 
+    /// True when the decision at `path` can be practiced (see
+    /// `Solver::can_deal_at`): solved since the locks last changed, something to
+    /// decide, not locked, and no step on the way that the acting range takes
+    /// under `PLAYED` of the time. Read on the branch the solver visits, where
+    /// the locks are, so suit twins agree.
+    pub fn can_deal_at(&self, path: &[PathStep]) -> Result<bool, String> {
+        let path = self.canonical_path_with_perm(path).0;
+        let at = walk(self, &path)?.0;
+        let node = &self.spot.tree.nodes[at as usize];
+        if self.iteration == 0
+            || self.locks_moved()
+            || node.kind != KIND_ACTION
+            || node.num_children < 2
+            || self.locks.contains_key(&at)
+        {
+            return Ok(false);
+        }
+        for (n, step) in path.iter().enumerate() {
+            if let PathStep::Action { index } = step {
+                if self.range_play(&path[..n])?.1[*index] < PLAYED as f64 {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Deal a hand that stands at the decision at `path`: the player to act
+    /// there is the user, and all three get cards as often as the solve
+    /// brings them there, a player who folded on the way included.
+    pub fn deal_at(&self, path: &[PathStep], rng: &mut Rng) -> Result<MwDealt, String> {
+        let (idx, mut reach, _) = walk(self, path)?;
+        let node = &self.spot.tree.nodes[idx as usize];
+        if node.kind != KIND_ACTION {
+            return Err("nobody acts there".into());
+        }
+        if self.settled(path)? {
+            return Err(
+                "you locked how this decision is played, so there is no answer to learn there"
+                    .into(),
+            );
+        }
+        if self.locks_moved() {
+            return Err("the locks changed since this was solved: solve again first".into());
+        }
+        if !self.can_deal_at(path)? {
+            return Err("the solve hardly ever gets to this decision, so there is no play to practice there".into());
+        }
+        let hero = node.player as usize;
+        if !ev_budget(self, node).0 {
+            // no prices: only cards the solve's own play can judge
+            for (r, w) in reach[hero].iter_mut().zip(&self.spot.weights[hero]) {
+                if *r < HELD * w {
+                    *r = 0.0;
+                }
+            }
+        }
+        let cards = self
+            .draw_cards(&reach, rng)
+            .map_err(|_| "no three hands get to this decision together")?;
+        Ok(MwDealt {
+            cards,
+            hero,
+            path: path.to_vec(),
+        })
+    }
+
     /// Who acts at the end of `path`, and how often their range takes each
     /// action there.
     pub fn range_play(
@@ -423,12 +494,13 @@ impl MwSolver {
             .map(|p| card_mask(dealt.cards[p].0) | card_mask(dealt.cards[p].1))
             .sum();
         let hands = &self.spot.hands[d.player];
+        let weight = &self.spot.weights[d.player];
         let solved = |a: usize| d.freqs[a] >= PLAYED as f64;
         let close = |i: usize| match &d.evs {
             Some(evs) => close_call(&evs[i], solved, CLOSE * d.pot),
             None => {
                 let often = |a: &usize| solved(*a) && d.sigma[a * hands.len() + i] >= MIXES;
-                (0..d.actions.len()).filter(often).count() > 1
+                d.reach[i] >= HELD * weight[i] && (0..d.actions.len()).filter(often).count() > 1
             }
         };
         let weights: Vec<f64> = hands
