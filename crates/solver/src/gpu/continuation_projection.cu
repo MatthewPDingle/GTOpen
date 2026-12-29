@@ -9,7 +9,7 @@ extern "C" __global__ void continuation_project(
     int b=blockIdx.x;
     if(b>=count) return;
     u32 n=nodes[b], mask=stabilizers[n];
-    if(players[n]!=player || mask==1) return;
+    if(players[n]!=player || mask==1 || offsets[n]==~0ull) return;
     for(int i=threadIdx.x;i<nh;i+=blockDim.x) {
         int canonical=i;
         for(u32 m=mask;m;m&=m-1) {
@@ -54,7 +54,7 @@ extern "C" __global__ void continuation_transport(
     if(b>=count) return;
     u32 n=nodes[b], source=sources[n];
     // Every source is canonical and therefore never written by this launch.
-    if(players[n]!=player || n==source) return;
+    if(players[n]!=player || n==source || offsets[n]==~0ull || offsets[source]==~0ull) return;
     u32 k=source_permutations[n];
     for(int i=threadIdx.x;i<nh;i+=blockDim.x) {
         int j=permutations[(u64)k*nh+i];

@@ -103,7 +103,8 @@ const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 
 const villain = { player: 1, name: 'Data \u00b7 Nit \u00b7 trust 50%', trust: 0.5 };
 const reports = {
   srp: { spot }, icm: { spot: { ...spot, icm: { payouts: [1, 1] } } }, prize: { spot: { ...spot, seven_deuce: { gain: 2, pay: 1 } } }, winner: { spot: { ...spot, icm: { payouts: [1] } } },
-  model: { spot, villain }, running: { spot, complete: false }, fresh: { spot, complete: false, flops: [] }, twins: { spot: { ...spot, positions: ['BTN', 'BTN'] } }, 'old one': { spot, lines: false },
+  model: { spot, villain }, running: { spot, complete: false }, fresh: { spot, complete: false, flops: [] }, twins: { spot: { ...spot, positions: ['BTN', 'BTN'] } },
+  three: { kind: 'three', spot: { board: 'AhKd2c', starting_pot: 6, stacks: [97, 97, 97], ranges: ['AA', 'KK', 'QQ'], seats: ['BB', 'CO', 'BTN'], rake_pct: 0, rake_cap: 0, max_raises: 3, sizes: menu } }, 'old one': { spot, lines: false },
 };
 const root = { kind: 'action', actor: 0, street: 0, pot: 6, actions: ['Check', 'Bet 2 (33%)'], kinds: ['check', 'bet'] };
 const reply1 = { ...root, actor: 1 }, over = { kind: 'terminal_fold', street: 0, pot: 6 }, card = { kind: 'chance', street: 1, pot: 6 };
@@ -118,6 +119,11 @@ const at = (key, i) => {
   const players = [0, 1].map(p => ({ w, ev: 2 + i / 3 + p, ...(point.kind === 'action' ? { eq: 0.4 + i / 30 + p / 9, eqr: 0.9 + i / 20, cats: held(p) } : {}) }));
   return { ...point, ...(point.actions ? { freqs: [0.6 - i / 10, 0.4 + i / 10] } : {}), players };
 };
+/** With three players: one of them more, and after BB's check BB has folded. */
+const atThree = (key, i) => {
+  const line = at(key, i), third = { ...line.players[1], cats: at(key, i).players[1].cats, ev: 1 + i };
+  return { ...line, players: [key ? { w: 0, ev: 0, out: true } : line.players[0], line.players[1], third] };
+};
 let slow = null;   // { name, until }: this report's lines take their time
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
@@ -128,7 +134,7 @@ const routes = {
     if (slow?.name === b.name) await slow.until;
     const steps = b.line ? b.line.split(',') : [];
     return { history: [...steps, ''].map((_, d) => ({ freqs: [0.6, 0.4], ...POINTS[steps.slice(0, d).join(',')], ev: [2, 2], n_flops: 4 })),
-      rows: BOARDS.map((board, i) => ({ board, weight: 1 + i, exploit_pct: 0.3, s: at(b.line, i) })) };
+      rows: BOARDS.map((board, i) => ({ board, weight: 1 + i, exploit_pct: 0.3, s: (b.name === 'three' ? atThree : at)(b.line, i) })) };
   },
   '/api/reports/status': () => ({ running: false, queue: [] }),
 };
@@ -294,6 +300,21 @@ for (const [name, ev, eqr] of [['icm', 'BB ICM EV (ICM bb equivalents)', false],
 }
 await open('model');
 assert.equal((await save())[0].Model, 'BTN: Nit \u00b7 trust 50%');
+// three players: a column each, and one who has folded has no numbers and does not weigh the flops
+await open('three');
+assert.match(button.dataset.tip, /all three players/);
+csv = await save();
+assert.deepEqual(csv.head.filter(h => / EV$/.test(h)), ['BB EV', 'CO EV', 'BTN EV']);
+const ace = () => csv.find(l => l.Flop === 'Ah Kd 2c');
+assert.deepEqual(['BB', 'CO', 'BTN'].map(n => ace()[`${n} EV`]), ['2', '3', '1']);
+await act('Check');
+csv = await save();
+assert.deepEqual([csv[0]['BB EV'], ace()['BB EV'], ace()['CO EV'], ace()['BTN EV']], ['', '', '3', '1']);
+near(csv.slice(1).reduce((s, l) => s + +l['Weight %'], 0), 100, 0.001, 'weights');
+await view('hands');
+csv = await save();
+assert.deepEqual([...new Set(csv.map(l => l.Player))].sort(), ['BTN', 'CO']);
+await view('chart');
 await open('running');
 assert.equal((await save())[0].Flop, 'All 4 flops so far');
 await open('fresh');

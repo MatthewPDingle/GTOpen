@@ -431,7 +431,7 @@ impl Solver {
                     .iter()
                     .filter(|&&c| c != crate::tree::SENTINEL),
             );
-            if node.kind != KIND_ACTION || self.locks.contains_key(&idx) {
+            if !node.has_data() || self.locks.contains_key(&idx) {
                 continue;
             }
             let p = node.player as usize;
@@ -630,6 +630,10 @@ impl Solver {
             sigma.copy_from_slice(lock);
             return;
         }
+        if node.num_children == 1 || !node.has_data() {
+            sigma.fill(1.0);
+            return;
+        }
         let p = node.player as usize;
         let nh = self.spot.hands[p].len();
         let na = node.num_children as usize;
@@ -695,6 +699,9 @@ impl Solver {
         disc: &Discounts,
         free: bool,
     ) {
+        if !node.has_data() {
+            return;
+        }
         let nh = self.spot.hands[p].len();
         let na = node.num_children as usize;
         let n = na * nh;
@@ -860,6 +867,22 @@ impl Solver {
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
+                if na == 1
+                    && self.lock_view(node_idx, free).is_none()
+                    && (self.fits.is_empty() || !self.fits.contains_key(&node_idx))
+                {
+                    self.cfr(
+                        self.child_of(node, 0),
+                        p,
+                        reach_p,
+                        reach_o,
+                        dealt,
+                        disc,
+                        free,
+                        out,
+                    );
+                    return;
+                }
                 if node.player as usize == p {
                     let nh = spot.hands[p].len();
                     let locked = self.lock_view(node_idx, free).is_some();
@@ -1034,12 +1057,13 @@ impl Solver {
         }
         let reps = &reps_arr[..nreps];
 
-        // Parallelize when children start betting rounds (not bare runouts).
+        // Parallelize when children start betting rounds or a two-street runout
+        // (turn -> river chance chain); single-street river runouts stay serial.
         let parallel = cards
             .first()
             .map(|&c| {
                 let child = self.spot.tree.children[node.children_start as usize + c as usize];
-                self.node(child).kind == KIND_ACTION
+                matches!(self.node(child).kind, KIND_ACTION | KIND_CHANCE)
             })
             .unwrap_or(false);
 
@@ -1118,6 +1142,10 @@ impl Solver {
             sigma.copy_from_slice(lock);
             return;
         }
+        if node.num_children == 1 || !node.has_data() {
+            sigma.fill(1.0);
+            return;
+        }
         let p = node.player as usize;
         self.strategy_from(self.arenas(p, free).1, node, sigma);
     }
@@ -1131,6 +1159,10 @@ impl Solver {
 
     /// Normalized cumulative strategy of `node` from the strategy arena `store`.
     pub(crate) fn strategy_from(&self, store: &Store, node: &Node, sigma: &mut [f32]) {
+        if node.num_children == 1 || !node.has_data() {
+            sigma.fill(1.0);
+            return;
+        }
         let p = node.player as usize;
         let nh = self.spot.hands[p].len();
         let na = node.num_children as usize;
@@ -1354,53 +1386,16 @@ impl Solver {
         debug_assert_eq!(src.kind, dst.kind);
         match src.kind {
             KIND_ACTION => {
-                let p = src.player as usize;
-                let nh = spot.hands[p].len();
                 let na = src.num_children as usize;
-                let n = na * nh;
-                let tbl = &spot.hand_perm[p][k];
-                let lock = self.locks.get(&src_idx);
-                unsafe {
-                    Self::permute_store(
-                        &self.regrets[p],
-                        src_idx,
-                        src.data_offset,
-                        dst_idx,
-                        dst.data_offset,
-                        na,
-                        nh,
-                        tbl,
-                    );
-                    if let Some(l) = lock {
-                        // locked source: materialize the locked sigma so
-                        // average_strategy() on the copy matches it
-                        let mut dst_s = Buf::for_overwrite(n);
-                        for a in 0..na {
-                            for i in 0..nh {
-                                dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
-                            }
-                        }
-                        self.strat[p].write_f32(dst_idx, dst.data_offset, n, &dst_s);
-                    } else {
-                        Self::permute_store(
-                            &self.strat[p],
-                            src_idx,
-                            src.data_offset,
-                            dst_idx,
-                            dst.data_offset,
-                            na,
-                            nh,
-                            tbl,
-                        );
-                    }
-                }
-                // the free villain's own arenas ("trust the read"): same
-                // transport, materializing only the locks that bind him
-                if let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
-                    let free_lock = self.lock_view(src_idx, true);
+                if src.has_data() {
+                    let p = src.player as usize;
+                    let nh = spot.hands[p].len();
+                    let n = na * nh;
+                    let tbl = &spot.hand_perm[p][k];
+                    let lock = self.locks.get(&src_idx);
                     unsafe {
                         Self::permute_store(
-                            &f.regrets,
+                            &self.regrets[p],
                             src_idx,
                             src.data_offset,
                             dst_idx,
@@ -1409,17 +1404,19 @@ impl Solver {
                             nh,
                             tbl,
                         );
-                        if let Some(l) = free_lock {
+                        if let Some(l) = lock {
+                            // locked source: materialize the locked sigma so
+                            // average_strategy() on the copy matches it
                             let mut dst_s = Buf::for_overwrite(n);
                             for a in 0..na {
                                 for i in 0..nh {
                                     dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
                                 }
                             }
-                            f.strat.write_f32(dst_idx, dst.data_offset, n, &dst_s);
+                            self.strat[p].write_f32(dst_idx, dst.data_offset, n, &dst_s);
                         } else {
                             Self::permute_store(
-                                &f.strat,
+                                &self.strat[p],
                                 src_idx,
                                 src.data_offset,
                                 dst_idx,
@@ -1428,6 +1425,43 @@ impl Solver {
                                 nh,
                                 tbl,
                             );
+                        }
+                    }
+                    // the free villain's own arenas ("trust the read"): same
+                    // transport, materializing only the locks that bind him
+                    if let Some(f) = self.free_arenas.as_deref().filter(|f| f.villain == p) {
+                        let free_lock = self.lock_view(src_idx, true);
+                        unsafe {
+                            Self::permute_store(
+                                &f.regrets,
+                                src_idx,
+                                src.data_offset,
+                                dst_idx,
+                                dst.data_offset,
+                                na,
+                                nh,
+                                tbl,
+                            );
+                            if let Some(l) = free_lock {
+                                let mut dst_s = Buf::for_overwrite(n);
+                                for a in 0..na {
+                                    for i in 0..nh {
+                                        dst_s[a * nh + i] = l[a * nh + tbl[i] as usize];
+                                    }
+                                }
+                                f.strat.write_f32(dst_idx, dst.data_offset, n, &dst_s);
+                            } else {
+                                Self::permute_store(
+                                    &f.strat,
+                                    src_idx,
+                                    src.data_offset,
+                                    dst_idx,
+                                    dst.data_offset,
+                                    na,
+                                    nh,
+                                    tbl,
+                                );
+                            }
                         }
                     }
                 }

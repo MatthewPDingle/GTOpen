@@ -262,13 +262,15 @@ fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
                         ));
                     }
                 }
-                let same = a.num_children == b.num_children
-                    && links.iter().enumerate().all(|(j, l)| *l == Link::to(j));
-                pairs.push(Pair {
-                    old: o,
-                    new: n,
-                    links: (!same).then(|| links.clone().into_boxed_slice()),
-                });
+                if a.has_data() && b.has_data() {
+                    let same = a.num_children == b.num_children
+                        && links.iter().enumerate().all(|(j, l)| *l == Link::to(j));
+                    pairs.push(Pair {
+                        old: o,
+                        new: n,
+                        links: (!same).then(|| links.clone().into_boxed_slice()),
+                    });
+                }
             }
             _ => {}
         }
@@ -351,7 +353,9 @@ fn walked_entries(spot: &Spot, shared: bool) -> u64 {
                 }
             }
             KIND_ACTION => {
-                total += node.num_children as u64 * nh[node.player as usize];
+                if node.has_data() {
+                    total += node.num_children as u64 * nh[node.player as usize];
+                }
                 for i in 0..node.num_children as usize {
                     todo.push((tree.children[node.children_start as usize + i], dealt));
                 }

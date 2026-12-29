@@ -332,7 +332,7 @@ impl Solver {
         let nh = self.spot.hands[p].len();
         let mut buf = vec![0f32; len];
         for (idx, node) in self.spot.tree.nodes.iter().enumerate() {
-            if node.kind == KIND_ACTION && node.player as usize == p {
+            if node.has_data() && node.player as usize == p {
                 let n = node.num_children as usize * nh;
                 let off = node.data_offset as usize;
                 unsafe {
@@ -506,6 +506,7 @@ impl Solver {
             .tree
             .carry_aggressor_through_checks
             .get_or_insert(true);
+        config.tree.single_action_rows.get_or_insert(true);
         let spot = Spot::new_lenient(config)?;
         let small = is_small(&magic);
         if small {
@@ -625,7 +626,7 @@ impl Solver {
         }
         let nh = self.spot.hands[p].len();
         for (idx, node) in self.spot.tree.nodes.iter().enumerate() {
-            if node.kind == KIND_ACTION && node.player as usize == p {
+            if node.has_data() && node.player as usize == p {
                 let n = node.num_children as usize * nh;
                 let off = node.data_offset as usize;
                 unsafe {
@@ -742,6 +743,11 @@ impl PackedSolve for Played<'_> {
 
     fn read(&self, node: u32, shares: &mut [f32], regrets: &mut [f32]) {
         let n = &self.solver.spot.tree.nodes[node as usize];
+        if !n.has_data() {
+            shares.fill(1.0);
+            regrets.fill(0.0);
+            return;
+        }
         let (store, sums, _) = (self.solver).arenas(n.player as usize, self.free.is_some());
         self.solver.strategy_from(sums, n, shares);
         // SAFETY: nothing writes the arenas while a save is made of them
@@ -750,6 +756,9 @@ impl PackedSolve for Played<'_> {
 
     fn write(&self, node: u32, sums: &[f32], regrets: &[f32]) {
         let n = &self.solver.spot.tree.nodes[node as usize];
+        if !n.has_data() {
+            return;
+        }
         let (store, strat, _) = (self.solver).arenas(n.player as usize, self.free.is_some());
         // SAFETY: every node is written once, and nodes share no entry
         unsafe {

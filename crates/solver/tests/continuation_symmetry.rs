@@ -72,7 +72,7 @@ fn policy_symmetry_error(s: &Solver) -> (f32, f32) {
             let p = n.player as usize;
             let nh = sp.hands[p].len();
             let perms = sp.perms_fixing(&d);
-            if perms.len() > 1 {
+            if perms.len() > 1 && n.has_data() {
                 let average = s.average_strategy(i, n);
                 let mut current = vec![0.; average.len()];
                 unsafe {

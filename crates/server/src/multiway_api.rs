@@ -439,6 +439,43 @@ fn tree_info_for_solver(s: &MwSolver, build_secs: f64) -> MwTreeInfo {
     info
 }
 
+/// What a flop report asks of its spot before it starts: everything that does
+/// not depend on the flop.
+pub(crate) fn check_report_spot(req: &MwSpotRequest) -> Result<(), String> {
+    let cfg = spot_config(req)?;
+    for (p, text) in cfg.ranges.iter().enumerate() {
+        let who = match &cfg.seats {
+            Some(seats) if !seats[p].is_empty() => seats[p].clone(),
+            _ => format!("player {}", p + 1),
+        };
+        let range = solver::range::Range::parse(text).map_err(|e| format!("{who} range: {e}"))?;
+        if range.weights.iter().all(|w| *w <= 0.0) {
+            return Err(format!("{who} range is empty"));
+        }
+    }
+    if let Some(icm) = &cfg.tree.icm {
+        let least = cfg
+            .tree
+            .stacks
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        icm.validate(NP, least, cfg.tree.rake_pct)?;
+    }
+    match &cfg.tree.side_gains {
+        Some(_) if cfg.tree.icm.is_some() => Err(solver::side_game::NOT_WITH_ICM.into()),
+        Some(gains) => solver::side_game::validate_gains(gains, NP),
+        None => Ok(()),
+    }
+}
+
+/// One flop of a report: the spot on `board`.
+pub(crate) fn board_spot(req: &MwSpotRequest, board: &str) -> Result<MwSpot, String> {
+    let mut cfg = spot_config(req)?;
+    cfg.board = board.to_string();
+    MwSpot::new_with_limit(cfg, Some(MAX_NODES))
+}
+
 fn tree_info(spot: &MwSpot, build_secs: f64) -> MwTreeInfo {
     #[cfg(feature = "card")]
     let (gpu_mb, gpu_min_mb) = {

@@ -362,28 +362,30 @@ mod tests {
             while let Some((i, d)) = todo.pop() {
                 let n = &sp.tree.nodes[i as usize];
                 if n.kind == crate::tree::KIND_ACTION {
-                    valid_actions.push(i);
-                    let p = n.player as usize;
-                    let nh = sp.hands[p].len();
-                    let group = sp.perms_fixing(&d);
-                    for a in 0..n.num_children as usize {
-                        for h in 0..nh {
-                            let base = n.data_offset as usize + a * nh;
-                            // Enumerate distinct orbit images, independently of the
-                            // GPU's average over possibly repeated group elements.
-                            let mut orbit: Vec<_> = group
-                                .iter()
-                                .map(|&k| sp.hand_perm[p][k][h] as usize)
-                                .collect();
-                            orbit.sort_unstable();
-                            orbit.dedup();
-                            for k in [p, p + 2] {
-                                expected[k][base + h] = (orbit
+                    if n.has_data() {
+                        valid_actions.push(i);
+                        let p = n.player as usize;
+                        let nh = sp.hands[p].len();
+                        let group = sp.perms_fixing(&d);
+                        for a in 0..n.num_children as usize {
+                            for h in 0..nh {
+                                let base = n.data_offset as usize + a * nh;
+                                // Enumerate distinct orbit images, independently of the
+                                // GPU's average over possibly repeated group elements.
+                                let mut orbit: Vec<_> = group
                                     .iter()
-                                    .map(|j| originals[k][base + j] as f64)
-                                    .sum::<f64>()
-                                    / orbit.len() as f64)
-                                    as f32;
+                                    .map(|&k| sp.hand_perm[p][k][h] as usize)
+                                    .collect();
+                                orbit.sort_unstable();
+                                orbit.dedup();
+                                for k in [p, p + 2] {
+                                    expected[k][base + h] = (orbit
+                                        .iter()
+                                        .map(|j| originals[k][base + j] as f64)
+                                        .sum::<f64>()
+                                        / orbit.len() as f64)
+                                        as f32;
+                                }
                             }
                         }
                     }

@@ -156,6 +156,7 @@ impl Spot {
             .tree
             .carry_aggressor_through_checks
             .get_or_insert(false);
+        config.tree.single_action_rows.get_or_insert(false);
         // fraction-vs-percent confusion charges the full cap on every pot;
         // NaN/inf fail finiteness before any range comparison
         if !config.tree.rake_pct.is_finite() {

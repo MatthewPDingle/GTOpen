@@ -477,9 +477,6 @@ same exploitability, before keeping any of them.
   (`research/autoresearch/passes/07-large-refinement-20260912/`) and left lines
   hardly anybody takes unfinished, and its card code has the schedule in three
   places.
-- **No rows for a decision with one action** (a forced check, a street
-  that is checked down), and a check-down to showdown built as one
-  showdown node. Check what `tree.rs` does today first.
 - **When averaging starts.** Start the strategy average late, or restart
   it once, and see whether a target is reached in fewer rounds.
 - **Browse before the solve is done.** DONE 2026-12-28 for two and three

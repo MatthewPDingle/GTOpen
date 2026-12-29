@@ -1,6 +1,6 @@
 # Reports
 
-In short, as CSV, the queue and time estimate, what does not fit on the graphics card, overlapped flops, turn cards, WHY, turn and river reports. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+In short, as CSV, the queue and time estimate, what does not fit on the graphics card, overlapped flops, turn cards, WHY, turn and river reports, flop reports of three players. Size comparisons are in [solving.md](solving.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## In short
 
@@ -244,3 +244,43 @@ player who folded is `out` in a card's `p`.
   the river is walked over, one check or two.
 - What needs no EV is read with `strategy_only`: the way there, the earlier
   streets and the rivers.
+
+## Flop reports of three players
+
+A run request with `three` (a three-player spot request) instead of `spot` is
+a three-player report (server level 77). Only the three steps of a flop are
+its own (`crates/server/src/three_reports.rs`); the run, queue, STOP, files,
+estimate, `Room` and `Card` are the two-player reports'. Each flop's lines come
+from `MwSolver::report_lines` (`crates/solver/src/multiway/report.rs`), with the
+keys, depths and weights of `crates/solver/src/report.rs`, whose accumulators
+both share (`LineAcc<N>`).
+- The file has `kind: "three"`, `lines: 3` and the three-player request as
+  `spot`. A GTOpen from before level 77 wants `lines: true` and answers that it
+  cannot read the report by node, instead of showing two of the three players.
+- A player who folded is `out` in a line's `players` (no EV, no equity) and in
+  the ribbon's `history`. A line nobody plays is kept at zero, so it opens.
+- EVs count from giving up, as in Browse (`multiway::query::display_ev`). With
+  `icm` or `side_gains` no line has an EQR (`evMode` in `postflop_ev.js` says the
+  same to the page). Else every seat with any equity has one, as in Browse (two
+  players: from 2% equity on), and the average leaves out flops without.
+- The file is written after every flop (two players: every eighth), since one
+  flop can take minutes, and the open report follows it.
+- Sizes per player (`seat_sizes`) work too. The settings line, Compare and the
+  library name them by seat (`seat_sizes.js`).
+- In a CSV file every player has columns of their own. A flop's weight is that of
+  a player who is still in the hand: one who folded has none.
+- Refused with 400: `sweep`, `villain`, `why`. The page greys them, and
+  Standard report sizes too: that menu makes about 23 GB of solver data at 100
+  big blinds, so a three-player report uses SETUP's sizes.
+- The estimate goes by three-player reports only, as theirs says nothing about
+  two players; without one the form says so. SHARE SOLVES gets none of them.
+- A flop too big for the memory cap ends the report with that message, as with
+  two players; the finished flops stay.
+- Reading a flop out is mostly the three-way equities. On a busy M1 Max with
+  three threads: about 4 s for a small spot, 6 minutes for a 5.5 GB flop, where
+  one round with its accuracy check took nearly 10.
+- Tests: `cargo test --release -p solver --lib multiway::report_tests`,
+  `cargo test --release -p solver --test report_lines`,
+  `cargo test --release -p server --test three_player_reports`,
+  `node tools/test_report_form.mjs`, `test_report_turns.mjs`,
+  `test_report_labels.mjs`.
