@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fourDeadCards } from '../web/js/four_players.js';
 import { spotPlayerCount, isMultiway } from '../web/js/api.js';
 import { allinThresholdPercent } from '../web/js/threshold.js';
+import { seatMenus } from '../web/js/seat_sizes.js';
 
 const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const part = (from, to) => { const at = app.indexOf(from), end = app.indexOf(to, at) + to.length; assert.ok(at > 0 && end > at, from); return app.slice(at, end); };
@@ -28,7 +29,7 @@ async function load({ open = null, last = {}, broken = false, named = true }) {
     $: () => ({ classList: { toggle() {} } }), serverLevel: 54, hasFourPlayers: () => true, serverKeepsPositions: named,
     api: { detectSpot: async () => (open ? n : 2), status: async () => (open ? { tree: {}, spot_request: open } : { state: 'idle' }) },
     lastPlayers: 2, setupPlayers: 2, setSetupPlayers: count => { page.setupPlayers = count; },
-    lastSpot: last[2] || null, lastSpot3: last[3] || null, lastSpot4: last[4] || null, spotPlayerCount, isMultiway, fourDeadCards, allinThresholdPercent,
+    lastSpot: last[2] || null, lastSpot3: last[3] || null, lastSpot4: last[4] || null, spotPlayerCount, isMultiway, fourDeadCards, allinThresholdPercent, seatMenus,
     rangesReady: new Promise(done => setTimeout(done, 5)).then(() => did.push('starting ranges')), positionsReady: null,
     applySpotToSetup: async (spot, how) => { if (broken) throw new Error('no answer'); did.push(['SETUP', spot, how?.ranges !== false]); },
     fillMultiwayForm: async (spot, how) => { did.push(['SETUP', spot, how?.ranges !== false]); }, fillFourRanges: async () => {},
@@ -58,7 +59,7 @@ for (const spot of [three(), three({ ranges: ['AA', 'KK', 'QQ', 'JJ'] })]) {
 
 // ----- the same spot in other words is not a changed one -----
 const key = new Function('page', `with (page) { ${cards} ${part('function spotFingerprint(', '\n}\n')} return spotFingerprint; }`)({
-  isMultiway, fourDeadCards, allinThresholdPercent, cleanSeats: seats => seats, icmFingerprint: () => null, sideFingerprint: () => null,
+  isMultiway, fourDeadCards, allinThresholdPercent, seatMenus, cleanSeats: seats => seats, icmFingerprint: () => null, sideFingerprint: () => null,
 });
 for (const board of ['Ks 7h 2d', 'Ks, 7H, 2d', 'ks7H2D']) {
   assert.equal(key(two({ board })), key(two()), board);
