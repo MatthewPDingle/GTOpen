@@ -2,11 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.109.3 - 2026-12-29
+## 1.109.4 - 2026-12-29
 
 - Preflop Lab on Apple silicon Macs: pots with two players left are priced faster. A heads-up game needs about a tenth less processor time. The results are the same to the last digit.
 - Pots that three or more players see are priced as before, so games with many callers gain little.
 - Restart GTOpen to rebuild it.
+
+## 1.109.3 - 2026-12-29
+
+- In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who fixed it (pull request 508).
 
 ## 1.109.2 - 2026-12-29
 
