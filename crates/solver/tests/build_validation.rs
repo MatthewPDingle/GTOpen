@@ -546,3 +546,173 @@ fn multiway_validation_rejects_bad_rake_cap_and_allin_threshold() {
         assert!(MwSpot::new(c).is_err(), "mw raise {bad:?} must be rejected");
     }
 }
+
+#[test]
+fn an_all_in_limit_is_a_size_of_its_own() {
+    assert_eq!(
+        parse_sizes("33, a300 A250.5").unwrap(),
+        [
+            BetSize::PotPct(33.0),
+            BetSize::AllInUpTo(300.0),
+            BetSize::AllInUpTo(250.5)
+        ]
+    );
+    for bad in ["a0", "a-5", "ax", "anan", "ainf", "a 3x3"] {
+        assert!(parse_sizes(bad).is_err(), "{bad}");
+    }
+    // the words for a plain all-in stay what they were
+    assert_eq!(parse_sizes("a allin all-in").unwrap(), [BetSize::AllIn; 3]);
+}
+
+type Offered = Box<dyn Fn(&[usize]) -> Vec<String>>;
+
+/// A river for two, three or four players: gives what is on offer after a
+/// line of action numbers. Two players both have the first stack.
+fn river(
+    players: usize,
+    pot: f64,
+    stacks: [f64; 4],
+    bets: Vec<BetSize>,
+    raises: Vec<BetSize>,
+) -> Result<Offered, String> {
+    use solver::multiway::{MwSpot, MwSpotConfig, MwTreeConfig};
+    use solver::multiway4::{Mw4Spot, Mw4SpotConfig, Mw4TreeConfig};
+
+    let board = "Ks7h2d5c9s";
+    let ranges = ["AA", "QQ", "JJ", "TT"];
+    let text = |acts: &[solver::tree::Action]| acts.iter().map(|a| format!("{a:?}")).collect();
+    Ok(match players {
+        2 => {
+            let sizes = StreetSizing {
+                bet: bets,
+                raise: raises,
+                donk: vec![],
+            };
+            let tree = Spot::new(SpotConfig {
+                board: board.into(),
+                range_oop: ranges[0].into(),
+                range_ip: ranges[1].into(),
+                tree: TreeConfig {
+                    starting_pot: pot,
+                    effective_stack: stacks[0],
+                    allin_threshold: 1.0,
+                    oop: std::array::from_fn(|_| sizes.clone()),
+                    ip: std::array::from_fn(|_| sizes.clone()),
+                    ..Default::default()
+                },
+            })?
+            .tree;
+            Box::new(move |line| {
+                let n = line.iter().fold(&tree.nodes[0], |n, a| {
+                    &tree.nodes[tree.children[n.children_start as usize + a] as usize]
+                });
+                text(&tree.actions[n.actions_start as usize..][..n.num_children as usize])
+            })
+        }
+        3 => {
+            let mut t = MwTreeConfig::uniform(pot, 1.0, &bets, &raises);
+            t.stacks = [stacks[0], stacks[1], stacks[2]];
+            t.allin_threshold = 1.0;
+            let tree = MwSpot::new(MwSpotConfig {
+                board: board.into(),
+                ranges: [ranges[0], ranges[1], ranges[2]].map(String::from),
+                tree: t,
+                seats: None,
+            })?
+            .tree;
+            Box::new(move |line| {
+                let n = line.iter().fold(&tree.nodes[0], |n, &a| {
+                    &tree.nodes[tree.child(n, a) as usize]
+                });
+                text(&tree.actions[n.actions_start as usize..][..n.num_children as usize])
+            })
+        }
+        _ => {
+            let mut t = Mw4TreeConfig::uniform(pot, 1.0, &bets, &raises);
+            t.stacks = stacks;
+            t.allin_threshold = 1.0;
+            let spot = Mw4Spot::new(Mw4SpotConfig::new(board, ranges, t))?;
+            Box::new(move |line| {
+                let nodes = &spot.tree().nodes;
+                let n = line.iter().fold(&nodes[0], |n, &a| &nodes[n.actions[a].1]);
+                text(&n.actions.iter().map(|a| a.0).collect::<Vec<_>>())
+            })
+        }
+    })
+}
+
+/// "a300" is counted the way a percentage is: a bet against the pot, a raise
+/// against the pot after the call. The same with two, three and four players.
+#[test]
+fn an_all_in_limit_leaves_out_shoves_over_it() {
+    for players in 2..=4 {
+        let at = |pot: f64, stack: f64, bet: &str, raise: &str, line: &[usize]| {
+            let sizes = |text| parse_sizes(text).unwrap();
+            river(players, pot, [stack; 4], sizes(bet), sizes(raise)).unwrap()(line)
+        };
+        let [bet, call] = ["Bet(20.0)", "Call(20.0)"];
+        // 230 into 40 is 575%: no shove. A raise over a bet of 20 puts 210 on
+        // top, into a pot of 80 after the call.
+        assert_eq!(
+            at(40.0, 230.0, "50 a300", "a300", &[]),
+            ["Check", bet],
+            "{players} players"
+        );
+        assert_eq!(
+            at(40.0, 230.0, "50 a300", "a300", &[1]),
+            ["Fold", call, "Raise(230.0)"]
+        );
+        assert_eq!(at(40.0, 230.0, "50 a300", "a250", &[1]), ["Fold", call]);
+        // exactly the limit is within it, in tournament chips too: 201% of 12
+        // million comes out a hair below the 24,120,000 it is
+        assert_eq!(
+            at(40.0, 120.0, "50 a300", "", &[]),
+            ["Check", bet, "Bet(120.0)"]
+        );
+        assert_eq!(
+            at(12e6, 24.12e6, "a201", "", &[]),
+            ["Check", "Bet(24120000.0)"]
+        );
+        assert_eq!(at(12e6, 24.12e6, "a200.99", "", &[]), ["Check"]);
+        // a plain "a" is offered whatever it is of the pot
+        assert_eq!(
+            at(40.0, 230.0, "50 a", "", &[]),
+            ["Check", bet, "Bet(230.0)"]
+        );
+    }
+}
+
+/// With different stacks an all-in is what another player can still match,
+/// and that is what the limit counts.
+#[test]
+fn an_all_in_limit_counts_what_the_others_can_match() {
+    for players in 3..=4 {
+        let limit = || vec![BetSize::AllInUpTo(300.0)];
+        let at = |stacks| river(players, 40.0, stacks, limit(), vec![]).unwrap();
+        // the first player has 230 and the others 100 at most: 250%
+        assert_eq!(
+            at([230.0, 100.0, 60.0, 60.0])(&[]),
+            ["Check", "Bet(100.0)"],
+            "{players} players"
+        );
+        // a short stack may shove its 60, and with two big ones left it is 575%
+        let short = at([60.0, 230.0, 230.0, 230.0]);
+        assert_eq!(short(&[]), ["Check", "Bet(60.0)"]);
+        assert_eq!(short(&[0]), ["Check"]);
+    }
+}
+
+#[test]
+fn an_all_in_limit_must_be_a_positive_number() {
+    for players in 2..=4 {
+        for bad in [0.0, -300.0, f64::NAN, f64::INFINITY] {
+            for raise in [false, true] {
+                let mut menus = [vec![BetSize::PotPct(50.0)], vec![]];
+                menus[raise as usize] = vec![BetSize::AllInUpTo(bad)];
+                let [bets, raises] = menus;
+                let built = river(players, 40.0, [100.0; 4], bets, raises);
+                assert!(built.is_err(), "{players} players, a{bad}");
+            }
+        }
+    }
+}

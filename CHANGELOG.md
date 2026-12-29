@@ -2,12 +2,34 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.94.1 - 2026-12-29
+## 1.95.1 - 2026-12-29
 
 - My Hands: without a graphics card GTOpen now also checks the big flops that three players saw. How big a flop may be goes by how many cores your processor has. It was the same for every computer, so a flop after a normal raise and two calls with 100 bb stacks was always left out as "too big for the processor".
 - Such a flop takes about five to ten minutes on a fast processor and up to twenty on a slow one. It needs 7 to 11 GB of free memory, so with 100 bb stacks usually a computer with more than 16 GB. With 8 cores a flop with two cards of one suit is solved, a flop of three suits takes 9 to 12. 3-bet pots get more bet sizes than before when your processor has time for them. Every flop is saved when it is done, and STOP no longer waits for the round.
 - For a hand that was left out before, press CHECK THIS FLOP under it. To leave these flops out, untick "include 3-way flops" beside CHECK.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 453).
+
+## 1.95.0 - 2026-12-29
+
+- Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
+- A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
+- A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
+
+## 1.94.1 - 2026-12-29
+
+- Setup shows the spot that is open, also when another browser or a program built it. With two players it showed the last spot of this browser and said "SETUP changed", and SOLVE then threw the open solve away and solved the other spot.
+- A spot that a program built with a setting left out, or with spaces in the board, no longer says "SETUP changed" either.
+- Browse: after REBUILD & SOLVE the old spot is gone at once, and the new one shows as soon as it can be read. The old one used to stay on screen until the first accuracy check, and with four players until the solve was over.
+- Browse with four players: while the solve goes on, a line over the grid says that the numbers are from an earlier round.
+- The page opens after you switch between this GTOpen and an older one in another folder. The browser could mix the files of both, and the page then stayed half empty.
+- The page also works in a browser that is set to keep no site data. The scenario list and the cards in Setup stayed empty there, and buttons did nothing. What the page remembers then lasts until you refresh it.
+- An error message is shown in full. Long ones were cut short, often just before the part that says what to do. Every message now stays up for as long as it takes to read.
+- SPEED in Setup shows a number for every solve. It stayed empty for one that is done within a second, such as a river, and after a refresh of the page.
+- The SPOT line and the heading of a report say "tournament payouts" (and "and bounties") or "side game" when a spot was solved with them. Such a solve looked like one of a plain cash game.
+- Browse, node locking: the closed box says "K7s picked", not "K7S PICKED".
+- Postflop Reports on a phone: the button that turns the sort order around was partly outside the screen and made the page wider than the phone. It is back beside the sort menu.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 441).
 
 ## 1.94.0 - 2026-12-29
 

@@ -928,6 +928,11 @@ textarea {
 .rep-display button { padding: 7px 14px; }
 #rep-controls { padding: 8px 0 10px; border-top: 1px solid var(--line); gap: 8px 16px; align-items: center; }
 .rep-order-controls, .rep-filter-controls { display: flex; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 480px) {
+  /* a phone: Group by on a line of its own, Sort and its arrow below it */
+  .rep-order-controls { flex-wrap: wrap; }
+  .rep-order-controls > .rep-sort-label:has(#rep-group) { flex-basis: 100%; }
+}
 .rep-filter-controls { font-size: 11px; }
 .rep-filter-controls > span { white-space: nowrap; }
 #rep-tex { flex-wrap: nowrap; overflow-x: auto; min-width: 0; }
@@ -1333,6 +1338,8 @@ textarea {
 .cmp.four .cmp-row .cc { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .cmp.four .cmp-row .cb { height: 4px; order: 2; }
 .cmp.four .cmp-row .cn { white-space: normal; }
+/* another solve is open and its first decision is still being read */
+#view-browse.unread :is(#history-wrap, #browse-matrix, #matrix-legend, .browse-right) { visibility: hidden; }
 #view-browse.players-4 #seg-player { max-width: 100%; flex-wrap: wrap; }
 #view-browse.players-4 #seg-player button { padding-inline: 9px; }
 #view-browse.players-4 .eqstat-head { flex-wrap: wrap; overflow-wrap: anywhere; }
@@ -1487,6 +1494,8 @@ button.lb-go:hover { background: var(--panel2); }
 .lock-panel:not(.collapsed) .lock-caret { transform: rotate(90deg); }
 .lock-panel.collapsed .lock-head { margin-bottom: 0; }
 .lock-panel.collapsed .lk-for, .lock-panel.collapsed .lock-body { display: none; }
+/* a hand keeps its small letter: K7s, not K7S */
+.lock-picked { text-transform: none; }
 .lock-panel:not(.collapsed) .lock-picked { display: none; }
 .lock-history { margin-left: auto; display: flex; gap: 4px; }
 .lock-history .lock-step { font-family: var(--font-body); font-weight: 600; text-transform: none; letter-spacing: .02em; }
@@ -2171,6 +2180,24 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .bs-browse-points .bs-best, .bs-browse-points b { color: var(--ink); }
 .bs-note { font-size: 10px; }
 .bs-error { color: #ef7878; margin-top: 6px; overflow-wrap: anywhere; }
+/* Setup: a PioSOLVER tree pasted or opened (pio_import.js) */
+.pio-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; overflow-y: auto;
+  border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--font-body); box-shadow: 0 16px 60px #0009; }
+.pio-dialog::backdrop { background: #0009; }
+.pio-dialog h2 { margin-bottom: 8px; font-size: 14px; }
+.pio-dialog p { color: var(--ink-dim); }
+.pio-dialog .bs-error { color: #ef7878; }
+.pio-dialog textarea { display: block; width: 100%; height: 190px; margin-top: 10px; font-size: 11px; }
+.pio-dialog .btn-row { margin-top: 12px; flex-wrap: wrap; }
+.pio-dialog [data-pio="file"] { margin-right: auto; }
+@media (max-width: 480px) {
+  .pio-dialog .btn-row { display: grid; grid-template-columns: 1fr 1fr; }
+  .pio-dialog [data-pio="file"] { grid-column: 1 / -1; margin: 0; }
+}
+.pio-notes { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ink-dim); font-size: 12px; line-height: 1.5; }
+.pio-notes .model-evidence-link:not(:hover) { color: var(--ink-dim); }
+.pio-missing { margin-top: 4px; color: #e0a43a; }
+.pio-notes[hidden] { display: none; }
 @media (max-width: 900px) { .bs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .report-entry.report-variant { margin-left: 14px; }
 .report-entry.report-variant .report-item { padding: 7px 10px; }
