@@ -601,7 +601,9 @@ that kind first, and its files open here too.
 | `GTOSOLVE5` | | full, "trust the read" below 100%, whatever else is in it |
 | `GTOSOLVE6` | | full, seven-deuce prize, whatever else is in it |
 | | `GTOMW4` | full, locks or no suit symmetry, whatever else is in it |
-| `GTOSOLVER` | `GTOMWT` | small (three players: whatever is in it) |
+| | `GTOMW9` | full, different bet sizes for each player, whatever else is in it (5 to 8 were lines of the fork) |
+| `GTOSOLVER` | `GTOMWT` | small (three players: whatever is in it, with the same bet sizes for all) |
+| | `GTOMWM` | small, different bet sizes for each player, whatever else is in it |
 | | `GTOMWP`, `GTOMWS` | small, without and with a side game, until 1.103: opened, never written |
 | `GTOSOLVEV` | | small, "trust the read" below 100% |
 | `GTOSOLVEW` | | small, "trust the read" below 100% and a side game |
@@ -649,7 +651,10 @@ response + EV gain vs the current strategy), `POST /api/lock {path, mode}`,
 `GET /api/presets`, `GET /api/version` (`version` and `date` from the newest
 `CHANGELOG.md` entry, the checkout's `commit`, `changelog_url`).
 
-Three-player postflop spots use the same shapes under `/api/mw/`: `spot`,
+Three-player postflop spots use the same shapes under `/api/mw/`: `spot`
+(bet and raise sizes either as `sizes`, one `{bet, raise}` per street shared by
+the three seats, or as `seat_sizes`, those rows for each seat in the order they
+act; `status` echoes what was sent),
 `solve` (also takes `engine` = `auto|gpu|cpu`), `stop`, `status`,
 `node {path}`, `exploit {path, exploiter}`, `save|load {name}`, `saves`. The
 node reply has three `players` and `put`/`live` per seat; its per-hand `eq` is

@@ -2249,8 +2249,8 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 }
 .four-dead { margin-top: 10px; }
 .four-dead input { flex: 1; min-width: 0; }
-.four-size-toggle { margin: 0 0 7px; }
-.sizes-table .four-seat-row td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.own-size-toggle { margin: 0 0 7px; }
+.sizes-table .own-size-row td:first-child { white-space: normal; overflow-wrap: anywhere; }
 #four-estimate {
   margin-top: 12px; padding: 8px 10px; border-left: 2px solid var(--accent);
   background: var(--bg2); color: var(--ink); line-height: 1.5; font-size: 12px; overflow-wrap: anywhere;

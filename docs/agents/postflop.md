@@ -124,9 +124,9 @@ that fills Setup from a spot calls `postflopSide.set(spot)`. Tests: `crates/solv
 
 Three-player postflop (`crates/server/src/multiway_api.rs`, solver in
 `crates/solver/src/multiway/`): `/api/mw/spot` takes `{board, ranges[3],
-starting_pot, stacks[3], sizes[3 streets]{bet, raise}, rake_pct, rake_cap,
-max_raises, allin_threshold (a percent), add_allin, seats[3]?, icm?,
-side_gains?}`;
+starting_pot, stacks[3], sizes[3 streets]{bet, raise} or seat_sizes[3 seats][3
+streets]{bet, raise}, rake_pct, rake_cap, max_raises, allin_threshold (a
+percent), add_allin, seats[3]?, icm?, side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
 (echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
@@ -140,6 +140,37 @@ both other ranges. Unraked chip EVs add up to the pot. On big trees EVs at root-
 `others` = actor only, `all` = none). The page (`web/js/api.js`) routes the
 same calls by which kind is loaded; the Players switch on Setup/Solve Postflop picks
 the kind to build (`node tools/test_three_players.mjs`).
+
+Bet sizes with three players: one menu for all (`sizes`), or one per seat in
+the order they act (`seat_sizes`); a request with both or neither is refused.
+- The tree always kept a menu per player (`MwTreeConfig.sizing`), so nothing
+  that reads the tree (the card's planner, the first pass, locks, player models,
+  warm starts) knows the difference. `shared_sizing()` says whether the three
+  are the same. Max raises, the all-in threshold and "add all-in" stay one for
+  all.
+- A size that cannot be read says whose it is, the street and the row ("BTN
+  turn raise: ...", `street_sizes`; a player without a seat name is "player 2").
+  Four players and the menus of My Hands go through the same function and get
+  the street and the row.
+- `status` echoes the form that was sent, with all three streets. A loaded save
+  comes back as `sizes` when the menus are equal, else as `seat_sizes`. The page
+  does the same: equal menus go out as `sizes`, which every server takes
+  (`web/js/seat_sizes.js`).
+- A save with different menus has a first line of its own
+  ([list](../technical_reference.md#save-lines)), whatever else it holds: an
+  older GTOpen would show the spot with the first seat's menu for all three and
+  build it again that way, so it must refuse it. Equal menus are saved under
+  the lines they always had, to the last byte.
+- Setup has the rows of four players for it (`createSeatSizing` in
+  `web/js/four_players.js`). Under server level 70 the box cannot be ticked for
+  three players, with a note to restart.
+- My Hands still solves and opens a flop of three with its own menus:
+  OPEN IN BROWSE fills in one list for all three (`browseThree`) and unticks
+  the box.
+- Tests: `cargo test --release -p solver --lib multiway::seat_size_tests`,
+  `cargo test --release -p server size_tests`,
+  `cargo test --release -p server --test three_player_sizes`,
+  `node tools/test_seat_sizes.mjs`; on a card `gpu_matches_cpu_menu_per_seat`.
 
 Anything that changes which actions `multiway/tree.rs` offers breaks saves: a
 `.gtomw` file holds numbers in the order of its tree and builds that tree again
