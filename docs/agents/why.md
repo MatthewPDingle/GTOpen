@@ -94,7 +94,8 @@ in short turns so Browse keeps answering; `GET /api/why/progress` is `{running,
 done, total, line, line_rounds}` (`line`: the private copy is being solved
 first); only the newest request is worked on, one in flight ends with a
 409 if the iteration, the locks or the loaded spot change, and the last eight
-answers are kept. Two players only. HOW IT IS WORKED OUT (2026-12-17, the
+answers are kept. Three players have a split of their own
+([below](#three-players)). HOW IT IS WORKED OUT (2026-12-17, the
 user asked for speed): not one EV traversal per piece for all the player's
 hands (`traverse_reply`, the plain way: hundreds of walks of the whole tree
 on a flop, minutes), but the tree walked the other way round, up to 32 of the
@@ -155,3 +156,61 @@ only Q♠8♠ bets for value): `partCombos` gives the combos a part comes from,
 ♠", "3 of 12 combos"), and the row starts "Only Q♠8♠:". The heading does the
 same for the kind of bet (`comboKinds`): "Bluff (Q♠8♠: value bet)". A reason
 most combos share is left untagged, to keep the popup short.
+
+## Three players
+
+The same question, what a bet earns a hand more than a check, but split by what
+the two others do after it (server level 72,
+`crates/solver/src/multiway/reasons.rs`, `crates/server/src/why_three.rs`,
+`web/js/why_three.js`). Never say value, bluff or denial here: when one player
+folds and the other calls, both earned the bet its money together (44 to 78% of
+what the bet moved in three spots), and no rule can share that out.
+
+- The split: after the bet the replies are followed until the action is back at
+  the bettor, the round is over or the hand ends. The lines that leave the same
+  players in are one group: both fold, one stays (a group for each of the two),
+  both stay; with one opponent already out, folds and stays. A stay is a call or
+  a raise, and `raised` says how much of a group has a raise in it. A group
+  earns what the bet makes there less what the check makes against the same
+  holdings. The groups of every hand add up to its EV gap exactly.
+- After either action the hand plays its best reply, for the reasons given
+  above, picked against the whole ranges and kept for every group. A locked
+  decision of the bettor's plays its lock. As with two players all of it is
+  worked out on the card that stands for its suit twins, where the locks sit.
+- `POST /api/mw/why {path, base?, target?, groups}`: `groups` has a list per
+  player, a label for each hand in the order of `/api/mw/node` (the bettor's may
+  be empty). The reply has `groups` (`folds`, `stays`) and per hand and group
+  `often`, `raised`, `gain`, `ev` and `base_ev` on the scale of `/node`
+  (`query::display_ev`: with prizes or a side game they count from what a fold
+  makes against the group's own holdings, so that line is walked too),
+  `ahead`, `ties` and `folds_better` on the board as it lies, and `kinds`
+  (player, label, share; under 1% left out). It works in turns, the newest
+  question wins and the last eight answers are kept, as with two players;
+  `GET /api/mw/why/progress` is `{running, done, total}`.
+- Refused, in words: a bet or a check the range takes under 5% of the time, or a
+  step like that on the way there; locks that changed after the solve; a running
+  solve; the first street of a very big tree, where Browse has no EVs either
+  (`ev_budget`: over 1.2 billion entries). Prizes, side games and locks are
+  played as with two players. There is no private copy of a three-player solve,
+  so a rare size picked on its tile is refused too (`unsolvedNote`). The words
+  do not send anybody to NODE LOCKING for it: the owner ruled that out for two
+  players (2026-12-05, above). `MwSolver::play_sometimes` is there for a private
+  copy, still to be built. Keep a
+  refusal under 180 characters: the page cuts longer ones off (`MAX_DETAIL` in
+  `api.js`).
+- The words: "Both fold", "Heads-up with BB", "Three-way"; with one opponent
+  left "BB folds", "BB stays". A row says how often it goes that way, what the
+  bet and the check make then and what that adds, and below it whether the hand
+  is ahead of who stays or a better hand folds, and what the others have. The
+  bars go by every hand's own gains, the amounts are averages over the combos.
+  No kind of bet is named.
+- Speed, on 3 threads of a busy M1 Max: 33, 9 and 3 s for the first, second and
+  third decision of a flop of 241 million entries, under a second for a turn of
+  10 million. (Measured before a pass over the tree got faster in 1.73.5.) The
+  best reply is picked in one walk; the groups then only walk the lines it
+  picked (`BestReply`), which halved the time.
+- Four players have no WHY: the view and the tab are hidden for them
+  (`np === 4` in `browse.js`).
+- Tests: `cargo test --release -p solver --lib multiway::reasons_tests`,
+  `cargo test --release -p server --test three_player_why`,
+  `node tools/test_why_three.mjs`.
