@@ -73,6 +73,33 @@ GTOpen is reported to work on Apple silicon Macs, but it has not been thoroughly
 
 Big trees need a lot of memory. The app shows the RAM and GPU memory a tree needs before you build it. A preflop game or a postflop tree too big for the GPU in one piece is solved on the GPU in less memory, to the same accuracy, and anything that still does not fit solves on the CPU. GTOpen picks the method by itself; there is nothing to set.
 
+### On your phone
+
+Your PC does the solving and your phone is the screen: its browser opens the GTOpen that runs on your PC, with the same solve and the same saves. The pages fit a phone, and a solve goes on when you lock it.
+
+GTOpen has no sign-in of its own, so reach it through a private tunnel that asks for one. [Microsoft dev tunnels](https://learn.microsoft.com/en-us/azure/developer/dev-tunnels/get-started) work well: they need a Microsoft or GitHub account and no change to your router. Set one up once on the PC, one line at a time (on Linux and macOS only the install line differs, see the link):
+
+```powershell
+winget install Microsoft.devtunnel
+devtunnel user login
+devtunnel create
+devtunnel port create -p 3737
+```
+
+If `devtunnel` is not found after the install, open a new terminal. From then on, start GTOpen and run:
+
+```powershell
+devtunnel host
+```
+
+Open the `devtunnels.ms` address it prints on your phone, sign in with the same account and bookmark it. The address stays the same unless you leave the tunnel unused for 30 days. The PC has to stay awake, with GTOpen and `devtunnel host` running.
+
+**Keep it private.** Never add `--allow-anonymous`: anyone with the address could then run solves on your PC and change your saves.
+
+**Or have your AI agent set it up.** One that can run commands on your PC, such as Claude Code or Codex, can do all of this; you only sign in yourself. For example:
+
+> Set up a private Microsoft dev tunnel to GTOpen on port 3737, as "On your phone" in GTOpen's README describes. Only my account may open it, no anonymous access. Start GTOpen and the tunnel when I sign in to this PC, and give me the address for my phone.
+
 ## A tour of the app
 
 The tabs run left to right in study order. Start at Setup/Solve Postflop if you already have ranges; the Preflop Lab is optional.
