@@ -29,6 +29,10 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 **Straddle.** Pick one in the **Straddle** list and enter its size (default **2 bb**, tables of 3 to 9 players): the first seat (UTG), two or three straddles in a row from UTG, the button with the small blind acting first, the button with UTG acting first, or another seat. The line under the list says who posts, who acts first and the smallest legal open, and opens to change who posts, who acts first and each amount. The last straddler acts last before the flop and keeps the final check/raise option. All sizes stay in the original big blind: a 2 bb straddle needs an ordinary opening raise of at least 4 bb. [Straddle types, rules and limits](straddles.md).
 
+### Cold calls
+
+**Cold calls** says who may call a raise before having acted: everyone, the big blind only, nobody, or the seats you pick. A call from the blinds counts too. A seat that may not raises or folds there, and the solve finds which hands raise. It still calls an all-in, or a raise that comes after its own limp or raise. **SAVE SCENARIO** keeps the choice with the rest of the setup. Fewer callers also make the game smaller, so it needs less memory and solves faster.
+
 ### Node locking
 
 Follow the strip to a decision and open **NODE LOCKING**, beside the chart in a wide window and above it in a narrower one. Type how often the player takes each action and press **LOCK RANGE**, then **RE-SOLVE**. Everyone else adjusts to the lock, and the strip shows each percentage before and after.

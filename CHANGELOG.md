@@ -2,9 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.121.2 - 2026-12-29
+## 1.122.1 - 2026-12-30
 
 - My Hands and reports no longer end early, without saying why, on a flop where neither player can do any better: rounding could make GTOpen take such a solve for a stopped one. This holds on the graphics card and on the processor.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712 for the fix.
+
+## 1.122.0 - 2026-12-29
+
+- Preflop Lab: choose who may cold call. The new **Cold calls** list under the scenario says everyone (as before), the big blind only, nobody, or the seats you pick. A seat that may not raises or folds against a raise it has not acted before, and the solve finds which hands raise.
+- Such a seat still calls an all-in, or a raise that comes after its own limp or raise.
+- Fewer callers make a smaller game that needs less memory and solves faster. With the hijack, cutoff and small blind on raise or fold, a 6-max 100 bb game without limps is a fifth of its usual size.
+- **SAVE SCENARIO** keeps the choice, and so does a saved game. A GTOpen from before this version cannot open a game that uses it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Cardio200 for the idea (issue 558).
 
 ## 1.121.1 - 2026-12-29
 
