@@ -154,12 +154,14 @@ impl MwSolver {
             return edit(self).map(|(r, _)| r);
         }
         let moved_before = self.locks_moved;
+        let models = self.models.clone();
         self.lock_history.journal = Some(HashMap::new());
         let out = edit(self);
         let journal = self.lock_history.journal.take().unwrap_or_default();
         let (result, label) = match out {
             Ok(x) => x,
             Err(e) => {
+                self.models = models;
                 if !journal.is_empty() {
                     for (idx, before) in journal {
                         self.restore_lock(idx, before);
@@ -177,7 +179,9 @@ impl MwSolver {
             .collect();
         if changes.is_empty() {
             self.locks_moved = moved_before;
-            return Ok(result);
+            if models == self.models {
+                return Ok(result);
+            }
         }
         changes.sort_unstable_by_key(|c| c.0);
         let bytes = label.len()
@@ -193,7 +197,7 @@ impl MwSolver {
             h.undo.push(LockEdit {
                 label,
                 changes,
-                models: [None, None],
+                models: [models, self.models.clone()],
                 bytes,
             });
             h.trim();
@@ -226,6 +230,7 @@ impl MwSolver {
                         the history has been cleared"
                 .to_string());
         }
+        self.models = edit.models[usize::from(!undo)].clone();
         for (idx, before, after) in &edit.changes {
             self.restore_lock(*idx, if undo { before.clone() } else { after.clone() });
         }

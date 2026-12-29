@@ -611,6 +611,40 @@ fn the_stats_follow_undo_redo_and_taking_models_off() {
     assert!(other[0].is_none() && other[1].is_some() && other[1] != both[1]);
 }
 
+/// Two models that differ in their usual bet alone play a tree with one size
+/// alike. A menu with two tells them apart, and undo brings the right one back.
+#[test]
+fn undo_tells_models_apart_that_play_the_solve_alike() {
+    let mut s = game(even(RIVER));
+    rounds(&mut s, 40);
+    let [small, big] = [33.0, 125.0].map(|pct| PostflopStats {
+        bet_pct: Some(pct),
+        ..regular()
+    });
+    let put = |s: &mut MwSolver, read: &PostflopStats, name: &str| {
+        let edit = |s: &mut MwSolver| Ok((s.lock_profile(1, read, Some(1))?, name.into()));
+        s.record_lock_edit(edit).unwrap();
+    };
+    // the size BB bets after a check
+    let bets = |s: &mut MwSolver| {
+        s.iterate();
+        let r = read(s, &[act(0)], "33 125");
+        let shares = r.plays().unwrap().1;
+        assert!(shares[1].min(shares[2]) < 1e-6, "{shares:?}");
+        [33, 125][usize::from(shares[2] > shares[1])]
+    };
+    put(&mut s, &small, "small");
+    let locks = s.locks.clone();
+    assert_eq!(bets(&mut s), 33);
+    put(&mut s, &big, "big");
+    assert!(s.locks == locks, "the solve has one size: nothing moved");
+    assert_eq!(bets(&mut s), 125);
+    assert_eq!(s.undo_lock_edit().unwrap().unwrap(), "big");
+    assert_eq!(bets(&mut s), 33);
+    assert_eq!(s.redo_lock_edit().unwrap().unwrap(), "big");
+    assert_eq!(bets(&mut s), 125);
+}
+
 /// The user can set one decision of a model, or free it. The rest is the same
 /// model still, and the user's lock goes along with the bet it is about.
 #[test]

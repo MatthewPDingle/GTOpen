@@ -17,10 +17,7 @@
 //! The stats behind the locks stay with the solve (`MwSolver::model_of`), for
 //! bets the tree does not have (`super::resize`).
 
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 use serde::Serialize;
@@ -32,7 +29,6 @@ use super::{
 use crate::{
     cards::card_from_str,
     contextual_postflop::{adjust_betting, BettingHistory},
-    lock_history::{MAX_BYTES, MAX_EDITS},
     query::{
         rake_to_target, PathStep, PlayerModel, PostflopPotType, PostflopStats, ProfileLockRow,
         ProfileLockSummary, ProfileRootEvidence, ALL_IN_COUNTS, PROFILE_LABEL, RAISE_COUNTS,
@@ -58,13 +54,6 @@ pub struct MwLocksView {
     pub locks: Vec<LockView>,
     /// Decisions a player model holds, by player in acting order.
     pub profile: [usize; NP],
-}
-
-/// A model that was put on a player.
-pub(super) struct PutOn {
-    model: Arc<PlayerModel>,
-    /// The locks it gave (`MwSolver::model_marks`).
-    marks: Vec<u64>,
 }
 
 impl MwSolver {
@@ -162,7 +151,7 @@ impl MwSolver {
         };
         let root = Line::first(&model, self.spot.tree.root_street);
         let summary = self.profile_from(villain, &model, root)?;
-        self.keep_model(villain, model);
+        self.models[villain] = Some(Arc::new(model));
         Ok(summary)
     }
 
@@ -225,60 +214,11 @@ impl MwSolver {
         })
     }
 
-    /// Keep the stats of `model`, which gave player `p` the locks that are on.
-    pub(super) fn keep_model(&mut self, p: usize, model: PlayerModel) {
-        let marks = self.model_marks(p);
-        if marks.is_empty() {
-            return;
-        }
-        let known = &mut self.models[p];
-        known.retain(|old| old.marks != marks);
-        let model = Arc::new(model);
-        known.push(PutOn { model, marks });
-        // Undo brings back no more edits than that, beside the one that is on,
-        // and a mark is less than a quarter of its lock there.
-        let bytes = |known: &[PutOn]| known.iter().map(|put| put.marks.len() * 8).sum::<usize>();
-        while known.len() > 1 && (known.len() > MAX_EDITS + 1 || bytes(known) > MAX_BYTES / 4) {
-            known.remove(0);
-        }
-    }
-
-    /// The model that holds decisions of player `p`, as heads-up
-    /// `Solver::model`. None without one, and where nobody knows its stats: a
-    /// save from before they were in it.
-    ///
-    /// It is told by its locks. Undo and redo bring back those of an earlier
-    /// model, and one of the user's own can stand in the place of some: the
-    /// model on is the one that gave all that are left. Of two that gave those
-    /// alike it is the one put on last.
+    /// The model that holds decisions of player `p`. None without one, and in a
+    /// save from before its stats were in it.
     pub(super) fn model_of(&self, p: usize) -> Option<&Arc<PlayerModel>> {
-        let on = self.model_marks(p);
-        if on.is_empty() {
-            return None;
-        }
-        let gave_all = |put: &&PutOn| on.iter().all(|m| put.marks.binary_search(m).is_ok());
-        let put = self.models[p].iter().rev().find(gave_all)?;
-        Some(&put.model)
-    }
-
-    /// A number for each lock that a model holds of player `p`, in ascending
-    /// order. It goes by the decision, the play to the last bit and the label.
-    fn model_marks(&self, p: usize) -> Vec<u64> {
-        let nodes = &self.spot.tree.nodes;
-        let mark = |(idx, sigma): (&u32, &Vec<f32>)| {
-            let theirs = nodes[*idx as usize].player as usize == p && self.is_profile_lock(*idx);
-            theirs.then(|| {
-                let mut hasher = DefaultHasher::new();
-                (idx, self.lock_labels.get(idx)).hash(&mut hasher);
-                for x in sigma {
-                    hasher.write_u32(x.to_bits());
-                }
-                hasher.finish()
-            })
-        };
-        let mut marks: Vec<u64> = self.locks.par_iter().filter_map(mark).collect();
-        marks.sort_unstable();
-        marks
+        let on = self.profile_lock_counts()[p] > 0;
+        self.models[p].as_ref().filter(|_| on)
     }
 
     /// The way of `villain` down `path`, a line of this tree, for a branch that

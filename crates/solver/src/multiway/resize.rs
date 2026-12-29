@@ -1,7 +1,7 @@
 //! Compare menus at one three-player decision. The third range stays in
 //! the deal after a fold, and a short stack keeps its share of each pot.
-//! One or two of the players can have a model, each read from where they
-//! stand on the line to the decision.
+//! Any of the players can have a model, each read from where they stand on
+//! the line to the decision.
 use std::sync::Arc;
 
 use super::{

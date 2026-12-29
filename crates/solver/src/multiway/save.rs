@@ -537,15 +537,6 @@ fn read_head(r: &mut impl BufRead) -> Result<(Kind, MwSaveHeader), String> {
     Ok((kind, hdr))
 }
 
-/// The stats of the models that are on, once their locks are.
-fn know_models(s: &mut MwSolver, reads: Option<[Option<PlayerModel>; NP]>) {
-    for (p, model) in reads.into_iter().flatten().enumerate() {
-        if let Some(model) = model {
-            s.keep_model(p, model);
-        }
-    }
-}
-
 pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), String> {
     load_with_limit(r, storage, None)
 }
@@ -574,6 +565,11 @@ pub fn load_with_limit(
     s.iteration = hdr.iteration;
     s.algo = algo;
     s.use_isomorphism = use_iso;
+    s.models = hdr
+        .reads
+        .take()
+        .unwrap_or_default()
+        .map(|m| m.map(Arc::new));
     for (idx, mut sigma) in std::mem::take(&mut hdr.locks) {
         if kind != Kind::Full {
             // as it was, to the last digit
@@ -633,7 +629,6 @@ pub fn load_with_limit(
                 s.lock_labels.insert(idx, label);
             }
         }
-        know_models(&mut s, hdr.reads.take());
         let holds = pack::Holds {
             traces,
             sizes: hdr.regret_sizes.unwrap_or(false),
@@ -643,7 +638,6 @@ pub fn load_with_limit(
         s.mark_sym_dirty();
         return Ok((s, hdr));
     }
-    know_models(&mut s, hdr.reads.take());
     let mut bytes = Vec::new();
     let mut buf = Vec::new();
     for p in 0..NP {

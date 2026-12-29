@@ -159,7 +159,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
 - **Solve further.** See how far off the play is at any point of a two-player spot, and solve on from there to about 0.05% of the pot. Rare lines, which a solve hardly works on, come out as exact as the common ones.
-- **Other bet sizes.** With two or three players, try other sizes at one decision and see which earns more. SHOW opens a result on the same page, with its hands and the streets after it. The ranges stay as they arrived in the solve. Keep the bet leading to a manual lock in each menu. Heads-up, a player model answers each size.
+- **Other bet sizes.** With two or three players, try other sizes at one decision and see which earns more. SHOW opens a result on the same page, with its hands and the streets after it. The ranges stay as they arrived in the solve. Keep the bet leading to a manual lock in each menu. A player model answers each size at its price.
 - **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
 - **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it. On a phone, tap the hand or the number.
 
