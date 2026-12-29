@@ -114,6 +114,11 @@ jobs:
           name: screen-${{ matrix.name }}
           path: installer/out/screen.png
           retention-days: 7
+      # only while PR 484 is open: the pictures cannot be fetched where they are looked at
+      - name: The screen as text
+        if: always()
+        shell: bash
+        run: base64 < installer/out/screen.png
 
   intel-mac:
     name: The same app on an Intel Mac

@@ -75,7 +75,7 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
-        crate::gpu::ensure_nvrtc()?;
+        crate::gpu::ensure_cuda()?;
         // ICM games (and side games) keep the normal plan, whose terminal kernels read the
         // per-traverser ICM coefficients; so does the trust dial, whose
         // passes swap the seat modes those kernels read.
@@ -126,7 +126,7 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
-        crate::gpu::ensure_nvrtc()?;
+        crate::gpu::ensure_cuda()?;
         let probe = CudaContext::new(0).map_err(e)?;
         let free = crate::gpu::wddm::vram_info_bytes_for(&probe)
             .map(|(free, _)| usize::try_from(free).unwrap_or(usize::MAX))

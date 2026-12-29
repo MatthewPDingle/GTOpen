@@ -1036,7 +1036,7 @@ impl GpuSolver {
         budget_bytes: u64,
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
-        ensure_nvrtc()?;
+        ensure_cuda()?;
         let ready = ready
             .filter(|r| r.usable_for(solver))
             .or_else(|| GpuReady::of_new(solver));
@@ -1069,7 +1069,7 @@ impl GpuSolver {
         legacy_budget: bool,
         ready: Option<GpuReady>,
     ) -> Result<GpuSolver, String> {
-        ensure_nvrtc()?;
+        ensure_cuda()?;
         if solver.algo == Algorithm::PcfrPlus {
             return Err("GPU solver supports dcfr/cfr+ only".into());
         }
@@ -2960,12 +2960,15 @@ pub fn nvrtc_available() -> bool {
     false
 }
 
-/// Return `Ok(())` when NVRTC is loadable, or a clear error naming the missing library.
-pub fn ensure_nvrtc() -> Result<(), String> {
-    if nvrtc_available() {
-        Ok(())
-    } else {
+/// What every use of the card starts with: cudarc panics when it has to load a
+/// library that is not there. `Err` says in the app's words what is missing.
+pub fn ensure_cuda() -> Result<(), String> {
+    if !cuda_driver_available() {
+        Err("no NVIDIA GPU found".into())
+    } else if !nvrtc_available() {
         Err(NVRTC_MISSING_ERR.into())
+    } else {
+        Ok(())
     }
 }
 
@@ -3001,7 +3004,7 @@ fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), St
     if let Some(shared) = slot.as_ref() {
         return Ok(shared.clone());
     }
-    ensure_nvrtc()?;
+    ensure_cuda()?;
     let ctx = CudaContext::new(0).map_err(e)?;
     // Everything in a GpuSolver runs on one stream, so cudarc's
     // cross-stream event tracking is unnecessary — and the events it
@@ -3175,9 +3178,7 @@ pub fn estimate_vram(spot: &crate::game::Spot) -> u64 {
 /// (no device / driver / NVRTC). Caches the primary-context handle once
 /// acquired (transient init errors are not cached); always reads live free memory.
 pub fn vram_info_mb() -> Option<(u64, u64)> {
-    if !nvrtc_available() || !cuda_driver_available() {
-        return None;
-    }
+    ensure_cuda().ok()?;
     static MEM_CTX: std::sync::Mutex<Option<Arc<CudaContext>>> = std::sync::Mutex::new(None);
     let ctx = {
         let mut slot = MEM_CTX.lock().unwrap_or_else(|p| p.into_inner());

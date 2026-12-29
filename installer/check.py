@@ -172,12 +172,17 @@ def photograph(to):
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--app", type=Path, help="check the app in this folder, install nothing")
     given = parser.parse_args().app
     app = given or install()
     print("installed in", app)
-    saves = check(app)
+    try:
+        saves = check(app)
+    except SystemExit:
+        print("the app's own log:", (data_folder() / "logs" / "gtopen.log").read_text(encoding="utf-8"), sep="\n")
+        raise
     if not given:
         remove(app)
         if not all((data_folder() / name).is_file() for name in saves):

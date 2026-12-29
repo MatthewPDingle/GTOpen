@@ -387,7 +387,7 @@ enum OnCard {
 #[cfg(feature = "gpu")]
 fn on_card(check: &Check, needs: Needs, solver: MwSolver, ready: Ready, goal: Goal) -> OnCard {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
-    if let Err(why) = solver::gpu::ensure_nvrtc() {
+    if let Err(why) = solver::gpu::ensure_cuda() {
         return OnCard::Failed(why, Some(solver));
     }
     let stopped = || check.stop.load(Ordering::Relaxed);

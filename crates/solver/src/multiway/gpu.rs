@@ -1741,6 +1741,7 @@ impl MwGpuSolver {
                 }
             }
         }
+        crate::gpu::ensure_cuda()?;
         let ctx = CudaContext::new(0).map_err(e)?;
         let stream = ctx.new_stream().map_err(e)?;
         // One stream: cross-stream event tracking is unnecessary and its
