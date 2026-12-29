@@ -112,6 +112,32 @@ __device__ float icm_v(int tt, int j, int p, int np, const u32* __restrict__ mas
     return den > 0.f ? num / den : 0.f;
 }
 
+#ifdef PF_ICM_PROJECT
+// The inner sum of a range-against-range win (or split) probability
+// depends only on the first reach block and the table. Preserve the
+// division and ascending h order below. Transposed tables let adjacent
+// lanes read adjacent j's without changing a single multiply or add.
+extern "C" __global__ void pf_icm_project(
+    const u32* __restrict__ keys, const float* __restrict__ bal,
+    const float* __restrict__ ties, const float* __restrict__ reach,
+    const float* __restrict__ reach_mass, float* rows)
+{
+    u32 key = keys[blockIdx.x];
+    u32 source = key >> 1;
+    float m = reach_mass[source];
+    if (m <= 0.f) return; // the consumer checks has[] before reading
+    __shared__ float d[NC];
+    int j = threadIdx.x;
+    if (j < NC) d[j] = reach[(size_t)source * NC + j] / m;
+    __syncthreads();
+    if (j >= NC) return;
+    const float* table = (key & 1) ? ties : bal;
+    float s = 0.f;
+    for (int h = 0; h < NC; h++) s += table[h * NC + j] * d[h];
+    rows[(size_t)blockIdx.x * NC + j] = s;
+}
+#endif
+
 // One block of ICM_THREADS per ICM terminal, for traverser p.
 // kinds: 0 = fold win, 1 = one pot, 2 = side pots (sp_base[t] is where its
 // pots start in the side-pot amount list).
@@ -132,6 +158,9 @@ extern "C" __global__ void pf_icm_prepare(
     int has_split, const float* __restrict__ split, const float* __restrict__ ties,
     const float* __restrict__ gross,
     const u32* __restrict__ needs_odds,
+#ifdef PF_ICM_PROJECT
+    const u32* __restrict__ slots, const float* __restrict__ rows,
+#endif
     float* pots, float* potg, float* invested, float* sp_amount)
 {
     u32 t = blockIdx.x;
@@ -188,9 +217,14 @@ extern "C" __global__ void pf_icm_prepare(
                     for (int j = threadIdx.x; j < NC; j += blockDim.x) {
                         float db = dist[x][j];
                         if (db == 0.f) continue;
+#ifdef PF_ICM_PROJECT
+                        u32 source = reach_src[(size_t)nd * np + w];
+                        float s = rows[(size_t)slots[2 * source] * NC + j];
+#else
                         const float* row = bal + (size_t)j * NC;
                         float s = 0.f;
                         for (int h = 0; h < NC; h++) s += row[h] * dist[w][h];
+#endif
                         part += db * s;
                     }
                     float total = icm_block_sum(part, scratch);
@@ -208,9 +242,14 @@ extern "C" __global__ void pf_icm_prepare(
             for (int j = threadIdx.x; j < NC; j += blockDim.x) {
                 float db = dist[b][j];
                 if (db == 0.f) continue;
+#ifdef PF_ICM_PROJECT
+                u32 source = reach_src[(size_t)nd * np + a];
+                float s = rows[(size_t)slots[2 * source + 1] * NC + j];
+#else
                 const float* row = ties + (size_t)j * NC;
                 float s = 0.f;
                 for (int h = 0; h < NC; h++) s += row[h] * dist[a][h];
+#endif
                 part += db * s;
             }
             tied = icm_block_sum(part, scratch);

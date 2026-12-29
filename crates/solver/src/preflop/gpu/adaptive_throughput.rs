@@ -87,13 +87,13 @@ impl PreflopGpu {
             None
         };
         if let Some(reason) = normal {
-            let mut g = Self::new(s, budget_mb)?;
-            let mut static_error = None;
             // The packed sample tables read the same money as the plain ones,
             // so a game with payouts or a side game takes them too.
-            if s.rnr_active().is_none() {
-                (g, static_error) = Self::packed(g, s, budget_mb, || Self::new(s, budget_mb))?;
-            }
+            let (g, static_error) = if s.rnr_active().is_none() {
+                Self::packed(s, budget_mb, false)?
+            } else {
+                (Self::new(s, budget_mb)?, None)
+            };
             let selection = ThroughputSelection {
                 mode: "normal_gpu",
                 configured_budget_mb: budget_mb,
@@ -179,21 +179,42 @@ impl PreflopGpu {
         Self::new_throughput(s, budget_mb)
     }
 
-    /// The normal plan `g` on packed sample tables where it can take them
+    /// The normal plan on packed sample tables where it can take them
     /// (static_cdf/ordinary.rs): the same digits in less time. `again` builds
     /// the plan anew when the packing failed halfway, and why it did comes
     /// back with it.
     fn packed(
-        g: Self,
         s: &PreflopSolver,
         budget_mb: u64,
-        again: impl FnOnce() -> Result<Self, String>,
+        or_parts: bool,
     ) -> Result<(Self, Option<String>), String> {
+        let again = || {
+            if or_parts {
+                Self::before_packing(s, budget_mb, true)
+            } else {
+                Self::new(s, budget_mb)
+            }
+        };
+        // A side-pot plan can fail while allocating shared ICM rows or
+        // loading its specialized program, before promote() even runs.
+        let g = match Self::before_packing(s, budget_mb, or_parts) {
+            Ok(g) => g,
+            Err(error) if !or_parts && s.nodes.iter().any(|nd| !nd.side_pots.is_empty()) => {
+                return Ok((again()?, Some(error)));
+            }
+            Err(error) => return Err(error),
+        };
         // Packed rows cannot rotate the samples unless the batches divide the
         // rotation's steps, and the rotation is worth more than the packing.
         if !sample_rotation::whole_batches(g.mw_batch as usize)
             || !static_cdf::ordinary::compatible(&g)
         {
+            // A side-pot construction can leave allocation to promote().
+            // Never hand that unfinished engine to a caller.
+            if g.d_mw_cdf.is_empty() {
+                drop(g);
+                return Ok((again()?, Some("incompatible side-pot packing".into())));
+            }
             return Ok((g, None));
         }
         match static_cdf::ordinary::promote(g, s, budget_mb) {
@@ -203,7 +224,7 @@ impl PreflopGpu {
     }
 
     /// The whole tree at once: shared evaluation, else the normal plan (with
-    /// `or_parts`, `new_or_parts`).
+    /// `or_parts`, declining the whole tree when the parts are faster).
     fn adaptive_with_offsets(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -212,14 +233,14 @@ impl PreflopGpu {
         or_parts: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
         let normal = || {
-            if or_parts {
-                Self::new_or_parts(s, budget_mb)
+            if narrow {
+                Self::packed(s, budget_mb, or_parts)
             } else {
-                Self::new(s, budget_mb)
+                Ok((Self::new(s, budget_mb)?, None))
             }
         };
         let mut static_error = None;
-        let (mut g, mut report) = choose(
+        let ((g, error), mut report) = choose(
             budget_mb,
             free,
             |limit| {
@@ -237,28 +258,23 @@ impl PreflopGpu {
                 };
                 let g = construct()?;
                 if !g.throughput_narrow {
-                    return Ok(g);
+                    return Ok((g, None));
                 }
                 match static_cdf::promote(g, s, limit) {
-                    Ok(g) => Ok(g),
+                    Ok(g) => Ok((g, None)),
                     Err(error) => {
                         // The failed private engine has been dropped. Rebuild the
                         // retained layout; choose() still supplies normal fallback.
                         static_error = Some(error);
-                        construct()
+                        Ok((construct()?, None))
                     }
                 }
             },
             normal,
         )?;
-        if narrow && report.mode == "normal_gpu" {
-            let error;
-            (g, error) = Self::packed(g, s, budget_mb, normal)?;
-            static_error = error.or(static_error);
-        }
         report.narrow_offsets = g.throughput_narrow;
         report.static_cdf = g.static_cdf.is_some();
-        report.static_cdf_fallback_reason = static_error;
+        report.static_cdf_fallback_reason = error.or(static_error);
         Ok((g, report))
     }
 

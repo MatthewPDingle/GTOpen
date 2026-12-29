@@ -1185,7 +1185,7 @@ impl PreflopGpu {
         }
         let module = self
             ._ctx
-            .load_module(static_cdf::ordinary::compiled(&self._ctx)?)
+            .load_module(static_cdf::ordinary::compiled(&self._ctx, false)?)
             .map_err(e)?;
         let func = |name: &str| module.load_function(name).map_err(e);
         self.large_sharing = Some(Sharing {
@@ -1199,6 +1199,7 @@ impl PreflopGpu {
             d_aliases: self.stream.alloc_zeros(capacity).map_err(e)?,
         });
         self.static_cdf = Some(static_cdf::Packed {
+            side_pots: None,
             prefix: self.stream.clone_htod(&prefix).map_err(e)?,
             hand: self.stream.clone_htod(&hand).map_err(e)?,
             offsets: self.stream.clone_htod(&offsets).map_err(e)?,
@@ -1280,7 +1281,7 @@ impl PreflopGpu {
             false,
             None,
             false,
-            false,
+            WholeTree::Plain,
             Some(Selected { plan, fit, lists }),
         )
     }
