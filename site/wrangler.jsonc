@@ -6,5 +6,7 @@
   "routes": [
     { "pattern": "gtopen.org", "custom_domain": true },
     { "pattern": "www.gtopen.org", "custom_domain": true }
-  ]
+  ],
+  // without this block Cloudflare's build of a pull request fails
+  "previews": {}
 }
