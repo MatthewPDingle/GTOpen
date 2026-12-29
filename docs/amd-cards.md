@@ -143,7 +143,8 @@ Windows restarts a graphics driver that does not answer for about two seconds,
 and what the card was solving is lost. GTOpen sends the card its work in short
 pieces to stay well below that: the longest on the RX 9070 XT was 0.1 seconds,
 and 0.5 while another program kept the card busy. It never happened there, but
-that PC allows its driver 20 seconds, so the usual two have not been tried.
+that PC allows its driver 20 seconds. The RX 6800 XT and the RX 6800 passed the
+check with Windows' usual two, and the longest was about 0.1 seconds there too.
 
 If it happens, GTOpen notices that the card no longer answers and says so, and the
 processor goes on with the solve. One with three players ends there; press SOLVE
