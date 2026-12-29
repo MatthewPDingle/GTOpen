@@ -229,6 +229,41 @@ impl PreflopSolver {
             .map_or(0.0, |corr| corr[h] as f64)
     }
 
+    /// What each hand of seat `p` pays for a seven-deuce prize when it gives
+    /// up the pot of terminal `node` and each of the others takes it alike
+    /// often, with 7-2 or without.
+    pub(super) fn seven_deuce_given_up(
+        &self,
+        node: usize,
+        p: usize,
+        reaches: &[Vec<f32>],
+    ) -> [f32; NUM_CLASSES] {
+        let mut paid = [0f32; NUM_CLASSES];
+        let Some(game) = &self.seven_deuce else {
+            return paid;
+        };
+        let weights = self.cfg.card_removal.then(removal::weights);
+        let live = self.nodes[node].live & !(1 << p);
+        for q in (0..self.n).filter(|&q| live & (1 << q) != 0) {
+            // what is left of q's range once p holds its cards
+            let mut mass = [0f64; NUM_CLASSES];
+            if weights.is_some() {
+                removal::conditioned_mass(&reaches[q], &mut mass);
+            } else {
+                mass.fill(reaches[q].iter().map(|&x| x as f64).sum());
+            }
+            for (h, paid) in paid.iter_mut().enumerate().filter(|(h, _)| mass[*h] > 0.0) {
+                let holds = |&c: &usize| {
+                    let weight = weights.map_or(1.0, |w| w[c * NUM_CLASSES + h] as f64);
+                    reaches[q][c] as f64 * weight / mass[h]
+                };
+                let often = game.classes.iter().map(holds).sum::<f64>() / live.count_ones() as f64;
+                *paid += (game.amount as f64 * often) as f32;
+            }
+        }
+        paid
+    }
+
     /// Adds the prize of a seven-deuce game to the chip values `out` of
     /// terminal `node` for traverser `p`. `prob` is the others' reach mass
     /// per class of `p`, as in `out`.

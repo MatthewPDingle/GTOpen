@@ -36,6 +36,26 @@ pub struct PreflopNodeEvs {
 }
 
 impl PreflopSolver {
+    /// Let a chart read step aside for an interactive request. Keep the
+    /// ordinary measured traversal, including its leaf refresh and cleanup.
+    pub fn chart_evs(
+        &mut self,
+        path: &[usize],
+        hands: bool,
+        wanted: fn() -> bool,
+    ) -> Result<Option<PreflopNodeEvs>, String> {
+        if wanted() {
+            return Ok(None);
+        }
+        self.ev_waiter = Some(wanted);
+        let result = self.measured_node_evs_for(path, hands);
+        self.ev_waiter = None;
+        match result {
+            Err(e) if e.starts_with("stopped before") => Ok(None),
+            evs => evs.map(Some),
+        }
+    }
+
     /// [`Self::node_evs`] with the flops priced for the ranges as they are
     /// now: a lock or a player's rules set since the last solve have moved the
     /// ranges that the learned values were worked out for. The next solve goes
