@@ -3,8 +3,9 @@
 //! response must treat a running fit as its future lock like the CPU does.
 //! Require an NVIDIA GPU, the `gpu` feature and libnvrtc:
 //!   cargo test --release --features gpu --test gpu_fit -- --test-threads=1
+//! On an AMD card the same with `--features rocm` (docs/amd-cards.md).
 
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 
 use std::sync::Arc;
 

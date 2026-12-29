@@ -284,7 +284,7 @@ for (const p of [0, 1]) {
 const REPORT_RUN_TIP = $('rep-run').dataset.tip || '';
 /** The server level that came with flop reports for three players; an older
  *  one refuses them. */
-const THREE_REPORT_LEVEL = 75;
+const THREE_REPORT_LEVEL = 76;
 let serverThreeReports = false;
 serverLevel.then(lv => { serverThreeReports = lv >= THREE_REPORT_LEVEL; gateReports(); });
 /** Whether the flop reports can run what SETUP holds, and if not why. */

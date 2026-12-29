@@ -300,7 +300,7 @@ fn why_check() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(8);
-    let gpu_only = cfg!(feature = "gpu") && std::env::var("WHY_CPU").is_err();
+    let gpu_only = cfg!(feature = "card") && std::env::var("WHY_CPU").is_err();
     let share_dir = out.join("share");
     std::fs::create_dir_all(share_dir.join("situations")).unwrap();
     std::fs::create_dir_all(share_dir.join("inbox")).unwrap();

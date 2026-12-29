@@ -27,6 +27,15 @@ use crate::{
     Algorithm, Solver, Storage,
 };
 
+/// Behind a step the range takes less often than this, a line is solved from
+/// nothing instead of going on. The regrets kept there date from early rounds,
+/// when far more hands came this way, and outweigh the new ones. Over 236 lines
+/// of a flop, three turns and a river, going on to 0.05% took 282 rounds behind
+/// a step under 5% (36 of 94 lines never got there in 500), 122 from 5 to 10%
+/// and 75 from 10 to 15%. From nothing it took 62, 50 and 47, and every line
+/// got there. Behind steps over 30% going on was better, 53 rounds against 100.
+const RARE: f32 = 0.15;
+
 /// An ordinary solver with an immutable boundary. No reference into an open
 /// arena survives extraction, so Browse can read the original during a run.
 pub struct Subgame {
@@ -35,7 +44,9 @@ pub struct Subgame {
     span: Span,
     twins: Vec<(Span, usize)>,
     pot: f64,
-    #[cfg(feature = "gpu")]
+    /// Begin from nothing instead of going on (see `RARE`).
+    clean: bool,
+    #[cfg(feature = "card")]
     gpu_host_room: bool,
 }
 
@@ -481,37 +492,47 @@ fn twins(
     Ok(out)
 }
 
+/// `path` on the branch of its suit group that is solved, and what gets there.
+/// Refused where there is nothing to solve further, or no fixed ranges for it.
+fn line_at(parent: &Solver, path: &[PathStep]) -> Result<(Vec<PathStep>, Walk), String> {
+    if path.is_empty() {
+        return Err("choose a node below the root, or re-solve the whole spot".into());
+    }
+    if parent.has_fits() || parent.free_arenas.is_some() || parent.rnr_active().is_some() {
+        return Err("finish the fit or turn off Trust the read before refining a line".into());
+    }
+    let canonical = parent.canonical_path(path);
+    let walk = parent.walk_path(&canonical)?;
+    let spot = &parent.spot;
+    let root = &spot.tree.nodes[walk.node_idx as usize];
+    if !matches!(root.kind, KIND_ACTION | KIND_CHANCE) {
+        return Err("a terminal node has no play to refine".into());
+    }
+    if parent.action_free_runout(root) {
+        return Err("no decisions remain after an all-in call".into());
+    }
+    // A nonempty range on each side does not imply a compatible deal.
+    // Look for a witness directly, without cancellation in blocker sums.
+    if !spot.hands[0].iter().zip(&walk.reach[0]).any(|(a, &x)| {
+        x > 0.0
+            && spot.hands[1]
+                .iter()
+                .zip(&walk.reach[1])
+                .any(|(b, &y)| y > 0.0 && a.mask & b.mask == 0)
+    }) {
+        return Err("no compatible hands reach this node (zero compatible pair mass)".into());
+    }
+    Ok((canonical, walk))
+}
+
 impl Subgame {
     /// Extract only this line. `room` is the available additional host memory
     /// in bytes. Check it before building the private tree or any arenas.
     pub fn new(parent: &mut Solver, path: &[PathStep], room: u64) -> Result<Self, String> {
-        if path.is_empty() {
-            return Err("choose a node below the root, or re-solve the whole spot".into());
-        }
-        if parent.has_fits() || parent.free_arenas.is_some() || parent.rnr_active().is_some() {
-            return Err("finish the fit or turn off Trust the read before refining a line".into());
-        }
-        let canonical = parent.canonical_path(path);
-        let walk = parent.walk_path(&canonical)?;
+        let (canonical, walk) = line_at(parent, path)?;
+        let clean = parent.step_under(path, RARE, true)?.is_some();
         let spot = &parent.spot;
         let root = &spot.tree.nodes[walk.node_idx as usize];
-        if !matches!(root.kind, KIND_ACTION | KIND_CHANCE) {
-            return Err("a terminal node has no play to refine".into());
-        }
-        if parent.action_free_runout(root) {
-            return Err("no decisions remain after an all-in call".into());
-        }
-        // A nonempty range on each side does not imply a compatible deal.
-        // Look for a witness directly, without cancellation in blocker sums.
-        if !spot.hands[0].iter().zip(&walk.reach[0]).any(|(a, &x)| {
-            x > 0.0
-                && spot.hands[1]
-                    .iter()
-                    .zip(&walk.reach[1])
-                    .any(|(b, &y)| y > 0.0 && a.mask & b.mask == 0)
-        }) {
-            return Err("no compatible hands reach this node (zero compatible pair mass)".into());
-        }
         let pot = root.put[0] + root.put[1];
         let span = Span::at(spot, walk.node_idx);
         let twins = twins(parent, &canonical, &walk)?;
@@ -593,9 +614,10 @@ impl Subgame {
             span,
             twins,
             pot,
+            clean,
             // Plan arrays, the pinned upload/download buffer, unvisited
             // blocks and the flattened showdown tables live on the host too.
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             gpu_host_room: bytes + entries * 16 + nodes * 512 + hands * rivers * 32 + locks <= room,
         })
     }
@@ -613,6 +635,17 @@ impl Subgame {
         self.span.size.iter().sum()
     }
 
+    /// Drop what the open solve learned here; its locks stay.
+    fn begin_clean(&mut self) {
+        let old = &mut self.work;
+        let mut new = Solver::with_storage(old.spot.clone(), old.storage);
+        new.algo = old.algo;
+        new.use_isomorphism = old.use_isomorphism;
+        new.locks = std::mem::take(&mut old.locks);
+        new.lock_labels = std::mem::take(&mut old.lock_labels);
+        *old = new;
+    }
+
     /// Mean of both best-response gains against the entering ranges.
     pub fn exploit_pct(&self) -> Result<f64, String> {
         self.pct(self.work.exploitability())
@@ -627,12 +660,81 @@ impl Subgame {
     }
 }
 
+/// How far the open solve's play from one point on is from perfect: the figure
+/// a refinement starts from (`Measurement::before_pct`), read in place. On a
+/// big flop that is about the work of Browse's own request, so it comes in
+/// parts, and the caller can let others at the solver in between.
+pub struct Look {
+    walk: Walk,
+    pot: f64,
+    /// Weight of all pairs of hands that can be held together here.
+    pairs: f64,
+    general_sum: bool,
+}
+
+/// A player's value of a point: at best against the other's play, or as played.
+#[derive(Clone, Copy)]
+pub struct Part {
+    player: usize,
+    best: bool,
+}
+
+impl Look {
+    /// Refuses what `Subgame::new` refuses.
+    pub fn new(parent: &Solver, path: &[PathStep]) -> Result<Self, String> {
+        let (_, walk) = line_at(parent, path)?;
+        let node = &parent.spot.tree.nodes[walk.node_idx as usize];
+        let valid = parent.valid_opp_sum(0, &walk.reach[1]);
+        let pairs = walk.reach[0]
+            .iter()
+            .zip(&valid)
+            .map(|(&r, &v)| r as f64 * v)
+            .sum();
+        Ok(Self {
+            pot: node.put[0] + node.put[1],
+            general_sum: parent.spot.tree.config.general_sum(),
+            pairs,
+            walk,
+        })
+    }
+
+    /// In a zero-sum game what the two make as they play cancels out.
+    pub fn parts(&self) -> Vec<Part> {
+        let of = |best| [0, 1].map(|player| Part { player, best });
+        let mut parts = of(true).to_vec();
+        if self.general_sum {
+            parts.extend(of(false));
+        }
+        parts
+    }
+
+    /// What a part adds to the figure, % of the pot.
+    pub fn value(&self, parent: &Solver, part: Part) -> f64 {
+        let (at, Part { player: p, best }) = (&self.walk, part);
+        let cfv = match best {
+            true => parent.traverse_br(at.node_idx, p, &at.reach[1 - p], at.dealt),
+            false => parent.traverse_avg(at.node_idx, p, &at.reach[1 - p], at.dealt),
+        };
+        let sum: f64 = at.reach[p]
+            .iter()
+            .zip(&cfv)
+            .map(|(&r, &v)| r as f64 * v as f64)
+            .sum();
+        let share = sum / self.pairs * 50.0 / self.pot;
+        if best {
+            share
+        } else {
+            -share
+        }
+    }
+}
+
 /// A GPU budget includes the plan, locks, staging and device headroom.
 /// Auto can fall back before the first round, never midway through a sweep.
 #[derive(Clone, Copy)]
 pub enum Engine {
     Cpu,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     Gpu {
         budget: u64,
         fallback: bool,
@@ -682,7 +784,9 @@ impl Subgame {
                 improved: None,
             });
         }
-        if self.work.locks_moved() {
+        if self.clean {
+            self.begin_clean();
+        } else if self.work.locks_moved() {
             self.work.restart_after_locks(self.work.iteration);
         }
         let base = self.work.iteration;
@@ -690,9 +794,9 @@ impl Subgame {
             .and_then(|b| b.checked_add(max_iterations))
             .ok_or("too many iterations for this solve")?;
 
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         let Engine::Cpu = engine;
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         let mut gpu = match engine {
             Engine::Cpu => None,
             Engine::Gpu { budget, fallback } => {
@@ -723,20 +827,20 @@ impl Subgame {
             if stopped() {
                 break;
             }
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             if let Some(g) = &mut gpu {
                 g.iterate()?;
             } else {
                 self.work.iterate();
             }
-            #[cfg(not(feature = "gpu"))]
+            #[cfg(not(feature = "card"))]
             self.work.iterate();
             m.iteration = i;
             if stopped() {
                 break;
             }
             if i == max_iterations || checks.due(base + i) {
-                #[cfg(feature = "gpu")]
+                #[cfg(feature = "card")]
                 let gap = match &mut gpu {
                     Some(g) => {
                         // A device check can meet the target by less than
@@ -760,7 +864,7 @@ impl Subgame {
                     }
                     None => self.exploit_pct()?,
                 };
-                #[cfg(not(feature = "gpu"))]
+                #[cfg(not(feature = "card"))]
                 let gap = self.exploit_pct()?;
                 m.subtree_exploit_pct = gap;
                 progress(m);
@@ -770,7 +874,7 @@ impl Subgame {
                 checks.measured(base + i, gap);
             }
         }
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         drop(gpu);
         let improved = if !stopped() && m.subtree_exploit_pct < before {
             self.work.ensure_symmetric();
@@ -902,6 +1006,23 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    /// A turn whose first player has a bet that hardly any hand wants to make.
+    fn rarely_bet() -> SpotConfig {
+        let mut cfg = config("Ks7h2d5c");
+        cfg.range_oop = "22-JJ,A2s+,K9s+,Q9s+,J9s+,T9s,98s,ATo+,KJo+".into();
+        cfg.range_ip = "22+,A8s+,KTs+,QTs+,JTs,AJo+,KQo".into();
+        let size = StreetSizing {
+            bet: parse_sizes("50").unwrap(),
+            raise: parse_sizes("60").unwrap(),
+            ..Default::default()
+        };
+        cfg.tree.effective_stack = 40.0;
+        cfg.tree.max_raises = 2;
+        cfg.tree.oop = [size.clone(), size.clone(), size.clone()];
+        cfg.tree.ip = [size.clone(), size.clone(), size];
+        cfg
     }
 
     fn solver(cfg: SpotConfig, storage: Storage, n: u32) -> Solver {
@@ -1128,6 +1249,7 @@ mod tests {
                 }
             }
             assert!((game.exploit_pct().unwrap() - independent_gap(&s, &p)).abs() < 0.0001);
+            assert!((looked_at(&s, &p) - independent_gap(&s, &p)).abs() < 0.0001);
             let (m, undo) = refine(&mut s, &p, Engine::Cpu);
             assert!(m.subtree_exploit_pct < m.before_pct);
             assert!((m.subtree_exploit_pct - independent_gap(&s, &p)).abs() < 0.0001);
@@ -1144,6 +1266,58 @@ mod tests {
             }
             undo.restore(&mut s).unwrap();
         }
+    }
+
+    fn looked_at(s: &Solver, path: &[PathStep]) -> f64 {
+        let look = Look::new(s, path).unwrap();
+        look.parts().iter().map(|&part| look.value(s, part)).sum()
+    }
+
+    /// A solve that has all but dropped a bet holds stale regrets behind it.
+    /// Going on from them runs out of rounds; from nothing it gets there.
+    fn a_rare_line_gets_there(engine: Engine) {
+        for storage in [Storage::F32, Storage::Compressed] {
+            let mut s = solver(rarely_bet(), storage, 100);
+            let line = [a(1), a(1), c("As"), a(0)];
+            assert!(s.step_under(&line, 0.05, true).unwrap().is_some());
+            let before = s.fork().unwrap();
+            let run = |s: &mut Solver, clean: bool| {
+                let mut game = Subgame::new(s, &line, u64::MAX).unwrap();
+                assert!(game.clean);
+                game.clean = clean;
+                game.solve(500, 0.05, engine, &AtomicBool::new(false), |_| {})
+                    .unwrap()
+            };
+            let on = run(&mut s, false).measurement;
+            assert_eq!(on.iteration, 500);
+            assert!(on.subtree_exploit_pct > 0.1, "{on:?}");
+            let r = run(&mut s, true);
+            let m = r.measurement;
+            assert!(m.iteration <= 200 && m.subtree_exploit_pct <= 0.05, "{m:?}");
+            assert_eq!(m.before_pct, on.before_pct);
+            assert!((m.before_pct - looked_at(&s, &line)).abs() < 1e-3);
+            let undo = r.apply(&mut s).unwrap().unwrap();
+            assert!((m.subtree_exploit_pct - looked_at(&s, &line)).abs() < 1e-3);
+            undo.restore(&mut s).unwrap();
+            identical_outside(&before, &s, &[]);
+            // a line that is played goes on from the solve
+            assert!(!Subgame::new(&mut s, &[a(0)], u64::MAX).unwrap().clean);
+        }
+    }
+
+    #[test]
+    fn a_rare_line_gets_there_from_nothing() {
+        a_rare_line_gets_there(Engine::Cpu);
+    }
+
+    #[cfg(feature = "card")]
+    #[test]
+    #[ignore = "requires a graphics card"]
+    fn gpu_rare_line_gets_there_from_nothing() {
+        a_rare_line_gets_there(Engine::Gpu {
+            budget: 4_000_000_000,
+            fallback: false,
+        });
     }
 
     #[test]
@@ -1187,11 +1361,22 @@ mod tests {
         for &idx in s.locks.keys() {
             mask[idx as usize] = false;
         }
-        let game = Subgame::new(&mut s, &root, u64::MAX).unwrap();
+        let mut game = Subgame::new(&mut s, &root, u64::MAX).unwrap();
         assert_eq!(game.work.locks.len(), 3);
+        // from nothing too, the locks stand and what they hold is not written
+        game.clean = true;
+        let r = game
+            .solve(500, 0.05, Engine::Cpu, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        assert!(r.measurement.subtree_exploit_pct <= 0.05);
+        let undo = r.apply(&mut s).unwrap().unwrap();
+        identical_outside(&before, &s, &mask);
+        undo.restore(&mut s).unwrap();
+        identical_outside(&before, &s, &[]);
         let (m, undo) = refine(&mut s, &root, Engine::Cpu);
         assert!(m.subtree_exploit_pct <= 0.05);
         assert!((m.subtree_exploit_pct - independent_gap(&s, &root)).abs() < 1e-4);
+        assert!((m.subtree_exploit_pct - looked_at(&s, &root)).abs() < 1e-4);
         identical_outside(&before, &s, &mask);
         undo.restore(&mut s).unwrap();
         identical_outside(&before, &s, &[]);
@@ -1306,9 +1491,9 @@ mod tests {
         identical_outside(&before, &s, &[]);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
-    #[ignore = "requires a CUDA card"]
+    #[ignore = "requires a graphics card"]
     fn gpu_turn_river_and_chance_use_original_prices_and_downloaded_gap() {
         let engine = Engine::Gpu {
             budget: 4_000_000_000,
@@ -1388,9 +1573,9 @@ mod tests {
         identical_outside(&before, &s, &[]);
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     #[test]
-    #[ignore = "timing run, requires a CUDA card"]
+    #[ignore = "timing run, requires a graphics card"]
     fn time_turn_and_river_from_the_same_flop() {
         let mut s = lightly_solved_flop();
         let before = s.fork().unwrap();
@@ -1524,7 +1709,7 @@ mod tests {
             assert_eq!(learned.iteration, 0);
             assert!(learned.strat.iter().any(|a| !a.is_blank()));
             assert_ne!(learned.average_epoch, 0, "a GPU upload would assume zeroes");
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             assert!(crate::gpu::GpuReady::of_new(learned).is_none());
         }
         undo.restore(&mut s).unwrap();

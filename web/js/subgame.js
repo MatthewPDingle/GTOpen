@@ -1,12 +1,26 @@
 // A refinement belongs to the open solve. Moving the Browse cursor never
 // moves the job or its Undo. Replacing the solve retires all pending replies.
+//
+// A solve works on a line as often as it is played, so a rare one can be rough
+// in a good solve. After a short rest the row says how far off the play on
+// screen is, and marks a line whose hands are only leftovers. (From pull
+// request 541 by gag0712.)
 import { api } from './api.js';
 import { neverSolved } from './live_solve.js';
 
 const show = (el, yes) => el.classList.toggle('hidden', !yes);
 const pct = n => !Number.isFinite(n) ? '…' : n > 0 && n < 0.01 ? 'under 0.01%' : n.toFixed(2) + '%';
+/** The first server that says how far off a line is before it is solved further. */
+export const LOOK_LEVEL = 75;
+/** Rest at a point this long before that is asked (ms). */
+const REST = 700;
+/** Setup's accuracy for a quick look and for study, % of the pot. */
+const ROUGH = 0.5, FINE = 0.3;
+export const OFF_TIP = 'What a player could still gain from here on by playing perfectly against the other, in % of the pot here. ' +
+  `Over ${ROUGH}% the play here is rough, up to ${FINE}% it is fine. A line that is hardly ever played can be rough in a good solve. SOLVE brings it to about 0.05%.`;
 const samePath = (a, b) => a?.length === b?.length &&
   a.every((s, i) => s.type === b[i].type && s.index === b[i].index && s.card === b[i].card);
+const key = (state, path) => state + JSON.stringify(path);
 /** It ended before its first round: the play is as accurate as it aims for. */
 const accurate = s => s.state === 'done' && !s.error && !s.applied && s.iteration === 0;
 
@@ -19,8 +33,10 @@ export class Subgame {
     this.stop = find('.sg-stop');
     this.undo = find('.sg-undo');
     this.summary = find('.sg-summary');
+    this.hands = find('.sg-hands');
     this.error = find('.sg-error');
     this.epoch = this.undoTo = 0;
+    this.seen = new Map(); // what was said of a point, by how the solve stood and its path
     this.reset();
     // how accurate, how many rounds and where it runs is the server's to choose
     this.go.addEventListener('click', () => {
@@ -37,6 +53,8 @@ export class Subgame {
     this.lines = [];
     this.available = this.eligible = this.pending = this.reading = false;
     this.path = [];
+    this.at = '';
+    this.seen.clear();
     this.error.textContent = '';
     this.paint();
   }
@@ -59,6 +77,26 @@ export class Subgame {
    *  knows is newer than the locks. */
   covers(path) {
     return this.lines.some(line => samePath(line, path.slice(0, line.length)));
+  }
+
+  /** Rest here, then ask how far off the play is. A step away hangs up. */
+  rest() {
+    const at = this.eligible && !this.mainRunning && !this.running && !this.pending && !this.unsolved && !this.seen.has(this.at) ? this.at : '';
+    if (at === (this.asked || '')) return;
+    this.asked = at;
+    clearTimeout(this.restTimer);
+    this.looking?.abort();
+    if (!at) return;
+    const { path } = this, one = this.looking = new AbortController();
+    this.restTimer = setTimeout(async () => {
+      const said = await api.subgameLook(path, one.signal).catch(() => null); // SOLVE says why not
+      if (this.asked !== at) return;
+      // (other work runs, or the solve is another one by now: asked again when it is read again)
+      if (said?.pct == null || at !== key(said.state, path)) return;
+      this.seen.set(at, said);
+      this.asked = '';
+      this.paint();
+    }, REST);
   }
 
   /** Browse shows something else than the open solve. The job, its UNDO and the
@@ -84,6 +122,7 @@ export class Subgame {
     this.available = true;
     if (!samePath(this.path, path)) this.error.textContent = '';
     this.path = path.slice();
+    this.at = level >= LOOK_LEVEL && view.state ? key(view.state, path) : '';
     this.eligible = path.length > 0 && !allIn && ['action', 'chance'].includes(view.node_type);
     this.paint();
     if (!this.mainRunning && !this.running && !this.pending && !this.reading) this.request('read');
@@ -155,14 +194,27 @@ export class Subgame {
     this.stop.disabled = this.undo.disabled = this.pending;
     this.stop.textContent = running && this.pending ? 'STOPPING…' : 'STOP';
     this.undo.dataset.tip = undo ? 'Puts back the play from before this was solved further: ' + s.undo_label : '';
-    this.summary.textContent = this.say(s, running, undo);
+    const seen = can && !running && this.seen.get(this.at), says = this.say(s, running, undo, seen);
+    this.summary.textContent = says;
+    // the tip is for a figure; the keyboard stops at it for that
+    for (const [name, value] of [['data-tip', OFF_TIP], ['tabindex', '0']]) {
+      if (/ of the pot/.test(says)) this.summary.setAttribute(name, value); else this.summary.removeAttribute(name);
+    }
+    show(this.hands, !!seen?.hands);
+    this.hands.dataset.tip = seen?.hands || '';
+    this.rest();
   }
 
-  /** The one line beside the buttons, about the last line solved further. */
-  say(s, running, undo) {
-    if (!s || s.state === 'idle') return '';
+  /** The one line beside the buttons: about the last line solved further, or how
+   *  far off the play on screen is. */
+  say(s, running, undo, seen) {
+    const off = seen ? (seen.pct > ROUGH ? 'rough: ' : seen.pct <= FINE ? 'fine: ' : '') + `off by ${pct(seen.pct)} of the pot` : '';
+    if (!s || s.state === 'idle') return off;
     const here = samePath(s.path, this.path), where = here ? '' : s.label + ': ';
-    if (running) return where + (s.before_pct == null ? 'starting…' : pct(s.before_pct) + ' → ' + pct(s.subtree_exploit_pct) + ' of the pot');
+    if (off && !here) return off;
+    // a rare line is solved from nothing: no figure until it is better than what is there
+    const now = s.subtree_exploit_pct <= s.before_pct ? s.subtree_exploit_pct : NaN;
+    if (running) return where + (s.before_pct == null ? 'starting…' : pct(s.before_pct) + ' → ' + pct(now) + ' of the pot');
     // what is left of an older line is only its UNDO
     if (!s.applied && !here) return undo ? 'UNDO puts back ' + s.undo_label : '';
     if (s.state === 'stopped') return 'stopped, nothing changed';

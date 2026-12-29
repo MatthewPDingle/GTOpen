@@ -268,7 +268,7 @@ impl ThreeWayTable {
 
     /// The full (share x compatible fraction, compatible fraction) arrays,
     /// indexed (h * 169 + a) * 169 + b, for the GPU kernels.
-    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
     pub(crate) fn arrays(&self) -> (&[f32], &[f32]) {
         (&self.ew, &self.w)
     }

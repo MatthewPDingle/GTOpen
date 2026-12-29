@@ -278,7 +278,7 @@ fn fit_cost_cpu() {
     }
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 mod gpu {
     use solver::gpu::GpuSolver;
 

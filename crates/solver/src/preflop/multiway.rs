@@ -101,7 +101,7 @@ impl CoupledDeck {
     }
 
     /// A deck with tables of a test's own.
-    #[cfg(all(test, feature = "gpu"))]
+    #[cfg(all(test, feature = "card"))]
     pub(super) fn with_tables(order: Vec<u32>, lower: Vec<u32>, upper: Vec<u32>) -> Self {
         Self {
             order,

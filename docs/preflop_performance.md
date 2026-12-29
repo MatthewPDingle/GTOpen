@@ -28,7 +28,9 @@ session and status replies):
 
 - The card's own verdict is `plan.card`: `fits`, `too_big` (more than the card
   could give even when empty, `gpu_limit_mb`), `busy` (too little free right
-  now), or `none` / `off` / `unsupported` when there is no card to use.
+  now), `refused` (an AMD card that failed GTOpen's own check, or that lacks
+  AMD's kernel compiler; `reason` says which), or `none` / `off` /
+  `unsupported` when there is no card to use.
 - RAM: both solver tables plus about 400 bytes a node for the tree. A GPU solve
   adds a second copy of the tables, which it keeps in RAM to hand results back.
 - Graphics memory: the least the GPU engine can run in

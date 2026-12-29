@@ -8,7 +8,9 @@
 //! the normal solver's. [`SmallLayout`] knows what lies where.
 use std::sync::Arc;
 
-use cudarc::driver::{CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStream, PushKernelArg};
+use crate::device::driver::{
+    CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStream, PushKernelArg,
+};
 use rayon::prelude::*;
 
 use super::{
@@ -99,6 +101,8 @@ impl Small {
 /// The small-number kernels, compiled the first time a solve needs them and
 /// kept with the shared context (a failure is not kept, as there).
 pub(super) fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> {
+    #[cfg(feature = "rocm")] // as in `shared_context_and_module`
+    crate::hip::check::passed(crate::hip::check::Kernels::Small)?;
     static MODULE: std::sync::Mutex<Option<Arc<CudaModule>>> = std::sync::Mutex::new(None);
     let mut slot = MODULE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(module) = slot.as_ref() {
@@ -107,11 +111,11 @@ pub(super) fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> 
     super::ensure_cuda()?;
     let (major, minor) = ctx.compute_capability().map_err(e)?;
     let arch = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
-    let options = cudarc::nvrtc::CompileOptions {
+    let options = crate::device::nvrtc::CompileOptions {
         arch: Some(arch),
         ..Default::default()
     };
-    let ptx = cudarc::nvrtc::compile_ptx_with_opts(include_str!("kernels_q.cu"), options);
+    let ptx = crate::device::nvrtc::compile_ptx_with_opts(include_str!("kernels_q.cu"), options);
     let module = ctx.load_module(ptx.map_err(e)?).map_err(e)?;
     *slot = Some(module.clone());
     Ok(module)

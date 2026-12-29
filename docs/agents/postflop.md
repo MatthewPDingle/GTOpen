@@ -84,6 +84,23 @@ card and hand permutations. With symmetry off, change just the chosen deal.
 Freeze, range and hand locks stay in force. Refuse an active fit, a second
 villain strategy, an unreachable line, the root or a line with no play left.
 
+The private solve goes on from the regrets and averages it was cut with, unless
+a step on the way is taken under 15% of the time (`RARE`, locked steps
+included): then it starts from nothing (`begin_clean`). On a rare line the old
+regrets belong to other ranges and 500 rounds do not wear them off. Measured
+on 236 lines (flop, turn, river, both storages), rounds to 0.05% going on and
+from nothing: under 5% 282 and 62, 5 to 10% 122 and 50, 10 to 15% 75 and 47,
+over 30% 53 and 100. Either way only play better than what stood there is
+applied.
+
+POST `/api/subgame/look` with `path` measures the same `before_pct` without
+solving: `pct`, `hands` (why the hands here are leftovers, or empty) and the
+`state` of the solve it belongs to, as in `/api/node`. `pct` is null while
+other work runs. `Look` measures in parts and lets go of the session between
+them, so Browse goes on; it ends when the browser hangs up or the solve
+changes. With four threads it takes about 10 ms on a turn and 1 to 2 s on a
+flop of 3.5 million nodes.
+
 `server/src/subgame_api.rs` uses the session's one worker and stop flag.
 The RAM check includes working data and mirrors. The card checks its plan
 against the VRAM budget before allocation. A main solve, another refinement,

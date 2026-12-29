@@ -1,4 +1,4 @@
-#![cfg(feature = "gpu")]
+#![cfg(feature = "card")]
 //! What suit isomorphism saves on three-player flops: every spot is solved
 //! with every branch swept, then with one of each group of equivalent turn
 //! and river cards. Manual benchmark, on a card nobody else is using:
