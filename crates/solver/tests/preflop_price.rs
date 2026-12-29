@@ -296,6 +296,49 @@ fn after_a_lock_the_hands_are_the_locks() {
     near(&s, "the lock is gone");
 }
 
+/// The same lock at another decision leaves a seat other hands: what its model
+/// answered while the lock was at the first is not the answer then.
+#[test]
+fn a_lock_moved_to_another_decision_leaves_other_hands() {
+    let sizes = serde_json::json!({
+        "raise_mults": [2.0], "fourbet_mults": [2.0], "max_raises": 4
+    });
+    let mut s = game(sizes);
+    s.iterate();
+    let (profile, _) = s.generate_profile(0, &stats(), "p").unwrap();
+    put_on(&mut s, 0, profile);
+    // the button raises, 4-bets and is raised once more
+    let line = ["3", "fold", "6", "12", "24"];
+    let pairs_raise = BucketPolicy {
+        raise_multiples: Vec::new(),
+        raise_sizes: Vec::new(),
+        call: vec![0.0; NUM_CLASSES],
+        raise: (0..NUM_CLASSES)
+            .map(|h| (0..13).any(|r| h == class_index(r, r, false)) as u8 as f32)
+            .collect(),
+        jam: vec![0.0; NUM_CLASSES],
+        raise_size: "min".into(),
+    };
+    // whatever hands a lock leaves, as many of them fold to a raise of the price
+    let want = answer(&s, &line).0;
+    let near = |s: &PreflopSolver, what: &str| {
+        let folds = answer(s, &line).0;
+        assert!((folds - want).abs() < 0.01, "{what}: {folds} for {want}");
+    };
+    let decisions = [path(&s, &[]), path(&s, &line[..3])];
+    s.lock_point(&decisions[0], Some(pairs_raise.clone()))
+        .unwrap();
+    near(&s, "the raise is locked");
+    s.unlock_point(&decisions[0]).unwrap();
+    s.lock_point(&decisions[1], Some(pairs_raise)).unwrap();
+    near(&s, "the 4-bet is locked");
+    // and back again, one step at a time
+    for what in ["no lock", "the raise again", "no lock again"] {
+        assert!(s.step_point_locks(false));
+        near(&s, what);
+    }
+}
+
 /// Hands painted all-in have nothing left to decide: the raise that is 3-bet
 /// was made with the others, and the share that folds is one of those.
 #[test]

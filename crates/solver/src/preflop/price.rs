@@ -480,20 +480,24 @@ impl PreflopSolver {
     }
 
     /// The locks the seat to act at `node` went by on its way there, as one
-    /// number: what they say, and what it did. 0 = none.
+    /// number: at which of its decisions, what they say, and what it did. 0 =
+    /// none.
     fn locks_above(&self, node: usize) -> u64 {
         let seat = self.nodes[node].actor;
         let own = |&l: &u32| (l as usize) < node && self.nodes[l as usize].actor == seat;
         if !self.point_locks.keys().any(own) {
             return 0;
         }
-        let (mut hash, mut any, mut at) = (DefaultHasher::new(), false, 0);
+        let (mut hash, mut any) = (DefaultHasher::new(), false);
+        let (mut at, mut decision) = (0, 0);
         for a in self.path_to_node(node).expect("every node has a path") {
-            let lock = self.point_locks.get(&(at as u32));
-            if let Some(lock) = lock.filter(|_| self.nodes[at].actor == seat) {
-                any = true;
-                (a, lock.len()).hash(&mut hash);
-                lock.iter().for_each(|x| x.to_bits().hash(&mut hash));
+            if self.nodes[at].actor == seat {
+                if let Some(lock) = self.point_locks.get(&(at as u32)) {
+                    any = true;
+                    (decision, a, lock.len()).hash(&mut hash);
+                    lock.iter().for_each(|x| x.to_bits().hash(&mut hash));
+                }
+                decision += 1;
             }
             at = self.child(at, a);
         }
