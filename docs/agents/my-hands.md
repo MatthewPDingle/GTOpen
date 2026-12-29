@@ -424,9 +424,9 @@ and Seat count and show (`POOL_KINDS`): one that picks hands by what happened in
 them would bend every number. A gap to the user's number is drawn grey, because
 another way to play is no mistake. A number counted under `FEW` times is grey.
 
-The definitions are those of `tools/phh/analyze_phh.py` and `bet_sizes.py`. Held
-against both on 39,787 real hands every count was the same, but for the walks
-that VPIP leaves out here. Change them in both places.
+Compare `countHand` with `tools/phh/analyze_phh.py` and `bet_sizes.py` when
+changing how opportunities are counted. VPIP here excludes walks. The Date
+and Seat filters apply to the same set of hands on both sides of the table.
 
 MAKE A PLAYER MODEL opens the Preflop Lab's model editor with a draft
 (`modelOf`, `newModel` in `preflop_lab.js`); it is saved there or not at all.
