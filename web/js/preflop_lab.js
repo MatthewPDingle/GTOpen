@@ -2686,6 +2686,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // `paintBase`/`paintHistory` are the session's undo snapshots.
   const resetPaint = m => { m.paintedBuckets = new Set(); m.paintBase = {}; m.paintHistory = {}; };
   const defaultModelStats = () => ({ vpip: 25, pfr: 18, threebet: 6, fold_to_3bet: 50, squeeze: 5, fourbet: null, flatten: 0.2, raise_size: 'min' });
+  // a player made of numbers alone: the editor works out the ranges
+  const draftOf = ({ label, stats, postflop = null, note = '' }) => ({ mode:'ruled', label, stats, postflop, note, painted:false, needsGeneration:true,
+    profile:{ name:label, buckets:[], response:{adaptive_from:adaptiveFrom(stats)}, stats } });
   async function openLibraryEditor(key) {
     const request = ++editorEpoch;
     managerStatus.textContent = 'Opening model…';
@@ -2697,9 +2700,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       } else {
         const arch = key ? ARCHETYPES.find(a => `arch:${a.name}` === key) : null;
         const stats = arch ? structuredClone(arch.stats) : defaultModelStats();
-        const label = arch ? `${arch.name} copy` : 'New player';
-        draft = { mode:'ruled', label, stats, postflop:arch?.postflop ? structuredClone(arch.postflop) : null, note:arch?.note || '', painted:false, needsGeneration:true,
-          profile:{ name:label, buckets:[], response:{adaptive_from:adaptiveFrom(stats)}, stats } };
+        draft = draftOf({ label: arch ? `${arch.name} copy` : 'New player', stats, postflop: arch?.postflop ? structuredClone(arch.postflop) : null, note: arch?.note });
       }
       if (request !== editorEpoch) return;
       openEditor(0, draft);
@@ -4252,5 +4253,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   renderApplyState();
   renderExportCard();
 
-  return { refresh };
+  return {
+    refresh,
+    /** Open a player made somewhere else (`{ label, stats, postflop, note }`,
+     *  the opponents of My Hands) in the model editor, not saved yet. */
+    newModel: player => openEditor(0, draftOf(player)),
+  };
 }
