@@ -64,6 +64,23 @@ pub(crate) fn draw(weights: impl Iterator<Item = f64> + Clone, rng: &mut Rng) ->
     last
 }
 
+// When these cards only play rare actions, fall back to the range, keeping
+// the same cutoff for both draws.
+fn draw_played(
+    share: &[f64],
+    all: f64,
+    hand: impl Fn(usize) -> f64 + Copy,
+    rng: &mut Rng,
+) -> Option<usize> {
+    let played = |a: usize| all > 0.0 && share[a] >= PLAYED as f64 * all;
+    let actions = 0..share.len();
+    let mine = actions
+        .clone()
+        .map(|a| if played(a) { hand(a) } else { 0.0 });
+    let range = actions.map(|a| if played(a) { share[a] } else { 0.0 });
+    draw(mine, rng).or_else(|| draw(range, rng))
+}
+
 impl Solver {
     /// True when `seat` plays a player model in this solve: every decision of
     /// it is locked, and none is an answer to learn.
@@ -156,18 +173,9 @@ impl Solver {
                             *s += r as f64 * sigma[a * nh + i] as f64;
                         }
                     }
-                    let solved = |a: usize| all > 0.0 && share[a] >= PLAYED as f64 * all;
-                    let mine = (0..na).map(|a| {
-                        if solved(a) {
-                            sigma[a * nh + at[p]] as f64
-                        } else {
-                            0.0
-                        }
-                    });
-                    // cards the solve plays some other way only: what the range does
-                    let index = draw(mine, rng)
-                        .or_else(|| draw(share.iter().copied(), rng))
-                        .ok_or("nothing is solved here")?;
+                    let mine = |a: usize| sigma[a * nh + at[p]] as f64;
+                    let index =
+                        draw_played(&share, all, mine, rng).ok_or("nothing is solved here")?;
                     path.push(PathStep::Action { index });
                 }
                 KIND_CHANCE => {
@@ -331,6 +339,17 @@ mod tests {
     use crate::cards::parse_cards;
     use crate::game::{Spot, SpotConfig};
     use crate::tree::{parse_sizes, StreetSizing, TreeConfig};
+
+    #[test]
+    fn range_fallback_never_deals_a_rare_action() {
+        let mut rng = Rng::new(7);
+        let share = [0.04, 0.96];
+        for _ in 0..512 {
+            let mine = |a: usize| [1.0, 0.0][a];
+            assert_eq!(draw_played(&share, 1.0, mine, &mut rng), Some(1));
+        }
+        assert_eq!(draw_played(&[0.0; 2], 0.0, |_| 1.0, &mut rng), None);
+    }
 
     fn solved() -> Solver {
         let menu = || StreetSizing {

@@ -2,11 +2,38 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.113.0 - 2026-12-29
+## 1.110.0 - 2026-12-29
 
 - Macs with an Apple silicon chip (M1 or newer) can now solve two-player turns and flops on the chip's graphics part, which is faster. That goes for solves, reports, My Hands and WHY. GTOpen picks the faster part of the chip by itself, and there is nothing to set.
 - For now this is in the copy from GitHub, started with `./start.sh`. The Mac app you download solves on the processor as before, until a few more Macs have tried it. If you have one, tell us how it goes on GitHub.
-- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor. Thanks to gag0712, who built it (pull request 507).
+- The Preflop Lab, three and four players, and flops that do not fit in the Mac's memory are still solved on the processor.
+- This arrives the next time you start GTOpen on such a Mac (it rebuilds itself). Thanks to gag0712, who built it (pull request 507).
+
+## 1.109.3 - 2026-12-29
+
+- In two-player Practice, the other seat could occasionally take an action played less than 5% of the time and leave you a decision the solve barely studied. The 5% rule now also applies when the other seat has to use its whole range to pick a move.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who fixed it (pull request 508).
+
+## 1.109.2 - 2026-12-29
+
+- Browse: a flop three players took shows how the hand went before the flop, in the boxes left of the board ("BTN Raise 2.5 bb", "SB Call 2 bb", "BB Call 1.5 bb"). Until now only two-player spots did. It comes back after a refresh or a loaded save too, as long as the spot is one you sent from the Preflop Lab. A three-player spot you sent before this version has no line yet: send it again.
+- "from Preflop Lab…" in Setup names a three-player spot by its preflop line, so two lines with the same players and pot no longer replace each other. Under the ranges it says how far the preflop solve was, as it does for two players.
+- The date on a turn or river report is written like every other date in the app.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 502).
+
+## 1.109.1 - 2026-12-29
+
+- Three and four players: when you press STOP on a large flop, there may be no time to measure the accuracy once more. A save made then no longer comes with the accuracy from just before, which was not quite that of the play in it. It says none, and SOLVE measures it again. Thanks to gag0712, who sent this (pull request 490).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.109.0 - 2026-12-29
+
+- My Hands: a new view, OPPONENTS. It counts what everybody else at your tables did, the way a tracker does, beside your own numbers in the same hands: VPIP, PFR, raises and limps first in, 3-bets, folds to a raise, to a 3-bet and to a 4-bet, c-bets, folds on every street, and how often they fold to small, middle and big bets.
+- It works as soon as a file is read, without a check. Count one session or all of them, and narrow it by date or by the seat you had. Nobody's name is kept, so it is all your opponents together, never one of them. Rows counted fewer than 50 times are grey.
+- MAKE A PLAYER MODEL turns the numbers into a player for the Preflop Lab, before the flop and after it: check it in the model editor, save it, and give it to any seat. Numbers with few hands behind them stay close to an average online player's.
+- Cash games and tournaments are never counted together: the session you have open says which of the two it is.
+- The buttons that switch the view in My Hands say what each one shows when you point at them.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 501).
 
 ## 1.108.0 - 2026-12-29
 
