@@ -407,6 +407,19 @@ async function restoreLabContext() {
   if ($('view-browse').classList.contains('active')) browser.refresh();
 }
 
+/** An export put into SETUP may be of the very spot that is open: the same
+ *  hand sent again, or sent from this browser for the first time. SETUP then
+ *  describes that spot, SOLVE builds no tree, and Browse gets the hand here. */
+async function labContextOfOpenSpot(ex) {
+  const fp = state.builtFingerprint, req = state.builtSpot;
+  if (!state.built || !fp || !req) return;
+  const same = await findLabExport([ex], req, setupTextOf).catch(() => null);
+  if (!same || state.builtFingerprint !== fp) return;
+  if (!ex.segments && browser.preflop) return; // an entry from before three players had a line
+  browser.preflop = labBrowseContext(ex);
+  if ($('view-browse').classList.contains('active')) browser.refresh();
+}
+
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
  *  Also remembered so BUILD TREE hands the preflop line to Browse's ribbon. */
 async function applyExportedSpot(ex) {
@@ -419,15 +432,7 @@ async function applyExportedSpot(ex) {
   postflopIcm.set(ex.icm || null);
   postflopSide.set(ex);
   await putRanges(0, [ex.range_oop, ex.range_ip], { from: 'the Preflop Lab spot' });
-  let previewNote = $('setup-preflop-preview');
-  if (!previewNote) {
-    previewNote = document.createElement('div');
-    previewNote.id = 'setup-preflop-preview';
-    previewNote.className = 'pfl-preview-note';
-    $('panel-ranges').appendChild(previewNote);
-  }
-  previewNote.textContent = exportPublicationLabel(ex.publication);
-  previewNote.classList.toggle('hidden', !ex.publication);
+  showExportNote(ex);
   state.pendingPreflop = ex;
   state.pendingPreflopKey = preflopKey();
   // the positions from the lab: the range tabs read "BB · OOP" / "UTG · IP"
@@ -436,6 +441,22 @@ async function applyExportedSpot(ex) {
   selectRangeTab(0);
   showTab('setup');
   refreshSession();
+  labContextOfOpenSpot(ex);
+}
+
+/** Under the ranges: how far the preflop solve was that they come from. It
+ *  stands with those ranges only: not while Players is on another number, and
+ *  every other way a spot gets into SETUP takes it away. */
+function showExportNote(ex) {
+  let note = $('setup-preflop-preview');
+  if (!note) {
+    note = document.createElement('div');
+    note.id = 'setup-preflop-preview';
+    $('panel-ranges').appendChild(note);
+  }
+  note.className = `pfl-preview-note only-${Array.isArray(ex.positions) ? 3 : 2}`;
+  note.textContent = exportPublicationLabel(ex.publication);
+  note.classList.toggle('hidden', !ex.publication);
 }
 
 /** Load a three-player Preflop Lab export into SETUP: the three ranges, seat
@@ -455,11 +476,12 @@ async function applyExportedThreeWay(ex) {
   await putRanges(THREE_SLOT, ex.ranges, { from: 'the Preflop Lab spot' });
   syncSeatNames();
   selectRangeTab(THREE_SLOT);
-  $('setup-preflop-preview')?.classList.add('hidden');
+  showExportNote(ex);
   state.pendingPreflop = ex;
   state.pendingPreflopKey = preflopKey();
   showTab('setup');
   refreshSession();
+  labContextOfOpenSpot(ex);
 }
 
 /** The cards of a spot's board. A program may write them with spaces, commas
@@ -521,6 +543,7 @@ function rangeFor(i) {
 
 /** `ranges` and `from` as in applySpotToSetup. */
 async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
+  $('setup-preflop-preview')?.classList.add('hidden');
   pio.hideNotes();
   const n = spotPlayerCount(spot);
   fillSeatFields(spot);
@@ -2100,7 +2123,7 @@ syncViewMenu();
 // Preflop lab (multiway preflop solver) + its bridge into SETUP
 // ---------------------------------------------------------------------------
 
-initPreflopLab({
+const preflopLab = initPreflopLab({
   els: {
     preset: $('pfl-preset'), scnSave: $('pfl-scn-save'), scnDel: $('pfl-scn-del'),
     players: $('pfl-players'), stack: $('pfl-stack'),
@@ -2132,8 +2155,8 @@ initPreflopLab({
   toast,
   gotoSetup: () => showTab('setup'),
   // a three-player flop: the same page, with Players on 3
-  onExport3: async ex => {
-    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 3 players`;
+  onExport3: async (ex, lineText) => {
+    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 ${lineText}`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
     try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }
@@ -2159,6 +2182,7 @@ initPreflopLab({
 // `ranges: false` leaves the range editor alone (the same spot again with
 // other sizes); `from` is what undo calls the spot (putRanges).
 async function applySpot(spot, board, { ranges = true, from } = {}) {
+  $('setup-preflop-preview')?.classList.add('hidden');
   pio.hideNotes();
   setSetupPlayers(2); // reports and hands are two-player spots
   setPositionFields(spot.positions);
@@ -2279,6 +2303,8 @@ const myHands = initMyHands({
   toast,
   // a hand's flop, solved again in Browse at one of its decisions
   openHand: openHandSpot,
+  // the opponents' numbers as a player model, in the Lab's editor
+  openModel: player => { showTab('preflop'); preflopLab.newModel(player); },
   // an older server refuses a job that names its Lab export
   namesLab: () => serverShares,
 });

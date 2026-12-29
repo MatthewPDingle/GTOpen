@@ -150,6 +150,10 @@ pub struct MwStatus {
     pub solves: u32,
     /// True when locks changed since the last completed solve step.
     pub locks_moved: bool,
+    /// STOP left a round in the middle, and no check has measured since what
+    /// that part of it changed.
+    #[serde(skip)]
+    part_of_round: bool,
     pub exploit_pct: f64,
     /// How accurate the strategies Browse reads are while a solve runs (as in
     /// the two-player status): None until this solve has some to show, and
@@ -176,6 +180,16 @@ pub struct MwStatus {
     /// The spot as built (or as rebuilt from a save), so the page can fill
     /// the form in.
     pub spot_request: Option<MwSpotRequest>,
+}
+
+impl MwStatus {
+    /// The accuracy (% of the pot) of the strategies `solver` has, if they are
+    /// the ones that were measured last.
+    fn measured(&self, solver: &MwSolver) -> Option<f64> {
+        let last = self.history.last()?;
+        let same = last.iteration == solver.iteration && !self.part_of_round;
+        (same && !solver.locks_moved()).then_some(last.exploit_pct)
+    }
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -808,6 +822,7 @@ fn record(
 ) {
     with_status_gen(status, sess_gen, |st| {
         st.iteration = pr.iteration;
+        st.part_of_round = false;
         st.exploit_pct = pr.exploit_pct_pot;
         st.gaps = pr.gaps;
         st.evs = pr.evs;
@@ -1140,6 +1155,7 @@ fn run(
                             count(&status, sess_gen, 0, elapsed(), 0);
                             (measured, synced) = (true, true);
                         }
+                        with_status_gen(&status, sess_gen, |st| st.part_of_round = !measured);
                         break;
                     }
                     count(&status, sess_gen, g.iteration, elapsed(), base);
@@ -1326,6 +1342,7 @@ fn on_cpu(
             measured = s.iteration == 0;
             let from = base.min(s.iteration);
             count(status, sess_gen, s.iteration, elapsed(), from);
+            with_status_gen(status, sess_gen, |st| st.part_of_round = !measured);
             break;
         }
         (bare, measured) = (false, false);
@@ -1853,14 +1870,7 @@ async fn save(Json(req): Json<NameRequest>) -> Result<Json<serde_json::Value>, A
                         .into(),
                 ));
             }
-            if s.locks_moved() {
-                None
-            } else {
-                st.history
-                    .last()
-                    .filter(|h| h.iteration == s.iteration)
-                    .map(|h| h.exploit_pct)
-            }
+            st.measured(&s)
         };
         let tmp = path.with_extension("tmp");
         let res = (|| -> Result<(), String> {
@@ -2231,6 +2241,40 @@ mod stop_on_the_processor_tests {
             // the same round and another accuracy: a part of the next one
             let (before, after) = (before.unwrap(), last(&st).unwrap());
             parts += (before.0 == after.0 && before.1 != after.1) as usize;
+            if parts == 3 {
+                return;
+            }
+        }
+        panic!("STOP came in the middle of a round {parts} times");
+    }
+
+    /// STOP comes in a round after a check, with no time for another. The
+    /// accuracy on show is from before that round, and a save has none.
+    #[test]
+    fn a_part_of_a_round_nobody_measured_is_saved_without_an_accuracy() {
+        let solver = Mutex::new(spot("Ks9d4c7h", "66"));
+        let mut parts = 0;
+        for later in 0..60 {
+            let status = Mutex::default();
+            stopped_when(&solver, &status, 1, false, |_| {
+                while lock_unpoisoned(&status).history.is_empty() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                std::thread::sleep(Duration::from_millis(7 * later));
+            });
+            let (solver, mut st) = (lock_unpoisoned(&solver), lock_unpoisoned(&status));
+            let (last, real) = (st.history.last().unwrap(), solver.progress(0.0));
+            if let Some(saved) = st.measured(&solver) {
+                assert!((saved - real.exploit_pct_pot).abs() < 1e-6, "{saved}");
+            } else if last.iteration == solver.iteration {
+                assert_ne!(last.exploit_pct, real.exploit_pct_pot);
+                parts += 1;
+            }
+            // measured after all
+            drop(st);
+            record(&status, 0, &real, 0, false);
+            st = lock_unpoisoned(&status);
+            assert_eq!(st.measured(&solver), Some(real.exploit_pct_pot));
             if parts == 3 {
                 return;
             }
@@ -2709,7 +2753,8 @@ mod stop_after_a_copy_tests {
         let req = SolveRequest {
             max_iterations: 100_000_000,
             target_exploit_pct: 0.0,
-            check_every: Some(100_000_000), // none before STOP
+            // (nothing is copied before the first ones say how good it is)
+            check_every: Some(100),
             engine: None,
             algorithm: None,
         };

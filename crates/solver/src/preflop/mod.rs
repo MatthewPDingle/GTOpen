@@ -667,12 +667,32 @@ pub struct ProfileResponse {
     /// Learned cold response to a re-raise, distinct from previously entered hands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cold_reraise: Option<BucketPolicy>,
+    /// A prior raiser facing a 4-bet or later raise. Absent keeps the exact
+    /// VS 3-BET+ policy, including any hand edits and measured corrections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vs_4bet: Option<BucketPolicy>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limp_contexts: Vec<LimpContextPolicy>,
     /// Measured corrections of the answers to a raise, by raiser's seat and
     /// size faced; they act on top of the policies above, edits included.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub raise_tilts: dataset::RaiseTilts,
+}
+
+impl ProfileResponse {
+    /// Validate the optional extension without tightening the file format
+    /// for players saved before the separate response existed.
+    pub fn validate_vs_4bet(&self) -> Result<(), String> {
+        if let Some(policy) = &self.vs_4bet {
+            policy
+                .validate_for_lock()
+                .map_err(|e| format!("vs_4bet: {e}"))?;
+        }
+        if let Some(stats) = &self.source_stats {
+            validate_fold_to_4bet(stats.fold_to_4bet)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -749,10 +769,16 @@ pub const BUCKET_UNOPENED: u8 = 0;
 pub const BUCKET_VS_LIMPS: u8 = 1;
 pub const BUCKET_VS_RAISE: u8 = 2;
 pub const BUCKET_SQUEEZE: u8 = 3;
-/// Facing ANY second-or-later raise: 3-bets, 4-bets, 5-bet jams. One policy
-/// (and one fold-to-3bet+ stat) at every re-raise depth.
+/// Facing any re-raise. Cold entry and a prior raiser facing a 4-bet+ can
+/// have their own responses without changing the five saved bucket slots.
 pub const BUCKET_VS_3BET: u8 = 4;
 pub const NUM_BUCKETS: usize = 5;
+
+impl PNode {
+    fn raised_vs_4bet(&self) -> bool {
+        self.raises >= 3 && self.raised & (1 << self.actor) != 0
+    }
+}
 
 /// A profile covering every bucket forces the seat's play everywhere —
 /// such a seat never needs solved averages.
@@ -792,6 +818,7 @@ pub(crate) fn validate_profiles(profiles: &[Option<SeatProfile>]) -> Result<(), 
             return Err("adaptive_from must be a finite stack fraction in (0, 1]".into());
         }
         if let Some(response) = &p.response {
+            response.validate_vs_4bet()?;
             if let Some(version) = &response.contextual_reraise {
                 contextual::validate_version(version)?;
             }
@@ -1769,6 +1796,13 @@ impl PreflopSolver {
                             &policy,
                             sizing.unwrap_or(&policy),
                         ));
+                    }
+                }
+                // Only prior raisers use this range. Cold seats and players
+                // who only called never entered through a raising range.
+                if nd.raised_vs_4bet() {
+                    if let Some(pol) = prof.response.as_ref().and_then(|r| r.vs_4bet.as_ref()) {
+                        return Some(self.policy_sigma(node, pol));
                     }
                 }
             }
@@ -4464,6 +4498,15 @@ impl PreflopSolver {
             rank
         };
         let rank_str = rank_positions(&|h| strength[h]);
+        let rank_vs_4bet = {
+            let hands = hands_that_4bet();
+            rank_positions(&|h| {
+                hands
+                    .iter()
+                    .map(|&(j, w)| w * self.eq.eq(h, j) as f64)
+                    .sum()
+            })
+        };
 
         // One bucket policy at an explicit (continue, raise) target over a
         // REACHING RANGE `weight` (combos of each class that actually reach
@@ -4471,9 +4514,10 @@ impl PreflopSolver {
         // range when it faces a 3-bet, its limp range when a limp gets
         // raised). Targets are fractions of that range; the policy is the
         // per-class probability given the class is held. Used for every
-        // per-bucket policy and again per VS_RAISE size band.
+        // per-bucket policy and again per VS_RAISE size band. `rank` orders
+        // the hands by raw strength: against any two cards, or vs a 4-bet.
         let build_policy_w =
-            |b: usize, t_cont: f64, t_raise: f64, weight: &[f64]| -> BucketPolicy {
+            |b: usize, t_cont: f64, t_raise: f64, weight: &[f64], rank: &[f64]| -> BucketPolicy {
                 let total: f64 = weight.iter().sum();
                 // Continuing range ordering: blend the equilibrium's playability
                 // ranking with raw card appeal by naiveté. Equilibrium defense
@@ -4499,8 +4543,7 @@ impl PreflopSolver {
                 };
                 let rank_eq = rank_positions(&|h| ref_cont(h) + 1e-6 * strength[h]);
                 let eq_share = if vs_reraise { 0.0 } else { 1.0 - stats.flatten };
-                let key =
-                    |h: usize| -> f64 { eq_share * rank_eq[h] + (1.0 - eq_share) * rank_str[h] };
+                let key = |h: usize| -> f64 { eq_share * rank_eq[h] + (1.0 - eq_share) * rank[h] };
                 let mut order: Vec<usize> = (0..NUM_CLASSES).collect();
                 order.sort_by(|&x, &y| {
                     key(x)
@@ -4549,8 +4592,7 @@ impl PreflopSolver {
                 } else {
                     0.5 * (1.0 - stats.flatten)
                 };
-                let key_r =
-                    |h: usize| -> f64 { r_share * rank_rr[h] + (1.0 - r_share) * rank_str[h] };
+                let key_r = |h: usize| -> f64 { r_share * rank_rr[h] + (1.0 - r_share) * rank[h] };
                 let mut order_r: Vec<usize> = (0..NUM_CLASSES).collect();
                 order_r.sort_by(|&x, &y| {
                     key_r(x)
@@ -4596,7 +4638,7 @@ impl PreflopSolver {
             };
         let full: Vec<f64> = (0..NUM_CLASSES).map(|h| class_combos(h) as f64).collect();
         let build_policy = |b: usize, t_cont: f64, t_raise: f64| -> BucketPolicy {
-            build_policy_w(b, t_cont, t_raise, &full)
+            build_policy_w(b, t_cont, t_raise, &full, &rank_str)
         };
         let measured = |key: &str| -> Option<BucketPolicy> {
             let d = stats.dataset.as_ref()?;
@@ -4631,8 +4673,28 @@ impl PreflopSolver {
                 }
             }
         }
-        // the player's raising range, for the re-raise bucket: what it raises
-        // with in any of the entry buckets (built first — bucket order)
+        // Weight a player's own raising hands by how often the baseline
+        // gives this seat each opportunity. A squeeze counts as a 3-bet.
+        let threebet_spots = [BUCKET_VS_RAISE, BUCKET_SQUEEZE];
+        let raising_hands = |buckets: &[Option<BucketPolicy>], spots: &[u8]| {
+            let mass = |b: u8| w_open[seat * NUM_BUCKETS + b as usize].max(0.0);
+            let total: f64 = spots.iter().map(|&b| mass(b)).sum();
+            if total <= 1e-9 {
+                return None;
+            }
+            let weights = (0..NUM_CLASSES)
+                .map(|h| {
+                    let mut m = 0.0;
+                    for &b in spots {
+                        if let Some(p) = &buckets[b as usize] {
+                            m += mass(b) / total * (p.raise[h] + p.jam[h]).min(1.0) as f64;
+                        }
+                    }
+                    class_combos(h) as f64 * m
+                })
+                .collect::<Vec<_>>();
+            Some(weights)
+        };
         let mut raise_range = vec![0f64; NUM_CLASSES];
         for (b, &(t_cont, t_raise)) in targets.iter().enumerate() {
             if b == BUCKET_VS_LIMPS as usize {
@@ -4679,35 +4741,13 @@ impl PreflopSolver {
                 // first-in or over limpers, weighted by how often the
                 // baseline puts the seat in each spot (UTG never faces
                 // limps; the BB never opens first-in). A seat that opens
-                // nowhere falls back to its cold-raise ranges, then to the
-                // deck. Limitation: the same policy serves a 3-bettor facing
-                // a 4-bet, whose narrower range sits inside the continue
-                // slice, so it rarely folds to 4-bets (fold-to-4-bet as its
-                // own stat is a TODO).
-                let tiers: [&[u8]; 2] = [
-                    &[BUCKET_UNOPENED, BUCKET_VS_LIMPS],
-                    &[BUCKET_VS_RAISE, BUCKET_SQUEEZE],
-                ];
-                for tier in tiers {
-                    let mass: Vec<f64> = tier
-                        .iter()
-                        .map(|&eb| w_open[seat * NUM_BUCKETS + eb as usize].max(0.0))
-                        .collect();
-                    let tot: f64 = mass.iter().sum();
-                    if tot <= 1e-9 {
-                        continue;
-                    }
-                    for h in 0..NUM_CLASSES {
-                        let mut m = 0f64;
-                        for (k, &eb) in tier.iter().enumerate() {
-                            if let Some(p) = buckets[eb as usize].as_ref() {
-                                m += mass[k] / tot * (p.raise[h] + p.jam[h]).min(1.0) as f64;
-                            }
+                // nowhere falls back to its cold-raise ranges, then to the deck.
+                for spots in [[BUCKET_UNOPENED, BUCKET_VS_LIMPS], threebet_spots] {
+                    if let Some(weights) = raising_hands(&buckets, &spots) {
+                        raise_range = weights;
+                        if raise_range.iter().sum::<f64>() >= 1.0 {
+                            break;
                         }
-                        raise_range[h] = class_combos(h) as f64 * m;
-                    }
-                    if raise_range.iter().sum::<f64>() >= 1.0 {
-                        break;
                     }
                 }
                 // "fold to 3-bet" is a share of the hands he RAISED, not of
@@ -4716,7 +4756,7 @@ impl PreflopSolver {
                 let pol = if let Some(p) = measured("reraise") {
                     p
                 } else if raise_range.iter().sum::<f64>() >= 1.0 {
-                    build_policy_w(b, t_cont, t_raise, &raise_range)
+                    build_policy_w(b, t_cont, t_raise, &raise_range, &rank_str)
                 } else {
                     build_policy(b, t_cont, t_raise)
                 };
@@ -4742,6 +4782,7 @@ impl PreflopSolver {
                     t_cont,
                     0.03f64.min(t_cont),
                     &wt,
+                    &rank_str,
                 ))
             })
         };
@@ -4796,17 +4837,57 @@ impl PreflopSolver {
             let p = bp(b);
             combo_pct(&p.raise) + combo_pct(&p.jam)
         };
+        let weighted_continue = |p: &BucketPolicy, weights: &[f64], total: f64| {
+            let continued: f64 = (0..NUM_CLASSES)
+                .map(|h| weights[h] * (p.call[h] + p.raise[h] + p.jam[h]) as f64)
+                .sum();
+            continued / total * 100.0
+        };
         let cont_vs_3bet = {
             let tot: f64 = raise_range.iter().sum();
             if tot >= 1.0 {
-                let p = bp(BUCKET_VS_3BET);
-                let c3: f64 = (0..NUM_CLASSES)
-                    .map(|h| raise_range[h] * (p.call[h] + p.raise[h] + p.jam[h]) as f64)
-                    .sum();
-                c3 / tot * 100.0
+                weighted_continue(bp(BUCKET_VS_3BET), &raise_range, tot)
             } else {
                 cont_pct(BUCKET_VS_3BET)
             }
+        };
+        // Fit a separate range only on explicit request. Copying the fold
+        // number into the opening-range fit would keep almost every 3-bet.
+        // Use the existing re-raise rate for the strongest continuing hands,
+        // by their equity against the hands that make a 4-bet: ranked against
+        // any two cards a nit folded AK every time and called with TT.
+        let (vs_4bet, cont_vs_4bet) = if let Some(fold) = stats.fold_to_4bet {
+            let weights = raising_hands(&buckets, &threebet_spots)
+                .filter(|w| w.iter().sum::<f64>() > 1e-9)
+                .unwrap_or_else(|| {
+                    // This seat might never face an open in the baseline.
+                    // Its saved profile can still be used in another game.
+                    let from_bucket = |b: u8| -> Vec<f64> {
+                        let p = bp(b);
+                        (0..NUM_CLASSES)
+                            .map(|h| full[h] * (p.raise[h] + p.jam[h]).min(1.0) as f64)
+                            .collect()
+                    };
+                    let vs_raise = from_bucket(BUCKET_VS_RAISE);
+                    if vs_raise.iter().sum::<f64>() > 1e-9 {
+                        vs_raise
+                    } else {
+                        from_bucket(BUCKET_SQUEEZE)
+                    }
+                });
+            let total: f64 = weights.iter().sum();
+            let b = BUCKET_VS_3BET as usize;
+            let p = build_policy_w(
+                b,
+                1.0 - fold / 100.0,
+                targets[b].1,
+                if total > 1e-9 { &weights } else { &full },
+                &rank_vs_4bet,
+            );
+            let implied = (total > 1e-9).then(|| weighted_continue(&p, &weights, total));
+            (Some(p), implied)
+        } else {
+            (None, None)
         };
         let implied = ImpliedStats {
             context_note: stats.dataset.as_ref().map(|d| d.note(&self.cfg)),
@@ -4816,6 +4897,7 @@ impl PreflopSolver {
             cont_vs_raise: cont_pct(BUCKET_VS_RAISE),
             squeeze: aggr_pct(BUCKET_SQUEEZE),
             cont_vs_3bet,
+            cont_vs_4bet,
         };
         Ok((
             SeatProfile {
@@ -4833,6 +4915,7 @@ impl PreflopSolver {
                     adaptive_from: None,
                     source_stats: Some(stats.clone()),
                     cold_reraise: measured("cold_reraise"),
+                    vs_4bet,
                     limp_contexts,
                     // "every raise is a jam" is a what-if, not the measured play
                     raise_tilts: stats
@@ -5699,6 +5782,10 @@ pub struct HudStats {
     pub pfr: f64,
     pub threebet: f64,
     pub fold_to_3bet: f64,
+    /// Percent of the player's 3-betting range folded to a 4-bet.
+    /// Missing or null keeps the legacy shared re-raise policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_to_4bet: Option<f64>,
     #[serde(default)]
     pub squeeze: f64,
     #[serde(default)]
@@ -5755,6 +5842,18 @@ pub struct HudStats {
     pub limp_behind: Option<f64>,
 }
 
+fn pct(name: &str, v: f64) -> Result<(), String> {
+    if !v.is_finite() || !(0.0..=100.0).contains(&v) {
+        return Err(format!("{name} must be a percent in [0, 100], got {v}"));
+    }
+    Ok(())
+}
+
+/// Also used for the editor's extra `stats` field in saved profiles.
+pub fn validate_fold_to_4bet(value: Option<f64>) -> Result<(), String> {
+    value.map_or(Ok(()), |v| pct("fold_to_4bet", v))
+}
+
 /// Input validation for profile generation: every stat finite and in range,
 /// errors naming the offending field. Garbage here (NaN percents, a 150%
 /// continue) would otherwise flow silently into range fills and clamps.
@@ -5762,16 +5861,11 @@ fn validate_stats(stats: &HudStats) -> Result<(), String> {
     if let Some(d) = &stats.dataset {
         d.validate()?;
     }
-    let pct = |name: &str, v: f64| -> Result<(), String> {
-        if !v.is_finite() || !(0.0..=100.0).contains(&v) {
-            return Err(format!("{name} must be a percent in [0, 100], got {v}"));
-        }
-        Ok(())
-    };
     pct("vpip", stats.vpip)?;
     pct("pfr", stats.pfr)?;
     pct("threebet", stats.threebet)?;
     pct("fold_to_3bet", stats.fold_to_3bet)?;
+    validate_fold_to_4bet(stats.fold_to_4bet)?;
     pct("squeeze", stats.squeeze)?;
     if let Some(f) = stats.fourbet {
         pct("fourbet", f)?;
@@ -5844,16 +5938,51 @@ pub struct ImpliedStats {
     pub cont_vs_raise: f64,
     pub squeeze: f64,
     pub cont_vs_3bet: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cont_vs_4bet: Option<f64>,
 }
 
-/// Named archetypes: (name, stats). Starting points, all editable.
+/// The hands a usual 4-bet is made with, as (class, combos): the big pairs and
+/// AK, with some lighter hands. It only serves to rank the hands facing one, and
+/// the rank fits the known hole cards of real players (docs/player_types.md).
+fn hands_that_4bet() -> Vec<(usize, f64)> {
+    use equity::class_index;
+    const HANDS: [(u8, u8, bool, f64); 14] = [
+        (12, 12, false, 1.0), // AA
+        (11, 11, false, 1.0),
+        (10, 10, false, 1.0),
+        (12, 11, true, 1.0), // AKs
+        (12, 11, false, 1.0),
+        (9, 9, false, 1.0), // JJ
+        (8, 8, false, 0.5),
+        (12, 10, true, 0.7), // AQs
+        (12, 10, false, 0.3),
+        (12, 9, true, 0.3),
+        (12, 3, true, 0.7), // A5s
+        (12, 2, true, 0.6),
+        (11, 10, true, 0.3), // KQs
+        (11, 9, true, 0.2),
+    ];
+    HANDS
+        .iter()
+        .map(|&(a, b, suited, share)| {
+            let h = class_index(a, b, suited);
+            (h, class_combos(h) as f64 * share)
+        })
+        .collect()
+}
+
+/// Named archetypes: (name, stats). Starting points, all editable. Fold to a
+/// 4-bet (`f4b`) is counted (docs/player_types.md), but for the Nit / OMC: they
+/// 3-bet 1% of hands, so there is little to give up.
 pub fn archetypes() -> Vec<(&'static str, HudStats)> {
-    let mk = |vpip, pfr, threebet, f2b, squeeze, flatten, size: &str| HudStats {
+    let mk = |vpip, pfr, threebet, f3b, f4b, squeeze, flatten, size: &str| HudStats {
         dataset: None,
         vpip,
         pfr,
         threebet,
-        fold_to_3bet: f2b,
+        fold_to_3bet: f3b,
+        fold_to_4bet: Some(f4b),
         squeeze,
         fourbet: None,
         flatten,
@@ -5868,24 +5997,27 @@ pub fn archetypes() -> Vec<(&'static str, HudStats)> {
         limp_behind: None,
     };
     // measured overrides (cvr = continue vs raise %, csq = continue vs squeeze %)
-    let mkm = |vpip, pfr, threebet, f2b, squeeze, flatten, size: &str, cvr, csq| HudStats {
+    let mkm = |vpip, pfr, threebet, f3b, f4b, squeeze, flatten, size: &str, cvr, csq| HudStats {
         cont_vs_raise: Some(cvr),
         cont_squeeze: Some(csq),
-        ..mk(vpip, pfr, threebet, f2b, squeeze, flatten, size)
+        ..mk(vpip, pfr, threebet, f3b, f4b, squeeze, flatten, size)
     };
     vec![
         (
             "Whale (loose-passive)",
-            mk(60.0, 8.0, 2.0, 20.0, 2.0, 0.75, "min"),
+            mk(60.0, 8.0, 2.0, 20.0, 9.0, 2.0, 0.75, "min"),
         ),
-        ("Nit / OMC", mk(12.0, 1.5, 1.0, 15.0, 0.5, 0.25, "max")),
+        (
+            "Nit / OMC",
+            mk(12.0, 1.5, 1.0, 15.0, 10.0, 0.5, 0.25, "max"),
+        ),
         (
             "Calling station",
-            mk(45.0, 10.0, 3.0, 15.0, 3.0, 0.6, "min"),
+            mk(45.0, 10.0, 3.0, 15.0, 17.0, 3.0, 0.6, "min"),
         ),
-        ("TAG", mk(24.0, 19.0, 7.0, 55.0, 6.0, 0.1, "min")),
-        ("LAG", mk(30.0, 25.0, 11.0, 45.0, 9.0, 0.1, "min")),
-        ("Maniac", mk(55.0, 40.0, 20.0, 25.0, 15.0, 0.5, "max")),
+        ("TAG", mk(24.0, 19.0, 7.0, 55.0, 50.0, 6.0, 0.1, "min")),
+        ("LAG", mk(30.0, 25.0, 11.0, 45.0, 45.0, 9.0, 0.1, "min")),
+        ("Maniac", mk(55.0, 40.0, 20.0, 25.0, 16.0, 15.0, 0.5, "max")),
         // CoinPoker micro-pool archetypes, measured 2026-07-20 from 10.6k
         // anonymized 6-max NLH hands (NL2-NL10): pool VPIP 29.4 / PFR 18.3 /
         // 3-bet 8.5, fold-to-3bet-as-raiser 47, squeeze 7.5, cont-vs-raise
@@ -5893,19 +6025,19 @@ pub fn archetypes() -> Vec<(&'static str, HudStats)> {
         // sticky cont overrides); modal sizes 2.5x open, 3x 3-bet.
         (
             "CP Pool (anon avg)",
-            mkm(29.0, 18.0, 8.5, 47.0, 7.5, 0.55, "min", 28.3, 35.0),
+            mkm(29.0, 18.0, 8.5, 47.0, 43.0, 7.5, 0.55, "min", 28.3, 35.0),
         ),
         (
             "CP Reg (raise-first)",
-            mkm(23.0, 19.0, 9.0, 47.0, 6.0, 0.25, "min", 24.0, 28.0),
+            mkm(23.0, 19.0, 9.0, 47.0, 50.0, 6.0, 0.25, "min", 24.0, 28.0),
         ),
         (
             "CP Sticky Limper",
-            mkm(42.0, 6.0, 4.0, 30.0, 4.5, 0.8, "min", 75.0, 72.0),
+            mkm(42.0, 6.0, 4.0, 30.0, 17.0, 4.5, 0.8, "min", 75.0, 72.0),
         ),
         (
             "CP Aggro 3-Bettor",
-            mkm(32.0, 25.0, 16.0, 42.0, 14.0, 0.4, "max", 45.0, 40.0),
+            mkm(32.0, 25.0, 16.0, 42.0, 45.0, 14.0, 0.4, "max", 45.0, 40.0),
         ),
     ]
 }

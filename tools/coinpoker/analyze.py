@@ -102,6 +102,7 @@ def replay(block, expected_bb=None, *, variant='coinpoker'):
     counts = {p:collections.Counter() for p in names}
     def add(p,key,out): counts[p][key+'|'+out] += 1
     voluntary, raisers, limped, folded = set(), set(), set(), set()
+    raise_order = []
     active = set(names)
     cur, raises, limpers, callers = bb, 0, 0, 0
     min_raise = bb
@@ -164,6 +165,12 @@ def replay(block, expected_bb=None, *, variant='coinpoker'):
                 sit = '3bet_raiser' if p in raisers else '3bet_other'
             else: sit = '4bet_plus'
             add(p,'pre/'+sit,out)
+            if raises==3 and p==raise_order[1]:
+                # The 3-bettor's answer to a 4-bet they can still play against:
+                # 80bb or more in play and the 4-bet under a quarter of it.
+                # GTOpen's solver answers bigger ones itself (adaptive_from).
+                in_play = min(stacks[p],stacks[raise_order[2]])
+                if in_play>=80*bb and 4*cur<in_play: add(p,'pre/4bet_3bettor',out)
             add(p,'pos/'+positions[p]+'/'+sit,out)
             if sit in ('open','limps'):
                 add(p,f'context/{len(names)}/{positions[p]}/{sit}',out)
@@ -205,7 +212,7 @@ def replay(block, expected_bb=None, *, variant='coinpoker'):
                 if variant=='ignition' and sit=='open':
                     allin = cents(to)-contrib[p] >= stacks[p]-paid[p]
                     add(p,f'opening_size/{len(names)}/{positions[p]}', 'jam' if allin else f'{cents(to)/bb:.4f}')
-                voluntary.add(p); raisers.add(p)
+                voluntary.add(p); raisers.add(p); raise_order.append(p)
                 raises+=1; callers=0
         else:
             if facing>0:

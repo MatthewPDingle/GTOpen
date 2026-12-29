@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.108.0 - 2026-12-29
+## 1.110.0 - 2026-12-29
 
 - GTOpen solves on AMD graphics cards too: spots after the flop with two or three players, reports, My Hands and Preflop Lab games. The newest graphics driver from AMD is all it needs.
 - This is for a GTOpen you build yourself. Start it as always: it finds the card and builds itself for it, which takes a few minutes once. The app from the download page does not solve on AMD cards yet.
@@ -10,6 +10,40 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Before its first solve an AMD card has to get a few small spots and games right. If it gets one wrong, or its driver crashes, the processor solves instead and the page says why.
 - A game or a video beside GTOpen can hold much of an AMD card's memory. GTOpen then solves in what is left, instead of slowing down many times.
 - Nothing changes for NVIDIA cards, or without a graphics card.
+
+## 1.109.2 - 2026-12-29
+
+- Browse: a flop three players took shows how the hand went before the flop, in the boxes left of the board ("BTN Raise 2.5 bb", "SB Call 2 bb", "BB Call 1.5 bb"). Until now only two-player spots did. It comes back after a refresh or a loaded save too, as long as the spot is one you sent from the Preflop Lab. A three-player spot you sent before this version has no line yet: send it again.
+- "from Preflop Lab…" in Setup names a three-player spot by its preflop line, so two lines with the same players and pot no longer replace each other. Under the ranges it says how far the preflop solve was, as it does for two players.
+- The date on a turn or river report is written like every other date in the app.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 502).
+
+## 1.109.1 - 2026-12-29
+
+- Three and four players: when you press STOP on a large flop, there may be no time to measure the accuracy once more. A save made then no longer comes with the accuracy from just before, which was not quite that of the play in it. It says none, and SOLVE measures it again. Thanks to gag0712, who sent this (pull request 490).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.109.0 - 2026-12-29
+
+- My Hands: a new view, OPPONENTS. It counts what everybody else at your tables did, the way a tracker does, beside your own numbers in the same hands: VPIP, PFR, raises and limps first in, 3-bets, folds to a raise, to a 3-bet and to a 4-bet, c-bets, folds on every street, and how often they fold to small, middle and big bets.
+- It works as soon as a file is read, without a check. Count one session or all of them, and narrow it by date or by the seat you had. Nobody's name is kept, so it is all your opponents together, never one of them. Rows counted fewer than 50 times are grey.
+- MAKE A PLAYER MODEL turns the numbers into a player for the Preflop Lab, before the flop and after it: check it in the model editor, save it, and give it to any seat. Numbers with few hands behind them stay close to an average online player's.
+- Cash games and tournaments are never counted together: the session you have open says which of the two it is.
+- The buttons that switch the view in My Hands say what each one shows when you point at them.
+- Refresh the page to get it. Thanks to gag0712, who built it (pull request 501).
+
+## 1.108.0 - 2026-12-29
+
+- Players in the Preflop Lab have a new number, "fold to 4-bet %": how often they give up after a 3-bet when someone raises again. Until now they answered a 4-bet as they answer a 3-bet, so they almost never folded, and the solver had no reason to 4-bet them as a bluff.
+- The built-in players come with the number, counted from real hands. At CoinPoker a 3-bettor folds to a 4-bet of the usual size a little under half the time, regulars about half, loose passive players less than a fifth. AK and the big pairs stay in, the smaller pairs and the light hands go.
+- Players you saved, and players already in a seat, play as before. To give them the number, pick the player from the list again or type it in the editor, then solve again. An empty box means as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 491).
+
+## 1.107.1 - 2026-12-29
+
+- If the graphics card fails while it hands over a solve and you press STOP at that moment, every turn and river card now shows the same new strategy. Before, on boards with two suits alike, some cards could keep the older one, and the accuracy shown could be that of an earlier round. This was rare: a solve that goes on after the failure was never affected.
+- The same repair holds for scripts that use the text commands.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.107.0 - 2026-12-29
 

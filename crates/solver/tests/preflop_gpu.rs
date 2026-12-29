@@ -750,6 +750,7 @@ fn gpu_matches_cpu_with_adaptive_large_bet_responses() {
                 adaptive_from: Some(0.25),
                 source_stats: None,
                 cold_reraise: None,
+                vs_4bet: None,
                 limp_contexts: vec![],
             }),
         };

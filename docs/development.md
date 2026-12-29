@@ -32,8 +32,11 @@ the working directory.
 
 ### The whole history
 
-The README's `git clone --depth 1` brings the current files only. `git fetch --unshallow` adds
-the history (about 1 GB), which `git log` and `git blame` need. On Windows run
+The README's `git clone --filter=blob:none` brings every commit but only the current files. Git
+downloads an old version of a file when a command asks for it, so `git log` works at once, while
+`git blame` or an older commit needs a connection. `git fetch --refetch --no-filter` brings
+everything at once (more than 1 GB). `--depth 1` is no good for a copy that is kept: once a
+branch older than the copy is merged, the next `git pull` downloads the whole history. On Windows run
 `git config core.longpaths true` before checking out a commit older than 26 December 2026:
 those hold research records with very long file names.
 

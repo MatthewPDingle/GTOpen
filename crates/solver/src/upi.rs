@@ -418,7 +418,7 @@ enum Offload {
     /// Finished, stopped, or reached deadline; do not run the CPU loop.
     Done,
     /// Unavailable, did not fit, or failed mid-solve; CPU carries on from
-    /// `solver`'s last coherent checkpoint.
+    /// what `solver` holds.
     Fallback,
 }
 
@@ -513,9 +513,12 @@ fn run_offload(
     Ok(())
 }
 
-/// Run `device` and, on any mid-solve error, reset `gap` and `checks` to the
-/// host solver's last coherent checkpoint so CPU carries on without ever
-/// downloading half-iterated or torn device state.
+/// Run `device` and, on any mid-solve error, let the CPU carry on from what
+/// `solver` holds: the last checkpoint, never a round the device left half
+/// done. If the copy of a checkpoint itself broke off, some arrays are newer
+/// than the others (`GpuSolver::sync_to_cpu`). The CPU solves on from that as
+/// from any start, and `gap` is forgotten, so that the accuracy a script gets
+/// is measured on what it holds.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn run_offload_or_fallback(
@@ -2176,10 +2179,11 @@ mod tests {
 
     /// A card that is lost while it copies its answer back leaves some of the
     /// four arrays new and the others as they were. The processor goes on from
-    /// that as from any start: it needs about as many rounds as from the last
-    /// whole copy, and what it reports is measured on what it holds.
+    /// that as from any start: to an accuracy it needs about as many rounds as
+    /// from the last whole copy, and what it reports is measured on what it
+    /// holds. (After a set number of rounds it can be ahead or behind.)
     #[test]
-    fn a_copy_that_breaks_off_does_no_harm() {
+    fn a_solve_goes_on_after_a_copy_that_breaks_off() {
         struct Lost {
             inner: Solver,
             arrays: usize,
