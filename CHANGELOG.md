@@ -2,11 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.114.1 - 2026-12-29
+## 1.114.2 - 2026-12-29
 
 - My Hands: a flop that just does not fit in memory no longer says "needs about 9 GB of memory, and 9 GB are free". The amounts are in tenths of a GB now, so you see what is missing. The same goes for flops too big for the graphics card.
 - For a flop with three players the message also says what to do: close other programs, then check the flop again.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who found it and fixed it for three players (pull request 527).
+
+## 1.114.1 - 2026-12-29
+
+- Setup after a page refresh: the page stays on the range tab you picked while it loads, and when the ranges of a table size cannot be read it says so. Before, one player was left with an empty range and nothing said why.
 
 ## 1.114.0 - 2026-12-29
 
