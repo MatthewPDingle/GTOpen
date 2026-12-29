@@ -1,6 +1,6 @@
 # Browse and the page as a whole
 
-The Compare tab, undo in Setup's range grid, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The Compare tab, copying a range, undo in Setup's range grid, the keys that walk a line, the best size box, hover tips, text on the hand grids, screen sizes and the tab the page opens on. WHY has [its own page](why.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Compare tab
 
@@ -49,6 +49,38 @@ not on the others: they may have changed since, and nobody would see it.
   four players on first use), and no step leads behind it.
 - The keys count only while the grid is on the page and no box is typed in.
   Browse and the Preflop Lab have the same keys for their locks.
+
+## The keys that walk a line
+
+`web/js/line_keys.js` (`node tools/test_line_keys.mjs`, for the Lab
+`node tools/test_preflop_locks.mjs`): one set of keys for every line of play.
+`actionKeys` gives them to the actions of a decision, the same ones as
+`buttonsOf` in `practice_deck.js`, and `walkByKeys` listens, in Browse
+(`pressKey`) and in the Preflop Lab (`walkKey`). Page only.
+
+- A new key on any page goes through `pressed`, not `e.key`: with Korean or
+  Russian letters on, the key marked F does not give an "f". Only the first
+  digit of an amount is `e.key`, as it is written: the box takes the rest.
+- No key does two things. All are off while a box is typed in or a window or
+  menu is open. Only Backspace steps back under an open menu as well: "copy
+  range" follows the line. ← and → belong to a hand grid while it shows its
+  ring (class `keys`: after Tab, ↑, ↓, Space or Enter on it). A click on a
+  hand puts the focus there too, but then they go along the line.
+- A key pressed while a decision is read means the one after it, so it waits
+  until that is on screen (`busy`, `ready`). ← → and Backspace go at once: the
+  line is known. Another spot or a failed read drops what waits (`forget`).
+  Held down, a letter or number counts once, the others go on no faster than
+  the answers come.
+- Another card (`dealCard`, for + and − and for a click in the deck) keeps
+  what the line has after it, because every card has the same actions behind
+  it, and with `refresh({ same: true })` whose hands are shown and the chosen
+  action. A river that is the new turn card has to be picked again. Cards on
+  the board and the dead cards of four players are passed over: the server
+  refuses them, and after a refused step Browse is back at the first decision
+  without its line. A suit twin is a card like any other.
+- While the next decision is read, `path` is that one's already and `viewPath`
+  is still the one on screen. What a button beside the grid does goes by
+  `viewPath`, or a second click takes the wrong step.
 
 ## Hover tips on the hand grids
 

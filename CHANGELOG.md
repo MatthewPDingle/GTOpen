@@ -2,13 +2,24 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.93.0 - 2026-12-29
+## 1.94.0 - 2026-12-29
 
 - A running solve now says about how long it still takes: "about 5 min left". After the flop it stands beside the accuracy, in the line at the top and under SOLVE, with two, three and four players. In the Preflop Lab it is under the progress bar.
 - It is a guess from how the solve has gone so far, so it can be wrong by a third or more. A big Preflop Lab game can be done in half the time it says, because its rounds get quicker along the way. The guess changes when your computer gets busier or a program is closed.
 - It shows after the first few accuracy checks, in a big Preflop Lab game near the middle. Short solves are over before that. After a lock that you set while the solve runs it begins again.
 - On a graphics card, a Preflop Lab game with three or more players says it only in the last part of the solve. The rounds get slower there, and a guess from the quick ones would be much too short.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 446).
+
+## 1.93.0 - 2026-12-29
+
+- Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
+- Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
+- Browse: another turn or river card picked with the mouse keeps the line behind it as well. The line used to end there.
+- After a click on a hand in the grid, ← and → now go along the line. To move from hand to hand, press ↑ or ↓ first: the hand gets a ring, and while it has one, all four arrows move there.
+- The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
+- Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
+- Browse: the FILTER tag on an action you picked no longer covers its name.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
 
 ## 1.92.0 - 2026-12-29
 
