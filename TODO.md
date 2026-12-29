@@ -494,12 +494,12 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Other bet sizes at a node, in place.** At any decision, re-solve the
-  subtree with other sizes for the player to act and show the result on
-  the same page, with one step back to the original. The ranges that
-  reach the node stay fixed, so it is for comparing sizes and not an
-  exploitability claim. On turns and rivers this can run by itself and
-  show the best size, which is "Find best size" without the wait.
+- **Other bet sizes at a node: locks, more players and the card.** Browse
+  compares other sizes at a decision in place (`solver/src/resize.rs`,
+  docs/agents/browse-and-page.md). Still open: it refuses a decision with a
+  lock at or below it, and a solve with a player model (since 1.86.0 a model
+  folds by size, so it could answer other sizes too); three and four players;
+  and it solves on the processor.
 - **Solve further from a node.** Carry on solving only below the node on
   screen, to a tighter target, without touching the play above it.
 - **One hand on every runout.** For a hand picked in the grid, a map of

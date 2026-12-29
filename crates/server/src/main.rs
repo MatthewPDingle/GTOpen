@@ -44,6 +44,7 @@ use preflop_locks::*;
 mod rangelab;
 mod report_card;
 mod report_queue;
+mod resize;
 mod river_sizes;
 mod share;
 mod sweep;
@@ -275,6 +276,8 @@ struct AppState {
     report_queue: report_queue::ReportQueue,
     /// Browse's WHY view: the request being worked on and finished ones.
     why: why::WhyState,
+    /// Browse's "other bet sizes": the newest request and its solved menus.
+    resize: resize::ResizeState,
     /// My Hands: the run that checks played hands against their flop solves.
     hands: hands::HandsState,
     /// SHARE SOLVES: the opt-in gift of studied flops to the public pool.
@@ -1207,8 +1210,9 @@ fn mem_cap_is_manual() -> bool {
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
 /// before the old session is dropped, so the dynamic memory cap gets this
 /// credited back (dropping the session frees it before the new arena is
-/// allocated). A manual SOLVER_MEM_MB cap gets no credit: it is an absolute
-/// arena budget and only one arena exists at allocation time.
+/// allocated), and what Browse's other bet sizes hold, which goes with it. A
+/// manual SOLVER_MEM_MB cap gets no credit: it is an absolute arena budget and
+/// only one arena exists at allocation time.
 fn old_arena_credit_mb(state: &AppState) -> f64 {
     if mem_cap_is_manual() {
         return 0.0;
@@ -1219,7 +1223,7 @@ fn old_arena_credit_mb(state: &AppState) -> f64 {
         .map(|t| t.arena_mb)
         .unwrap_or(0.0);
     // the cap is 80% of MemAvailable, so freed memory is credited at 80% too
-    0.8 * old
+    0.8 * (old + state.resize.held_mb())
 }
 
 /// Tree-node budget for `Spot::new_with_limit`, derived from the arena
@@ -1293,6 +1297,7 @@ async fn replace_postflop<T: Send + 'static>(
         multiway_api::drop_session();
         multiway4_api::drop_session();
         app.why.forget_aside();
+        app.resize.forget();
         install(&app, old)
     })
     .await
@@ -1554,6 +1559,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
 
     // the solve wants the memory, and WHY's private copy is of the old strategies
     state.why.forget_aside();
+    state.resize.forget();
     {
         let mut status = lock_unpoisoned(&state.status);
         status.state = "running".to_string();
@@ -2327,8 +2333,9 @@ fn install_session(state: &Arc<AppState>, session: Session, status: StatusInfo) 
     *guard = Some(session);
     state.opened.fetch_add(1, Ordering::Relaxed);
     *lock_unpoisoned(&state.status) = status;
-    // WHY's private copy belonged to the solve that is gone
+    // WHY's private copy and other bet sizes belonged to the solve that is gone
     state.why.forget_aside();
+    state.resize.forget();
 }
 
 /// The session with no solve in it, for a caller that holds `ending` and puts
@@ -2396,6 +2403,9 @@ struct NodeReply {
     drill: bool,
     /// The solve it was read from, for the drill.
     solve: String,
+    /// How that solve stood, for numbers worked out beside it
+    /// (`resize::standing`).
+    state: Option<String>,
 }
 
 async fn get_node(
@@ -2403,6 +2413,7 @@ async fn get_node(
     Json(req): Json<NodeRequest>,
 ) -> Result<Json<NodeReply>, ApiError> {
     let (solver, solve) = practice::named_solve(&state)?;
+    let stands = resize::standing(&state);
     let view = tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
         s.ensure_symmetric();
@@ -2410,6 +2421,7 @@ async fn get_node(
             view: s.node_view(&req.path)?,
             drill: s.can_deal_at(&req.path)?,
             solve,
+            state: stands,
         })
     })
     .await
@@ -7569,6 +7581,7 @@ async fn main() {
         report_cache: Mutex::new(Vec::new()),
         report_queue: Default::default(),
         why: Default::default(),
+        resize: Default::default(),
         hands: Default::default(),
         share: Default::default(),
     });
@@ -7588,6 +7601,9 @@ async fn main() {
         .route("/api/exploit", post(exploit_view))
         .route("/api/why", post(why::why_view))
         .route("/api/why/progress", get(why::why_progress))
+        .route("/api/resize", get(resize::status).post(resize::start))
+        .route("/api/resize/stop", post(resize::stop))
+        .route("/api/resize/node", post(resize::node))
         .route("/api/lock", post(lock_node))
         .route(
             "/api/profile_locks",

@@ -128,7 +128,7 @@ pub(crate) struct WhyRequest {
     groups: Vec<u16>,
 }
 
-fn conflict(msg: &str) -> ApiError {
+pub(crate) fn conflict(msg: &str) -> ApiError {
     (StatusCode::CONFLICT, msg.to_string())
 }
 
@@ -344,7 +344,7 @@ fn run(
 }
 
 /// Words for a decision that sits behind a step nobody was trained on.
-fn never_solved(solver: &Solver, rare: &RareStep) -> String {
+pub(crate) fn never_solved(solver: &Solver, rare: &RareStep) -> String {
     let who = match &solver.positions {
         Some(names) => names[rare.player as usize].clone(),
         None => ["OOP", "IP"][rare.player as usize].to_string(),

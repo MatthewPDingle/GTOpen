@@ -663,6 +663,7 @@ textarea {
   padding: 6px 14px; cursor: pointer;
 }
 .seg button.active { background: var(--accent-soft); color: var(--accent); }
+.seg button:disabled { opacity: .4; cursor: default; }
 /* cell-display menu */
 .view-menu-wrap { position: relative; }
 .view-menu-btn {
@@ -1538,6 +1539,10 @@ button.lb-go:hover { background: var(--panel2); }
 /* a solve is running: nothing is wrong, so not the warning yellow */
 .stale-note.live { border-left-color: var(--accent); background: var(--accent-soft); }
 .stale-note.live .sn-tag { color: var(--accent); }
+/* the grid shows a decision solved again with other sizes (resize.js) */
+.stale-note.sizes { align-items: center; flex-wrap: wrap; border-left-color: var(--accent); background: var(--accent-soft); }
+.stale-note.sizes .sn-tag { color: var(--accent); }
+.stale-note.sizes span { flex: 1 1 200px; }
 .matrix-panel.stale { box-shadow: inset 0 0 0 1px rgba(245,197,66,.5); }
 #actions-title.stale::after {
   content: 'OLD SOLVE'; margin-left: 10px; padding: 1px 6px; border-radius: 3px;
@@ -2283,6 +2288,19 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .bs-browse-points .bs-best, .bs-browse-points b { color: var(--ink); }
 .bs-note { font-size: 10px; }
 .bs-error { color: #ef7878; margin-top: 6px; overflow-wrap: anywhere; }
+/* other bet sizes at a decision (resize.js) */
+.rz-toggle { font: inherit; color: var(--ink); }
+.rz-box.open .lock-caret { transform: rotate(90deg); }
+.rz-box:not(.open) .bs-browse-head { margin-bottom: 0; }
+.rz-note { margin-top: 6px; line-height: 1.4; }
+.rz-says { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--ink); }
+.rz-table { width: 100%; margin-top: 8px; border-collapse: collapse; font: 400 12px var(--font-data); }
+.rz-table th, .rz-table td { padding: 3px 6px 3px 0; text-align: right; font-weight: 400; border-top: 1px solid var(--line); }
+.rz-table thead th { border-top: 0; color: var(--ink-dim); font-size: 11px; }
+.rz-table th:first-child { text-align: left; }
+.rz-table td:last-child { width: 52px; padding-right: 0; }
+.rz-table .rz-own { color: var(--ink-dim); }
+.rz-table .rz-best { color: var(--accent); font-weight: 600; }
 /* Setup: a PioSOLVER tree pasted or opened (pio_import.js) */
 .pio-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; overflow-y: auto;
   border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--font-body); box-shadow: 0 16px 60px #0009; }
