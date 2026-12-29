@@ -486,7 +486,7 @@ fn line_copy(
     if cancelled() {
         return Err(conflict_reason());
     }
-    share::make_way(&app);
+    share::make_way(app);
     let (stop, over) = (AtomicBool::new(false), AtomicBool::new(false));
     std::thread::scope(|sc| {
         // the solve only looks at the flag: something has to raise it

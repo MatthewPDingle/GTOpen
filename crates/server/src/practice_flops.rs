@@ -608,7 +608,7 @@ mod tests {
             }
             hands.push(hand);
         }
-        end(State(app.clone()), read(json!({"round": round}))).await;
+        let _ = end(State(app.clone()), read(json!({"round": round}))).await;
         assert_eq!(app.flops.held_mb(), 0.0);
         assert_eq!(ask(&app, &round).await.unwrap_err().0, StatusCode::GONE);
     }
@@ -671,7 +671,7 @@ mod tests {
         until("the round did not go on", || has_next(&app)).await;
 
         let away = crate::replace_postflop(app.clone(), |_, _| Ok(()));
-        away.await.unwrap();
+        let _ = away.await.unwrap();
         assert_eq!(play(&app, &hand).await.unwrap_err().0, StatusCode::GONE);
         assert!(app.flops.current().is_none());
     }

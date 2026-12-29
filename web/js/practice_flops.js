@@ -110,10 +110,10 @@ export function leftWords(seconds) {
 /** Why a hand came on the flop of the hand before. `next`: how far the next
  *  flop was then, `since`: the seconds since. */
 export function sameFlopWords(next, since) {
-  if (next.held) return 'same flop, the next one waits for another solve';
-  if (next.error) return 'same flop, the next one could not be solved';
+  if (next.held) return 'Same flop, the next one waits for another solve';
+  if (next.error) return 'Same flop, the next one could not be solved';
   const left = next.left - since;
-  return `same flop, the next one is ready ${leftWords(left) ? `in ${leftWords(left)}` : 'soon'}`;
+  return `Same flop, the next one is ready ${leftWords(left) ? `in ${leftWords(left)}` : 'soon'}`;
 }
 
 const KINDS = [

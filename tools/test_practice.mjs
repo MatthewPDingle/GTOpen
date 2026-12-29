@@ -186,8 +186,8 @@ assert.equal(spotWords(answered(hand, pf.decision, 1)), 'BTN raises to 2.5');
   assert.deepEqual(spot, { oop: [1], ip: [2], board: '', range_oop: 'AA', range_ip: 'KK', starting_pot: 22.5, effective_stack: 89, rake_pct: 5, rake_cap: 2, positions: ['BB', 'BTN'] });
 
   assert.deepEqual([3.2, 0.2, 59, 130, null].map(leftWords), ['about 3 s', 'about 1 s', 'about 59 s', 'about 2 min', '']);
-  assert.equal(sameFlopWords({ left: 150 }, 25), 'same flop, the next one is ready in about 2 min');
-  assert.equal(sameFlopWords({ left: 20 }, 25), 'same flop, the next one is ready soon');
+  assert.equal(sameFlopWords({ left: 150 }, 25), 'Same flop, the next one is ready in about 2 min');
+  assert.equal(sameFlopWords({ left: 20 }, 25), 'Same flop, the next one is ready soon');
   assert.match(sameFlopWords({ held: true }, 0), /waits for another solve/);
 
   // which kind of flop the loss was on

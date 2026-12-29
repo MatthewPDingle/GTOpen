@@ -44,6 +44,8 @@ const LEAKS_FIRST = 4, LATELY = 10;
 const OPEN = 'open';
 /** How often a round asks whether its first flop is solved, ms. */
 const ASK_AGAIN = 400;
+/** What a round on new flops says under its title. */
+const NEW_FLOPS = 'A new flop every hand';
 const FORM_KEY = 'gtopen-practice-form', ROUNDS_KEY = 'gtopen-practice-rounds', FOLD_KEY = 'gtopen-hands-fold';
 const SPOTS = [['any', 'Any spot'], ['first', 'First in'], ['open', 'Facing an open'], ['threebet', 'Facing a 3-bet']];
 const STREET_LABEL = { pre: 'PREFLOP', 0: 'FLOP', 1: 'TURN', 2: 'RIVER' };
@@ -240,7 +242,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
     const form = { ...S.form }, seat = form.seat == null ? null : from.names[form.seat];
     begin({
       kind: 'solve', fresh: true, title: from.title, who: seat || '',
-      sub: `A new flop every hand${seat ? ` · you play ${seat}` : ''}`,
+      sub: `${NEW_FLOPS}${seat ? ` · you play ${seat}` : ''}`,
       deal() { return dealFlop(this, form, from); }, again: () => startFlops(from), more: 'DEAL MORE',
     });
     dealMore();
@@ -667,8 +669,10 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
     // a mix says which spot each hand is
     const where = R.kind === 'mix' && item ? contexts(item.row.hand)[item.k]?.spot : '';
     const count = `hand ${n}${R.deal ? '' : ` of ${R.items.length}`}`;
-    const same = !S.dealing && item?.deal?.next && !item.gone ? ` · ${sameFlopWords(item.deal.next, (performance.now() - item.at) / 1000)}` : '';
-    const head = headHtml(where ? `H${count.slice(1)} · ${where}` : `${R.sub} · ${count}${same}`, `${dotsHtml()}<button type="button" class="btn sm" data-p="end">END</button>`);
+    // a hand on the flop of the one before says so, and when the next flop is there
+    const same = !S.dealing && item?.deal?.next && !item.gone && sameFlopWords(item.deal.next, (performance.now() - item.at) / 1000);
+    const sub = same ? R.sub.replace(NEW_FLOPS, same) : R.sub;
+    const head = headHtml(where ? `H${count.slice(1)} · ${where}` : `${sub} · ${count}`, `${dotsHtml()}<button type="button" class="btn sm" data-p="end">END</button>`);
     if (S.dealing || S.err || !t) {
       const body = S.err ? `<p>${esc(S.err)}</p><div class="pr-go"><button type="button" class="btn primary" data-p="go">TRY AGAIN</button><button type="button" class="btn" data-p="end">END</button></div>` : waitHtml(R);
       return `${head}<div class="pr-blank">${body}</div>`;

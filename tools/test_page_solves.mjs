@@ -415,7 +415,7 @@ async function round(pick) {
   assert.equal(flops.asked.board, '', 'the flop is the server’s to choose');
   const on = async word => { await r.answer(word); await until('it says how the hand ended', () => /NEXT HAND/.test(r.says())); await wait(320); await r.press('go'); await until('the next hand', () => r.button('act')); };
   await on('BET');
-  assert.match(r.says(), /hand 2 · same flop, the next one is ready in about 2 min/);
+  assert.match(r.says(), /Same flop, the next one is ready in about 2 min · you play \w+ · hand 2/);
   await on('CHECK');
   assert.match(r.says(), /hand 3(?! · same)/);
   await r.answer('BET');
