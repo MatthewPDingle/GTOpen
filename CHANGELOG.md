@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.111.1 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.
+- Games where three or more players see many pots take as long as before. Nothing changes on Windows and Linux PCs.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 500).
+
 ## 1.111.0 - 2026-12-29
 
 - Practice works with three players. Open a solved three-player spot, go to PRACTICE and under "After the flop" pick your seat, or ANY to be dealt all three. The solve plays the other two with its own cards, and after each of your decisions you see how often it makes each play with your hand and what the others give up. Hands that go to showdown with a side pot are paid out the right way.
