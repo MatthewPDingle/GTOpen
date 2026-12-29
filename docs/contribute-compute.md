@@ -63,7 +63,7 @@ keeps solving three-player flops, which still count.
 1. Get or update GTOpen:
 
    ```sh
-   git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git   # or: git pull
+   git clone --filter=blob:none https://github.com/MatthewPDingle/GTOpen.git   # or: git pull
    cd GTOpen
    ```
 
