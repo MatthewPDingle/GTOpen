@@ -2,11 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-<<<<<<< HEAD
-## 1.110.2 - 2026-12-29
+## 1.111.4 - 2026-12-29
 
 - My Hands: ODDS explains why you can win a side pot even when you lose the main pot, without attributing the difference to rake.
-=======
+
+## 1.111.2 - 2026-12-29
+
+- Preflop Lab on Apple silicon Macs: games with two players solve a little faster, about a tenth less time on an M1. The answers are the same to the last digit.
+- Games where three or more players see many pots take as long as before. Nothing changes on Windows and Linux PCs.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 500).
+
 ## 1.111.1 - 2026-12-29
 
 - The maniac among the player types from real hands ("Data · Maniac") is a maniac now. First in it raises 47% of hands and limps 17%; before, it raised 33% and limped 55%, so it looked much too easy to beat. Hands between two players had been read with the blinds swapped, and most of the maniacs hardly played at bigger tables.
@@ -22,7 +27,6 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - On a very big three-player flop, working out what a flop play is worth takes too long to wait for. Your flop answers are then judged by how often the solve makes the play with your cards, with no price, and the page says so. The turn and river have their prices as usual.
 - On a phone held upright, the two other players at a table of three no longer cover the edges of the board.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 503).
->>>>>>> origin/master
 
 ## 1.110.0 - 2026-12-29
 
