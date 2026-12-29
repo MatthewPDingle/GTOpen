@@ -35,7 +35,8 @@ const SHAPES = {
     button: (p, me) => ({ x: p.x + (p.x < 49 ? 9.5 : -9.5), y: p.y + (me ? 6 : 4) }),
   },
   tall: {
-    at: (n, hero) => seatSpots(n, hero, { rx: 39.5, ry: 39 }).map(p => ({ x: p.x, y: p.y - 1 })),
+    // (of three, the two others stand higher: beside the board their boxes would cover its first and last card)
+    at: (n, hero) => seatSpots(n, hero, { rx: 39.5, ry: 39 }).map(p => ({ x: p.x, y: p.y - (n === 3 && p.y < 50 ? 8 : 1) })),
     chip: p => (Math.abs(p.x - 50) < 8
       ? { x: 50, y: p.y < 50 ? p.y + 13 : p.y - 16.5 }
       : { x: p.x + (50 - p.x) * 0.44, y: p.y + (50 - p.y) * (Math.abs(p.y - 50) < 14 ? 0.05 : 0.3) + (Math.abs(p.y - 50) < 5 ? 11 : 0) }),

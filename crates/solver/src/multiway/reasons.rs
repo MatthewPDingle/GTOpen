@@ -54,7 +54,7 @@ use super::{
 use crate::{
     cards::combo_to_string,
     exit::Exit,
-    query::{ActionView, PathStep},
+    query::PathStep,
     reasons::{RareStep, PLAYED},
     scratch::Buf,
     tree::Action,
@@ -351,29 +351,6 @@ impl BestReply<'_> {
 }
 
 impl MwSolver {
-    /// Who acts at the end of `path`, how often their range takes each action
-    /// there, and the actions.
-    fn range_play(&self, path: &[PathStep]) -> Result<(usize, Vec<f64>, Vec<ActionView>), String> {
-        let (idx, reach, _) = walk(self, path)?;
-        let node = self.node(idx);
-        if node.kind != KIND_ACTION {
-            return Err("nobody acts here".into());
-        }
-        let p = node.player as usize;
-        let range: f64 = reach[p].iter().map(|&r| r as f64).sum();
-        let share = |sig: &[f32]| {
-            let took = reach[p].iter().zip(sig).map(|(&r, &s)| r as f64 * s as f64);
-            if range > 0.0 {
-                took.sum::<f64>() / range
-            } else {
-                0.0
-            }
-        };
-        let sigma = self.average_strategy(idx);
-        let freqs = sigma.chunks_exact(reach[p].len()).map(share).collect();
-        Ok((p, freqs, action_views(self, idx)))
-    }
-
     /// The first step of `path` that the range taking it takes less than
     /// `PLAYED` of the time: nothing behind it was solved.
     pub fn rare_step(&self, path: &[PathStep]) -> Result<Option<RareStep>, String> {

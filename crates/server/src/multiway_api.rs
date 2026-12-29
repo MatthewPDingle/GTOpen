@@ -154,6 +154,11 @@ pub struct MwStatus {
     /// that part of it changed.
     #[serde(skip)]
     part_of_round: bool,
+    /// Counts the changes of the locks and player models of this spot, so what
+    /// was worked out from the solve can be kept until one of them changes
+    /// (`answer_state`). Not serialized.
+    #[serde(skip)]
+    lock_edits: u64,
     pub exploit_pct: f64,
     /// How accurate the strategies Browse reads are while a solve runs (as in
     /// the two-player status): None until this solve has some to show, and
@@ -217,6 +222,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/saves", get(list_saves))
         .route("/api/mw/why", post(crate::why_three::why_view))
         .route("/api/mw/why/progress", get(crate::why_three::why_progress))
+        .route("/api/mw/practice/deal", post(crate::practice_three::deal))
+        .route("/api/mw/practice/act", post(crate::practice_three::act))
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -652,6 +659,13 @@ pub(crate) fn running() -> bool {
 pub(crate) fn answer_id(s: &MwSolver) -> Option<(u32, u32)> {
     let solves = lock_unpoisoned(&MW.status).solves;
     (!s.locks_moved()).then_some((solves, s.iteration))
+}
+
+/// Names what the loaded spot holds apart from its rounds: other numbers once
+/// a solve has started or a lock or a player model has changed.
+pub(crate) fn answer_state() -> (u32, u64) {
+    let st = lock_unpoisoned(&MW.status);
+    (st.solves, st.lock_edits)
 }
 
 /// Apply `f` to `status` only if it still belongs to `sess_gen`.
@@ -1430,7 +1444,8 @@ pub(crate) fn session_solver() -> Result<Arc<Mutex<MwSolver>>, ApiError> {
         .ok_or_else(|| bad_request("no 3-way spot built yet"))
 }
 
-fn session_solver_with_gen() -> Result<(Arc<Mutex<MwSolver>>, u64), ApiError> {
+/// The open solve and its number, which no other one ever has.
+pub(crate) fn session_solver_with_gen() -> Result<(Arc<Mutex<MwSolver>>, u64), ApiError> {
     lock_unpoisoned(&MW.session)
         .as_ref()
         .map(|s| (s.solver.clone(), s.gen))
@@ -1570,6 +1585,7 @@ fn sync_status_after_lock_edit(
     if !changed {
         return Ok(());
     }
+    st.lock_edits += 1;
     st.locks_moved = s.locks_moved();
     if moved_changed || s.locks_moved() {
         st.history.clear();
