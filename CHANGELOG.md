@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.107.1 - 2026-12-29
+
+- Three and four players: when you press STOP on a large flop, there may be no time to measure the accuracy once more. A save made then no longer comes with the accuracy from just before, which was not quite that of the play in it. It says none, and SOLVE measures it again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.107.0 - 2026-12-29
 
 - For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
