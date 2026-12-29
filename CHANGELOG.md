@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.93.0 - 2026-12-29
+## 1.94.0 - 2026-12-29
 
 - Preflop Lab: a saved game keeps its name after a refresh of the page, and has it in a second window or on your phone too. Until now it said "unsaved" there, and LOAD and BUILD GAME asked if you want to throw it away.
 - It says "unsaved" as soon as the game is solved on, locked or changed, in whatever window that happens, and when its file was deleted or replaced. A page you come back to looks by itself. If its game was closed meanwhile, it says so then and not at your next click.
@@ -11,6 +11,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - A game you open says "opened" and no longer "stopped". SAVE offers the name of the solved game, also when you have typed another stack into the form since.
 - Browse, WHY: the words in the grid ("semi-bluff", "eq. denial") are no longer cut off on a laptop. On an upright phone the longest ones still are.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 445).
+
+## 1.93.1 - 2026-12-29
+
+- Setup: the chart under SOLVE shows a dot for each accuracy check of the solve, from the first one on. Point at a dot (or tap it on a phone) to read its iteration and how accurate the solve was there. Until now there was only a curve, and nothing before the second check.
+- The chart also has lines at 0.3%, 3% and 30% between those at 0.1%, 1% and 10%, so the usual target of 0.3% has its number beside it. The numbers are easier to read.
+- Refresh the page to get this. Thanks to Thomas-MMJ, who built it (pull request 447).
+
+## 1.93.0 - 2026-12-29
+
+- Walk a line in Browse and in the Preflop Lab with the keys of Practice: F folds, C checks or calls, A goes all-in, R makes the one bet or raise there is, and 1, 2 and 3 choose among several. ← (or Backspace) goes back a decision, → goes forward again. In Browse each action shows its key, in the Preflop Lab the tip on it says so.
+- Browse: + and − put the next higher or lower card on the turn or the river and stay at the decision you are looking at, so one press shows how the play changes with the card. Whose hands you see and the action you picked stay too. This works with two, three and four players.
+- Browse: another turn or river card picked with the mouse keeps the line behind it as well. The line used to end there.
+- After a click on a hand in the grid, ← and → now go along the line. To move from hand to hand, press ↑ or ↓ first: the hand gets a ring, and while it has one, all four arrows move there.
+- The keys also work while Korean, Russian, Greek or other letters are turned on, in Practice and for typing in a live hand too. They did nothing there.
+- Browse: a double click on the arrow of an action could go two decisions on. It is one step now.
+- Browse: the FILTER tag on an action you picked no longer covers its name.
+- Refresh the page to get this. Thanks to gag0712, who built it (pull request 437).
 
 ## 1.92.0 - 2026-12-29
 
