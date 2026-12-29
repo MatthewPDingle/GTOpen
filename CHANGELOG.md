@@ -2,9 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.114.4 - 2026-12-29
+## 1.115.1 - 2026-12-29
 
 - My Hands: on the river, when one of two opponents is all-in for less than the bet, the note on EQR in ODDS now explains the side pot. Before, it blamed the whole difference from 100% on rake.
+
+## 1.115.0 - 2026-12-29
+
+- Three players: each player can have their own bet and raise sizes after the flop. On Setup/Solve Postflop with Players on 3, tick "Separate sizes for each player" under Bet sizing: every player then gets a Bet row and a Raise row with their seat's name, as with two players. They start as a copy of the shared sizes, so you only change what differs. Leave a box empty and that player never bets, or never raises, on that street (unless "add all-in" is ticked).
+- One set of sizes for all three stays the default, and gives the same tree as before. Giving a player fewer sizes makes the solve smaller.
+- Max raises, the all-in threshold and "add all-in" still count for all three players.
+- Your older three-player saves open as before. An older GTOpen cannot open a save where the players have different sizes.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 499).
 
 ## 1.114.3 - 2026-12-29
 
