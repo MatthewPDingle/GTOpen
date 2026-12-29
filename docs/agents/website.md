@@ -24,6 +24,9 @@ Everything is in `site/`. There is no build step.
   down to the letters the page uses (Archivo, IBM Plex Sans and IBM Plex Mono, SIL
   Open Font License 1.1, in `fonts/OFL.txt`): a new letter outside plain English
   needs a new cut.
+- The download buttons use GitHub's addresses for the newest release, so a new
+  release needs no change here. What to click the first time is the README's
+  "Get started": change both together.
 - It is public: made-up hands only, no names, no file paths of a real computer.
 
 ## Look at it

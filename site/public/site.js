@@ -1,4 +1,4 @@
-// The solved spot on the first screen, and the Copy buttons.
+// The solved spot on the first screen.
 // demo.json is made by site/make_demo.mjs from a running GTOpen.
 {
   const $ = id => document.getElementById(id);
@@ -83,18 +83,4 @@
 
   fetch('demo.json').then(r => (r.ok ? r.json() : Promise.reject(r.status))).then(showDemo)
     .catch(() => $('demo').remove());
-
-  document.querySelectorAll('.cmd button').forEach(b => {
-    b.onclick = async () => {
-      const code = b.previousElementSibling;
-      try {
-        await navigator.clipboard.writeText(code.textContent);
-        b.textContent = 'Copied';
-      } catch {
-        getSelection().selectAllChildren(code); // no clipboard here: the line is marked, ready for Ctrl+C
-        b.textContent = 'Marked';
-      }
-      setTimeout(() => { b.textContent = 'Copy'; }, 2000);
-    };
-  });
 }

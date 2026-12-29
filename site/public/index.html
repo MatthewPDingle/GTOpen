@@ -37,10 +37,10 @@
     <p>GTOpen solves no-limit hold’em before and after the flop, shows why every hand bets, and checks the hands you played.</p>
     <p>It is free and runs on your own computer. No account, no subscription, no limit on how much you solve.</p>
     <p class="go">
-      <a class="btn main" href="#get">Get GTOpen</a>
-      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen">See the code</a>
+      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen-Setup.exe">Download for Windows</a>
+      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen.dmg">Download for Mac</a>
     </p>
-    <p class="small">For Windows, Linux and Mac. An NVIDIA graphics card makes it much faster, but you don’t need one.</p>
+    <p class="small">An NVIDIA graphics card makes it much faster on Windows and Linux, but you don’t need one. The installers are not signed yet, so your computer warns you the first time: <a href="#get">what to click</a>.</p>
   </div>
 
   <figure class="demo" id="demo">
@@ -146,22 +146,22 @@
 
 <section class="get" id="get">
   <h2>Get GTOpen</h2>
-  <p>Installers for Windows and Mac are on the way. Until then you build GTOpen from its code: install the tools it needs, paste one line, and give it a few minutes the first time.</p>
+  <p>A new version comes out every week. To update, download it again and open it. Your saves stay as they are.</p>
   <div class="ways">
     <div>
-      <h3>Windows</h3>
-      <p>First install <a href="https://git-scm.com/downloads">Git</a>, <a href="https://www.rust-lang.org/tools/install">Rust</a>, and the <a href="https://visualstudio.microsoft.com/visual-cpp-build-tools/">Visual Studio Build Tools</a> with “Desktop development with C++” ticked. Then paste this into PowerShell:</p>
-      <div class="cmd"><code>git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git; cd GTOpen; .\GTOpen.cmd</code><button type="button">Copy</button></div>
-      <p>GTOpen opens in your browser when it is ready.</p>
+      <h3>Windows 10 or 11</h3>
+      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen-Setup.exe">Download for Windows</a>
+      <p>Open the file. Windows may say that it does not know the publisher: click <b>More info</b>, then <b>Run anyway</b>.</p>
+      <p>It solves on your NVIDIA card if the driver is from 2025 or newer, and on the processor if you have none.</p>
     </div>
     <div>
-      <h3>Linux and Mac</h3>
-      <p>First install <a href="https://git-scm.com/downloads">Git</a>, <a href="https://www.rust-lang.org/tools/install">Rust</a> and a C++ compiler. Then paste this into a terminal:</p>
-      <div class="cmd"><code>git clone --depth 1 https://github.com/MatthewPDingle/GTOpen.git &amp;&amp; cd GTOpen &amp;&amp; ./start.sh</code><button type="button">Copy</button></div>
-      <p>Then open <b>127.0.0.1:3737</b> in your browser. Macs need Apple silicon and are less tested.</p>
+      <h3>macOS 13 or newer</h3>
+      <a class="btn" href="https://github.com/MatthewPDingle/GTOpen/releases/latest/download/GTOpen.dmg">Download for Mac</a>
+      <p>Open the file, drag GTOpen onto Applications and open it there. The first time, macOS says it cannot check the app: click <b>Done</b>, go to <b>System Settings, Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</p>
+      <p>For Apple silicon and Intel. It solves on the processor.</p>
     </div>
   </div>
-  <p>With an NVIDIA card there is <a href="https://github.com/MatthewPDingle/GTOpen#get-started">one more step</a>. GTOpen also works <a href="https://github.com/MatthewPDingle/GTOpen#on-your-phone">on your phone</a>: your computer solves, and the phone is the screen.</p>
+  <p>On Linux, or to have every change on the day it is made, <a href="https://github.com/MatthewPDingle/GTOpen#build-it-yourself">build it yourself</a>. GTOpen also works <a href="https://github.com/MatthewPDingle/GTOpen#on-your-phone">on your phone</a>: your computer solves, and the phone is the screen.</p>
 </section>
 
 <section class="open">

@@ -42,10 +42,8 @@ nav a:hover { color: var(--ink); }
 .pitch { display: grid; gap: 20px; }
 .pitch p { max-width: 34em; font-size: 18px; }
 .go { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; }
-.btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid #555; border-radius: 4px; color: var(--ink); font: 700 16px/1 var(--display); font-stretch: 112%; text-decoration: none; }
-.btn:hover { border-color: var(--ink); color: var(--ink); }
-.btn.main { background: var(--green); border-color: var(--green); color: #08210f; }
-.btn.main:hover { background: #4bd685; border-color: #4bd685; }
+.btn { display: inline-flex; align-items: center; width: fit-content; min-height: 48px; padding: 0 22px; border-radius: 4px; background: var(--green); color: #08210f; font: 700 16px/1 var(--display); font-stretch: 112%; text-decoration: none; }
+.btn:hover { background: #4bd685; color: #08210f; }
 .pitch .small { font-size: 15px; color: var(--dim); }
 
 /* the solved spot */
@@ -105,13 +103,9 @@ figcaption { font-size: 14px; color: var(--dim); }
 /* get it */
 .get { background: #1b3325; }
 .get > p { max-width: 44em; margin-top: 16px; }
-.get a { color: #7be3a6; }
+.get a:not(.btn) { color: #7be3a6; }
 .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px clamp(24px, 4vw, 56px); margin: 30px 0 12px; }
 .ways > div { display: grid; gap: 12px; align-content: start; border-top: 2px solid var(--green); padding-top: 18px; }
-.cmd { display: flex; align-items: stretch; background: #0e1a13; border-radius: 4px; }
-.cmd code { flex: 1; padding: 13px 14px; font: 500 14px/1.6 var(--mono); overflow-wrap: anywhere; }
-.cmd button { flex: none; width: 82px; border: 0; border-left: 1px solid #2b4a38; border-radius: 0 4px 4px 0; background: none; color: #7be3a6; font: 600 15px/1 var(--body); cursor: pointer; }
-.cmd button:hover { background: #16291d; }
 
 /* open source */
 .open ul { list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 0 clamp(24px, 4vw, 56px); margin-top: 26px; }
@@ -139,7 +133,5 @@ footer p { max-width: 50em; }
   .grid div span { left: 2px; top: 3px; }
   .total { font-size: 12px; }
   .hand { min-height: 104px; }
-  .cmd { flex-direction: column; }
-  .cmd button { width: 100%; min-height: 44px; border: 0; border-top: 1px solid #2b4a38; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
