@@ -354,6 +354,30 @@ assert.equal(drilled(at(1, 0, acts, 0), { kind: 'card', card: '2c', street: 1 },
   assert.equal(three(did(0, CHECK), did(1, BET), did(2, FOLD), did(0, CALL), { kind: 'card', street: 1 }, at(0, 1)), 'first to act on the turn');
 }
 
+// DRILL HERE asks the kind of solve Browse shows for its hands, by the solve's name
+{
+  const el = { classList: { contains: () => false }, addEventListener() {}, closest: () => null, querySelector: () => null, getBoundingClientRect: () => ({ top: 0 }) };
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  globalThis.document = { addEventListener() {}, body: { classList: { toggle() {} } } };
+  const { initPractice } = await import('../web/js/practice.js');
+  const { setSpotPlayers } = await import('../web/js/api.js');
+  for (const [n, spot, url] of [
+    [2, { board: 'Ks9d4c', positions: ['BB', 'BTN'] }, '/api/practice/deal'],
+    [3, { board: 'Ks9d4c', seats: ['SB', 'BB', 'BTN'] }, '/api/mw/practice/deal'],
+  ]) {
+    const deals = [];
+    globalThis.fetch = async (to, opts) => {
+      if (/deal$/.test(to)) deals.push([to, JSON.parse(opts.body)]);
+      const reply = /version/.test(to) ? { server_level: 999 } : /status/.test(to) ? { state: 'done', iteration: 9, tree: {}, spot_request: spot } : null;
+      return { ok: !!reply, status: reply ? 200 : 400, json: async () => reply, text: async () => JSON.stringify(reply) };
+    };
+    setSpotPlayers(n);
+    await initPractice({ el, goTab() {} }).drill([{ type: 'action', index: 0 }], [at(0, 0, acts, 0), at(1, 0)], 'its-name');
+    await new Promise(done => setTimeout(done));
+    assert.deepEqual(deals, [[url, { path: [{ type: 'action', index: 0 }], close: false, solve: 'its-name' }]]);
+  }
+}
+
 // a solve that is far from done is marked before a hand is dealt from it
 assert.match(roughSolve(3.214), /could still win 3\.2% of the pot.*again in Setup.*>rough solve</);
 for (const fine of [ROUGH_PCT, 0.29, 0, null, undefined]) assert.equal(roughSolve(fine), '');

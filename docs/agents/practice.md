@@ -210,7 +210,7 @@ takes another where that seat has no decision left to ask about (`deal_any`).
   one of them is all-in. ODDS is the one of My Hands. There, too, nobody can
   bluff a player who is all-in (`stuck` in `moneyAt`).
 - The hand is over when the user folds, whoever is left (`out`).
-- DRILL HERE works as with two players (server level 72): `path` and `solve` in
+- DRILL HERE works as with two players (server level 74): `path` and `solve` in
   the deal, `drill` and `solve` in the `/api/mw/node` reply, `can_deal_at` and
   `deal_at` in `multiway/deal.rs`. The three hands are drawn from the ranges at
   that decision, a folded player's too, since those cards are gone from the

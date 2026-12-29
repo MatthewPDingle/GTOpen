@@ -3196,7 +3196,10 @@ mod lock_api_tests {
             .unwrap();
         assert!(bare.view.locked);
         let ev = |v: &MwNodeView| v.players[0].hands.iter().any(|h| h.ev.is_some());
-        assert!(ev(&nv.view) && !ev(&bare.view), "the strategy alone has no EVs");
+        assert!(
+            ev(&nv.view) && !ev(&bare.view),
+            "the strategy alone has no EVs"
+        );
 
         // Undo & Redo roundtrip.
         let Json(u) = lock_undo().await.unwrap();
