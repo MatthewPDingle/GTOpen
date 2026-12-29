@@ -148,6 +148,38 @@ fn contextual_old_profiles_and_outside_support_keep_exact_probabilities() {
 }
 
 #[test]
+fn contextual_four_bet_prediction_precedes_the_separate_saved_fallback() {
+    let mut profile = profile(true);
+    let mut fold = profile.buckets[4].clone().unwrap();
+    fold.raise.fill(0.0);
+    fold.call.fill(0.0);
+    profile.response.as_mut().unwrap().vs_4bet = Some(fold);
+    for (sb, supported) in [(0.5, true), (1.0, false)] {
+        let mut config = cfg();
+        config.posts[1] = sb;
+        let mut s = PreflopSolver::new(config, table()).unwrap();
+        s.set_table(vec![false; 3], vec![Some(profile.clone()); 3])
+            .unwrap();
+        let (node, line) = path(&s, &["raise", "raise", "fold", "raise"]);
+        let view = s.node_view(&line).unwrap();
+        assert_eq!(view.contextual_prediction.unwrap().active, supported);
+        if supported {
+            let reference = solver(true);
+            assert_eq!(s.average_strategy(node), reference.average_strategy(node));
+        } else {
+            assert_eq!(
+                view.model_evidence.unwrap().policy_key.as_deref(),
+                Some("vs_4bet")
+            );
+            assert_eq!(
+                view.actions.iter().find(|a| a.kind == "fold").unwrap().freq,
+                1.0
+            );
+        }
+    }
+}
+
+#[test]
 fn contextual_adaptation_locks_and_hero_take_precedence() {
     let mut s = solver(true);
     let (node, p) = path(&s, &["raise", "raise", "fold"]);

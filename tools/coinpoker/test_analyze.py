@@ -88,6 +88,25 @@ Uncalled bet ($18) returned to P3''','29'))
         self.assertEqual(c['P5']['pre/squeeze|raise'],1)
         self.assertEqual(c['P3']['pre/3bet_raiser|raise'],1)
         self.assertEqual(c['P4']['pre/4bet_plus|fold'],1)
+        # 30 of the 100 in play: a 4-bet the solver answers, not the model
+        self.assertFalse(any(k.startswith('pre/4bet_3bettor') for k in c['P5']))
+
+    def test_three_bettor_facing_a_normal_four_bet(self):
+        actions='''P3: raises $2 to $3
+P4: raises $5 to $8
+P5: folds
+P1: folds
+P2: folds
+P3: raises $12 to $20
+P4: folds
+Uncalled bet ($12) returned to P3'''
+        _,c=replay(hand(actions,'18'))
+        self.assertEqual(c['P4']['pre/4bet_3bettor|fold'],1)
+        self.assertFalse(any(k.startswith('pre/4bet_3bettor') for k in c['P3']))
+        # the same hand with 70bb behind the 3-bettor is a short one
+        _,c=replay(hand(actions,'18').replace('P4 ($100','P4 ($70'))
+        self.assertEqual(c['P4']['pre/4bet_plus|fold'],1)
+        self.assertFalse(any(k.startswith('pre/4bet_3bettor') for k in c['P4']))
 
     def test_missing_action_and_wrong_pot_rejected(self):
         for actions,total in [('P3: folds\nP5: folds','2'),('P3: folds\nP4: folds\nP5: folds\nP1: folds','99')]:

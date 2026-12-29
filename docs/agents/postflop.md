@@ -162,7 +162,7 @@ the order they act (`seat_sizes`); a request with both or neither is refused.
   build it again that way, so it must refuse it. Equal menus are saved under
   the lines they always had, to the last byte.
 - Setup has the rows of four players for it (`createSeatSizing` in
-  `web/js/four_players.js`). Under server level 69 the box cannot be ticked for
+  `web/js/four_players.js`). Under server level 70 the box cannot be ticked for
   three players, with a note to restart.
 - My Hands still solves and opens a flop of three with its own menus:
   OPEN IN BROWSE fills in one list for all three (`browseThree`) and unticks

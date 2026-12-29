@@ -413,11 +413,14 @@ export function usualBb(hands) {
   return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
 }
 
+/** Are most of these hands from tournaments? */
+export const mostlyTour = hands => hands.filter(h => h.tour != null).length * 2 > hands.length;
+
 /** What a session of these hands is called, before its days: the stakes most
  *  of them were played at, or "Tournament" when most are tournament hands. */
 export function sessionLabel(hands) {
+  if (!mostlyTour(hands)) return stakesLabel(usualBb(hands.filter(h => h.tour == null)));
   const tours = hands.filter(h => h.tour != null);
-  if (tours.length * 2 <= hands.length) return stakesLabel(usualBb(hands.filter(h => h.tour == null)));
   return new Set(tours.map(h => h.tour)).size > 1 ? 'Tournaments' : 'Tournament';
 }
 

@@ -5,7 +5,7 @@
 // `sizes` too.
 
 /** The server level that knows `seat_sizes`; an older one refuses the spot. */
-export const SEAT_SIZES_LEVEL = 69;
+export const SEAT_SIZES_LEVEL = 70;
 
 const row = r => ({ bet: (r?.bet || '').trim(), raise: (r?.raise || '').trim() });
 

@@ -59,40 +59,41 @@ The parser now normalizes repeated `PokerStars PokerStars Hand #` prefixes befor
 
 ## Models
 
-| Stake / type | Players | Player-hands | VPIP | PFR | 3-bet | Fold vs flop bet |
-|---|---:|---:|---:|---:|---:|---:|
-| NL10 · Pool | 6,371 | 4,946,813 | 25.5 | 16.8 | 8.8 | 44.1 |
-| NL10 · Moderate-mixed | 99 | 173,862 | 20.1 | 10.7 | 4.2 | 44.8 |
-| NL10 · TAG · 20/16 | 672 | 2,588,922 | 20.5 | 16.0 | 8.5 | 47.6 |
-| NL10 · Loose-mixed | 821 | 489,023 | 34.3 | 14.4 | 6.3 | 43.3 |
-| NL10 · TAG · 28/20 | 841 | 1,475,673 | 27.9 | 19.7 | 10.3 | 42.0 |
-| NL10 · Very loose-passive | 240 | 82,708 | 64.1 | 14.2 | 8.5 | 39.0 |
-| NL10 · Very loose-mixed · Sticky | 60 | 18,926 | 59.3 | 35.5 | 20.2 | 35.2 |
-| NL25 · Pool | 4,936 | 5,152,391 | 24.7 | 17.1 | 8.9 | 43.7 |
-| NL25 · Loose-mixed | 400 | 228,073 | 40.7 | 24.0 | 11.5 | 38.4 |
-| NL25 · Very loose-passive | 392 | 150,630 | 51.4 | 11.8 | 7.6 | 40.2 |
-| NL25 · Moderate-mixed | 260 | 203,863 | 27.2 | 13.1 | 5.6 | 43.0 |
-| NL25 · TAG · 27/20 | 541 | 1,333,030 | 27.0 | 19.7 | 10.1 | 43.0 |
-| NL25 · TAG · 18/13 | 234 | 712,547 | 18.4 | 12.8 | 7.1 | 46.3 |
-| NL25 · TAG · 21/17 | 435 | 2,433,409 | 21.3 | 17.0 | 8.8 | 46.1 |
-| NL50 · Pool | 5,026 | 5,654,278 | 24.4 | 17.5 | 9.3 | 43.7 |
-| NL50 · Moderate-mixed | 60 | 94,297 | 19.9 | 9.3 | 3.4 | 43.6 |
-| NL50 · TAG · 21/17 | 680 | 3,663,376 | 21.2 | 16.8 | 9.2 | 45.5 |
-| NL50 · Loose-mixed | 611 | 351,059 | 34.9 | 14.8 | 6.5 | 41.5 |
-| NL50 · TAG · 28/21 | 724 | 1,394,552 | 27.9 | 20.6 | 10.9 | 42.6 |
-| NL50 · Very loose-passive | 171 | 57,222 | 63.5 | 12.9 | 8.1 | 38.8 |
-| NL100 · Pool | 5,030 | 4,744,009 | 24.7 | 17.5 | 9.3 | 43.6 |
-| NL100 · Moderate-mixed | 75 | 81,972 | 21.3 | 9.1 | 3.5 | 46.6 |
-| NL100 · TAG · 21/17 | 652 | 2,783,157 | 21.3 | 16.8 | 9.1 | 45.5 |
-| NL100 · Loose-mixed | 603 | 314,663 | 34.7 | 14.6 | 5.9 | 42.0 |
-| NL100 · TAG · 27/20 | 826 | 1,422,737 | 27.3 | 20.0 | 10.9 | 42.3 |
-| NL100 · Very loose-passive | 132 | 49,206 | 59.9 | 15.1 | 7.7 | 38.6 |
+| Stake / type | Players | Player-hands | VPIP | PFR | 3-bet | Fold to 4-bet | Fold vs flop bet |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NL10 · Pool | 6,371 | 4,946,813 | 25.5 | 16.8 | 8.8 | 42.5 | 44.1 |
+| NL10 · Moderate-mixed | 99 | 173,862 | 20.1 | 10.7 | 4.2 | 25.3 | 44.8 |
+| NL10 · TAG · 20/16 | 672 | 2,588,922 | 20.5 | 16.0 | 8.5 | 51.7 | 47.6 |
+| NL10 · Loose-mixed | 821 | 489,023 | 34.3 | 14.4 | 6.3 | 13.9 | 43.3 |
+| NL10 · TAG · 28/20 | 841 | 1,475,673 | 27.9 | 19.7 | 10.3 | 40.7 | 42.0 |
+| NL10 · Very loose-passive | 240 | 82,708 | 64.1 | 14.2 | 8.5 | 9.5 | 39.0 |
+| NL10 · Very loose-mixed · Sticky | 60 | 18,926 | 59.3 | 35.5 | 20.2 | 19.3 | 35.2 |
+| NL25 · Pool | 4,936 | 5,152,391 | 24.7 | 17.1 | 8.9 | 44.8 | 43.7 |
+| NL25 · Loose-mixed | 400 | 228,073 | 40.7 | 24.0 | 11.5 | 25.5 | 38.4 |
+| NL25 · Very loose-passive | 392 | 150,630 | 51.4 | 11.8 | 7.6 | 13.0 | 40.2 |
+| NL25 · Moderate-mixed | 260 | 203,863 | 27.2 | 13.1 | 5.6 | 23.3 | 43.0 |
+| NL25 · TAG · 27/20 | 541 | 1,333,030 | 27.0 | 19.7 | 10.1 | 46.5 | 43.0 |
+| NL25 · TAG · 18/13 | 234 | 712,547 | 18.4 | 12.8 | 7.1 | 41.7 | 46.3 |
+| NL25 · TAG · 21/17 | 435 | 2,433,409 | 21.3 | 17.0 | 8.8 | 50.3 | 46.1 |
+| NL50 · Pool | 5,026 | 5,654,278 | 24.4 | 17.5 | 9.3 | 47.8 | 43.7 |
+| NL50 · Moderate-mixed | 60 | 94,297 | 19.9 | 9.3 | 3.4 | 20.9 | 43.6 |
+| NL50 · TAG · 21/17 | 680 | 3,663,376 | 21.2 | 16.8 | 9.2 | 51.1 | 45.5 |
+| NL50 · Loose-mixed | 611 | 351,059 | 34.9 | 14.8 | 6.5 | 19.3 | 41.5 |
+| NL50 · TAG · 28/21 | 724 | 1,394,552 | 27.9 | 20.6 | 10.9 | 46.6 | 42.6 |
+| NL50 · Very loose-passive | 171 | 57,222 | 63.5 | 12.9 | 8.1 | 13.8 | 38.8 |
+| NL100 · Pool | 5,030 | 4,744,009 | 24.7 | 17.5 | 9.3 | 46.9 | 43.6 |
+| NL100 · Moderate-mixed | 75 | 81,972 | 21.3 | 9.1 | 3.5 | 25.0 | 46.6 |
+| NL100 · TAG · 21/17 | 652 | 2,783,157 | 21.3 | 16.8 | 9.1 | 50.7 | 45.5 |
+| NL100 · Loose-mixed | 603 | 314,663 | 34.7 | 14.6 | 5.9 | 22.1 | 42.0 |
+| NL100 · TAG · 27/20 | 826 | 1,422,737 | 27.3 | 20.0 | 10.9 | 45.7 | 42.3 |
+| NL100 · Very loose-passive | 132 | 49,206 | 59.9 | 15.1 | 7.7 | 19.3 | 38.6 |
 
 ## What is measured and what is approximated
 
 - Every rate pools its actual opportunities and outcomes, rather than averaging players’ percentages weighted by unrelated hand counts. Exported estimates use 100 prior opportunities from the stake pool. The aggregate JSON records denominators, sparse fields and any engine constraints.
 - Players need 100 earlier hands to fit/validate types. At publication, players with 100 total eligible hands can be assigned with smoothed estimates; shorter histories remain in Pool. Final production groups refit on all eligible earlier players, then aggregate the complete sample.
 - The 3-bet field follows GTOpen’s cold single-raise bucket with no caller ahead. Squeezes are measured separately; this is not necessarily a tracker’s combined 3-bet statistic. Fold-to-3-bet and 4-bet refer to the original raiser. Limp-then-face-raise is separate from cold defense.
+- Fold-to-4-bet is the share of a player’s 3-bets and squeezes given up to a 4-bet, with 80bb or more in play and the 4-bet under a quarter of it: GTOpen’s solver answers bigger ones itself. These spots are rare and the groups differ a lot in them, so the estimates use 25 prior opportunities from the stake pool, not 100.
 - Postflop betting with initiative, betting without initiative and facing-bet decisions have separate denominators. The engine’s donk field pools no-initiative bets/stabs; raises facing bets are pooled across streets. All-in runouts do not generate fictitious checks or betting opportunities.
 - Position, stack band, actual occupancy and size-band counters are retained in each public aggregate. Joint position/player-count entry opportunities now replace the fixed positional prior. Other response rates and stacks remain pooled. Hand composition remains reference-ordered; this is not learned from selectively revealed CoinPoker cards.
 - `flatten=0` deliberately uses GTO reference hand ordering. Hole-card composition was not fitted; zero is a modeling assumption, not measured intelligence or skill. Shove responses still follow GTOpen’s adaptive large-bet model.
