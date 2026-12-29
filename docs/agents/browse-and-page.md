@@ -23,9 +23,10 @@ Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
 Browse's RUNOUTS tab (`web/js/hand_runouts.js`; POST `/api/hand_runouts`,
 worked out in `crates/solver/src/hand_runouts.rs`): one combo on every turn
 (rows) and river (columns) that can still come, or on every river once the turn
-is out. The same cells show the hand's most common line there or the chips it
-puts in. The tab is there for a pinned hand of a two-player spot until the
-river is out, on a server of level 65 (`runoutsShow` in `browse.js`), and asks
+is out. A cell has the colour of the hand's most common line there, its tip the
+numbers. (The user's choice, 2026-12-29: a second view that painted the chips the
+hand puts in was left out, because the tip has them.) The tab is there for a
+pinned hand of a two-player spot until the river is out, on a server of level 65 (`runoutsShow` in `browse.js`), and asks
 for nothing until it is opened. It is not there while other bet sizes are on
 screen: the map is of the loaded solve. A press on a combo's tile in HANDS opens
 it too; a finger has to press the hand's name, a tap on a coloured block gives
@@ -42,8 +43,8 @@ its numbers.
   `line_prob` is the exact chance of that one line, so it can be small.
 - `put_in` is Browse's `put` at the end of the hand, averaged over everything
   that can happen on that runout, folds included. A last bet nobody calls
-  counts, as in "in" above the grid. The page paints `added_put_in`, the part
-  that comes after the spot.
+  counts, as in "in" above the grid. `added_put_in` is the part that comes after
+  the spot.
 - The lines are written once, in `legend`; the cells hold their places there
   (about 70 KB for 47 x 47). `steps` is a line as a path, null for a card. A
   click follows it to the last thing the hand decides after its last card.

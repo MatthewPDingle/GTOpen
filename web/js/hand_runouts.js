@@ -2,8 +2,8 @@
 // (POST /api/hand_runouts, worked out in crates/solver/src/hand_runouts.rs).
 //
 // Rows are turn cards, columns are river cards; with the turn on the table
-// there is one row. The same cells show the hand's most common line or the
-// chips it puts in. A click on a cell goes to the hand's last decision there.
+// there is one row. A cell has the colour of the hand's most common line there,
+// its tip the numbers, and a click on it goes to the hand's last decision there.
 
 import { cardHtml } from './cards.js';
 
@@ -30,15 +30,15 @@ const SHADES = {
 /** Lines past the first few, together (and hatched: see .hr-rest in app.css). */
 const REST = '#575757';
 const FEW = 8;
-// Amounts: one colour, from dark (the least on the map) to light (the most).
-const HEAT = [[66, 46, 28], [242, 140, 38], [255, 224, 166]];
 
 const TIPS = {
-  line: 'What this hand does on every turn and river that can still come. At each of its decisions the line takes the action the hand takes most often (its own actions are in white), ' +
-    'then the other player\'s most common answer to it. A fold by the other player would end the hand before the river, ' +
-    'so while cards are still to come the line goes on with that player\'s most common way to stay in. The colour is what the hand does last. Click a runout to go there.',
-  chips: 'How much more this hand puts into the pot from here to the end, on average over everything that can happen on that turn and river, folds included. ' +
-    'A last bet nobody calls counts too, as in "in" above the grid. Click a runout to go there.',
+  map: 'What this hand does on every turn and river that can still come. The color is what it does last. Hover a runout for the line and its numbers, click it to go there. ' +
+    'The line goes step by step: what the hand does most often (in white), then the other player\'s most common answer. While cards are still to come it leaves out a fold by the other player, which would end the hand. ' +
+    'A close choice shows only the action taken a little more often. The chips are averages, folds included.',
+  combo: 'This combo on every runout.',
+  faint: 'This combo hardly ever gets here, so its play from here is a rough answer.',
+  runouts: 'The share of all runouts on which this is the hand\'s most common line. Point at a line to see only its runouts on the map.',
+  rest: 'The lines that are most common on the fewest runouts, in one color. Hover a runout for its own line.',
 };
 
 /** Whether there is a map at this point: two players, a card still to come,
@@ -57,13 +57,6 @@ export function lineColors(legend) {
     used.add(own);
     return own;
   });
-}
-
-/** The shade of an amount between the least and the most on the map. */
-export function heatColor(x, least, most) {
-  const t = most - least > 1e-9 ? Math.max(0, Math.min(1, (x - least) / (most - least))) * (HEAT.length - 1) : 1;
-  const k = Math.min(HEAT.length - 2, Math.floor(t));
-  return `rgb(${HEAT[k].map((c, i) => Math.round(c + (HEAT[k + 1][i] - c) * (t - k))).join(', ')})`;
 }
 
 /** A line street by street: [{ street, words: [{ text, own }] }]. Its words
@@ -115,7 +108,6 @@ export class RunoutMap {
   /** `ask(path, player, hand)` reads a map, `go(path)` moves Browse there. */
   constructor({ ask, go }) {
     Object.assign(this, { ask, go });
-    this.show = 'line';   // 'line' | 'chips'
     this.picked = null;   // the combo the user chose ("AsKs"), while it is one of the hand's
     this.asked = 0;       // counts requests: an answer to an older one is not shown
     this.drop();
@@ -207,12 +199,9 @@ export class RunoutMap {
 
   paintTop() {
     const { combos } = this.spot;
-    const views = [['line', 'MOST COMMON LINE'], ['chips', 'AMOUNT PUT IN']];
     this.top.innerHTML = !combos.length ? '' : '<div class="hr-combos" role="group" aria-label="Which combo">' + combos.map(c =>
-      `<button type="button" data-combo="${esc(c.name)}" class="${c.name === this.combo ? 'on' : ''}${c.faint ? ' faint' : ''}" aria-pressed="${c.name === this.combo}">${hand(c.name)}</button>`).join('') + '</div>' +
-      '<div class="seg">' + views.map(([v, name]) =>
-        `<button type="button" data-show="${v}" class="${v === this.show ? 'active' : ''}" aria-pressed="${v === this.show}">${name}</button>`).join('') + '</div>' +
-      `<button type="button" class="info-dot" data-tip-click aria-label="What the map shows" data-tip="${esc(TIPS[this.show])}">?</button>`;
+      `<button type="button" data-combo="${esc(c.name)}" class="${c.name === this.combo ? 'on' : ''}${c.faint ? ' faint' : ''}" aria-pressed="${c.name === this.combo}" data-tip="${c.faint ? TIPS.faint : TIPS.combo}">${hand(c.name)}</button>`).join('') + '</div>' +
+      `<button type="button" class="info-dot" data-tip-click aria-label="What the map shows" data-tip="${esc(TIPS.map)}">?</button>`;
   }
 
   paint() {
@@ -229,22 +218,19 @@ export class RunoutMap {
       ? `This hand gets here only ${pct(data.reach_prob)} of the time, so its play from here is a rough answer.` : '');
     this.layCells();
     this.colors = lineColors(data.legend);
-    const amounts = data.added_put_in.filter(x => x != null);
-    this.least = Math.min(...amounts);
-    this.most = Math.max(...amounts);
     this.cells.forEach((cell, at) => {
       if (data.line_idx[at] == null) return;
       cell.style.backgroundColor = this.colorAt(at);
       cell.classList.toggle('hr-rest', this.colorAt(at) === REST);
     });
     this.only(null);
-    this.key.innerHTML = this.show === 'line' ? this.linesHtml() : this.scaleHtml();
+    this.key.innerHTML = this.linesHtml();
     // new numbers under a pointer that stays where it was
     if (this.tip) this.hang(this.tip.el, this.tip.at);
     if (this.tapped != null) this.tell(this.tapped);
     const first = lineStreets(data.legend[0], spot).map(s => `${STREETS[s.street]}: ${s.words.map(w => w.text).join(', ')}`).join('; ');
     this.map.setAttribute('aria-label', `${data.hand} on every ${data.streets_left === 2 ? 'turn and river' : 'river'}. ` +
-      `Most common line: ${first}. It puts in ${chips(this.least)} to ${chips(this.most)} from here on.`);
+      `Most common line: ${first}.`);
   }
 
   /** The empty map: one row of rivers for each turn. Kept while its cards stay
@@ -280,31 +266,21 @@ export class RunoutMap {
     const streets = STREETS.map((name, k) => [name, k]).slice(from);
     const share = lines => pct(lines.reduce((n, l) => n + l.runouts, 0) / all);
     // (with nobody to act before the river comes there is no such fold)
-    const given = data.streets_left === 1 && spot.actor == null ? '' : '<p>If the other player does not fold before the river:</p>';
-    return `${given}<div class="hr-lines" style="--streets:${streets.length}">` +
-      `<div class="hr-line head"><i></i>${streets.map(([name]) => `<span>${name}</span>`).join('')}<em>runouts</em></div>` +
+    const given = data.streets_left === 1 && spot.actor == null ? '' : ' if the other player does not fold before the river';
+    return `<p>Its most common line${given}:</p><div class="hr-lines" style="--streets:${streets.length}">` +
+      `<div class="hr-line head"><i></i>${streets.map(([name]) => `<span>${name}</span>`).join('')}<em data-tip="${esc(TIPS.runouts)}">runouts</em></div>` +
       own.map(l => {
         const at = lineStreets(l, spot);
         return `<div class="hr-line" data-line="${data.legend.indexOf(l)}"><i style="background:${colors[data.legend.indexOf(l)]}"></i>` +
           streets.map(([, k]) => `<span>${wordsHtml(at.find(s => s.street === k)?.words || [])}</span>`).join('') + `<em>${share([l])}</em></div>`;
       }).join('') +
-      (rest.length ? `<div class="hr-line rest" data-line="rest"><i class="hr-rest" style="background-color:${REST}"></i><span>${rest.length} other line${rest.length > 1 ? 's' : ''}</span><em>${share(rest)}</em></div>` : '') +
+      (rest.length ? `<div class="hr-line rest" data-line="rest" data-tip="${esc(TIPS.rest)}"><i class="hr-rest" style="background-color:${REST}"></i><span>${rest.length} other line${rest.length > 1 ? 's' : ''}</span><em>${share(rest)}</em></div>` : '') +
       '</div>';
-  }
-
-  scaleHtml() {
-    if (this.most - this.least < 0.005) return `<div class="hr-scale"><span>${chips(this.most)} more from here on, whatever comes</span></div>`;
-    const stops = [0, 0.25, 0.5, 0.75, 1].map(t => heatColor(t, 0, 1)).join(', ');
-    return `<div class="hr-scale"><b>${chips(this.least)}</b><i style="background:linear-gradient(90deg, ${stops})"></i><b>${chips(this.most)}</b>` +
-      '<span>more from here on, on average</span></div>';
   }
 
   // ----- one runout -----
 
-  colorAt(at) {
-    const { line_idx: lines, added_put_in: added } = this.data;
-    return this.show === 'line' ? this.colors[lines[at]] : heatColor(added[at], this.least, this.most);
-  }
+  colorAt(at) { return this.colors[this.data.line_idx[at]]; }
 
   /** The cards of a cell: turn and river, or the river alone. */
   cardsAt(at) {
@@ -413,15 +389,10 @@ export class RunoutMap {
   onClick(e) {
     if (!this.spot) return;
     const on = sel => e.target.closest(sel);
-    const combo = on('[data-combo]')?.dataset.combo, show = on('[data-show]')?.dataset.show, cell = on('.hr-c[data-at]');
+    const combo = on('[data-combo]')?.dataset.combo, cell = on('.hr-c[data-at]');
     if (combo) {
       this.picked = combo;
       this.render(this.el.parentElement, { ...this.spot });
-    } else if (show && show !== this.show) {
-      this.show = show;
-      this.tell(null);
-      this.paintTop();
-      if (this.data && !this.old) this.paint();
     } else if (on('[data-again]')) {
       this.load();
     } else if (cell && this.data && !this.old) {

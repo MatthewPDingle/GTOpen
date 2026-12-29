@@ -951,7 +951,6 @@ textarea {
 .hand-tile.picked { border-color: var(--accent); }
 .hr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
 .hr-top .info-dot { margin-left: 0; }
-.hr-top .seg button { padding: 5px 9px; font-size: 10px; letter-spacing: .05em; }
 .hr-combos { display: flex; flex-wrap: wrap; gap: 4px; }
 .hr-combos button {
   font: 400 12px var(--font-data); color: var(--ink); background: var(--bg2);
@@ -1000,9 +999,6 @@ textarea {
 .hr-line.head span, .hr-line.head em { font-size: 10px; color: var(--ink-faint); }
 .hr-line.rest span { grid-column: 2 / -2; }
 .hr-line b { color: #fff; }
-.hr-scale { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.hr-scale b { color: var(--ink); }
-.hr-scale i { flex: 0 1 160px; min-width: 80px; height: 9px; border-radius: 2px; }
 /* what a cell says: in the page's tip, or on a card beside a cell that was tapped */
 .hr-tip { white-space: normal; }
 .hr-tip b { color: #fff; }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { El, reply, wait, until, words } from './mini_dom.mjs';
 import { Browser } from '../web/js/browse.js';
-import { runoutMapShows, lineColors, heatColor, lineStreets, runoutPath } from '../web/js/hand_runouts.js';
+import { runoutMapShows, lineColors, lineStreets, runoutPath } from '../web/js/hand_runouts.js';
 
 // ----- where there is a map -----
 const at = (street, node_type = 'action', players = 2) => ({ street, node_type, players: Array(players).fill({}) });
@@ -43,8 +43,6 @@ assert.deepEqual(kinds('fold', 'bet'), ['#4a78c8', '#c24345'], 'fold and bet as 
 const many = kinds(...Array(12).fill('bet'));
 assert.equal(new Set(many).size, 5, 'when the shades run out the rest share one');
 assert.equal(new Set(many.slice(4)).size, 1);
-assert.notEqual(heatColor(1, 1, 5), heatColor(5, 1, 5));
-assert.equal(heatColor(3, 3, 3), heatColor(7, 7, 7), 'one amount everywhere is no division by zero');
 
 // ----- the page -----
 const code = c => '23456789TJQKA'.indexOf(c[0]) * 4 + 'cdhs'.indexOf(c[1]);
@@ -141,7 +139,7 @@ assert.deepEqual(cells().filter(c => c.classList.contains('x')).map(c => cells()
 const [BET, FOLD, IN] = lineColors([CALLED, FOLDED, ALLIN]);
 assert.deepEqual(paints(), [undefined, BET, BET, BET, BET, undefined, BET, BET, FOLD, FOLD, undefined, BET, IN, FOLD, FOLD, undefined]);
 assert.deepEqual($$('.hr-line').map(words), ['Flop Turn River runouts', 'Bet 50% · Call Check · Check Bet 75% · Fold 58%', 'Check · Bet 50% · Fold 33%', 'Bet 50% · Raise 12 · All-in · Call 8.3%']);
-assert.equal(words($('.hr-key p')), 'If the other player does not fold before the river:', 'what the lines leave out is said beside them');
+assert.equal(words($('.hr-key p')), 'Its most common line if the other player does not fold before the river:', 'what the lines leave out is said beside them');
 assert.deepEqual($$('.hr-line b').map(e => e.textContent), ['Bet 50%', 'Check', 'Bet 75%', 'Check', 'Fold', 'Bet 50%', 'All-in'], "the hand's own actions stand out");
 // pointing at a line of the key leaves only its runouts bright
 await $('.hr-line[data-line="1"]').fire('mouseover');
@@ -157,15 +155,9 @@ b.renderHandsPanel();
 assert.equal(cells()[0], cell);
 assert.equal(server.asked.length, 1);
 
-// ----- the second view: chips -----
-await $('.hr-top [data-show="chips"]').click();
-assert.equal(server.asked.length, 1, 'the same answer has both');
-assert.equal($('.hr-top .active').textContent, 'AMOUNT PUT IN');
-assert.deepEqual([paints()[1], paints()[14]], [heatColor(2, 2, 28), heatColor(28, 2, 28)], 'from the least to the most');
-assert.equal(new Set(paints().filter(Boolean)).size, 12);
-assert.equal(words($('.hr-key')), '2.00 28.0 more from here on, on average');
-await $('.hr-top [data-show="line"]').click();
-assert.equal(paints()[1], BET);
+// ----- everything on the tab says what it is -----
+assert.ok($$('.hr-top button, .hr-line.head em').every(e => e.dataset.tip), 'a tip on every control');
+assert.match($('.hr-combos .faint').dataset.tip, /hardly ever gets here/);
 
 // ----- what a runout says -----
 await cells()[1].fire('mouseover');
@@ -210,7 +202,6 @@ b.reset();
 slow.done();
 await wait(20);
 assert.equal(b.runouts.data, null);
-await $('.hr-top [data-show="chips"]').click(); // (left on the page until the new spot is read)
 
 // ----- a click goes there, and the map is back on the way back -----
 b = await openMap({ node: path => (path.filter(s => s.type === 'card').length === 2 ? node(2) : node(0)) });
@@ -295,7 +286,7 @@ b = await openMap({ node: () => node(2, { node_type: 'chance', player: null, act
   line_idx: [0, 0, 1, 0], line_prob: [1, 1, 1, 0.0004], river_prob: [1, 1, 1, 1], added_put_in: [1, 2, 3, 4], put_in: [6, 7, 8, 9],
 })) });
 assert.equal(cells().length, 4);
-assert.equal($('.hr-key p'), null, 'only the river is left to play: no fold is left out');
+assert.equal(words($('.hr-key p')), 'Its most common line:', 'only the river is left to play: no fold is left out');
 assert.deepEqual($$('.hr-line').map(words), ['River runouts', 'Check · Bet 75% · Call 75%', 'Bet 75% · Call 25%']);
 await cells()[3].fire('mouseover');
 assert.match($('.hr-map').dataset.tip, /^River 7d\nRiver: Check · Bet 75% · Call\nThis exact line: <0.1%/);
