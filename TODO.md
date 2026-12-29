@@ -426,11 +426,11 @@ method from the machine), and nothing ships that makes a solve slower.
 
 ### Hardware
 
-- **Graphics cards that are not NVIDIA.** GPU solving is CUDA only, so
-  Apple silicon and AMD / Intel cards solve on the CPU. The kernels
-  (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are close to plain C:
-  see how much of one kernel source can serve CUDA and OpenCL, and what a
-  Metal port costs. Start with the heads-up postflop engine and keep the
+- **Graphics cards that are not NVIDIA.** Apple silicon solves two-player turns
+  and flops on its GPU in a build from the source (`docs/metal.md`). Still open:
+  the downloaded Mac app, once a few people have run it on their own Macs; the
+  Preflop Lab and three players. AMD and Intel cards solve on the CPU. The kernels
+  (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are close to plain C: keep the
   CPU-against-GPU equivalence tests as the gate.
 - **CPU and GPU on one solve.** A flop tree that does not fit the card is
   solved on the card a part at a time, or on the CPU. The turn subtrees

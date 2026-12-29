@@ -19,6 +19,8 @@ pub mod reasons;
 #[cfg(test)]
 mod reasons_tests;
 pub mod save;
+#[cfg(test)]
+mod seat_size_tests;
 pub mod solver;
 #[cfg(test)]
 mod tests;

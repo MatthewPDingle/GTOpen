@@ -33,6 +33,8 @@ use solver::check_plan::CopyPace;
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
 mod card;
 mod hands;
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "gpu")))]
+mod metal;
 mod multiway4_api;
 mod multiway_api;
 mod other_sites;
@@ -58,10 +60,16 @@ mod version;
 mod why;
 mod why_three;
 
-#[cfg(all(test, feature = "gpu"))]
+#[cfg(all(
+    test,
+    any(feature = "gpu", all(feature = "metal", target_os = "macos"))
+))]
 mod card_lock_tests;
 #[cfg(all(test, feature = "gpu"))]
 mod report_tests;
+
+#[cfg(all(test, feature = "metal", target_os = "macos", not(feature = "gpu")))]
+mod metal_tests;
 
 #[cfg(test)]
 mod evidence_tests;
@@ -1070,8 +1078,12 @@ fn gpu_budget() -> (u64, bool) {
 
 /// Build the tree-info summary returned to the UI, including the RAM (arena)
 /// and estimated VRAM footprint plus the live GPU budget for this spot.
-fn tree_info(spot: &Spot, arena_mb: f64) -> TreeInfo {
-    let (gpu_cap_mb, gpu_available) = gpu_budget();
+fn tree_info(solver: &Solver) -> TreeInfo {
+    let spot = &solver.spot;
+    let plan = gpu_budget();
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "gpu")))]
+    let plan = metal::plan_mb(solver).map_or(plan, |mb| (mb, true));
+    let (gpu_cap_mb, gpu_available) = plan;
     let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
     // Only a spot that may not fit whole pays for the second plan.
     #[cfg(feature = "gpu")]
@@ -1085,7 +1097,7 @@ fn tree_info(spot: &Spot, arena_mb: f64) -> TreeInfo {
     TreeInfo {
         nodes: spot.tree.nodes.len(),
         action_nodes: spot.num_action_nodes(),
-        arena_mb,
+        arena_mb: solver.arena_bytes() as f64 / 1e6,
         vram_mb,
         gpu_min_mb,
         gpu_cap_mb,
@@ -1409,8 +1421,6 @@ async fn build_spot(
         )));
     }
 
-    let info = tree_info(&spot, arena_mb);
-
     #[cfg(test)]
     let _mw = multiway_api::MW_TEST_LOCK.lock().await;
     replace_postflop(state, move |app, old| {
@@ -1423,6 +1433,8 @@ async fn build_spot(
                 println!("the new spot starts from nothing: {e}");
             }
         }
+        // (now that the old one is gone: a GPU has that much more room)
+        let info = tree_info(&solver);
         let session = Session {
             solver: Arc::new(Mutex::new(solver)),
             stop: Arc::new(AtomicBool::new(false)),
@@ -1696,6 +1708,12 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
                         st.run.new_pace(base);
                     }
                 }
+            }
+            #[cfg(all(feature = "metal", target_os = "macos", not(feature = "gpu")))]
+            if !(base == 0 && stop.load(Ordering::Relaxed))
+                && metal::solve(&solver, &stop, &lock_gen, &app, &req, base)
+            {
+                return;
             }
             let _ = &lock_gen;
             cpu_solve_loop(&solver, &stop, &app, &req, base);
@@ -5100,7 +5118,7 @@ fn board_play<'a>(
             }
             #[cfg(not(feature = "gpu"))]
             {
-                report_solve_cpu(&mut solver, max_iterations, target, stop, &|_, _| {})
+                report_solve(&mut solver, max_iterations, target, stop)
             }
         };
         if pct < 0.0 {
@@ -5869,6 +5887,10 @@ fn report_solve_inner(
                 solver.spot.config.board
             ),
         }
+    }
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "gpu")))]
+    if let Some(done) = metal::report_solve(solver, max_iterations, target, stop, seen) {
+        return done;
     }
     report_solve_cpu(solver, max_iterations, target, stop, seen)
 }
@@ -7483,7 +7505,7 @@ fn install_solved(
     let (info, status) = {
         let s = lock_unpoisoned(&solver);
         let spot = &s.spot;
-        let info = tree_info(spot, s.arena_bytes() as f64 / 1e6);
+        let info = tree_info(&s);
         let mut spot_request = spot_request_from_config(&spot.config);
         if let Some(req) = spot_request.as_mut() {
             req.positions = s.positions.clone();

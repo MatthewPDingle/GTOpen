@@ -1,8 +1,7 @@
 // Presentation only: solver actions and amounts remain in big blinds.
 //
 // Every size reads in bb. A raise names the total it goes to ("Raise 4 bb",
-// "3-bet 11 bb"; `phrase` is the same inside a sentence, "3-bet to 11 bb");
-// a call names what the seat adds ("Call 3 bb"). A re-raise also carries
+// "3-bet 11 bb"); a call names what the seat adds ("Call 3 bb"). A re-raise also carries
 // `note`, its size as a multiple of the raise it faces ("2.75x", or
 // "2.75x + callers" when the callers' money is added on top), which the page
 // shows in brackets after the amount.
@@ -26,10 +25,10 @@ export function formatPreflopView(view, config = {}) {
         const to = `${number(action.to)} bb`;
         const total = `To ${to} in total`;
         if (action.kind === 'jam') {
-          return { ...action, label: `${verb} ${to}`, phrase: `all-in for ${to}`,
+          return { ...action, label: `${verb} ${to}`,
             sizingHint: previousRaise == null ? '' : `${number(action.to / previousRaise)} times ${raiser}'s raise to ${number(previousRaise)} bb.` };
         }
-        const base = { ...action, label: `${verb} ${to}`, phrase: `${verb.toLowerCase()} to ${to}` };
+        const base = { ...action, label: `${verb} ${to}` };
         if (previousRaise == null) {
           const extra = limperExtra * limpers;
           return { ...base, sizingHint: total +

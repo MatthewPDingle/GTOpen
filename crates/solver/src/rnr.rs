@@ -133,6 +133,13 @@ impl Solver {
         self.restart(0, Kept::default());
     }
 
+    /// `restart_averages` once more, after what a GPU learned came in with the
+    /// averages from before: the free villain starts from those regrets too.
+    pub fn restart_averages_again(&mut self) {
+        self.free_arenas = None;
+        self.restart_averages();
+    }
+
     /// Go on from the current regrets with the discount clock at `clock` and
     /// what `kept` says of the rest.
     pub(crate) fn restart(&mut self, clock: u32, kept: Kept) {

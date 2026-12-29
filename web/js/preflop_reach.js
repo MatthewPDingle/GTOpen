@@ -88,12 +88,12 @@ export function segmentLevels(history) {
 }
 
 const WORK = 'The solver works on a spot in proportion to how often hands reach it';
-/** The button beside the node title that lists the steps (web/js/preflop_study.js). */
+/** The button above the chart that lists the steps (web/js/preflop_study.js). */
 export const HOW_LABEL = 'How to study this line';
-const HOW = `"${HOW_LABEL}" beside the title gives the steps.`;
+const HOW = `"${HOW_LABEL}" above the chart gives the steps.`;
 const NOT_STRATEGY = 'The ranges below are not a strategy: two solves of this game can disagree completely here.';
 
-/** The note behind the warning icon beside the node title, in plain words: {level, title, text, fix} or null when the spot is solved. */
+/** The note behind the warning icon above the chart, in plain words: {level, title, text, fix} or null when the spot is solved. */
 export function lineNote(status) {
   if (!status || status.level === 'ok') return null;
   const n = oneIn(status.chance);

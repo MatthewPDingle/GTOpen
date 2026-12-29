@@ -47,7 +47,7 @@ assert.deepEqual([text(), ed.stroke], ['AA,AKs,AQs', null]);
 // range is that one: written anew, SETUP would look edited and RE-SOLVE would throw the loaded solve away -----
 const original = 'AQs,AKs,AA', weights = Array.from(ed.weights);
 globalThis.fetch = async () => reply(200, { weights });
-await ed.setWeightsFromText(original, { saved: true });
+await ed.setRangeText(0, original, { saved: true });
 ed.syncText();
 assert.deepEqual([text(), ed.textFor(0)], ['AA,AKs,AQs', original]);
 stroke(0);
@@ -65,12 +65,13 @@ assert.equal(ed.textFor(1), original, 'the same range');
 // text that is no spot's (typed in, a Preflop Lab export) is still written the page's way
 const other = Array.from(weights, w => w / 2);
 globalThis.fetch = async () => reply(200, { weights: other });
-await ed.setWeightsFromText('AQs:0.5,AKs:0.5,AA:0.5');
+await ed.setRangeText(0, 'AQs:0.5,AKs:0.5,AA:0.5');
 assert.equal(ed.textFor(0), 'AA:0.5,AKs:0.5,AQs:0.5');
 
 // ----- an error under the box is about the text it was found in, and goes with it -----
 globalThis.fetch = async () => reply(400, 'no such hand');
-await ed.setWeightsFromText('A?');
+ed.textEl.value = 'A?';
+await ed.applyText();
 assert.equal(ed.errorEl.hidden, false);
 ed.setPlayer(1);
 assert.equal(ed.errorEl.hidden, true);
@@ -168,7 +169,7 @@ assert.deepEqual([text(), tips()[0]], ['AA', 'Undo: painting (Ctrl/Cmd+Z).']);
 
 // the ranges a page starts with are no step
 ed = make();
-await ed.setWeightsFromText('AA');
+await ed.setRangeText(0, 'AA');
 await ed.setRangeText(1, 'KK');
 assert.deepEqual([tips(), ed.past[1].length], [[null, null], 0]);
 await ed.setRangeText(0, 'KK');  // the spot the server holds, over them: undo must not lead back from it
@@ -215,7 +216,9 @@ assert.equal(note(), null);
 // a tree built with an old range makes it a range of this spot: nothing is older than the rest of Setup then
 undo();
 assert.deepEqual([text(), note()], ['AA,KK', OLD]);
-ed.settle();
+ed.settle(1, 1);
+assert.equal(note(), OLD, 'a tree of other tabs (three players, say) says nothing about this one');
+ed.settle(0, 1);
 assert.deepEqual([text(), note()], ['AA,KK', null]);
 undo();
 assert.equal(note(), null);
@@ -226,7 +229,7 @@ assert.deepEqual([text(), note()], ['AA,KK', OLD], 'back past the spot once more
 redo();
 // a spot that arrives in the middle of a stroke: two steps, and the stroke's leads back to its own start
 ed = make();
-await ed.setWeightsFromText('AA');
+await ed.setRangeText(0, 'AA');
 mouse('mousedown', 1, 1);
 await ed.setRangeText(0, 'QQ', { from });
 mouse('mouseover', 2, 1);
