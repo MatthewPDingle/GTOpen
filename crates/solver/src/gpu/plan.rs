@@ -459,6 +459,9 @@ impl GpuPlan {
         };
         let (action_nodes, action_spans) = flatten_nodes(action_by_level);
         let (fold_nodes, fold_spans) = flatten_nodes(fold_by_level);
+        for lst in &mut show_by_level {
+            lst.sort_unstable_by_key(|&ni| river_key[ni as usize]);
+        }
         let (show_nodes, show_spans) = flatten_nodes(show_by_level);
         let (chance_nodes, chance_node_spans) = flatten_nodes(cnode_by_level);
 
@@ -909,7 +912,8 @@ impl GpuPlan {
                 levels: Vec::with_capacity(num_levels[s]),
             };
             for l in 0..num_levels[s] {
-                let [a, c, f, sh] = &by[s][l];
+                let [a, c, f, sh] = &mut by[s][l];
+                sh.sort_unstable_by_key(|&ni| self.node_river_slot[ni as usize]);
                 sw.levels.push(LevelSpans {
                     action: span_of(&mut lists[0], a),
                     chance: span_of(&mut lists[1], c),
