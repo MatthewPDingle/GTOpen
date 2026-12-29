@@ -117,6 +117,10 @@ pub struct MwSolver {
     pub locks: std::collections::HashMap<u32, Vec<f32>>,
     /// Human-readable label per locked node (shown in the Browse lock list).
     pub lock_labels: std::collections::HashMap<u32, String>,
+    /// The models put on each player this session. Which of them is on goes by
+    /// the locks (`MwSolver::model_of`), so whatever changes those need not
+    /// care about this.
+    pub(super) models: [Vec<super::profile::PutOn>; NP],
     /// Undo/redo journal for UI/API lock edits (session-only, not saved).
     pub(crate) lock_history: crate::lock_history::LockHistory,
     /// A lock was set, changed or removed since the last solve step: what the
@@ -149,6 +153,7 @@ impl MwSolver {
             use_isomorphism: true,
             locks: Default::default(),
             lock_labels: Default::default(),
+            models: Default::default(),
             lock_history: Default::default(),
             locks_moved: false,
             sym_dirty: false,
