@@ -23,10 +23,13 @@ export function rootBettingEvidence(evidence) {
 // odds of a fold gain per ln of the size). The server's own, `PostflopStats` in
 // query.rs: docs/bet_sizes.md.
 export const USUAL_BET = [0.4, 0.55, 0.5];
-const SIZE_SENSE = 1;
+export const SIZE_SENSE = 1;
 /** A raise of the player's own bet counts as a bet this much smaller, and so does an all-in. */
 export const RAISE_COUNTS = 0.27;
 export const ALL_IN_COUNTS = 0.5;
+/** While three players are in, a bet gets the folds of one this much bigger with
+ *  two left, by street. The server's is in multiway/profile.rs. */
+export const THREE_LEFT = [1.8, 2.5, 2.8];
 
 /** What a player does on street `st` against a bet that counts as `size` times
  *  the pot, in shares of 1; `fold` and `raise` are theirs for the usual bet. As

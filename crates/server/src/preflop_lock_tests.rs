@@ -27,6 +27,7 @@ fn app(state: &Arc<AppState>) -> Router {
         .route("/api/preflop/locks/redo", post(pf_locks_redo))
         .route("/api/preflop/hero", post(pf_hero))
         .route("/api/preflop/table", post(pf_table))
+        .route("/api/preflop/generate", post(pf_generate))
         .route("/api/preflop/trust", post(pf_trust))
         .route("/api/preflop/stop", post(pf_stop))
         .route("/api/preflop/saves", get(pf_list_games))
@@ -590,6 +591,64 @@ async fn node_at(state: &Arc<AppState>, path: &[usize]) -> Value {
     let (code, node) = post_raw(state, "/api/preflop/node", json!({"path":path})).await;
     assert_eq!(code, StatusCode::OK, "{node}");
     node
+}
+
+#[tokio::test]
+async fn preflop_four_bet_profile_survives_generate_table_and_node() {
+    let (state, mut path) = solved_session();
+    let mut req = json!({"seat":1,"adaptive_from":null,"stats":{
+        "vpip":42,"pfr":38,"threebet":12,"fold_to_3bet":35,"squeeze":10,
+        "cont_vs_raise":45,"fourbet":10,"flatten":0.2,"raise_size":"min"
+    }});
+    let generate = "/api/preflop/generate";
+    let (code, old) = post_raw(&state, generate, req.clone()).await;
+    assert_eq!(code, StatusCode::OK, "{old}");
+    assert!(old["profile"]["response"].get("vs_4bet").is_none());
+    assert!(old["implied"].get("cont_vs_4bet").is_none());
+    for bad in [-0.1, 100.1] {
+        req["stats"]["fold_to_4bet"] = json!(bad);
+        let (code, error) = post_raw(&state, generate, req.clone()).await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(error.to_string().contains("fold_to_4bet"));
+    }
+    req["stats"]["fold_to_4bet"] = json!(75);
+    let (code, out) = post_raw(&state, generate, req).await;
+    assert_eq!(code, StatusCode::OK, "{out}");
+    let profile = &out["profile"];
+    assert_eq!(profile["buckets"], old["profile"]["buckets"]);
+    assert_eq!(profile["response"]["source_stats"]["fold_to_4bet"], 75.0);
+    assert_eq!(
+        out["implied"]["model_evidence"]["vs_4bet"]["kind"],
+        "stat_derived"
+    );
+    check_profile_file(profile).unwrap();
+    post_json(
+        &state,
+        "/api/preflop/table",
+        json!({"seats":[
+            {"frozen":false}, {"frozen":false,"profile":profile}
+        ]}),
+    )
+    .await;
+    for _ in 0..2 {
+        let view = node_at(&state, &path).await;
+        let actions = view["actions"].as_array().unwrap();
+        path.push(
+            actions
+                .iter()
+                .position(|a| a["kind"] == "raise" || a["kind"] == "jam")
+                .unwrap(),
+        );
+    }
+    let node = node_at(&state, &path).await;
+    assert_eq!(node["model_evidence"]["policy_key"], "vs_4bet");
+    let fold = node["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["kind"] == "fold")
+        .unwrap();
+    assert!((fold["freq"].as_f64().unwrap() - 0.75).abs() < 1e-6);
 }
 
 fn expected(st: &Value) -> String {
