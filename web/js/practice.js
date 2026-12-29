@@ -38,7 +38,7 @@ import {
 /** The server level that deals hands from the solves and keeps the rounds. */
 export const PRACTICE_LEVEL = 33;
 /** The server level that deals from a solve with three players. */
-export const THREE_LEVEL = 69;
+export const THREE_LEVEL = 70;
 const NEEDS_NEW = 'This needs the newer GTOpen program: close GTOpen, start it again, then refresh this page.';
 /** Leaks listed before "show all", and rounds in LATELY. */
 const LEAKS_FIRST = 4, LATELY = 10;

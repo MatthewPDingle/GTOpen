@@ -13,7 +13,7 @@ export const TABS = ['UNOPENED', 'VS LIMPS', 'VS RAISE', 'SQUEEZE', 'VS 3-BET+']
 
 /**
  * The spot a history step is taken in, counted the way the engine sorts spots into a player
- * model's tabs: {bucket, tab, entered, sizeRank, limpers, freeCheck}. `entered` says how the acting
+ * model's tabs: {bucket, tab, entered, vs4bet, sizeRank, limpers, freeCheck}. `entered` says how the acting
  * seat already put chips in ('limped' | 'called' | 'raised' | null); `sizeRank` places a taken raise
  * among the node's raise sizes ('only' | 'smallest' | 'largest' | 'middle' | null); `limpers` and
  * `freeCheck` pick the VS LIMPS tab's "Facing" entry (1, 2 or 3 = three or more).
@@ -28,7 +28,7 @@ export function stepSituation(history, index) {
     const own = h.actor_pos === node.actor_pos;
     if (a.kind === 'call') {
       if (raises === 0) limpers += 1; else callers += 1;
-      if (own) entered = raises === 0 ? 'limped' : 'called';
+      if (own && entered !== 'raised') entered = raises === 0 ? 'limped' : 'called';
     } else if (a.kind === 'raise' || a.kind === 'jam') {
       raises += 1;
       callers = 0; // a raise starts a fresh calling round
@@ -41,14 +41,14 @@ export function stepSituation(history, index) {
   const at = taken ? sizes.indexOf(taken) : -1;
   const sizeRank = at < 0 ? null : sizes.length === 1 ? 'only'
     : at === 0 ? 'smallest' : at === sizes.length - 1 ? 'largest' : 'middle';
-  return { bucket, tab: TABS[bucket], entered, sizeRank,
+  return { bucket, tab: TABS[bucket], entered, vs4bet: raises >= 3 && entered === 'raised', sizeRank,
     limpers: Math.min(3, limpers), freeCheck: (node.actions || []).some(a => a.kind === 'check') };
 }
 
 /**
  * The step to change so the viewed line gets solved, or null when the line is solved (or only
  * seldom played): the action that led off the solution, else the line's rarest step.
- * {index, pos, label, kind, freq, single, bucket, tab, entered, sizeRank, limpers, freeCheck}
+ * {index, pos, label, kind, freq, single, bucket, tab, entered, vs4bet, sizeRank, limpers, freeCheck}
  */
 export function studyTarget(view) {
   const status = lineStatus(view);
@@ -81,7 +81,7 @@ function verb(target) {
 /** The one number in the editor that moves this action, and which way: ['raise' | 'lower', field name] or null. */
 function statHint(target) {
   const { bucket, kind, entered } = target;
-  const folds = bucket === 4 ? 'fold to 3-bet+ %' : bucket === 3 ? 'fold vs squeeze %'
+  const folds = bucket === 4 ? 'fold to 3-bet %' : bucket === 3 ? 'fold vs squeeze %'
     : bucket === 2 ? (entered === 'limped' ? 'fold vs raise after limping %' : 'fold vs raise %') : null;
   if (kind === 'fold') return folds ? ['raise', folds] : null;
   if (kind === 'jam' || kind === 'check') return null;
@@ -101,8 +101,12 @@ function sizeNote(target) {
   return ` Its raises use one size: set "fallback raise size" to ${target.sizeRank === 'smallest' ? 'min' : 'max'} so they use this one.`;
 }
 
-/** The first time a seat acts its spot is one tab and can be painted hand by hand. Once it has
- *  chips in, and in re-raised pots, the engine blends several policies: only the numbers help. */
+/** A separate 4-bet response has its own paintable grid when present. */
+function fourBetHint(target) {
+  const change = target.kind === 'fold' ? 'Raise' : target.kind === 'call' ? 'Lower' : 'Set';
+  return `${change} "fold to 4-bet %" and generate the ranges.${sizeNote(target)} To fix the response even against a jam, leave "Adaptive responses" blank. Choose "Vs 4-bet+ after raising" on the VS 3-BET+ tab and paint with ${BRUSH[target.kind]}.`;
+}
+
 const paintable = target => !target.entered && target.bucket < 4;
 
 /** The tab that holds the spot, with the VS LIMPS "Facing" entry when there is one to pick. */
@@ -117,6 +121,7 @@ export function studyEditorHint(target) {
   if (!target) return '';
   const stat = statHint(target);
   const head = `To study ${target.pos}'s ${target.label}: `;
+  if (target.vs4bet) return head + fourBetHint(target);
   if (!paintable(target)) {
     return head + 'this spot comes later in the hand, where single hands cannot be set.' +
       (stat ? ` ${stat[0] === 'raise' ? 'Raise' : 'Lower'} "${stat[1]}" to make ${target.pos} ${verb(target)} more.` : '');
@@ -138,7 +143,9 @@ export function studyGuide(target, seat = { state: 'solver' }, types = [], ui = 
   const { pos, label, kind } = target;
   const where = ui.modelStep || '4 · MODEL';
   const solve = ui.solveLabel || 'RE-SOLVE';
-  const example = (EXAMPLES[kind] || []).find(name => types.includes(name));
+  // The tightest player rarely folds the few hands they 3-bet.
+  const examples = target.vs4bet && kind === 'fold' ? ['LAG', 'TAG'] : EXAMPLES[kind] || [];
+  const example = examples.find(name => types.includes(name));
   const does = { fold: 'folds here', call: target.bucket >= 2 ? 'calls here' : 'limps', check: 'checks here',
     raise: 'raises here', jam: 'goes all-in here' }[kind] || 'takes this action';
 
@@ -164,7 +171,9 @@ export function studyGuide(target, seat = { state: 'solver' }, types = [], ui = 
   const exact = paintable(target);
   const stat = statHint(target);
   let ranges;
-  if (exact) {
+  if (target.vs4bet) {
+    ranges = `Click "edit" beside ${pos}. ${fourBetHint(target)}`;
+  } else if (exact) {
     const change = kind === 'fold' ? 'To add more' : 'To change them';
     ranges = `Click "edit" beside ${pos}. On the ${tabName(target)}, the ${COLOUR[kind]} hands ${verb(target)}. ` +
       `${change}, pick the ${BRUSH[kind]} brush and click hands${stat ? `, or ${stat[0]} "${stat[1]}"` : ''}.` + sizeNote(target);

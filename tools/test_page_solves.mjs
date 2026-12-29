@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
 import { cardFromString } from '../web/js/cards.js';
+import { reportTimestamp } from '../web/js/report_labels.js';
 
 let other = [];   // rejections nobody caught
 process.on('unhandledRejection', e => other.push(e));
@@ -145,6 +146,16 @@ for (const [pay, label] of [
     assert.equal(!!page.el.querySelector(control), label === 'EQR', body);
     if (tab === 'table' && label !== 'EQR') assert.match(body, /EQR is unavailable/);
   }
+  page.view.close();
+}
+
+// ----- the date over a report is the one the library has for it beside it, not one in the language of the browser -----
+{
+  const page = await report(), kept = () => page.view.list().find(m => m.name === page.view.name);
+  await until('the report is in the library', kept);
+  const context = words(page.el.querySelector('.sr-context'));
+  assert.ok(context.endsWith(`read from the solve open in Browse, ${reportTimestamp(kept().created / 1000)}`), context);
+  assert.match(context, / \d\d [A-Z][a-z]{2} \d{4}, \d\d:\d\d$/, 'day, month, year and a clock of 24 hours');
   page.view.close();
 }
 
