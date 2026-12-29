@@ -517,10 +517,9 @@ same exploitability, before keeping any of them.
 
 ### Working with other tools
 
-- **Read PioSOLVER's files.** Tree configuration files (the `#Key#Value`
-  header) into Setup, and a folder of ranges with one file per action,
-  named by its line, into the Preflop Lab as a range set. (Ranges copied
-  as text can be pasted into Setup since 1.83.0.)
+- **Read PioSOLVER's range folders.** A folder of ranges with one file per
+  action, named by its line, into the Preflop Lab as a range set. (Setup
+  already reads single ranges and whole trees.)
 - **Report export, the rest.** A report can be saved as CSV, per flop and
   per hand class. Open: per combo (a report keeps no combos), and the
   layout other tools already read.

@@ -531,6 +531,16 @@ mod tests {
         }
     }
 
+    /// SETUP opens a pasted PioSOLVER tree as one (web/js/pio_tree.js). Its
+    /// lines are never hands, so where that is missed the text is refused.
+    #[test]
+    fn a_solver_tree_is_not_a_range() {
+        for line in ["#Range0#AA,KK:0.5", "#Pot#40", "#Board#Qs Jh 2h"] {
+            assert!(Range::parse(line).is_err(), "{line}");
+            assert!(Range::parse(&format!("AA,KK\r\n{line}")).is_err());
+        }
+    }
+
     #[test]
     fn rejects_garbage() {
         assert!(Range::parse("XX").is_err());
