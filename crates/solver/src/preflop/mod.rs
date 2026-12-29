@@ -215,6 +215,13 @@ pub struct PreflopConfig {
     /// studies). Other seats' menus are unaffected.
     #[serde(default)]
     pub call_only_seats: Vec<usize>,
+    /// Seats that may not cold call: facing a raise before they have acted,
+    /// they raise or fold. Everything else stays a call: an all-in, a raise
+    /// nobody can raise again (or aces would have to fold to it), and any
+    /// raise after a limp or a raise of their own. Empty (the default, and
+    /// every older save) leaves the tree exactly as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_cold_call_seats: Vec<usize>,
     /// Per-seat size-menu overrides (len n when present; an empty inner list
     /// means "use the global menu"). Lets one seat explore a wide sizing menu
     /// while modeled opponents stay pinned to their observed sizes.
@@ -1117,6 +1124,8 @@ impl Arena {
 /// Fan subtrees across threads down to this depth; below it recursion is
 /// sequential (tasks get too small to be worth scheduling).
 const PAR_DEPTH: u32 = 7;
+/// Why a question about values has no answer when a stop cut it short.
+const STOPPED: &str = "stopped before the values were worked out";
 /// Regret-based pruning (Brown & Sandholm lineage): zero-mass actions'
 /// subtrees are skipped. The traverser's own dead actions still get a full
 /// refresh pass every PRUNE_REFRESH iterations so they can revive (DCFR's
@@ -1196,6 +1205,9 @@ pub struct PreflopSolver {
     /// within a fraction of an iteration instead of after a whole one.
     /// Once observed, the rest of that pass writes nothing (see `traverse`).
     stop_flag: Option<Arc<AtomicBool>>,
+    /// While a chart's EVs are worked out (`chart_evs`): says when something else
+    /// waits for the game. True stops the work like the stop flag does.
+    ev_waiter: Option<fn() -> bool>,
     /// Reuses inference across identical contexts without a 169-vector per node.
     /// Hard cap is 16,384 entries (33 MB vector payload); overflow stays correct
     /// by computing an uncached prediction. Old profiles allocate no entries.
@@ -1446,6 +1458,7 @@ impl PreflopSolver {
             icm: None,
             seven_deuce: None,
             stop_flag: None,
+            ev_waiter: None,
             contextual_cache: Default::default(),
             trust: None,
             pf_free: None,
@@ -3346,9 +3359,11 @@ impl PreflopSolver {
 
     #[inline]
     fn stop_requested(&self) -> bool {
-        self.stop_flag
-            .as_ref()
-            .is_some_and(|f| f.load(Ordering::Relaxed))
+        self.ev_waiter.is_some_and(|wanted| wanted())
+            || self
+                .stop_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     pub fn iterate(&mut self) {
@@ -5193,10 +5208,13 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
     if cfg.max_stack() <= biggest_post {
         return Err("stack must exceed the biggest blind".into());
     }
-    if let Some(&s) = cfg.call_only_seats.iter().find(|&&s| s >= n) {
-        return Err(format!(
-            "call_only_seats index {s} out of range for {n} seats"
-        ));
+    for (name, seats) in [
+        ("call_only_seats", &cfg.call_only_seats),
+        ("no_cold_call_seats", &cfg.no_cold_call_seats),
+    ] {
+        if let Some(s) = seats.iter().find(|&&s| s >= n) {
+            return Err(format!("{name} index {s} out of range for {n} seats"));
+        }
     }
     for (name, per) in [
         ("open_raises_by_seat", &cfg.open_raises_by_seat),
@@ -5446,7 +5464,20 @@ fn legal_actions_of(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> Vec<P
             });
         }
     }
+    if cold_call_barred(cfg, st, actor) && acts.iter().any(|a| a.kind == "raise" || a.kind == "jam")
+    {
+        acts.retain(|a| a.kind != "call");
+    }
     acts
+}
+
+/// Whether the settings take the call away from `actor` here, as long as it
+/// has a raise (`no_cold_call_seats`).
+fn cold_call_barred(cfg: &PreflopConfig, st: &BuildState, actor: usize) -> bool {
+    cfg.no_cold_call_seats.contains(&actor)
+        && st.raises > 0
+        && st.acted[actor] < 0.0
+        && st.allin & (1 << st.aggressor) == 0
 }
 
 /// State after `actor` takes `a` — shared by builder and estimator.
@@ -6489,6 +6520,37 @@ impl PreflopSolver {
         self.decision_values(node, &reaches, &mass, br_mode)
     }
 
+    /// What giving the hand up at `path`'s decision leaves each class, on the
+    /// scale of `values` (its `action_values`): the zero for a player who
+    /// reads them from the decision on. That is the fold where there is one. A
+    /// seat that can check for free gives up what it has put in. With payouts
+    /// or a side game that costs what the seat then ends with: nobody puts
+    /// more in, and each of the others takes the pot alike often, as Browse
+    /// counts it after the flop.
+    pub fn give_up_values(
+        &self,
+        path: &[usize],
+        values: &[Option<f32>],
+    ) -> Result<Vec<Option<f32>>, String> {
+        let (node, reaches) = self.walk(path)?;
+        let nd = &self.nodes[node];
+        let p = nd.actor as usize;
+        let find = |node: usize, kind: &str| {
+            let actions = &self.nodes[node].actions;
+            actions.iter().position(|a| a.kind == kind)
+        };
+        if let Some(fold) = find(node, "fold") {
+            return Ok(values[fold * NUM_CLASSES..][..NUM_CLASSES].to_vec());
+        }
+        let mut end = node;
+        while let Some(a) = find(end, "check").or_else(|| find(end, "fold")) {
+            end = self.child(end, a);
+        }
+        let left = self.icm_pot_lost(end, p).unwrap_or(-nd.invested[p] as f32);
+        let paid = self.seven_deuce_given_up(end, p, &reaches);
+        Ok(paid.iter().map(|paid| Some(left - paid)).collect())
+    }
+
     const MIN_EV_MASS: f64 = 1e-12;
 
     // The reach mass of the other seats each class's value is scaled by
@@ -6532,7 +6594,7 @@ impl PreflopSolver {
                     },
                     0,
                 )
-                .ok_or("stopped before the values were worked out")?
+                .ok_or(STOPPED)?
                 .br
                 .expect("requested best-reply values");
             for h in 0..NUM_CLASSES {
@@ -6549,6 +6611,8 @@ impl PreflopSolver {
 mod bb_ante_tests;
 #[cfg(test)]
 mod checkpoint_tests;
+#[cfg(test)]
+mod cold_call_tests;
 #[cfg(test)]
 mod equity_invariant_tests;
 #[cfg(test)]

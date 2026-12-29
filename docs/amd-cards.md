@@ -9,11 +9,12 @@ which is one command once Rust and Git are there: the launcher finds the card an
 builds for it. The app from the download page does not solve on AMD cards yet. In
 a computer with an NVIDIA card too, that one solves.
 
-**Three cards have been tried so far**, all by their owners in December 2026, with
-16 GB and on Windows 11: a Radeon RX 9070 XT in the fork
-[gag0712/GTOpen](https://github.com/gag0712/GTOpen), where this was written, and a
-Radeon RX 6800 XT and an RX 6800 that passed [the check](#the-check)
-([issue 483](https://github.com/MatthewPDingle/GTOpen/issues/483)). What they run
+**Four cards have been tried so far**, all by their owners in December 2026: a
+Radeon RX 9070 XT in the fork [gag0712/GTOpen](https://github.com/gag0712/GTOpen),
+where this was written, and a Radeon RX 6800 XT, an RX 6800 and an RX 5700 XT that
+passed [the check](#the-check)
+([issue 483](https://github.com/MatthewPDingle/GTOpen/issues/483)). The RX 5700 XT
+has 8 GB and ran on Windows 10, the others 16 GB and Windows 11. What they run
 also compiles for every other Radeon from the RX 5000 series on. So the other cards
 may work too, and GTOpen finds out by itself (see
 [below](#how-gtopen-knows-the-card-is-right)). On Linux with AMD's ROCm it is
@@ -32,6 +33,7 @@ The RX 9070 XT, in a PC with a Ryzen 7 9800X3D:
 
 The RX 6800 XT, beside the same processor, takes 70 ms a round for the first of
 these (3.8 times as fast as the processor) and 13 ms for the second (3.2 times).
+The RX 5700 XT does 50 rounds of the first in 5.7 seconds, a Ryzen 5 3600 in 32.
 
 A three-player flop too big for the card is solved in parts, in numbers that take
 less room.
@@ -143,7 +145,8 @@ Windows restarts a graphics driver that does not answer for about two seconds,
 and what the card was solving is lost. GTOpen sends the card its work in short
 pieces to stay well below that: the longest on the RX 9070 XT was 0.1 seconds,
 and 0.5 while another program kept the card busy. It never happened there, but
-that PC allows its driver 20 seconds, so the usual two have not been tried.
+that PC allows its driver 20 seconds. The three other cards passed the check with
+Windows' usual two, and the longest there was 0.16 seconds.
 
 If it happens, GTOpen notices that the card no longer answers and says so, and the
 processor goes on with the solve. One with three players ends there; press SOLVE

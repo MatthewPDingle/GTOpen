@@ -64,7 +64,7 @@ python -m pip install --target .cuda-nvrtc nvidia-cuda-nvrtc-cu12
 .\GTOpen.cmd
 ```
 
-An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT and an RX 6800 have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
+An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT, an RX 6800 and an RX 5700 XT have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
 
 #### Linux / WSL
 
@@ -128,7 +128,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 
 ![Preflop Lab: the big blind's defence against a button open in a 6-max cash game, with the mix of A5o in the tip](docs/screenshots/preflop.png)
 
-- **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps on or off, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
+- **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps on or off, cold calls by seat, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
 - **Game.** Equal or per-seat stacks with side pots, a per-seat or big blind ante, a straddle (UTG, double or triple, button, any seat), a splash pot, a side game (stand-up, squid, seven-deuce, or a prize for one seat), or a built-in scenario, with CoinPoker's six-max tables from NL2 to NL500 among them.
 - **Rake.** Percent and cap in bb, and a rake type: No Flop, No Drop, every pot raked, or GG Network's rule, where a pot that ends before the flop is raked once there has been a 3-bet.
 - **ICM.** Tick **tournament payouts (ICM)** and pick a stage, or enter your own payouts and the stacks at other tables. Knockout, progressive and mystery bounties count too, with each player's own bounty if you know it, before and after the flop.

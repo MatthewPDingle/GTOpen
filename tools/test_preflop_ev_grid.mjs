@@ -6,7 +6,7 @@ import test from 'node:test';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
 import { contrast, parseColor } from '../web/js/cell_text.js';
 import {
-  EV_SERVER_LEVEL, evBound, evColor, evExact, evLegend, evText, evTip, evUnit, foldEvs, pathOf,
+  EV_SERVER_LEVEL, GIVES_WAY_LEVEL, evBound, evColor, evExact, evLegend, evText, evTip, evUnit, foldEvs, pathOf,
 } from '../web/js/preflop_ev_grid.js';
 import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
@@ -88,8 +88,10 @@ test('the scale names its unit, its marks and its 0', () => {
   assert.match(html, /linear-gradient\(90deg,hsl\(0 70% 50%\),.*hsl\(130 0% 24%\),.*hsl\(130 70% 50%\)\)/);
   assert.match(html, /<\/span>bb<\/span>/);
   assert.match(html, /against folding: a fold is 0/);
-  assert.doesNotMatch(evLegend(8, 'ICM bb', false), /fold/);
-  assert.match(evLegend(8, 'ICM bb', false), /ICM bb.*counted from the deal/);
+  assert.doesNotMatch(evLegend(8, 'ICM bb', 'deal'), /fold/);
+  assert.match(evLegend(8, 'ICM bb', 'deal'), /ICM bb.*counted from the deal/);
+  assert.match(evLegend(8, 'ICM bb', 'give up'), /Red is worse than giving the hand up.*against giving it up: here checking is free/s);
+  assert.doesNotMatch(evLegend(8, 'ICM bb', 'give up'), /fold/);
   assert.match(evLegend(0.5, 'bb'), />-0\.13</, 'a small scale has marks of two places');
   assert.doesNotMatch(evLegend(8, '<img src=x>'), /<img/);
 });
@@ -118,7 +120,8 @@ test('the line of a view is the way to it', () => {
 
 test('the page asks for the server that sends these EVs', () => {
   assert.equal(EV_SERVER_LEVEL, 56);
-  assert.ok(NEEDS_SERVER_LEVEL >= EV_SERVER_LEVEL);
+  assert.equal(GIVES_WAY_LEVEL, 80);
+  assert.ok(NEEDS_SERVER_LEVEL >= GIVES_WAY_LEVEL);
 });
 
 // ----- the page: the real lab on the real markup, with a made-up server -----
@@ -133,13 +136,13 @@ async function lab(t, { level = 56, cfg = {}, intercept = () => {} } = {}) {
   const els = Object.fromEntries([...app.slice(from, app.indexOf('toast,', from))
     .matchAll(/(\w+): \$\('([^']+)'\)/g)].map(m => [m[1], document.getElementById(m[2])]));
   const { initPreflopLab } = await import('../web/js/preflop_lab.js');
-  const asked = [], errors = [];
+  const asked = [], ways = [], errors = [];
   const game = { meta: { session_id: 'game', revision: 3, locks_moved: false, lock_count: 0 }, state: 'done', iteration: 70, seats: [{}, {}] };
   const publication = () => ({ ...game.meta, published_iteration: game.iteration });
   t.mock.method(globalThis, 'fetch', async (url, opts) => {
     const route = url.split('?')[0].split('/').at(-1), data = opts.body ? JSON.parse(opts.body) : {};
     const ok = out => reply(200, out);
-    if (route === 'action-evs') asked.push(data.path);
+    if (route === 'action-evs') { asked.push(data.path); ways.push(data.give_way); }
     const other = await intercept({ route, data, game, ok, publication });
     if (other) return other;
     if (url === '/api/version') return ok({ server_level: level });
@@ -178,7 +181,7 @@ async function lab(t, { level = 56, cfg = {}, intercept = () => {} } = {}) {
   /** Whose decision the ribbon marks as the one on screen. */
   const acting = () => [...els.ribbon.querySelectorAll('.hist-seg')].find(seg => seg.classList.contains('current'))?.querySelector('span')?.textContent.replace(/^\W+/, ''); // without a lock's badge
   await until('the chart', () => acting() === 'SB' && !els.grid.classList.contains('hidden'));
-  return { page, acting, els, game, asked, errors, seg, strategy, ev, look, legend, note, chips };
+  return { page, acting, els, game, asked, ways, errors, seg, strategy, ev, look, legend, note, chips };
 }
 
 test('EV is asked for only when it is switched on, and painted over the strategy', async t => {
@@ -265,6 +268,57 @@ test('an answer that comes late is not painted on another decision, and only one
   await wait(30);
   assert.match(look(AA).bars, /60\.0%/);
   assert.match(legend(), /colors = what/);
+});
+
+test('EVs that gave way are no failure: they are asked for again', async t => {
+  let busy = true;
+  const hold = [];
+  const { acting, els, asked, ways, errors, ev, look, note, chips } = await lab(t, { level: GIVES_WAY_LEVEL, intercept: async ({ route, ok }) => {
+    if (route !== 'action-evs' || !busy) return;
+    await new Promise(done => hold.push(done));
+    return ok(null);
+  } });
+  await ev.click();
+  await until('the question', () => hold.length === 1);
+  // another window wants the game: the decision stays on screen
+  hold[0]();
+  await until('the same question again', () => hold.length === 2);
+  assert.match(note(), /^Working out the EVs/);
+  assert.deepEqual(asked, [[], []]);
+  assert.deepEqual(ways, [true, true]);
+  // a click wants it: the player walks on, and comes back later
+  await chips(0)[1].click();
+  hold[1]();
+  await until('BB', () => acting() === 'BB' && hold.length === 3);
+  busy = false;
+  hold[2]();
+  await until('BB\'s EVs', () => look(AA).text === '+5.0');
+  await els.ribbon.querySelectorAll('.hist-seg')[0].click();
+  await until('SB\'s, asked for again', () => acting() === 'SB' && look(AA).text === '+4.0');
+  assert.equal(note(), '');
+  assert.deepEqual(errors, []);
+});
+
+test('an older server is not asked to give way', async t => {
+  const { ways, ev, look } = await lab(t, { level: GIVES_WAY_LEVEL - 1 });
+  await ev.click();
+  await until('the EVs', () => look(AA).text === '+4.0');
+  assert.deepEqual(ways, [undefined]);
+});
+
+test('with prizes a free check counts from what the server says giving up is worth', async t => {
+  for (const [zero, text, words] of [[Array(169).fill(-0.4), '+0.6', /against giving it up: here checking is free/], [undefined, '+0.2', /counted from the deal/]]) {
+    localStorage.clear();
+    const { ev, look, legend } = await lab(t, { level: GIVES_WAY_LEVEL, cfg: { icm: { payouts: [50, 30, 20] } }, intercept: ({ route, ok, publication }) => {
+      const step = { kind: 'action', actor: 0, actor_pos: 'SB', chosen: null, pot: 2, actions: [{ kind: 'check', label: 'Check', freq: 0.6 }, { kind: 'raise', label: 'Raise 3', to: 3, freq: 0.4 }] };
+      if (route === 'node') return ok({ ...step, positions: config.positions, live: [true, true], invested: [1, 1], reach_prob: 1, reach: Array(169).fill(1),
+        strategy: rows(0.6, 0.4), publication: publication(), history: [step] });
+      if (route === 'action-evs') return ok({ evs: rows(0.2, 0.1), hand: Array(169).fill(0.2), zero, note: null, iteration: 70, publication: publication() });
+    } });
+    await ev.click();
+    await until('the EVs', () => look(AA).text === text);
+    assert.match(legend(), words);
+  }
 });
 
 test('an answer that comes when the chart is gone paints nothing', async t => {

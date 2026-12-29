@@ -1098,3 +1098,161 @@ fn gpu_double_restart_still_zeroes_hero_regrets() {
         "in-sync regret_epoch must not re-zero hero regrets"
     );
 }
+
+#[test]
+fn locked_resident_terminals_match_level_by_level() {
+    use solver::{
+        gpu::{HuGpuOptions, RiverMode},
+        Storage,
+    };
+
+    for board in ["Th9h2c7s", "Th9h2c7s8h"] {
+        let spot = Arc::new(
+            Spot::new(SpotConfig {
+                board: board.into(),
+                range_oop: "QQ,JJ,TT,99,AhKh,AsKs,87s".into(),
+                range_ip: "AA,KK,AQs,JTs,T9s".into(),
+                tree: TreeConfig {
+                    starting_pot: 60.,
+                    effective_stack: 200.,
+                    rake_pct: 0.05,
+                    rake_cap: 3.,
+                    oop: std::array::from_fn(|_| sizing("50", "60")),
+                    ip: std::array::from_fn(|_| sizing("50", "60")),
+                    ..Default::default()
+                },
+            })
+            .unwrap(),
+        );
+        for small in [
+            None,
+            Some(RiverMode::Exact16),
+            Some(RiverMode::CompactU8Sqrt),
+            Some(RiverMode::I8RegretU16Strat),
+        ] {
+            if spot.tree.root_street == 2 && small.is_some_and(|s| s != RiverMode::Exact16) {
+                continue; // A river root always uses 16-bit numbers when compressed.
+            }
+            let storage = if small.is_some() {
+                Storage::Compressed
+            } else {
+                Storage::F32
+            };
+            let mut s = Solver::with_storage(spot.clone(), storage);
+            s.lock_node(
+                &[],
+                LockMode::Range {
+                    freqs: vec![0.7, 0.3],
+                },
+                "root".into(),
+            )
+            .unwrap();
+            let make = |scratch| {
+                GpuSolver::with_options(
+                    &s,
+                    &HuGpuOptions {
+                        terminal_scratch: Some(scratch),
+                        small,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            };
+            let (mut resident, mut scratch) = (make(false), make(true));
+            let batched = resident.iterate_profiled().unwrap();
+            let levels = scratch.iterate_profiled().unwrap();
+            // One fold and one showdown launch per traverser when resident in f32.
+            let launches = &batched.launches[3..5];
+            let control = &levels.launches[3..5];
+            // The control really needs more than one launch per traverser.
+            assert!(control.iter().all(|&n| n > 2));
+            if small.is_none() {
+                assert_eq!(launches, [2, 2]);
+            } else {
+                assert_eq!(launches, control);
+            }
+            for _ in 1..100 {
+                resident.iterate().unwrap();
+                scratch.iterate().unwrap();
+            }
+            let gpu = resident.exploitability(&s).unwrap();
+            assert_eq!(
+                gpu.to_bits(),
+                scratch.exploitability(&s).unwrap().to_bits(),
+                "{board} {small:?}"
+            );
+            resident.sync_to_cpu(&mut s).unwrap();
+            let err = (gpu - s.exploitability()).abs() / spot.tree.config.starting_pot;
+            assert!(err <= 1e-5, "{board} {small:?} {err}");
+        }
+    }
+}
+
+#[test]
+fn three_way_showdown_matches_enumeration_across_both_card_masks() {
+    use solver::{
+        gpu::RiverMode,
+        multiway::{
+            eval::{compatible_mass, terminal_cfv_brute},
+            gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
+            tree::KIND_TERM_SHOWDOWN,
+            MwSpot, MwSpotConfig, MwTreeConfig, NP,
+        },
+        Algorithm, Storage,
+    };
+
+    // Exercise cards 0, 31, 32 and 51, sparse lists and a tie spanning
+    // the whole sorted range. With no bets each hand reaches showdown.
+    for (board, ranges) in [
+        ("Kc7h3d4c6h", ["22+,T9s,AKs"; NP]),
+        ("Kc7h3d4c6h", ["22,44,AA,T9s", "99+,A2s", "22,99,TT,AA,AKo"]),
+        ("TsJsQsKsAs", ["22+,AKo"; NP]),
+    ] {
+        let spot = Arc::new(
+            MwSpot::new(MwSpotConfig {
+                board: board.into(),
+                ranges: ranges.map(String::from),
+                tree: MwTreeConfig::uniform(30., 60., &[], &[]),
+                seats: None,
+            })
+            .unwrap(),
+        );
+        let show = spot
+            .tree
+            .nodes
+            .iter()
+            .find(|n| n.kind == KIND_TERM_SHOWDOWN)
+            .unwrap();
+        let reach = spot.weights.each_ref().map(Vec::as_slice);
+        for (storage, small) in [
+            (Storage::F32, SmallNumbers::Never),
+            (Storage::Compressed, SmallNumbers::Never),
+            (
+                Storage::Compressed,
+                SmallNumbers::Always(RiverMode::CompactU8Sqrt),
+            ),
+        ] {
+            let opts = MwGpuOptions {
+                storage: Some(storage),
+                small,
+                ..Default::default()
+            };
+            let mut gpu = MwGpuSolver::with_options(spot.clone(), Algorithm::Dcfr, &opts).unwrap();
+            let (best, avg) = gpu.root_values_all().unwrap();
+            for p in 0..NP {
+                let expected = terminal_cfv_brute(&spot, show, &[], p, reach);
+                let mut mass = vec![0.; expected.len()];
+                compatible_mass(&spot, p, reach, &mut mass);
+                assert_eq!(best[p], avg[p]);
+                assert_eq!(avg[p].len(), expected.len());
+                for (i, &ev) in expected.iter().enumerate() {
+                    let err = (avg[p][i] as f64 - ev).abs();
+                    assert!(
+                        err <= 1e-5 * 30. * mass[i] as f64,
+                        "{board} {ranges:?}, player {p}, hand {i}, {storage:?} {small:?}: {err}"
+                    );
+                }
+            }
+        }
+    }
+}
