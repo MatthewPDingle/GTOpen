@@ -112,10 +112,12 @@ triple scans one surviving range and queries one pair per hand. In the
 pathological case in which all these rescans nest, the conservative bound is
 O(H²(C+H)) per layer. No path enumerates all four hands.
 
-Form matched pots at contribution levels. With four seats there can be a main
-pot and two contested side pots. A fourth, single-payer level is uncalled and
-returned in full. Rake is taken once on matched chips, capped once and split
-pro rata. No flop means no drop. All supported roots have already seen a flop.
+Form matched pots at contribution levels. Levels with the same contenders, as
+after a fold to a bet, are one pot: each pot costs a showdown. With four seats
+there can be a main pot and two contested side pots. A fourth, single-payer
+level is uncalled and returned in full. Rake is taken once on matched chips,
+capped once and split pro rata. No flop means no drop. All supported roots have
+already seen a flop.
 
 ICM uses the existing tournament pricer in bb equivalents, including the finish
 ordering of simultaneous busts. PKO takers are winners of the last contested

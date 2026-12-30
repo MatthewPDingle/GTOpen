@@ -40,7 +40,7 @@ fn layers(node: &Node, cfg: &Mw4TreeConfig) -> Table {
     let mut levels = node.put;
     levels.sort_by(f64::total_cmp);
     let mut prev = 0.0;
-    let mut pots = Vec::new();
+    let mut pots: Vec<Pot> = Vec::new();
     for level in levels {
         let step = level - prev;
         if step == 0.0 {
@@ -57,10 +57,12 @@ fn layers(node: &Node, cfg: &Mw4TreeConfig) -> Table {
                 }
             }
         } else {
-            pots.push(Pot {
-                amount: step * paid.count_ones() as f64,
-                eligible,
-            });
+            let amount = step * paid.count_ones() as f64;
+            match pots.last_mut() {
+                // Only players who have folded put in less: the same pot.
+                Some(pot) if pot.eligible == eligible => pot.amount += amount,
+                _ => pots.push(Pot { amount, eligible }),
+            }
         }
     }
     // All supported roots have seen a flop. Take the cap once, across
