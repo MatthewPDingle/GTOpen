@@ -121,4 +121,4 @@ jobs:
           shared-key: linux-arm
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Test the sums
-        run: cargo test -p solver --lib --locked -- preflop::pairwise batched_equities_match_scalar_bits
+        run: cargo test -p solver --lib --locked -- preflop::pairwise batched_equities_match_scalar_bits preflop::icm::same_bits

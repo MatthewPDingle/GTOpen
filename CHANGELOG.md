@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.13 - 2026-12-30
+
+- Tournament solves in the Preflop Lab are faster when players have different stacks, with the same answers: about a fifth less time on a graphics card, and a quarter to almost half less without one. Squid games gain too. Cash games take as long as before, and so do tables where everyone has the same stack and the same bounty.
+- A big bubble game with different stacks opens about three times as fast.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who wrote it (PR 616).
+
 ## 1.126.12 - 2026-12-30
 
 - Player models with two players are right again on computers without an NVIDIA card where GTOpen is the version for such cards, as the Windows app is. If you solved a spot further there before you turned a model on, the model moved the wrong hands: on one turn with a pot of 30 the first player's value came out as 3.6 instead of 1.7. If you saved such a solve, solve its spot again.
