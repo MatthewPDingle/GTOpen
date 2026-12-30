@@ -16,7 +16,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use solver::{
-    cfr::{Algorithm, Solver},
+    cfr::{Algorithm, Arenas, Solver},
     check_plan::{CheckPlan, POSTFLOP_EVERY, PREFLOP_EVERY},
     game::{Spot, SpotConfig},
     query::PathStep,
@@ -1952,10 +1952,17 @@ fn restart_for_locks(s: &mut Solver, pct: f64, target: f64) -> bool {
     s.average_epoch != epoch
 }
 
-/// Goes over to full numbers for the solve that starts, where the memory cap has
-/// room for them twice (WHY makes a copy), and says what is held now. The build
-/// only asked for 16 bits, once.
+/// Goes over to full numbers for the solve that starts, where there is room.
 fn solve_in_full(s: &mut Solver, app: &AppState) {
+    if room_in_full(s) {
+        s.keep_in(Storage::F32);
+    }
+    show_held(s, app);
+}
+
+/// Whether the memory cap has room for the full numbers of a solve twice (WHY
+/// makes a copy). The build only asked for 16 bits, once.
+fn room_in_full(s: &Solver) -> bool {
     // before the first round the arenas are untouched and take no memory yet
     let held = if s.iteration > 0 { s.arena_bytes() } else { 0 };
     let cap_mb = mem_cap_beside_mb() + credit_mb(held as f64 / 1e6);
@@ -1963,15 +1970,44 @@ fn solve_in_full(s: &mut Solver, app: &AppState) {
         Algorithm::PcfrPlus => 3.0,
         _ => 2.0,
     };
-    if let Ok((Storage::F32, _)) = storage_policy().choose(&s.spot, cap_mb, copies, None) {
-        s.keep_in(Storage::F32);
-    }
+    let choice = storage_policy().choose(&s.spot, cap_mb, copies, None);
+    matches!(choice, Ok((Storage::F32, _)))
+}
+
+/// Says what the open spot takes now.
+fn show_held(s: &Solver, app: &AppState) {
     if let Some(tree) = lock_unpoisoned(&app.status).tree.as_mut() {
         let to_come = match s.has_preds() {
             true => 0,
             false => s.spot.pred_bytes_for(s.storage, s.algo),
         };
         tree.arena_mb = (s.arena_bytes() + to_come) as f64 / 1e6;
+    }
+}
+
+/// `solve_in_full` for a solve on the card, which needs the arrays here only
+/// when a first copy comes back: their memory is made ready while it works.
+#[cfg(feature = "card")]
+struct FullNumbers(Option<std::thread::JoinHandle<Arenas>>);
+
+#[cfg(feature = "card")]
+impl FullNumbers {
+    fn prepare(gpu: &solver::gpu::GpuSolver, s: &Solver) -> FullNumbers {
+        // (a card that works in smaller numbers has none to give)
+        let whole = gpu.small_numbers().is_none();
+        let wanted = whole && s.storage != Storage::F32 && room_in_full(s);
+        FullNumbers(wanted.then(|| {
+            let spot = s.spot.clone();
+            std::thread::spawn(move || Arenas::ready(&spot, Storage::F32))
+        }))
+    }
+
+    /// Before anything of the solve comes back from the card.
+    fn hand_over(&mut self, s: &mut Solver, app: &AppState) {
+        if let Some(arenas) = self.0.take().and_then(|made| made.join().ok()) {
+            s.move_into(arenas);
+        }
+        show_held(s, app);
     }
 }
 
@@ -2141,7 +2177,7 @@ fn gpu_solve_loop(
         return Ok(());
     }
     let had_headstart = headstart.is_some();
-    let (mut gpu, pot, run_base) = {
+    let (mut gpu, mut full, pot, run_base) = {
         let mut s = lock_unpoisoned(solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
@@ -2183,12 +2219,9 @@ fn gpu_solve_loop(
                 }
             }
         }
-        if gpu.small_numbers().is_none() {
-            // (before the first copy comes back)
-            solve_in_full(&mut s, app);
-        }
+        let full = FullNumbers::prepare(&gpu, &s);
         *base = run_base;
-        (gpu, pot, run_base)
+        (gpu, full, pot, run_base)
     };
     if !gpu.groups().is_empty() || gpu.small_numbers().is_some() {
         println!("the tree does not fit the GPU as it is: {}", gpu.describe());
@@ -2202,11 +2235,12 @@ fn gpu_solve_loop(
     // the time shown is the user's wait, so a first pass counts
     let start = started.unwrap_or_else(std::time::Instant::now);
     let result = gpu_solve_inner(
-        &mut gpu, solver, stop, lock_gen, app, req, run_base, pot, start,
+        &mut gpu, &mut full, solver, stop, lock_gen, app, req, run_base, pot, start,
     );
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
         let mut s = lock_unpoisoned(solver);
+        full.hand_over(&mut s, app);
         let _ = gpu.sync_to_cpu(&mut s);
     }
     result
@@ -2298,6 +2332,7 @@ fn first_pass(
 #[allow(clippy::too_many_arguments)]
 fn gpu_solve_inner(
     gpu: &mut solver::gpu::GpuSolver,
+    full: &mut FullNumbers,
     solver: &Arc<Mutex<Solver>>,
     stop: &AtomicBool,
     lock_gen: &std::sync::atomic::AtomicU64,
@@ -2379,6 +2414,7 @@ fn gpu_solve_inner(
             } else {
                 None
             };
+            full.hand_over(&mut s, app);
             gpu.sync_to_cpu(&mut s)?;
             gpu.download_fits(&mut s)?;
             let note = finish_fits(&mut s);
@@ -2416,6 +2452,7 @@ fn gpu_solve_inner(
                 // running fits: their lines' arenas and bounties are tiny,
                 // so the readout and stopping rule stay fresh every check
                 let fits = if s.has_fits() {
+                    full.hand_over(&mut s, app);
                     gpu.sync_fit_lines(&mut s)?;
                     gpu.download_fits(&mut s)?;
                     s.fits_view()
@@ -2451,6 +2488,7 @@ fn gpu_solve_inner(
                 }
                 let mut note = None;
                 if finished {
+                    full.hand_over(&mut s, app);
                     gpu.sync_to_cpu(&mut s)?;
                     note = finish_fits(&mut s);
                     s.ensure_symmetric();
@@ -2489,6 +2527,7 @@ fn gpu_solve_inner(
                 // dies)
                 gpu.synchronize()?;
                 let mut s = lock_unpoisoned(solver);
+                full.hand_over(&mut s, app);
                 copies.copied(|| gpu.sync_to_cpu(&mut s))?;
                 copied = true;
             }

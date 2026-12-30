@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.7 - 2026-12-30
+
+- On a graphics card the first solve of a big flop with two players is as fast again as before version 1.126.2. Since then it took up to half a second longer on a Windows PC, because the solve waited for the memory that its full numbers need. GTOpen now gets that memory ready while the card works. The answers are the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.126.6 - 2026-12-30
 
 - Three players: if the graphics card fails while its answer is copied back, you keep the solve you had. Until now that could wipe a saved solve that you had opened and were solving further, though not the save itself. We know of nobody it happened to.

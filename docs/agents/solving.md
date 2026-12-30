@@ -302,7 +302,10 @@ the open game stays until the new one is built.
 - TWO PLAYERS: the open spot too goes over to full numbers as its solve starts,
   where the cap has room for two copies of them, as WHY's private copy takes one
   (`solve_in_full`). On a card that is after the solve is there, and only if it
-  runs in full. An opened save waits for its next solve too: it loses nothing in
+  runs in full. The system hands out memory page by page at the first write, on
+  Windows more slowly than a card's answer fills it (0.2 to 0.5 s of a 2 s flop),
+  so the arrays are made ready in the background while the card works and taken
+  over before its first copy (`FullNumbers`, `Arenas::ready`). An opened save waits for its next solve too: it loses nothing in
   16 bits. Reports, size comparisons and My Hands pick by the same policy before
   they start (`StoragePolicy::choose`).
 - THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved

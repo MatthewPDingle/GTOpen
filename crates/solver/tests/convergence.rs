@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use solver::{
     cards::*,
+    cfr::Arenas,
     evaluator::evaluate7,
     game::Dealt,
     query::PostflopStats,
@@ -896,7 +897,9 @@ fn a_solve_goes_on_in_other_numbers() {
     s.keep_in(Storage::Compressed);
     assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
     assert!(saved == save(&mut s));
-    s.keep_in(Storage::F32);
+    s.move_into(Arenas::ready(&spot, Storage::F32));
+    assert_eq!(s.storage, Storage::F32);
+    assert!(saved == save(&mut s));
     let before = s.exploitability();
     (0..50).for_each(|_| s.iterate());
     assert!(s.exploitability() < before);
