@@ -447,16 +447,9 @@ impl Solver {
                 spot.showdown_values(node_idx, node, &dealt, p, &ro, out);
             }
             KIND_CHANCE => {
-                let dummy = Buf::filled(nh, 1.0);
-                self.chance_node(
-                    node,
-                    p,
-                    &dummy,
-                    reach_o2,
-                    dealt,
-                    out,
-                    |s, c, _rp, ro, d, o| s.eval_mix_into(c, p, ro, d, best, trust, o),
-                );
+                self.chance_node(node, p, &[], reach_o2, dealt, out, |s, c, _rp, ro, d, o| {
+                    s.eval_mix_into(c, p, ro, d, best, trust, o)
+                });
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;

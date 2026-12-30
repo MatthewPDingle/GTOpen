@@ -363,6 +363,7 @@ pub struct Node {
     /// Index into `Tree::children`. Chance nodes own 52 slots (card -> child).
     pub children_start: u32,
     /// Action nodes: index into `Tree::actions` (num_children entries).
+    /// Different cards of a deal share these immutable menus.
     pub actions_start: u32,
     /// Action nodes: offset (in f32 elements) into the regret/strategy arenas,
     /// or [`NO_DATA`] when the node has only one action and stores no rows.
@@ -816,10 +817,10 @@ impl<'a> TreeBuilder<'a> {
         if self.config.has_lines() {
             let lines = Lines::new(self.config, self.first_street)?;
             let walk = LineWalk::from_path(self.config, Some(&lines), path);
-            self.action_node(state, walk)?;
+            self.build_deals(state, walk)?;
             lines.idle_removals(&mut Vec::new(), &mut idle_removals);
         } else {
-            self.action_node(state, ())?;
+            self.build_deals(state, ())?;
         }
         Ok(Tree {
             config: self.config.clone(),
@@ -830,6 +831,46 @@ impl<'a> TreeBuilder<'a> {
             data_size: self.data_size,
             idle_removals,
         })
+    }
+
+    /// The betting tree depends on the action path (including edited lines),
+    /// never on the face of a dealt card. Size it with one card available.
+    /// Chance nodes themselves belong to the street before the one dealt.
+    fn build_deals(&mut self, state: BuildState, lines: impl Changes) -> Result<(), String> {
+        if self.root_street < 2 {
+            let mut sketch = Self::new(
+                self.config,
+                self.root_street,
+                self.first_street,
+                &[],
+                [0; 2],
+                self.max_nodes,
+            );
+            sketch.board_mask = !1;
+            sketch.first_sizes.clone_from(&self.first_sizes);
+            sketch.action_node(state, lines)?;
+
+            // Both deals exclude only the root board, even on a flop.
+            let cards = 52 - self.board_mask.count_ones() as u64;
+            let mut nodes = 0u64;
+            let mut slots = 0u64;
+            for n in &sketch.nodes {
+                let depth = n.street - self.root_street - u8::from(n.kind == KIND_CHANCE);
+                let copies = cards.pow(depth.into());
+                nodes += copies;
+                slots += copies * u64::from(n.num_children);
+            }
+            if self.max_nodes.is_none_or(|cap| nodes <= cap as u64) {
+                if nodes > u32::MAX as u64 || slots > u32::MAX as u64 {
+                    return Err("tree too large for 32-bit node or child indices".into());
+                }
+                self.nodes.reserve_exact(nodes as usize);
+                self.children.reserve_exact(slots as usize);
+                self.actions.reserve_exact(sketch.actions.len());
+            }
+        }
+        self.action_node(state, lines)?;
+        Ok(())
     }
 
     fn push_node(&mut self, node: Node) -> u32 {
@@ -1179,12 +1220,8 @@ impl<'a> TreeBuilder<'a> {
         }
         let keep_single = self.config.single_action_rows.unwrap_or(false);
         let next = BuildState::of_street(street + 1, put, aggressor);
-        if allin || (!keep_single && !lines.can_bet(self, next)) {
-            // Runout: chance chain with no action until showdown.
-            return self.runout_chance(street, put);
-        }
+        let runout = allin || (!keep_single && !lines.can_bet(self, next));
         self.check_budget()?;
-        // Chance node into next street, then a fresh action round.
         let next_street = street + 1;
         let node_idx = self.push_node(Node {
             kind: KIND_CHANCE,
@@ -1205,55 +1242,59 @@ impl<'a> TreeBuilder<'a> {
         // (cfr, best_response, gpu) skips already-dealt cards and never
         // visits it (~2% of nodes/arena on flop solves). Excluding ancestor
         // cards would renumber every node and break existing .gto saves.
-        let mut child_indices = vec![SENTINEL; 52];
-        for card in 0..52u8 {
-            if self.board_mask & (1 << card) != 0 {
-                continue;
-            }
-            let child = self.action_node(next, lines)?;
-            child_indices[card as usize] = child;
-        }
-        let children_start = self.children.len() as u32;
-        self.children.extend(child_indices);
-        let node = &mut self.nodes[node_idx as usize];
-        node.children_start = children_start;
-        node.num_children = 52;
-        Ok(node_idx)
-    }
-
-    fn runout_chance(&mut self, street: u8, put: [f64; 2]) -> Result<u32, String> {
-        self.check_budget()?;
-        let next_street = street + 1;
-        let node_idx = self.push_node(Node {
-            kind: KIND_CHANCE,
-            player: 0,
-            street: next_street,
-            num_children: 0,
-            children_start: 0,
-            actions_start: 0,
-            data_offset: 0,
-            put,
-            t_win: 0.0,
-            t_lose: 0.0,
-            t_tie: 0.0,
-        });
-        let mut child_indices = vec![SENTINEL; 52];
-        for card in 0..52u8 {
-            if self.board_mask & (1 << card) != 0 {
-                continue;
-            }
-            let child = if next_street == 2 {
-                self.showdown_node(2, put)
+        // Build the first card, then copy its entire subtree in card order.
+        // Only the nodes, child slots and per-player learning rows move.
+        let board = self.board_mask;
+        let mut cards = (0..52).filter(|c| board & (1u64 << c) == 0);
+        let mut children = [SENTINEL; 52];
+        let first = self.nodes.len();
+        let slots = self.children.len();
+        let before = self.data_size;
+        let deal = |builder: &mut Self| {
+            if runout {
+                builder.street_end(next_street, put, None, true, lines)
             } else {
-                self.runout_chance(next_street, put)?
-            };
-            child_indices[card as usize] = child;
+                builder.action_node(next, lines)
+            }
+        };
+        children[cards.next().unwrap()] = deal(self)?;
+        let count = self.nodes.len() - first;
+        let edges = self.children.len() - slots;
+        let entries = [0, 1].map(|p| self.data_size[p] - before[p]);
+        for card in cards {
+            let start = self.nodes.len();
+            if self.max_nodes.is_some_and(|cap| start + count > cap) {
+                // Preserve the builder's budget checks at the boundary.
+                children[card] = deal(self)?;
+                continue;
+            }
+            children[card] = start as u32;
+            let shift = (start - first) as u32;
+            let end = self.children.len();
+            self.nodes.extend_from_within(first..first + count);
+            for n in &mut self.nodes[start..] {
+                if n.has_data() {
+                    let p = n.player as usize;
+                    n.data_offset += self.data_size[p] - before[p];
+                }
+                if n.num_children > 0 {
+                    n.children_start += (end - slots) as u32;
+                }
+            }
+            self.children.extend_from_within(slots..slots + edges);
+            for child in &mut self.children[end..] {
+                if *child != SENTINEL {
+                    *child += shift;
+                }
+            }
+            for (size, add) in self.data_size.iter_mut().zip(entries) {
+                *size += add;
+            }
         }
-        let children_start = self.children.len() as u32;
-        self.children.extend(child_indices);
         let node = &mut self.nodes[node_idx as usize];
-        node.children_start = children_start;
+        node.children_start = self.children.len() as u32;
         node.num_children = 52;
+        self.children.extend(children);
         Ok(node_idx)
     }
 
