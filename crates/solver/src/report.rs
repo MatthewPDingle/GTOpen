@@ -915,7 +915,9 @@ impl<'a, const N: usize> Cats<'a, N> {
 // before any is compared, and a board's hands are gone through once for several
 // of them (`compare`). Every sum still adds the same numbers in the same order
 // as the solver's own functions (and a zero where a tie pays nothing, which
-// they leave out), so nothing changes in the last digit.
+// they leave out), so nothing changes in the last digit. Whoever changes a sum
+// there (showdowns, folds, equities, average strategies) changes it here too:
+// `tests/report_plain.rs` compares the two.
 // ---------------------------------------------------------------------------
 
 /// How many reaches are compared at a time.
@@ -1097,8 +1099,6 @@ struct Walk<'a> {
     lines: Lines<2>,
     rounds: Vec<Round>,
     cats: Cats<'a, 2>,
-    /// Each player's hands that hold a card.
-    holding: [Vec<Vec<u16>>; 2],
     /// By player: the other's hand of the very same cards, which these take off
     /// twice: its number, or one past the last.
     same: [Vec<u32>; 2],
@@ -1120,14 +1120,6 @@ impl<'a> Walk<'a> {
                 next: after(node.kind, node.num_children, children),
             }
         };
-        let holding = |hands: &Vec<HandInfo>| -> Vec<Vec<u16>> {
-            let with = |c: Card| {
-                let hands = hands.iter().enumerate();
-                let with = hands.filter(|(_, h)| h.mask & (1 << c) != 0);
-                with.map(|(i, _)| i as u16).collect()
-            };
-            (0..52).map(with).collect()
-        };
         let mut walk = Walk {
             solver,
             spot,
@@ -1135,7 +1127,6 @@ impl<'a> Walk<'a> {
             lines: Lines::new(spot.board.len(), &look),
             rounds: Vec::new(),
             cats: Cats::new(&spot.board, &spot.hands),
-            holding: spot.hands.each_ref().map(holding),
             same: [0, 1].map(|p: usize| {
                 let none = spot.hands[1 - p].len() as u32;
                 spot.same_combo[p].iter().map(|&j| j.min(none)).collect()
@@ -1528,11 +1519,12 @@ impl<'a> Walk<'a> {
         sums: &mut [f64],
         work: &mut [Work],
     ) {
+        let holding = self.spot.blocked_hands();
         for p in 0..2 {
             let to = &mut work[0].reach[p];
             to.clear();
             to.extend_from_slice(reach[p]);
-            for &i in &self.holding[p][card as usize] {
+            for &i in &holding[p][card as usize] {
                 to[i as usize] = 0.0;
             }
         }
@@ -1542,7 +1534,7 @@ impl<'a> Walk<'a> {
         for p in 0..2 {
             let values = &mut work[0].values[p];
             values.truncate(reach[p].len());
-            for &i in &self.holding[p][card as usize] {
+            for &i in &holding[p][card as usize] {
                 values[i as usize] = 0.0;
             }
         }

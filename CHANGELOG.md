@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.2 - 2026-12-30
+
+- Flop reports finish a little sooner: a report on eight single-raised flops took 26 seconds instead of 28 on an RTX 5090. Writing down each solved flop is 3.5 to 6 times faster with two players and 10 to 20% faster with three, but most of a report's time is solving. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 580).
+
 ## 1.124.1 - 2026-12-30
 
 - The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.

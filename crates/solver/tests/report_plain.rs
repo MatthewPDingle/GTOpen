@@ -1,32 +1,14 @@
-//! The numbers of a report, and how long a solved board takes to read out for
-//! one (`Solver::report_lines`, `MwSolver::report_lines`).
+//! The numbers a report keeps of a solved board (`Solver::report_lines`,
+//! `MwSolver::report_lines`).
 //!
 //! `plain` reads a board out the way the first version did: node by node and
 //! hand by hand, with the solver's own functions. The reports must be the same
 //! to the last digit: what is kept of a solve does not depend on how fast it
 //! was read.
 //!
-//! The timings are ignored. They compare two programs on the same solved spots,
-//! each run a process of its own. Solve the spots once, then time a program
-//! built from each version:
-//!
-//! ```text
-//! REPORT_PERF_DIR=dir cargo test --release -p solver --test report_perf -- --ignored --nocapture make_spots
-//! REPORT_PERF_DIR=dir REPORT_PERF_SPOT=flop-srp cargo test --release -p solver --test report_perf -- --ignored --nocapture time_a_report
-//! ```
-//!
-//! A timing prints a hash of the lines as the report stores them: the same
-//! hash is the same report. A spot's name with `-u16` reads the same strategies
-//! from 16-bit storage. `REPORT_PERF_RUNS=n` times it n times.
+//! How long it takes: `examples/report_phases.rs`.
 
-use std::{
-    collections::BTreeMap,
-    io::{Read, Write},
-    ops::Range,
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
+use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Instant};
 
 use rayon::prelude::*;
 use serde_json::{json, Value};
@@ -45,7 +27,7 @@ use solver::{
         classify, turn_kinds, CatBreakdown, CatStat, LineSummary, PlayerStat, TurnStat, DRAW, EQA,
         MADE,
     },
-    store::{quantize_u16, Store},
+    store::Store,
     tree::{parse_sizes, Action, Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, SENTINEL},
     PathStep, Solver, Spot, SpotConfig, Storage,
 };
@@ -1297,202 +1279,4 @@ fn a_report_for_three_is_the_plain_one() {
             let s = three(board, stacks, streets, tree, storage, play);
             check(game, &s, s.report_lines());
         });
-}
-
-// ---------------------------------------------------------------------------
-// Timings
-// ---------------------------------------------------------------------------
-
-const OOP: &str = "55-22,A8s-A2s,K9s-K6s,Q9s-Q6s,J9s-J7s,T8s-T7s,97s,98s,86s,87s,75s,76s,64s,65s,53s,54s,43s,AJo-A8o,KTo-K9o,QTo,QJo,JTo,T9o,98o";
-const IP: &str = "22+,A2s+,K6s+,Q8s+,J8s+,T8s+,97s+,87s,76s,65s,A8o+,KTo+,QTo+,JTo";
-const OOP3: &str = "TT+,AQs+,AKo,A5s-A4s,KQs,76s,65s";
-const IP3: &str = "99-66,AJs-ATs,KJs+,QJs,JTs,T9s,98s,87s,AQo";
-
-/// The spots, and how many rounds each is solved for.
-const SPOTS: [(&str, u32); 6] = [
-    ("flop-srp", 40),
-    ("flop-3bp", 60),
-    ("turn-srp", 150),
-    ("three-turn", 40),
-    ("three-flop", 12),
-    ("three-flop-narrow", 40),
-];
-
-fn sizes(pct: &str) -> Value {
-    pct.split(' ')
-        .map(|s| json!({"PotPct": s.parse::<f64>().unwrap()}))
-        .collect()
-}
-
-fn two_players(name: &str) -> Option<SpotConfig> {
-    let (board, oop, ip, pot, stack, flop) = match name {
-        "flop-srp" => ("Ks7h2d", OOP, IP, 5.5, 97.0, "50"),
-        "flop-3bp" => ("Ks7h2d", OOP3, IP3, 20.0, 90.0, "33 75"),
-        "turn-srp" => ("Ks7h2d5c", OOP, IP, 12.0, 90.0, "33 75"),
-        _ => return None,
-    };
-    let street = |b: &str| json!({"bet": sizes(b), "raise": [{"PotPct": 60.0}], "donk": []});
-    let side = json!([street(flop), street("75"), street("75")]);
-    Some(
-        serde_json::from_value(json!({
-            "board": board, "range_oop": oop, "range_ip": ip,
-            "tree": {"starting_pot": pot, "effective_stack": stack, "rake_pct": 0.0,
-                     "rake_cap": 0.0, "oop": side, "ip": side, "allin_threshold": 0.67,
-                     "max_raises": 3},
-        }))
-        .unwrap(),
-    )
-}
-
-fn three_players(name: &str) -> Option<MwSpotConfig> {
-    let (board, ranges, stack, raises) = match name {
-        "three-turn" => (
-            "Ks7h2d5c",
-            [
-                "22-99,A2s-A9s,K2s-KTs,Q5s-QTs,J7s-JTs,T7s-T9s,96s-98s,86s-87s,75s-76s,64s-65s,53s-54s,43s,A2o-ATo,K8o-KTo,Q9o-QTo,J9o-JTo,T9o,98o",
-                "22+,A2s+,K5s+,Q8s+,J8s+,T8s+,97s+,86s+,75s+,65s,54s,A8o+,KTo+,QTo+,JTo",
-                "22-JJ,A2s-AJs,K9s-KQs,Q9s-QJs,J9s-JTs,T8s-T9s,97s-98s,86s-87s,75s-76s,65s,54s,AJo-AQo,KJo-KQo,QJo",
-            ],
-            97.5,
-            2,
-        ),
-        "three-flop" => (
-            "Ks7h2d",
-            [
-                "22-99,A2s-A9s,K9s-KTs,Q9s-QTs,J9s-JTs,T8s-T9s,98s,87s,76s,65s",
-                "22+,A9s+,KTs+,QTs+,JTs,T9s,98s,ATo+,KJo+",
-                "22-JJ,ATs-AJs,KTs-KQs,QJs,JTs,T9s,AQo,KQo",
-            ],
-            24.0,
-            1,
-        ),
-        "three-flop-narrow" => (
-            "Td9d4s",
-            ["JJ-88,AQs,AJs,KQs,QJs,JTs", "QQ-99,AKs,AQs,KQs,JTs,T9s", "AA,TT-77,AJs,KJs,98s"],
-            24.0,
-            1,
-        ),
-        _ => return None,
-    };
-    let street = json!({"bet": sizes("66"), "raise": [{"PotPct": 100.0}], "donk": []});
-    let seat = json!([street, street, street]);
-    Some(
-        serde_json::from_value(json!({
-            "board": board, "ranges": ranges,
-            "tree": {"starting_pot": 8.0, "stacks": [stack, stack, stack], "rake_pct": 0.0,
-                     "rake_cap": 0.0, "sizing": [seat, seat, seat], "allin_threshold": 0.67,
-                     "add_allin": false, "max_raises": raises},
-        }))
-        .unwrap(),
-    )
-}
-
-fn bytes(plays: &mut [f32]) -> &mut [u8] {
-    // SAFETY: every four bytes are a number
-    unsafe { std::slice::from_raw_parts_mut(plays.as_mut_ptr().cast(), plays.len() * 4) }
-}
-
-fn file(name: &str) -> PathBuf {
-    let dir = std::env::var("REPORT_PERF_DIR").expect("REPORT_PERF_DIR: where the spots are kept");
-    PathBuf::from(dir).join(format!("{name}.plays"))
-}
-
-/// The average strategies, which are all a report reads of a solve.
-fn keep(name: &str, stores: &mut [Store]) {
-    let mut f = std::fs::File::create(file(name)).unwrap();
-    for store in stores {
-        let Store::F32(plays) = store else {
-            panic!("solved in f32");
-        };
-        f.write_all(bytes(plays.as_mut_slice())).unwrap();
-    }
-}
-
-fn read(f: &mut std::fs::File, store: &mut Store, decisions: Vec<Range<usize>>) {
-    match store {
-        Store::F32(plays) => f.read_exact(bytes(plays.as_mut_slice())).unwrap(),
-        Store::U16 { q, .. } => {
-            let q = q.as_mut_slice();
-            let mut plays = vec![0f32; q.len()];
-            f.read_exact(bytes(&mut plays)).unwrap();
-            for at in decisions {
-                let plays = &plays[at.clone()];
-                quantize_u16(plays, plays.iter().copied().fold(0.0, f32::max), &mut q[at]);
-            }
-        }
-        _ => unreachable!(),
-    }
-}
-
-/// `REPORT_PERF_SPOT`: names from `SPOTS` with commas between, or all of them.
-fn asked() -> Vec<String> {
-    match std::env::var("REPORT_PERF_SPOT") {
-        Ok(names) => names.split(',').map(String::from).collect(),
-        Err(_) => SPOTS.iter().map(|(name, _)| name.to_string()).collect(),
-    }
-}
-
-#[test]
-#[ignore = "solves the spots of the timing: minutes"]
-fn make_spots() {
-    for name in asked() {
-        let start = Instant::now();
-        let (_, rounds) = *SPOTS.iter().find(|spot| spot.0 == name).expect("a spot");
-        let (nodes, hands) = if let Some(config) = two_players(&name) {
-            let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
-            (0..rounds).for_each(|_| s.iterate());
-            s.ensure_symmetric();
-            keep(&name, &mut s.strat);
-            let hands = s.spot.hands.iter().map(Vec::len).collect::<Vec<_>>();
-            (s.spot.tree.nodes.len(), hands)
-        } else {
-            let spot = MwSpot::new(three_players(&name).unwrap()).unwrap();
-            let mut s = MwSolver::new(Arc::new(spot), Storage::F32);
-            (0..rounds).for_each(|_| s.iterate());
-            s.ensure_symmetric();
-            keep(&name, &mut s.strat);
-            let hands = s.spot.hands.iter().map(Vec::len).collect::<Vec<_>>();
-            (s.spot.tree.nodes.len(), hands)
-        };
-        let seconds = start.elapsed().as_secs_f64();
-        println!("{name}: {nodes} nodes, hands {hands:?}, {rounds} rounds, {seconds:.0} s");
-    }
-}
-
-#[test]
-#[ignore = "a timing: needs the spots of `make_spots`"]
-fn time_a_report() {
-    let runs = std::env::var("REPORT_PERF_RUNS").map_or(1, |n| n.parse().unwrap());
-    for name in asked() {
-        let (of, storage) = match name.strip_suffix("-u16") {
-            Some(of) => (of, Storage::Compressed),
-            None => (&name[..], Storage::F32),
-        };
-        let mut f = std::fs::File::open(file(of)).unwrap();
-        let report: Box<dyn Fn() -> Lines> = if let Some(config) = two_players(of) {
-            let mut s = Solver::with_storage(Arc::new(Spot::new(config).unwrap()), storage);
-            for (p, store) in s.strat.iter_mut().enumerate() {
-                read(&mut f, store, decisions_of_two(&s.spot, p));
-            }
-            Box::new(move || s.report_lines())
-        } else {
-            let spot = MwSpot::new(three_players(of).unwrap()).unwrap();
-            let mut s = MwSolver::new(Arc::new(spot), storage);
-            for (p, store) in s.strat.iter_mut().enumerate() {
-                read(&mut f, store, decisions_of_three(&s.spot, p));
-            }
-            Box::new(move || s.report_lines())
-        };
-        for _ in 0..runs {
-            let start = Instant::now();
-            let lines = report();
-            let ms = start.elapsed().as_secs_f64() * 1e3;
-            let text = serde_json::to_vec(&lines).unwrap();
-            let hash = text.iter().fold(0xcbf29ce484222325u64, |h, &b| {
-                (h ^ b as u64).wrapping_mul(0x100000001b3)
-            });
-            let (n, bytes) = (lines.len(), text.len());
-            println!("REPORT {name} {ms:.1} ms, {n} lines, {bytes} bytes, hash {hash:016x}");
-        }
-    }
 }
