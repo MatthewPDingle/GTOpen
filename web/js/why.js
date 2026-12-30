@@ -154,6 +154,14 @@ export function gainsKey({ told = true, river = false, base = 'check' } = {}) {
     .map(n => ({ part: n, label: partLabel(n, { told, river }), note: note(n) }));
 }
 
+/** Where each of the key's `count` lines stands when the key is two halves
+ *  side by side: it reads down the first half, then down the second, and the
+ *  first half has the line more when the count is odd. */
+export function keyPlaces(count) {
+  const half = Math.ceil(count / 2);
+  return Array.from({ length: count }, (_, k) => ({ second: k >= half, line: k % half + 1 }));
+}
+
 /** The story group of a classified hand ({made, draw} from classify.js), as
  *  an index into GROUPS: its made hand, or its draw when it has nothing else. */
 export function storyGroup(cat) {
