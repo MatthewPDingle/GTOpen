@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex, OnceLock, TryLockError,
     },
     time::Instant,
 };
@@ -23,7 +23,7 @@ use crate::{
     cfr::{Algorithm, Discounts, RunOptions},
     exit::Exit,
     scratch::Buf,
-    store::{decode_i16, decode_u16, Storage, Store},
+    store::{ArenaBuf, Storage, Store},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -60,6 +60,47 @@ fn normalize<const REGRETS: bool>(sigma: &mut [f32], nh: usize, prediction: Opti
             f64::from(x)
         }
     };
+    // Two actions dominate these trees. Read each weight once.
+    if sigma.len() == 2 * nh {
+        let (left, right) = sigma.split_at_mut(nh);
+        for (i, (a, b)) in left.iter_mut().zip(right).enumerate() {
+            let x = weight(i, *a);
+            let y = weight(i + nh, *b);
+            let sum = x + y;
+            if sum > threshold {
+                let inv = sum.recip();
+                *a = (x * inv) as f32;
+                *b = (y * inv) as f32;
+            } else {
+                *a = uniform;
+                *b = uniform;
+            }
+        }
+        return;
+    }
+    // Cache weights for other small decisions.
+    // They must stay in f64 until after normalization.
+    let na = sigma.len() / nh;
+    if na <= 4 {
+        for i in 0..nh {
+            let mut weights = [0.; 4];
+            let mut sum = 0.;
+            for (a, w) in weights[..na].iter_mut().enumerate() {
+                let j = a * nh + i;
+                *w = weight(j, sigma[j]);
+                sum += *w;
+            }
+            let inv = if sum > threshold { sum.recip() } else { 0. };
+            for (a, &w) in weights[..na].iter().enumerate() {
+                sigma[a * nh + i] = if sum > threshold {
+                    (w * inv) as f32
+                } else {
+                    uniform
+                };
+            }
+        }
+        return;
+    }
     for i in 0..nh {
         let actions = (i..sigma.len()).step_by(nh);
         let sum: f64 = actions.clone().map(|j| weight(j, sigma[j])).sum();
@@ -79,23 +120,108 @@ fn normalize<const REGRETS: bool>(sigma: &mut [f32], nh: usize, prediction: Opti
 // Read-only decoding, outside a training pass. Use the same decoders
 // for strategy queries and checkpoint validation.
 fn decoded(store: &Store, b: Block) -> Buf {
-    let start = b.offset as usize;
-    let range = start..start + b.len;
     let mut out = Buf::for_overwrite(b.len);
-    match store {
-        Store::F32(v) => out.copy_from_slice(&v.as_slice()[range]),
-        Store::I16 { q, scale } => decode_i16(
-            &q.as_slice()[range],
-            scale.as_slice()[b.id as usize],
-            &mut out,
-        ),
-        Store::U16 { q, scale } => decode_u16(
-            &q.as_slice()[range],
-            scale.as_slice()[b.id as usize],
-            &mut out,
-        ),
-    }
+    // SAFETY: queries and checkpoint validation have no concurrent writes.
+    unsafe { store.read_f32(b.id, b.offset, b.len, &mut out) };
     out
+}
+
+const MAX_SHELF_SPARES: usize = 2;
+const MAX_SPARE_ROOMS: usize = 32;
+const MAX_SPARE_F64S: usize = 65_536;
+const MAX_ACTION_FORKS: u8 = 2;
+
+// A stack belongs to one walk, not to a worker. Rayon can start another
+// walk on this same worker while a parent waits for its children.
+#[repr(align(128))]
+#[derive(Default)]
+struct Shelf(Mutex<Vec<Spare>>);
+
+#[derive(Default)]
+struct Spare {
+    rooms: Vec<Room>,
+    retained: usize,
+}
+
+#[derive(Default)]
+struct Room {
+    sigma: Vec<f32>,
+    regrets: Vec<f32>,
+    delta: Vec<f32>,
+    strat: Vec<f32>,
+    next: Vec<f64>,
+    values: Vec<f64>,
+}
+
+impl Room {
+    fn capacity(&self) -> usize {
+        self.next.capacity()
+            + self.values.capacity()
+            + (self.sigma.capacity()
+                + self.regrets.capacity()
+                + self.delta.capacity()
+                + self.strat.capacity())
+            .div_ceil(2)
+    }
+}
+
+impl Spare {
+    fn take(&mut self) -> Room {
+        let room = self.rooms.pop().unwrap_or_default();
+        self.retained -= room.capacity();
+        room
+    }
+
+    fn give(&mut self, room: Room) {
+        let total = self.retained + room.capacity();
+        if self.rooms.len() < MAX_SPARE_ROOMS && total <= MAX_SPARE_F64S {
+            self.retained = total;
+            self.rooms.push(room);
+        }
+    }
+}
+
+// Work in hand visits, counting a chance subtree once for each public
+// card. Parents precede all their children in the betting topology.
+const MIN_WORK: u32 = 512;
+fn subtree_work(spot: &Mw4Spot) -> Vec<u32> {
+    let nodes = &spot.tree.nodes;
+    let mut work = vec![0u32; nodes.len()];
+    let hands = spot.hands.iter().map(Vec::len).max().unwrap() as u32;
+    for (idx, node) in nodes.iter().enumerate().rev() {
+        work[idx] = match node.kind {
+            Kind::Chance(child) => {
+                let dealt = node.street as usize + 3 - spot.board.len();
+                work[child].saturating_mul((spot.boards[0].next.len() - dealt) as u32)
+            }
+            _ => node
+                .actions
+                .iter()
+                .fold(hands, |sum, &(_, child)| sum.saturating_add(work[child])),
+        };
+    }
+    work
+}
+
+// On machines with many cores, waking the whole pool for small trees
+// costs more than sharing the work between a few workers. Respect a
+// caller's own pool, including a deliberately single-threaded one.
+static FEW: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+
+enum Branch {
+    Action(u32),
+    Chance(u32),
+}
+
+#[derive(Clone, Copy)]
+struct Walk<'a> {
+    solver: &'a Mw4Solver,
+    p: usize,
+    pass: Pass,
+    exit: &'a Exit<'a>,
+    forks: u8,
+    chance_forked: bool,
+    threads: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -115,12 +241,16 @@ pub struct Mw4Solver {
     pub(super) locks: HashMap<u32, Vec<f32>>,
     iso: bool,
     dirty: bool,
+    shelves: Box<[Shelf]>,
+    work: Vec<u32>,
 }
 
 impl Mw4Solver {
     pub fn new(spot: Arc<Mw4Spot>, storage: Storage) -> Self {
         let (regrets, strat) = Self::arenas(&spot, storage);
         Self {
+            work: subtree_work(&spot),
+            shelves: (0..64).map(|_| Shelf::default()).collect(),
             spot,
             storage,
             iteration: 0,
@@ -186,78 +316,144 @@ impl Mw4Solver {
         self.spot.tree.nodes[idx].block + self.spot.boards[board].ordinal
     }
 
-    // Only the private training walk calls this and update(). A training
-    // pass holds exclusive access to the solver. Each decision/runout has
-    // its own immutable allocation range and is visited at most once in
-    // the pass; parallel chance siblings have distinct runout ordinals.
-    fn current(&self, b: Block) -> Buf {
-        let mut sigma = Buf::for_overwrite(b.len);
-        unsafe {
-            self.regrets.read_f32(b.id, b.offset, b.len, &mut sigma);
+    fn with_spare<T>(&self, f: impl FnOnce(&mut Spare) -> T) -> T {
+        let shelf = &self.shelves[rayon::current_thread_index().unwrap_or(0) % 64].0;
+        let mut spare = shelf
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+            .unwrap_or_default();
+        let result = f(&mut spare);
+        let mut stack = match shelf.try_lock() {
+            Ok(stack) => stack,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return result,
+        };
+        if stack.len() < MAX_SHELF_SPARES {
+            stack.push(spare);
         }
-        if let Some(pred) = &self.pred {
-            let mut prediction = Buf::for_overwrite(b.len);
-            unsafe {
-                pred.read_f32(b.id, b.offset, b.len, &mut prediction);
+        result
+    }
+
+    fn in_pool<T: Send>(&self, idx: usize, f: impl FnOnce() -> T + Send) -> T {
+        if self.work[idx] >= MIN_WORK
+            && self.work[idx] < 1_000_000
+            && rayon::current_thread_index().is_none()
+            && rayon::current_num_threads() > 8
+        {
+            if let Some(pool) = FEW.get_or_init(|| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(4)
+                    .stack_size(8 * 1024 * 1024)
+                    .build()
+                    .ok()
+            }) {
+                return pool.install(f);
             }
-            normalize::<true>(&mut sigma, b.nh, Some(&prediction));
-        } else {
-            normalize::<true>(&mut sigma, b.nh, None);
         }
-        sigma
+        f()
+    }
+
+    fn forks(&self) -> u8 {
+        MAX_ACTION_FORKS + u8::from(self.spot.board.len() == 5)
+    }
+
+    // SAFETY for training here and in update: the pass has exclusive
+    // access. Action siblings own disjoint node IDs, chance siblings own
+    // disjoint board ordinals. A block and its scale are visited once.
+    fn current(&self, b: Block, room: &mut Room, updating: bool) {
+        // Keep the unnormalized regrets only for the seat being trained.
+        let dst = if updating {
+            room.regrets.resize(b.len, 0.);
+            &mut room.regrets
+        } else {
+            &mut room.sigma
+        };
+        unsafe { self.regrets.read_f32(b.id, b.offset, b.len, dst) };
+        if updating {
+            room.sigma.copy_from_slice(&room.regrets);
+        }
+        let prediction = self.pred.as_ref().map(|pred| {
+            room.delta.resize(b.len, 0.);
+            unsafe { pred.read_f32(b.id, b.offset, b.len, &mut room.delta) };
+            &room.delta[..]
+        });
+        normalize::<true>(&mut room.sigma, b.nh, prediction);
     }
 
     fn update(
         &self,
         b: Block,
         disc: Discounts,
-        sigma: &[f32],
+        room: &mut Room,
         reach: &[f64],
-        values: &[f64],
-        ev: &[f64],
+        board: &Board,
+        ev: Option<&[f64]>,
     ) {
-        let mut r = Buf::for_overwrite(b.len);
-        let mut s = Buf::for_overwrite(b.len);
-        let mut delta = Buf::for_overwrite(b.len);
-        // SAFETY: disjoint blocks, see current().
-        unsafe {
-            self.regrets.read_f32(b.id, b.offset, b.len, &mut r);
-            self.strat.read_f32(b.id, b.offset, b.len, &mut s);
-        }
-        // A fixed factor per hand cancels in regret matching. Divide by
-        // compatible ROOT mass before narrowing to f32, so tiny priors
-        // still learn and opponent reach along this line is preserved.
-        let inv_mass = &self.spot.inv_mass[b.p];
-        // Leave one ulp of headroom: (f32::MAX / 32767) * 32767
-        // overflows when decoding a full-scale compressed regret.
-        // Scale a hand's regrets and predictions together if any action would
-        // overflow f32, preserving regret-matching proportions across actions.
+        let Room {
+            sigma,
+            regrets: r,
+            strat: s,
+            delta,
+            values,
+            ..
+        } = room;
+        s.resize(b.len, 0.);
+        unsafe { self.strat.read_f32(b.id, b.offset, b.len, s) };
+        // Divide by compatible root mass before narrowing. Leave one
+        // ulp of headroom for decoding a full-scale compressed regret.
         const LIMIT: f32 = f32::MAX.next_down();
         const LIMIT64: f64 = LIMIT as f64;
-        for i in 0..b.nh {
-            let mut peak = 0.0f64;
-            for a in (0..b.len).step_by(b.nh) {
+        let inv_mass = &self.spot.inv_mass[b.p];
+        let discounted =
+            |x: f32| f64::from(x) * f64::from(if x > 0. { disc.pos } else { disc.neg });
+        let mut overflow = false;
+        for a in (0..b.len).step_by(b.nh) {
+            for i in 0..b.nh {
                 let j = a + i;
-                let d = (values[j] - ev[i]) * inv_mass[i];
-                let old = f64::from(r[j]) * f64::from(if r[j] > 0.0 { disc.pos } else { disc.neg });
-                peak = peak.max(d.abs()).max((old + d).abs());
+                let d = ev.map_or(0., |v| (values[j] - v[i]) * inv_mass[i]);
+                let new = discounted(r[j]) + d;
+                overflow |= (d.abs() > LIMIT64) | (new.abs() > LIMIT64);
+                r[j] = new as f32;
+                if self.pred.is_some() {
+                    delta[j] = d as f32;
+                }
+                let w = if self.spot.hands[b.p][i].mask & board.mask == 0 {
+                    reach[i]
+                } else {
+                    0.
+                };
+                s[j] = s[j] * disc.strat + (w * f64::from(sigma[j])) as f32;
             }
-            let scale = if peak > LIMIT64 { LIMIT64 / peak } else { 1.0 };
-            for a in (0..b.len).step_by(b.nh) {
-                let j = a + i;
-                let d = (values[j] - ev[i]) * inv_mass[i];
-                let old = f64::from(r[j]) * f64::from(if r[j] > 0.0 { disc.pos } else { disc.neg });
-                delta[j] = ((d * scale) as f32).clamp(-LIMIT, LIMIT);
-                r[j] = (((old + d) * scale) as f32).clamp(-LIMIT, LIMIT);
-                s[j] = s[j] * disc.strat + (reach[i] * f64::from(sigma[j])) as f32;
+        }
+        if overflow {
+            // Only extreme priors/payouts need a second pass. The store
+            // still holds the old regrets. Scale all actions of one hand
+            // together, including PCFR+ predictions.
+            unsafe { self.regrets.read_f32(b.id, b.offset, b.len, r) };
+            for i in 0..b.nh {
+                let change = |j: usize| ev.map_or(0., |v| (values[j] - v[i]) * inv_mass[i]);
+                let mut peak = 0.0f64;
+                for j in (i..b.len).step_by(b.nh) {
+                    let d = change(j);
+                    peak = peak.max(d.abs()).max((discounted(r[j]) + d).abs());
+                }
+                let scale = if peak > LIMIT64 { LIMIT64 / peak } else { 1. };
+                for j in (i..b.len).step_by(b.nh) {
+                    let d = change(j);
+                    if self.pred.is_some() {
+                        delta[j] = ((d * scale) as f32).clamp(-LIMIT, LIMIT);
+                    }
+                    r[j] = (((discounted(r[j]) + d) * scale) as f32).clamp(-LIMIT, LIMIT);
+                }
             }
         }
         // Deterministic rounding preserves the stabilizer of the board.
         unsafe {
-            self.regrets.write_f32(b.id, b.offset, b.len, &r);
-            self.strat.write_f32(b.id, b.offset, b.len, &s);
+            self.regrets.write_f32(b.id, b.offset, b.len, r);
+            self.strat.write_f32(b.id, b.offset, b.len, s);
             if let Some(pred) = &self.pred {
-                pred.write_f32(b.id, b.offset, b.len, &delta);
+                pred.write_f32(b.id, b.offset, b.len, delta);
             }
         }
     }
@@ -266,27 +462,34 @@ impl Mw4Solver {
     /// blocks have not been materialized yet. Safe for concurrent readers.
     pub(super) fn solved(&self, idx: usize, board: usize) -> Buf {
         let node = &self.spot.tree.nodes[idx];
-        let Kind::Action(p) = node.kind else {
-            unreachable!()
-        };
+        let mut sigma = Buf::for_overwrite(self.block(node, &self.spot.boards[board]).len);
+        self.solved_into(node, board, &mut sigma, &mut Vec::new());
+        sigma
+    }
+
+    fn solved_into(&self, node: &Node, board: usize, out: &mut [f32], tmp: &mut Vec<f32>) {
         let (src, k) = if self.iso {
             self.spot.boards[board].canonical
         } else {
             (board, 0)
         };
         let b = self.block(node, &self.spot.boards[src]);
-        let mut sigma = decoded(&self.strat, b);
-        normalize::<false>(&mut sigma, b.nh, None);
+        let sigma = if src == board {
+            &mut *out
+        } else {
+            tmp.resize(b.len, 0.);
+            &mut tmp[..]
+        };
+        // SAFETY: no training while measuring or querying.
+        unsafe { self.strat.read_f32(b.id, b.offset, b.len, sigma) };
+        normalize::<false>(sigma, b.nh, None);
         if src != board {
-            let mut mapped = Buf::for_overwrite(b.len);
-            for (row, to) in sigma.chunks_exact(b.nh).zip(mapped.chunks_exact_mut(b.nh)) {
-                for (v, &j) in to.iter_mut().zip(&self.spot.group[k].hands[p]) {
+            for (row, to) in tmp.chunks_exact(b.nh).zip(out.chunks_exact_mut(b.nh)) {
+                for (v, &j) in to.iter_mut().zip(&self.spot.group[k].hands[b.p]) {
                     *v = row[j];
                 }
             }
-            return mapped;
         }
-        sigma
     }
 
     pub(super) fn average(&self, idx: usize, board: usize) -> Buf {
@@ -326,206 +529,43 @@ impl Mw4Solver {
         }
         self.dirty = self.iso && self.spot.group.len() > 1;
         let disc = Discounts::multiway(self.algo, self.spot.board.len(), next, 0);
-        for p in 0..NP {
-            // Average conditional on holding each hand. Its prior cancels
-            // as well, leaving only this player's action probabilities.
-            let mut reach = self.spot.reach();
-            reach[p] = &[1.0; crate::cards::NUM_COMBOS][..reach[p].len()];
-            self.walk(0, 0, p, reach, Pass::Train(disc), &exit);
-            if exit.left() {
-                if self.iteration == 0 {
-                    // Free the old arenas before asking for clean ones.
-                    self.pred = None;
-                    (self.regrets, self.strat) = (Store::f32(0), Store::f32(0));
-                    (self.regrets, self.strat) = Self::arenas(&self.spot, self.storage);
-                    self.dirty = false;
+        self.in_pool(0, || {
+            let threads = rayon::current_num_threads();
+            self.with_spare(|spare| {
+                let mut out = Vec::new();
+                for p in 0..NP {
+                    // Average conditional on holding each hand. Its prior cancels.
+                    let mut reach = self.spot.reach();
+                    reach[p] = &[1.0; crate::cards::NUM_COMBOS][..reach[p].len()];
+                    out.resize(reach[p].len(), 0.);
+                    let walk = Walk {
+                        solver: self,
+                        p,
+                        pass: Pass::Train(disc),
+                        exit: &exit,
+                        threads,
+                        forks: self.forks(),
+                        chance_forked: false,
+                    };
+                    walk.walk(0, 0, reach, &mut out, spare);
+                    if exit.left() {
+                        break;
+                    }
                 }
-                return false;
+            });
+        });
+        if exit.left() {
+            if self.iteration == 0 {
+                // Free the old arenas before asking for clean ones.
+                self.pred = None;
+                (self.regrets, self.strat) = (Store::f32(0), Store::f32(0));
+                (self.regrets, self.strat) = Self::arenas(&self.spot, self.storage);
+                self.dirty = false;
             }
+            return false;
         }
         self.iteration = next;
         true
-    }
-
-    // In a cash game these are values from here on: chips received less
-    // FUTURE costs. Subtract every bet at its decision, saving a mass
-    // evaluation at every showdown and making a fold worth exactly zero.
-    // In a tournament every value is a prize delta from the root.
-    //
-    // Once `exit` was taken the values are not whole: nothing is learned
-    // from them and the caller throws them away.
-    fn walk(
-        &self,
-        idx: usize,
-        board: usize,
-        p: usize,
-        reach: Reach<'_>,
-        pass: Pass,
-        exit: &Exit<'_>,
-    ) -> Vec<f64> {
-        let spot = &self.spot;
-        let node = &spot.tree.nodes[idx];
-        let b = &spot.boards[board];
-        let nh = spot.hands[p].len();
-        let n = if matches!(pass, Pass::Measure) {
-            2 * nh
-        } else {
-            nh
-        };
-        let cash = spot.config.tree.icm.is_none();
-        let mut out = vec![0.0; n];
-        if cash && node.live & (1 << p) == 0 {
-            return out;
-        }
-        match node.kind {
-            Kind::Fold | Kind::Showdown => {
-                if cash {
-                    eval::gross(spot, idx, board, p, reach, &mut out[..nh]);
-                } else {
-                    eval::terminal_cfv_unchecked(spot, idx, board, p, reach, &mut out[..nh]);
-                }
-                if n > nh {
-                    out.copy_within(..nh, nh);
-                }
-            }
-            Kind::Chance(child) => {
-                // Consecutive deals have no intervening decisions. Only
-                // all-in flops can take this shortcut in a betting tree.
-                let (child, all_in) = match spot.tree.nodes[child].kind {
-                    Kind::Chance(river) => (river, true),
-                    _ => (child, false),
-                };
-                let (deals, denom) = spot.deals(board, all_in);
-                let results: Vec<_> = deals
-                    .par_iter()
-                    .enumerate()
-                    .map(|(i, d)| {
-                        if (self.iso && d.rep != i) || exit.now() {
-                            return None;
-                        }
-                        // Every terminal and mass uses this board's filtered
-                        // hands, so no blocked opponent can enter a payout.
-                        Some(self.walk(child, d.board, p, reach, pass, exit))
-                    })
-                    .collect();
-                if exit.left() {
-                    return out;
-                }
-                for (i, d) in deals.iter().enumerate() {
-                    let rep = if self.iso { d.rep } else { i };
-                    let values = results[rep].as_ref().unwrap();
-                    for (dst, src) in out.chunks_exact_mut(nh).zip(values.chunks_exact(nh)) {
-                        if rep == i {
-                            for (v, x) in dst.iter_mut().zip(src) {
-                                *v += x;
-                            }
-                        } else {
-                            for (v, &j) in dst.iter_mut().zip(&spot.group[d.perm].hands[p]) {
-                                *v += src[j];
-                            }
-                        }
-                    }
-                }
-                for v in &mut out {
-                    *v /= denom;
-                }
-            }
-            Kind::Action(actor) => {
-                if node.actions.len() == 1 {
-                    return self.walk(node.actions[0].1, board, p, reach, pass, exit);
-                }
-                let block = self.block(node, b);
-                let free = !self.locks.contains_key(&block.id);
-                let sigma = match pass {
-                    Pass::Train(_) if free => self.current(block),
-                    _ => self.average(idx, board),
-                };
-                let mut next = vec![0.; block.nh];
-                let updating = actor == p && free && matches!(pass, Pass::Train(_));
-                let mut values = Vec::with_capacity(if updating { block.len } else { 0 });
-                if actor == p && free {
-                    out[nh..].fill(f64::NEG_INFINITY);
-                }
-                let mass = (cash && actor == p).then(|| {
-                    let mut mass = eval::compatible_mass_unchecked(spot, board, p, reach);
-                    if let Some(m) = b.mirrors.as_ref().filter(|_| self.iso) {
-                        for (i, &j) in m[p].iter().enumerate() {
-                            mass[i] = mass[j];
-                        }
-                    }
-                    mass
-                });
-                for (&(_, child), sig) in node.actions.iter().zip(sigma.chunks_exact(block.nh)) {
-                    for ((x, w), s) in next.iter_mut().zip(reach[actor]).zip(sig) {
-                        *x = w * f64::from(*s);
-                    }
-                    // Even an unreachable opponent line must accumulate
-                    // our own average in training. In a BR its value is zero.
-                    if actor != p && n > nh && next.iter().all(|&x| x == 0.0) {
-                        continue;
-                    }
-                    let mut r = reach;
-                    r[actor] = &next;
-                    let mut v = self.walk(child, board, p, r, pass, exit);
-                    if exit.left() {
-                        return out;
-                    }
-                    if actor != p {
-                        for (dst, x) in out.iter_mut().zip(v) {
-                            *dst += x;
-                        }
-                        continue;
-                    }
-                    if let Some(m) = &mass {
-                        let cost = spot.tree.nodes[child].put[p] - node.put[p];
-                        for row in v.chunks_exact_mut(nh) {
-                            for (x, w) in row.iter_mut().zip(m) {
-                                *x -= cost * w;
-                            }
-                        }
-                    }
-                    for i in 0..nh {
-                        out[i] += sig[i] as f64 * v[i];
-                    }
-                    if n > nh {
-                        for i in nh..n {
-                            if free {
-                                out[i] = out[i].max(v[i]);
-                            } else {
-                                out[i] += sig[i - nh] as f64 * v[i];
-                            }
-                        }
-                    }
-                    if updating {
-                        values.extend_from_slice(&v[..nh]);
-                    }
-                }
-                if actor == p && free {
-                    if let Pass::Train(disc) = pass {
-                        // The child reach buffer is dead after the last action.
-                        for (i, h) in spot.hands[p].iter().enumerate() {
-                            next[i] = if h.mask & b.mask == 0 {
-                                reach[p][i]
-                            } else {
-                                0.0
-                            };
-                        }
-                        self.update(block, disc, &sigma, &next, &values, &out);
-                    }
-                }
-            }
-        }
-        // Roundoff at a near-indifference must not split suit twins.
-        if self.iso {
-            if let Some(m) = &b.mirrors {
-                for row in out.chunks_exact_mut(nh) {
-                    for (i, &j) in m[p].iter().enumerate() {
-                        row[i] = row[j];
-                    }
-                }
-            }
-        }
-        out
     }
 
     pub(super) fn measure(
@@ -536,7 +576,20 @@ impl Mw4Solver {
         reach: Reach<'_>,
         exit: &Exit<'_>,
     ) -> Vec<f64> {
-        self.walk(idx, board, p, reach, Pass::Measure, exit)
+        self.in_pool(idx, || {
+            let walk = Walk {
+                solver: self,
+                p,
+                pass: Pass::Measure,
+                exit,
+                threads: rayon::current_num_threads(),
+                forks: self.forks(),
+                chance_forked: false,
+            };
+            let mut out = vec![0.; 2 * self.spot.hands[p].len()];
+            self.with_spare(|spare| walk.walk(idx, board, reach, &mut out, spare));
+            out
+        })
     }
 
     /// Net average utilities and each seat's gain from a unilateral best
@@ -557,32 +610,58 @@ impl Mw4Solver {
         while let [(_, child)] = spot.tree.nodes[root].actions.as_slice() {
             root = *child;
         }
-        for p in 0..NP {
-            let w = &spot.weights[p];
-            let dot = |row: &[f64]| {
-                row.iter().zip(w).map(|(v, &w)| v * w).sum::<f64>() / spot.root_mass()
+        self.in_pool(root, || {
+            let threads = rayon::current_num_threads();
+            let parallel = self.work[root] >= MIN_WORK && threads > 1;
+            let seat = |p: usize, ev: &mut f64, gap: &mut f64| {
+                if exit.left() {
+                    return;
+                }
+                let w = &spot.weights[p];
+                let dot = |row: &[f64]| {
+                    row.iter().zip(w).map(|(v, &w)| v * w).sum::<f64>() / spot.root_mass()
+                };
+                // With no decision before showdown, price net chips directly.
+                // A guaranteed chop then stays exactly zero through averaging.
+                if spot.tree.nodes[root].kind == Kind::Showdown {
+                    let mut net = vec![0.; w.len()];
+                    eval::terminal_cfv_unchecked(spot, root, 0, p, spot.reach(), &mut net);
+                    *ev = dot(&net);
+                    return;
+                }
+                let walk = Walk {
+                    solver: self,
+                    p,
+                    pass: Pass::Measure,
+                    exit: &exit,
+                    threads,
+                    forks: self.forks() - u8::from(parallel),
+                    chance_forked: false,
+                };
+                let mut v = vec![0.; w.len() * 2];
+                self.with_spare(|spare| walk.walk(root, 0, spot.reach(), &mut v, spare));
+                if !exit.left() {
+                    let gross = dot(&v[..w.len()]);
+                    *gap = (dot(&v[w.len()..]) - gross).max(0.0);
+                    *ev = if spot.config.tree.icm.is_none() {
+                        gross - spot.config.tree.root_put()
+                    } else {
+                        gross
+                    };
+                }
             };
-            // With no decision before showdown, price net chips directly.
-            // A guaranteed chop then stays exactly zero through averaging.
-            if spot.tree.nodes[root].kind == Kind::Showdown {
-                let mut net = vec![0.; w.len()];
-                eval::terminal_cfv_unchecked(spot, root, 0, p, spot.reach(), &mut net);
-                evs[p] = dot(&net);
-                continue;
-            }
-            let v = self.walk(root, 0, p, spot.reach(), Pass::Measure, &exit);
-            if exit.left() {
-                return None;
-            }
-            let ev = dot(&v[..w.len()]);
-            gaps[p] = (dot(&v[w.len()..]) - ev).max(0.0);
-            evs[p] = if spot.config.tree.icm.is_none() {
-                ev - spot.config.tree.root_put()
+            if parallel {
+                evs.par_iter_mut()
+                    .zip(&mut gaps)
+                    .enumerate()
+                    .for_each(|(p, (ev, gap))| seat(p, ev, gap));
             } else {
-                ev
-            };
-        }
-        Some((evs, gaps))
+                for p in 0..NP {
+                    seat(p, &mut evs[p], &mut gaps[p]);
+                }
+            }
+        });
+        (!exit.left()).then_some((evs, gaps))
     }
 
     pub fn progress(&self) -> Mw4Progress {
@@ -719,28 +798,441 @@ impl Mw4Solver {
         if !self.dirty {
             return;
         }
-        for (i, b) in self.spot.boards.iter().enumerate() {
+        let boards = &self.spot.boards;
+        let expand = |(i, b): (usize, &Board)| {
             let (src, k) = b.canonical;
             if src == i {
-                continue;
+                return;
             }
             for n in &self.spot.tree.nodes {
                 let Kind::Action(p) = n.kind else { continue };
                 if n.street as usize + 3 != self.spot.board.len() + b.dealt.len() {
                     continue;
                 }
-                let from = self.block(n, &self.spot.boards[src]);
+                let from = self.block(n, &boards[src]);
                 let to = self.block(n, b);
                 let map = &self.spot.group[k].hands[p];
-                for store in [&mut self.regrets, &mut self.strat]
+                for store in [&self.regrets, &self.strat]
                     .into_iter()
-                    .chain(self.pred.iter_mut())
+                    .chain(self.pred.iter())
                 {
-                    copy_block(store, from, to, map);
+                    // SAFETY: only nonrepresentatives are written, once
+                    // per (node, ordinal). Sources are always representatives.
+                    unsafe {
+                        copy_block(store, from, to, map);
+                    }
+                }
+            }
+        };
+        if boards.len() > 1 && self.spot.tree.entries >= 32_768 && rayon::current_num_threads() > 1
+        {
+            boards.par_iter().enumerate().for_each(expand);
+        } else {
+            boards.iter().enumerate().for_each(expand);
+        }
+        self.dirty = false;
+    }
+}
+
+impl Walk<'_> {
+    // Only split real work. Even a Rayon iterator that won't split adds
+    // bridge frames to each recursive call on a small Windows stack.
+    fn children(
+        &self,
+        rows: &mut [f64],
+        width: usize,
+        branch: Branch,
+        spare: &mut Spare,
+        visit: impl Fn(&Self, usize, &mut [f64], &mut Spare) + Sync,
+    ) {
+        let len = rows.len() / width;
+        let (chunk, forks, chance_forked) = match branch {
+            Branch::Action(work) if self.forks > 0 && work >= MIN_WORK => {
+                (1, self.forks - 1, self.chance_forked)
+            }
+            Branch::Action(_) => (len, 0, self.chance_forked),
+            Branch::Chance(work) if !self.chance_forked && work >= MIN_WORK => {
+                ((len / (4 * self.threads)).max(1), 0, true)
+            }
+            Branch::Chance(_) => (len, 0, self.chance_forked),
+        };
+        if self.threads > 1 && len > 1 && chunk <= len / 2 {
+            // A chance fan-out already exposes all runouts. Don't fork
+            // actions or inner deals again below it. A sibling can steal a whole chunk.
+            let child = Self {
+                forks,
+                chance_forked,
+                ..*self
+            };
+            rows.par_chunks_mut(chunk * width)
+                .enumerate()
+                .for_each(|(start, batch)| {
+                    self.solver.with_spare(|s| {
+                        for (i, row) in batch.chunks_exact_mut(width).enumerate() {
+                            visit(&child, start * chunk + i, row, s);
+                        }
+                    });
+                });
+        } else {
+            for (i, row) in rows.chunks_exact_mut(width).enumerate() {
+                visit(self, i, row, spare);
+            }
+        }
+    }
+
+    // Cash values are receipts less future costs, charged once at the
+    // decision. Tournament values are prize deltas from the root.
+    fn walk(&self, idx: usize, board: usize, reach: Reach<'_>, out: &mut [f64], spare: &mut Spare) {
+        let s = self.solver;
+        let spot = &s.spot;
+        let node = &spot.tree.nodes[idx];
+        let b = &spot.boards[board];
+        let p = self.p;
+        let nh = spot.hands[p].len();
+        let cash = spot.config.tree.icm.is_none();
+        out.fill(0.);
+        if self.exit.left() || (cash && node.live & (1 << p) == 0) {
+            return;
+        }
+        match node.kind {
+            Kind::Fold | Kind::Showdown => {
+                if cash {
+                    eval::gross(spot, idx, board, p, reach, &mut out[..nh]);
+                } else {
+                    eval::terminal_cfv_unchecked(spot, idx, board, p, reach, &mut out[..nh]);
+                }
+                if out.len() > nh {
+                    out.copy_within(..nh, nh);
+                }
+            }
+            Kind::Chance(child) => {
+                // Consecutive deals have no intervening decisions.
+                let (child, all_in) = match spot.tree.nodes[child].kind {
+                    Kind::Chance(river) => (river, true),
+                    _ => (child, false),
+                };
+                let (deals, denom) = spot.deals(board, all_in);
+                let n = out.len();
+                let mut reps = Vec::with_capacity(deals.len());
+                let mut slot_of = vec![0usize; deals.len()];
+                for (i, d) in deals.iter().enumerate() {
+                    if !s.iso || d.rep == i {
+                        slot_of[i] = reps.len();
+                        reps.push(i);
+                    }
+                }
+                let mut values = vec![0.; n * reps.len()];
+                self.children(
+                    &mut values,
+                    n,
+                    Branch::Chance(s.work[idx]),
+                    spare,
+                    |walk, slot, row, spare| {
+                        let d = &deals[reps[slot]];
+                        if !self.exit.now() {
+                            walk.walk(child, d.board, reach, row, spare);
+                        }
+                    },
+                );
+                if !self.exit.left() {
+                    // Even with suit twins, add in the original deal order.
+                    for (i, d) in deals.iter().enumerate() {
+                        let rep = if s.iso { d.rep } else { i };
+                        let row = &values[slot_of[rep] * n..][..n];
+                        if rep == i {
+                            for (v, x) in out.iter_mut().zip(row) {
+                                *v += x;
+                            }
+                        } else {
+                            for (dst, src) in out.chunks_exact_mut(nh).zip(row.chunks_exact(nh)) {
+                                for (v, &j) in dst.iter_mut().zip(&spot.group[d.perm].hands[p]) {
+                                    *v += src[j];
+                                }
+                            }
+                        }
+                    }
+                    for v in &mut *out {
+                        *v /= denom;
+                    }
+                }
+            }
+            Kind::Action(_) => {
+                if let [(_, child)] = node.actions.as_slice() {
+                    return self.walk(*child, board, reach, out, spare);
+                }
+                self.action(idx, board, reach, out, spare);
+            }
+        }
+        // Roundoff at a near-indifference must not split suit twins.
+        if s.iso {
+            if let Some(m) = &b.mirrors {
+                for row in out.chunks_exact_mut(nh) {
+                    for (i, &j) in m[p].iter().enumerate() {
+                        row[i] = row[j];
+                    }
                 }
             }
         }
-        self.dirty = false;
+    }
+
+    fn action(
+        &self,
+        idx: usize,
+        board: usize,
+        reach: Reach<'_>,
+        out: &mut [f64],
+        spare: &mut Spare,
+    ) {
+        let s = self.solver;
+        let spot = &s.spot;
+        let node = &spot.tree.nodes[idx];
+        let b = &spot.boards[board];
+        let block = s.block(node, b);
+        let actor = block.p;
+        let p = self.p;
+        let n = out.len();
+        let nh = spot.hands[p].len();
+        let mut room = spare.take();
+        let lock = s.locks.get(&block.id);
+        let sigma = if let Some(lock) = lock {
+            &lock[..]
+        } else {
+            room.sigma.resize(block.len, 0.);
+            match self.pass {
+                Pass::Train(_) => s.current(block, &mut room, actor == p),
+                Pass::Measure => s.solved_into(node, board, &mut room.sigma, &mut room.regrets),
+            }
+            &room.sigma[..]
+        };
+        let will_fork =
+            self.threads > 1 && node.actions.len() > 1 && self.forks > 0 && s.work[idx] >= MIN_WORK;
+        let updating = actor == p && lock.is_none() && matches!(self.pass, Pass::Train(_));
+        if !will_fork && !updating {
+            room.next.resize(block.nh, 0.);
+            room.values.resize(n, 0.);
+            let mass = (actor == p && spot.config.tree.icm.is_none()).then(|| {
+                let mut mass = eval::compatible_mass_unchecked(spot, board, p, reach);
+                if let Some(m) = b.mirrors.as_ref().filter(|_| s.iso) {
+                    for (i, &j) in m[p].iter().enumerate() {
+                        mass[i] = mass[j];
+                    }
+                }
+                mass
+            });
+            if actor == p && lock.is_none() {
+                out[nh..].fill(f64::NEG_INFINITY);
+            }
+            for (&(_, child), sig) in node.actions.iter().zip(sigma.chunks_exact(block.nh)) {
+                for ((x, w), &prob) in room.next.iter_mut().zip(reach[actor]).zip(sig) {
+                    *x = w * f64::from(prob);
+                }
+                if actor != p && room.next.iter().all(|&x| x == 0.) {
+                    if let Pass::Train(disc) = self.pass {
+                        self.fade(child, board, reach[p], disc, spare);
+                    }
+                    if self.exit.left() {
+                        break;
+                    }
+                    continue;
+                }
+                let mut r = reach;
+                r[actor] = &room.next;
+                self.walk(child, board, r, &mut room.values, spare);
+                if self.exit.left() {
+                    break;
+                }
+                if actor != p {
+                    for (dst, x) in out.iter_mut().zip(&room.values) {
+                        *dst += x;
+                    }
+                } else {
+                    if let Some(m) = &mass {
+                        let cost = spot.tree.nodes[child].put[p] - node.put[p];
+                        for row in room.values.chunks_exact_mut(nh) {
+                            for (x, w) in row.iter_mut().zip(m) {
+                                *x -= cost * w;
+                            }
+                        }
+                    }
+                    for i in 0..nh {
+                        out[i] += sig[i] as f64 * room.values[i];
+                    }
+                    for i in nh..n {
+                        if lock.is_none() {
+                            out[i] = out[i].max(room.values[i]);
+                        } else {
+                            out[i] += sig[i - nh] as f64 * room.values[i];
+                        }
+                    }
+                }
+            }
+            spare.give(room);
+            return;
+        }
+        if will_fork {
+            room.next.resize(block.len, 0.);
+            for (row, sig) in room
+                .next
+                .chunks_exact_mut(block.nh)
+                .zip(sigma.chunks_exact(block.nh))
+            {
+                for ((x, w), &prob) in row.iter_mut().zip(reach[actor]).zip(sig) {
+                    *x = w * f64::from(prob);
+                }
+            }
+            room.values.resize(n * node.actions.len(), 0.);
+            self.children(
+                &mut room.values,
+                n,
+                Branch::Action(s.work[idx]),
+                spare,
+                |walk, i, row, spare| {
+                    let next = &room.next[i * block.nh..][..block.nh];
+                    let child = node.actions[i].1;
+                    if actor != p && next.iter().all(|&x| x == 0.) {
+                        row.fill(0.);
+                        if let Pass::Train(disc) = self.pass {
+                            walk.fade(child, board, reach[p], disc, spare);
+                        }
+                    } else {
+                        let mut r = reach;
+                        r[actor] = next;
+                        walk.walk(child, board, r, row, spare);
+                    }
+                },
+            );
+        } else {
+            // Serial updating node (`actor == p`, `Pass::Train`, `n == nh`):
+            // reuse one `next` row while keeping all action values for `update`.
+            room.next.resize(block.nh, 0.);
+            room.values.resize(block.len, 0.);
+            for ((&(_, child), sig), row) in node
+                .actions
+                .iter()
+                .zip(sigma.chunks_exact(block.nh))
+                .zip(room.values.chunks_exact_mut(nh))
+            {
+                for ((x, w), &prob) in room.next.iter_mut().zip(reach[actor]).zip(sig) {
+                    *x = w * f64::from(prob);
+                }
+                let mut r = reach;
+                r[actor] = &room.next;
+                self.walk(child, board, r, row, spare);
+                if self.exit.left() {
+                    break;
+                }
+            }
+        }
+        if !self.exit.left() {
+            if actor != p {
+                for row in room.values.chunks_exact(n) {
+                    for (dst, x) in out.iter_mut().zip(row) {
+                        *dst += x;
+                    }
+                }
+            } else {
+                let mass = spot.config.tree.icm.is_none().then(|| {
+                    let mut mass = eval::compatible_mass_unchecked(spot, board, p, reach);
+                    if let Some(m) = b.mirrors.as_ref().filter(|_| s.iso) {
+                        for (i, &j) in m[p].iter().enumerate() {
+                            mass[i] = mass[j];
+                        }
+                    }
+                    mass
+                });
+                if lock.is_none() {
+                    out[nh..].fill(f64::NEG_INFINITY);
+                }
+                for ((&(_, child), sig), v) in node
+                    .actions
+                    .iter()
+                    .zip(sigma.chunks_exact(nh))
+                    .zip(room.values.chunks_exact_mut(n))
+                {
+                    if let Some(m) = &mass {
+                        let cost = spot.tree.nodes[child].put[p] - node.put[p];
+                        for row in v.chunks_exact_mut(nh) {
+                            for (x, w) in row.iter_mut().zip(m) {
+                                *x -= cost * w;
+                            }
+                        }
+                    }
+                    for i in 0..nh {
+                        out[i] += sig[i] as f64 * v[i];
+                    }
+                    for i in nh..n {
+                        if lock.is_none() {
+                            out[i] = out[i].max(v[i]);
+                        } else {
+                            out[i] += sig[i - nh] as f64 * v[i];
+                        }
+                    }
+                }
+                if let (None, Pass::Train(disc)) = (lock, self.pass) {
+                    s.update(block, disc, &mut room, reach[p], b, Some(out));
+                }
+            }
+        }
+        spare.give(room);
+    }
+
+    // One opponent has zero reach, even if folded. Every value and
+    // regret increment below is zero. Only our own reach can still
+    // affect learning. In particular, a zero own reach does NOT prune.
+    fn fade(&self, idx: usize, board: usize, reach: &[f64], disc: Discounts, spare: &mut Spare) {
+        let s = self.solver;
+        let spot = &s.spot;
+        let node = &spot.tree.nodes[idx];
+        if self.exit.left() || node.live & (1 << self.p) == 0 {
+            return; // a folded player has no further decisions, even in ICM
+        }
+        match node.kind {
+            Kind::Fold | Kind::Showdown => {}
+            Kind::Chance(child) => {
+                let (child, all_in) = match spot.tree.nodes[child].kind {
+                    Kind::Chance(river) => (river, true),
+                    _ => (child, false),
+                };
+                for (i, d) in spot.deals(board, all_in).0.iter().enumerate() {
+                    if s.iso && d.rep != i {
+                        continue;
+                    }
+                    if self.exit.now() {
+                        break;
+                    }
+                    self.fade(child, d.board, reach, disc, spare);
+                }
+            }
+            Kind::Action(actor) if actor != self.p || node.actions.len() == 1 => {
+                for &(_, child) in &node.actions {
+                    self.fade(child, board, reach, disc, spare);
+                }
+            }
+            Kind::Action(_) => {
+                let b = &spot.boards[board];
+                let block = s.block(node, b);
+                let mut room = spare.take();
+                let lock = s.locks.get(&block.id);
+                let sigma = if let Some(lock) = lock {
+                    &lock[..]
+                } else {
+                    room.sigma.resize(block.len, 0.);
+                    s.current(block, &mut room, true);
+                    &room.sigma[..]
+                };
+                room.next.resize(block.nh, 0.);
+                for (&(_, child), sig) in node.actions.iter().zip(sigma.chunks_exact(block.nh)) {
+                    for ((x, w), &prob) in room.next.iter_mut().zip(reach).zip(sig) {
+                        *x = w * f64::from(prob);
+                    }
+                    self.fade(child, board, &room.next, disc, spare);
+                }
+                if lock.is_none() && !self.exit.left() {
+                    s.update(block, disc, &mut room, reach, b, None);
+                }
+                spare.give(room);
+            }
+        }
     }
 }
 
@@ -752,23 +1244,105 @@ pub(super) fn valid_strategy(sigma: &[f32], nh: usize) -> bool {
         })
 }
 
-fn copy_block(store: &mut Store, from: Block, to: Block, map: &[usize]) {
-    fn copy<T: Copy>(v: &mut [T], from: Block, to: Block, map: &[usize]) {
-        for a in (0..from.len).step_by(from.nh) {
-            for (i, &j) in map.iter().enumerate() {
-                v[to.offset as usize + a + i] = v[from.offset as usize + a + j];
+// SAFETY: no concurrent writes to the source, exclusive destination
+// (both data and scale). Never borrow the whole arena while writing.
+unsafe fn copy_block(store: &Store, from: Block, to: Block, map: &[usize]) {
+    unsafe fn copy<T: Copy + Default>(v: &ArenaBuf<T>, from: Block, to: Block, map: &[usize]) {
+        let src = v.read_slice(from.offset, from.len);
+        let dst = v.slice(to.offset, to.len);
+        for (row, out) in src.chunks_exact(from.nh).zip(dst.chunks_exact_mut(from.nh)) {
+            for (x, &j) in out.iter_mut().zip(map) {
+                *x = row[j];
             }
         }
     }
     match store {
-        Store::F32(v) => copy(v.as_mut_slice(), from, to, map),
+        Store::F32(v) => copy(v, from, to, map),
         Store::I16 { q, scale } => {
-            copy(q.as_mut_slice(), from, to, map);
-            scale.as_mut_slice()[to.id as usize] = scale.as_slice()[from.id as usize];
+            copy(q, from, to, map);
+            scale.write_at(to.id as usize, scale.read_at(from.id as usize));
         }
         Store::U16 { q, scale } => {
-            copy(q.as_mut_slice(), from, to, map);
-            scale.as_mut_slice()[to.id as usize] = scale.as_slice()[from.id as usize];
+            copy(q, from, to, map);
+            scale.write_at(to.id as usize, scale.read_at(from.id as usize));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        multiway4::{Mw4SpotConfig, Mw4TreeConfig},
+        parse_sizes,
+    };
+
+    // The integration test compares checkpoints, which always materialize
+    // twins. Check the private, partially filled stores here as well.
+    fn arenas(s: &Mw4Solver) -> Vec<u32> {
+        let mut raw = Vec::new();
+        for store in [&s.regrets, &s.strat].into_iter().chain(s.pred.iter()) {
+            let floats = match store {
+                Store::F32(v) => v,
+                Store::I16 { q, scale } => {
+                    raw.extend(q.as_slice().iter().map(|&x| x as u32));
+                    scale
+                }
+                Store::U16 { q, scale } => {
+                    raw.extend(q.as_slice().iter().map(|&x| u32::from(x)));
+                    scale
+                }
+            };
+            raw.extend(floats.as_slice().iter().map(|x| x.to_bits()));
+        }
+        raw
+    }
+
+    #[test]
+    fn unexpanded_and_expanded_arenas_match_across_pools() {
+        let cfg = Mw4SpotConfig::new(
+            "Ks9s4s2s",
+            ["AA,76s", "QQ,JTs", "JJ,87s", "TT,65s"],
+            Mw4TreeConfig::uniform(20., 10., &parse_sizes("a").unwrap(), &[]),
+        );
+        let spot = Arc::new(Mw4Spot::new(cfg).unwrap());
+        for storage in [Storage::F32, Storage::Compressed] {
+            let run = || {
+                let mut s = Mw4Solver::new(spot.clone(), storage);
+                s.algo = Algorithm::PcfrPlus;
+                assert!(s.iterate() && s.iterate());
+                let before = arenas(&s);
+                s.ensure_symmetric();
+                let after = arenas(&s);
+                assert!(before != after);
+                (before, after)
+            };
+            let expected = run();
+            for threads in [1, 4, 8] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                assert!(
+                    pool.install(run) == expected,
+                    "{storage:?}, {threads} threads"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scratch_limits_count_capacity_even_after_shrinking() {
+        let mut spare = Spare::default();
+        let mut room = Room::default();
+        room.values.reserve(MAX_SPARE_F64S);
+        room.sigma.push(0.);
+        room.sigma.clear();
+        spare.give(room);
+        assert!(spare.rooms.is_empty());
+        for _ in 0..=MAX_SPARE_ROOMS {
+            spare.give(Room::default());
+        }
+        assert_eq!(spare.rooms.len(), MAX_SPARE_ROOMS);
     }
 }
