@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.8 - 2026-12-30
+
+- Two players: a spot that is too big for your graphics card in full detail solves faster there, with the same accuracy. On our older test card (Tesla T4) flops took 2 to 9% less time and turns 8 to 20% less; the author saw 18 to 55% less on a newer one (RTX 5060). Spots that fit on the card are as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 597).
+
 ## 1.126.7 - 2026-12-30
 
 - Four players: solves are faster on the processor, with the same answers to the last digit. In our tests rivers and turns took 30 to 50% less time, and tournament spots with side pots take about a third as long as before. Macs and very old PCs gain less.
