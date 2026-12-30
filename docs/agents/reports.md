@@ -253,7 +253,11 @@ its own (`crates/server/src/three_reports.rs`); the run, queue, STOP, files,
 estimate, `Room` and `Card` are the two-player reports'. Each flop's lines come
 from `MwSolver::report_lines` (`crates/solver/src/multiway/report.rs`), with the
 keys, depths and weights of `crates/solver/src/report.rs`, whose accumulators
-both share (`LineAcc<N>`).
+both share (`Lines<N>` / `Line<N>`). For speed the two-player walk works out
+showdowns, folds, equities and average strategies of several ranges at once, in
+its own copy of the solver's sums: change both together. `cargo test --release -p
+solver --test report_plain` compares every number with a plain read-out by the
+solver's own functions.
 - The file has `kind: "three"`, `lines: 3` and the three-player request as
   `spot`. A GTOpen from before level 77 wants `lines: true` and answers that it
   cannot read the report by node, instead of showing two of the three players.

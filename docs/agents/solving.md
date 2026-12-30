@@ -416,7 +416,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   than there is: the CPU solves it and the note says why. A 20-series card does
   the same. The Preflop Lab needs at most 10 KB.
 - The ends of a three-player hand have quick kernels, `multiway/ends.cu`, first
-  written for AMD and since version 1.124.3 used on every card. They come after
+  written for AMD and since version 1.124.4 used on every card. They come after
   `multiway/kernels.cu` in the text the compiler gets, take the same arguments as
   `mw_up_fold` and `mw_up_show` and give the same numbers, which
   `gpu_kernels_that_stand_in_agree` compares. On the RX 9070 XT a round takes a
