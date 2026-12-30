@@ -21,11 +21,15 @@ const ACTION_WORDS = new Set([
 ]);
 // "2.5bb", "3x", "60%": a raise that says its size.
 const SIZE_WORD = /^(\d+(?:\.\d+)?)(BB|X|%)$/;
+const sizeOf = ([, amount, unit]) => `${+amount}${unit === 'BB' ? ' bb' : unit.toLowerCase()}`;
 const isActionWord = word => ACTION_WORDS.has(word) || /^[2-9]BET$/.test(word) || SIZE_WORD.test(word);
+const STACK = /^\d+BB$/; // "100bb". A bet has its decimals: "11.0bb".
+const isVersus = word => word === 'VS' || word === 'VS.';
+const isPlayWord = word => isVersus(word) || isSeat(word) || isActionWord(word);
 const isLineSegment = tokens =>
   tokens.length === 1 ? isSeat(tokens[0])
     : tokens.length >= 2 && isSeat(tokens[0])
-      && (tokens[1] === 'VS' || tokens[1] === 'VS.' || isActionWord(tokens[1]));
+      && (isVersus(tokens[1]) || isActionWord(tokens[1]));
 // "LJ2bets", "Bcalls": a seat and its action without a space between them.
 const GLUED = /^(UTG\+?[12]?|EP|MP|LJ|HJ|CO|BTN|BU|B|SB|BB)([2-9]BETS?|FOLDS?|CHECKS?|CALLS?|LIMPS?|RAISES?|JAMS?|SHOVES?|ALLINS?)$/;
 const PLURAL = /^([2-9]BET|FOLD|CHECK|CALL|LIMP|RAISE|JAM|SHOVE|ALLIN)S$/;
@@ -53,7 +57,7 @@ function words(part) {
 // Keep all earlier actions where they are given, including the opener's
 // first turn when the action comes back around after a 3-bet, 4-bet, or iso.
 function pairs(tokens) {
-  if (tokens[1] === 'VS' || tokens[1] === 'VS.') {
+  if (isVersus(tokens[1])) {
     const [who, , other, facing, action] = tokens;
     // "BB vs BTN 2.5bb" can be the open it faces or the raise it makes
     if (tokens.length === 4) return SIZE_WORD.test(facing) ? [] : [[other, 'OPEN'], [who, facing]];
@@ -87,13 +91,14 @@ function actionLabel(kind, raises, limps, size) {
 }
 
 /** The line may start at any folder that names a seat: libraries also sort
- *  their files by seat ("BTN/vs_3bet/BTN_2.5bb_BB_11bb_BTN_Call.txt"). */
-export function pioLine(path) {
+ *  their files by seat ("BTN/vs_3bet/BTN_2.5bb_BB_11bb_BTN_Call.txt").
+ *  `picked`: the path starts with the name of the folder the user picked. */
+export function pioLine(path, picked = false) {
   const parts = path.replaceAll('\\', '/').replace(/\.txt$/i, '').split('/');
   const tokens = parts.map(words);
   for (let start = 0; start < parts.length; start++) {
     const line = isLineSegment(tokens[start]) && walkLine(tokens.slice(start).flat());
-    const group = line && gameOf(parts.slice(0, start), tokens, line);
+    const group = line && gameOf(parts.slice(0, start), tokens, line, picked);
     if (typeof group !== 'string') continue;
     for (const s of line) s.key = JSON.stringify(group) + s.key;
     const last = line.pop();
@@ -106,6 +111,8 @@ export function pioLine(path) {
 
 /** Did the line come to this action? */
 function happened(word, line) {
+  const size = word.match(SIZE_WORD);
+  if (size) return line.some(s => s.move === 'raise' || s.move === `raise${sizeOf(size)}`);
   const raises = line.filter(s => s.kind === 'raise' || s.kind === 'jam').length;
   const bets = word.match(/^(\d)BET$/);
   if (bets) return raises >= bets[1] - 1;
@@ -119,25 +126,42 @@ function happened(word, line) {
  *  each other's ranges). Folders that only sort the files ("BTN", "vs_3bet")
  *  are left out. One that names an action or a seat the line has not is a part
  *  of the play we could not read. Without it a 3-bet would pass for an open,
- *  so then there is no answer. */
-function gameOf(folders, tokens, line) {
+ *  so then there is no answer. The folder that was picked never names the
+ *  game: all ranges on screen come from it. But one called "vs_3bet" or
+ *  "11.0bb" was taken from the middle of a line, and must agree with it too. */
+function gameOf(folders, tokens, line, picked) {
   const actor = line.at(-1).pos, game = [];
   for (const [i, folder] of folders.entries()) {
+    const top = picked && i === 0;
+    if (top && !tokens[i].every(isPlayWord)) continue;
     let sorts = tokens[i].length > 0;
     if (NAMES_SEAT.test(folder) && !isSeat(tokens[i][0])) return null; // "UTGmin"
     for (const [k, word] of tokens[i].entries()) {
       const next = tokens[i][k + 1] ?? '';
-      if (word === 'VS' || word === 'VS.') continue;
-      if (isActionWord(word) && !SIZE_WORD.test(word)) {
-        if (!happened(word, line)) return null;
+      if (isVersus(word)) continue;
+      const facing = isVersus(tokens[i][k - 1]), before = facing ? line.slice(0, -1) : line;
+      if (word === 'RFI' && !facing) continue; // the spot, with its folds and limps
+      if (isActionWord(word) && (facing || !SIZE_WORD.test(word) || (top && !STACK.test(word)))) {
+        if (!happened(word, before)) return null;
       } else if (isSeat(word) && (word !== 'B' || isActionWord(next))) {
         if (next.match(SIZE_WORD)?.[1] >= 20) sorts = false; // a stack: "CO_100bb"
-        else if (seat(word) !== actor || isActionWord(next)) return null;
+        else if (isActionWord(next)) return null;
+        else if (facing ? !before.some(s => s.pos === seat(word) && s.kind !== 'fold') : seat(word) !== actor) return null;
       } else sorts = false;
     }
-    if (!sorts) game.push(folder);
+    if (!sorts && !top) game.push(folder);
   }
   return game.join('/');
+}
+
+/** Does the picked folder's name tell of play that may go on from folders
+ *  above it? The browser does not say what those are. "BTN_open" starts a
+ *  hand by itself, but "Open" alone can be the one in "UTG/Open/BTN". */
+function midHand(folder) {
+  const tokens = words(folder);
+  if (tokens.length === 1 && SIZE_WORD.test(tokens[0])) return !(STACK.test(tokens[0]) && parseInt(tokens[0]) >= 20);
+  if (tokens.length > 1 && !tokens.some(isVersus) && tokens.some(w => w === 'OPEN' || w === 'RFI')) return false;
+  return tokens.some(w => w !== 'RANGE' && !SIZE_WORD.test(w) && isPlayWord(w));
 }
 
 /** Every turn from the first seat to the one that acts, or null for a line
@@ -171,8 +195,8 @@ function walkLine(tokens) {
     while (queue[0] !== pos) step(queue[0], 'fold');
     const kind = play(word, raises, limps, pos === 'BB' && !raises);
     if (!kind || live.size < 2 || (allIn && (kind === 'raise' || (kind === 'jam' && live.size <= 2)))) return null;
-    const [, amount, unit] = (kind === 'raise' && word.match(SIZE_WORD)) || [];
-    step(pos, kind, amount ? `${+amount}${unit === 'BB' ? ' bb' : unit.toLowerCase()}` : '');
+    const size = kind === 'raise' && word.match(SIZE_WORD);
+    step(pos, kind, size ? sizeOf(size) : '');
   }
   while (whose && line.length && line.at(-1).pos !== whose) line.pop();
   return line.length ? line : null;
@@ -358,9 +382,6 @@ export async function readPioRanges(picked, parseRange, { signal, progress } = {
   }).sort((a, b) => a.path.localeCompare(b.path));
   const first = files[0]?.path.split('/')[0];
   const folder = first && files.every(f => f.path.startsWith(`${first}/`)) ? first : '';
-  // Avoid repeating the folder name in every choice. Keep it when it
-  // describes the play itself (picking "UTG" with "RFI.txt" inside).
-  const skip = folder && !isLineSegment(words(folder)) ? folder.length + 1 : 0;
   let bytes = 0;
   for (const row of files) {
     const { path, file } = row;
@@ -370,7 +391,7 @@ export async function readPioRanges(picked, parseRange, { signal, progress } = {
     else if (!file.size) row.reason = 'Empty file.';
     else if (file.size > SIZE) row.reason = 'Larger than 128 KB.';
     else {
-      const line = path.length <= 1024 && pioLine(path.slice(skip));
+      const line = path.length <= 1024 && pioLine(path, !!folder);
       if (!line) row.reason = 'Could not tell the seat and action from the name.';
       else {
         Object.assign(row, line);
@@ -408,5 +429,5 @@ export async function readPioRanges(picked, parseRange, { signal, progress } = {
     if (reason) (repeat ? repeats : skipped).push({ path, reason });
     else accepted.push({ path, label: `${label} ${action.toLowerCase()}`, combos: sum(weights), partial });
   }
-  return { name: folder || 'PioSOLVER ranges', charts, accepted, repeats, skipped };
+  return { name: folder || 'PioSOLVER ranges', midHand: !!folder && midHand(folder), charts, accepted, repeats, skipped };
 }
