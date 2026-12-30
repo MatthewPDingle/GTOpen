@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.4 - 2026-12-31
+
+- Postflop Reports: the files for a spreadsheet keep two bet or raise sizes apart when they are almost the same, such as 33.3% and 33.33% of the pot. Both read "Bet 3.33 (33%)", and until now the files left one of them out or gave both the same numbers. The larger one now reads "Bet 3.33 (33%) #2".
+- The numbers on the page were right, and files with other sizes are the same as before. Refresh the page to get this.
+
 ## 1.130.3 - 2026-12-31
 
 - Cash solves with four players after the flop are 1.2 to 1.5 times faster on the processor. After a fold to a bet GTOpen worked out the same pot twice, and now it does so once. The answers are the same. Tournament solves and very small ranges take as long as before.
