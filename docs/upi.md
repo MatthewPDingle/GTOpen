@@ -246,7 +246,7 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 | `set_end_string DONE` | The line that ends each reply, this one included. |
 | `is_ready` | Answers `is_ready ok!`. |
 | `show_version` | The version of GTOpen, from the change log of the folder it was built in. |
-| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it unless `set_players` switches between two and three players or a new session starts. A tree from an older version is marked as well, because `build_tree` may make another one. |
+| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it unless `set_players` switches between two and three players or a new session starts. A tree from an older version is marked as well, because `build_tree` may make another one. A GTOpen before 1.127.0 answers `ERROR` to the `clear_lines` in this text; if no `add_line` or `remove_line` follows, leave it out there and the tree is the same. |
 | `exit` or `quit` | Stops a running solve and ends the program. |
 
 `SOLVER_STORAGE`, `SOLVER_ALGO`, `SOLVER_ISO` and `SOLVER_THREADS` set what a
