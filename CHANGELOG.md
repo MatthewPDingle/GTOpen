@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.6 - 2026-12-30
+
+- Browse, WHY view: the key under the hand grid is easier to read. Each colour has a line of its own, with its name and what it means lined up in columns, in place of a run of text that broke wherever the line ended. On a phone it is one column.
+- Refresh the page to get it.
+
 ## 1.124.5 - 2026-12-30
 
 - Two-player solves on a graphics card are faster, with the same answers to the last digit. On the older NVIDIA card we tested, turns take about a quarter less time (with very wide ranges about half), rivers about 15% less and most flops 5 to 20% less.
