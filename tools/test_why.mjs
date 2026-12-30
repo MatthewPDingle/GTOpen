@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { GAINS, COSTS, GROUPS, WHY_COLORS, storyGroup, classLabel, readWhy, combine, sharesOf, mainOf,
   whoNames, listOf, partText, storyOf, handTypeRows, rangeStory, cellStory, popRows, popFoot, verbsOf,
   netOf, comboStories, rareLines, sideNote, howRarely, PLAYED, PART_LABELS, partLabel, sortOf, sortOfGroups, betType, typeLabel,
-  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds, gainsKey, keyPlaces, sideShares, factsText, SAME_HAND }
+  rangeBet, rangeBetText, RANGE_BET, partCombos, comboSubset, subsetWords, comboKinds, gainsKey, keyPlaces, keyHtml, sideShares, factsText, SAME_HAND }
   from '../web/js/why.js';
 import { classify } from '../web/js/classify.js';
 import { cardFromString } from '../web/js/cards.js';
@@ -367,6 +367,14 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   assert.equal(places(7), 'a1 a2 a3 a4 b1 b2 b3', 'the first half has the line more');
   assert.equal(places(3), 'a1 a2 b1');
   assert.equal(places(1), 'a1');
+  // the key as the page shows it: the same in Browse and in the reports
+  const html = keyHtml([{ part: 'value', label: 'Value', note: 'worse hands put money in' }, { part: 'bluff', label: 'A<b', note: 'x&y' }], { rest: 'checks' });
+  assert.equal(html.match(/class="why-key[ "]/g).length, 3, 'a line per colour, and one for the hands that do not bet');
+  assert.match(html, /^<div class="why-keybox"><div class="why-keys"><span class="why-key" style="--line:1"><i style="background:#c24345"><\/i><b>Value<\/b><span>worse hands put money in<\/span><\/span>/);
+  assert.match(html, /<b>A&lt;b<\/b><span>x&amp;y<\/span>/, 'names and meanings are text');
+  assert.match(html, /<span class="why-key why-key2" style="--line:1"><i class="rest" [^>]*><\/i><span class="why-rest">checks<\/span>/);
+  assert.ok(!keyHtml(gainsKey()).includes('why-rest'), 'no such line where the view does not draw those hands');
+  assert.match(keyHtml([{ part: 'folds', label: 'Both fold', note: 'the pot is won at once' }], { colors: { folds: '#123456' } }), /background:#123456/);
 }
 
 // ----- the kind of bet a hand makes -----
