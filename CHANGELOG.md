@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.128.0 - 2026-12-30
+
+- Preflop Lab: open a folder of your own preflop ranges, as PioSOLVER keeps them, one `.txt` file per action. Pick **PioSOLVER folder…** under "Ranges from", choose the folder or drop it in, check what was found, and press OPEN RANGES. Then follow the hand action by action, as with a solve.
+- GTOpen reads the line of play from the names of the files and folders, in the ways players and range libraries write it: `BB_vs_BTN_call.txt`, `BTN_2.5bb_BB_Call.txt`, `UTG/Raise/BTN/3bet.txt`, `LJ2bets/HJfolds/CO_raise.txt`. A file whose name it cannot read is skipped, and the window says why.
+- **copy range** takes a range to Setup with every single combo. COPY CHART FOR A PLAYER MODEL lets you paste a chart into a player's ranges.
+- Your own solve stays as it was, and you can switch back to it at any time. The folder stays open until you reload the page.
+- A refresh of the page is enough. Thanks to Atatapupu, who built it (pull request 627).
+
 ## 1.127.1 - 2026-12-30
 
 - Preflop Lab: one tidy row between the action strip and the hand grid, exactly as wide as the grid. On the left: Strategy or EV, and how far to trust the numbers. On the right: **node locking** and **copy range**.

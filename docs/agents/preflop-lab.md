@@ -554,8 +554,11 @@ their own folders](https://piosolver.com/docs/). See the examples in
 [Using GTOpen](../using_gtopen.md#open-a-piosolver-range-folder).
 `web/js/pio_folder.js` previews a pick or drop. `pio_ranges.js` reads the
 line from each path, keeps games apart by parent folder and sends only the
-range text to Setup's `/api/range/parse`. Limit the selection to 1,000 files,
-128 KiB each and 8 MiB of ranges in all.
+range text to Setup's `/api/range/parse`. Limit the selection to 5,000 files,
+128 KiB each and 8 MiB of ranges in all. A folder that names a seat or an action we
+cannot read means no answer (`gameOf`): left out, a 3-bet passed for an open. The names
+were checked on the four libraries in `ranges/` of the public TexasSolver GPU repository
+(read its names, never copy its ranges here).
 
 A [PioSOLVER range](https://piosolver.com/docs/faq/gto_concept/) already
 includes the earlier actions of that seat. Check duplicates and overlapping

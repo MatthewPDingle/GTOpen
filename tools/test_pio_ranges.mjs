@@ -42,13 +42,13 @@ async function parse(text) {
 const read = rows => readPioRanges(rows.map(([path, text]) => file(path, text)), parse);
 
 test('flat, nested and numbered names describe the same decision', () => {
-  for (const path of ['UTG/RFI.txt', 'UTG_open.txt', '0_UTG/Raise.txt', 'Utg-Open.RNG']) {
+  for (const path of ['UTG/RFI.txt', 'UTG_open.txt', '0_UTG/Raise.txt', 'Utg-Open.TXT']) {
     assert.equal(pioLine(path).key, pioLine('UTG/Raise.txt').key);
   }
   const line = pioLine('UTG_Raise/BTN_3bet.txt');
   assert.deepEqual([line.pos, line.action, line.label], ['BTN', '3-bet', 'UTG open · BTN']);
   for (const path of ['BTN_vs_UTG_3bet.txt', '0_UTG/Raise/1_BTN/Call.txt', 'BTN_vs_UTG_call.txt',
-    'UTG/Open/BTN/3-bet.txt', 'BU vs UTG/3 bet.txt', 'UTG_OpEn\\BTN\\call.rng']) {
+    'UTG/Open/BTN/3-bet.txt', 'BU vs UTG/3 bet.txt', 'UTG_OpEn\\BTN\\call.txt']) {
     assert.equal(pioLine(path).key, line.key, path);
   }
   assert.equal(pioLine('BB vs BTN/Call.txt').key, pioLine('BTN/Open/BB/Call.txt').key);
@@ -78,6 +78,34 @@ test('flat, nested and numbered names describe the same decision', () => {
     'BTN/Open/3 bb/Call.txt', 'UTG/13_Bet.txt']) {
     assert.equal(pioLine(path), null, path);
   }
+});
+
+test('the names range libraries use: sizes, seat and action in one word, folders by seat', () => {
+  const said = path => { const l = pioLine(path); return l && [...l.label.split(' · '), l.action].join(' · '); };
+  for (const [path, want] of [
+    ['LJ2bets/HJ_raise.txt', 'LJ open · HJ · 3-bet'],
+    ['LJfolds/HJ2bets/COfolds/B3bets/SBfolds/BBfolds/HJ4bets/B_call(1).txt', 'HJ open · BTN 3-bet · HJ 4-bet · BTN · Call'],
+    ['BTN/CO_2.5bb_BTN_8.5bb.txt', 'CO open 2.5 bb · BTN · 3-bet 8.5 bb'],
+    ['BB/vs_3bet/BTN_2.5bb_SB_11.0bb_BB_AllIn.txt', 'BTN open 2.5 bb · SB 3-bet 11 bb · BB · All-in'],
+    ['CO/vs_3bet/CO_2.5bb_BTN_8.5bb_CO_FOLD.txt', 'CO open 2.5 bb · BTN 3-bet 8.5 bb · CO · Fold'],
+    ['UTG_2.5x/BTN_call.txt', 'UTG open 2.5x · BTN · Call'],
+    ['UTG/2.5bb/BTN/Call/UTG_range.txt', 'UTG · Open 2.5 bb'],
+    ['UTG/2.5bb/BTN/Call/BTN_range.txt', 'UTG open 2.5 bb · BTN · Call'],
+    ['3bet/BB_vs_BTN_3bet.txt', 'BTN open · BB · 3-bet'],
+    ['Cash/BB vs open/BTN_open_BB_call.txt', 'Cash · BTN open · BB · Call'],
+    ['Bovada 100bb/UTG_open.txt', 'Bovada 100bb · UTG · Open'],
+  ]) assert.equal(said(path), want, path);
+  // A folder that is part of the play but cannot be read: no answer, never another action.
+  for (const path of ['UTG_min/BTN_raise.txt', 'UTGmin/BTN_raise.txt', 'UTG/min/BTN/raise.txt', '4bet/BTN_raise.txt',
+    'CO/BTN_raise.txt', 'vs UTG/BTN_call.txt', 'UTG/vs_3bet/UTG_call.txt', 'vs open/BTN_call.txt', '3bet pots/BTN_call.txt', 'BB_vs_BTN_2.5bb.txt', 'BTN_range.txt', '5.1.3.txt']) assert.equal(pioLine(path), null, path);
+});
+
+test('two sizes of one raise are two actions, and each leads to its own answer', async () => {
+  const { charts } = await read([['BTN_2bb.txt', 'AhKh:0.25'], ['BTN_3bb.txt', 'AhKh:0.75'],
+    ['BTN_3bb_BB_Call.txt', 'AA'], ['BTN_3bb_BB_9bb.txt', 'AhKh']]);
+  assert.deepEqual(charts[0].actions.map(a => a.label), ['Fold', 'Open 2 bb', 'Open 3 bb']);
+  assert.deepEqual(charts[0].actions.map(a => a.next), [undefined, undefined, 1]);
+  assert.deepEqual(pioView(charts, 0, [2]).actions.map(a => a.label), ['Fold', 'Call', '3-bet 9 bb']);
 });
 
 test('suit weights use all 6, 4 or 12 combos in GTOpen order and survive in the range', async () => {
@@ -129,10 +157,10 @@ test('a limp gives the big blind a free check and an isolated chart can be opene
 });
 
 test('identical files count once, different games stay apart', async () => {
-  const { charts, accepted, skipped } = await read([['50bb/UTG/Open.txt', 'AA,AA:0.25'],
+  const { charts, accepted, repeats, skipped } = await read([['50bb/UTG/Open.txt', 'AA,AA:0.25'],
     ['50bb/UTG_RFI.txt', 'AA:0.25'], ['100bb/UTG_open.txt', 'AA:1,KK:0.5,AKs:0.75']]);
-  assert.deepEqual([charts.length, accepted.length, skipped.length], [2, 2, 1]);
-  assert.match(skipped[0].reason, /Same range/);
+  assert.deepEqual([charts.length, accepted.length, repeats.length, skipped.length], [2, 2, 1, 0]);
+  assert.match(repeats[0].reason, /Same range/);
   const full = charts.find(c => c.label.includes('100bb'));
   near(share(full, 'raise', AA), 1);
   near(share(full, 'raise', 154), .5);
@@ -204,11 +232,11 @@ test('skip junk before reading it and distinguish a bad range from a lost server
   const never = () => assert.fail('should not read this file');
   const junk = ['.DS_Store', 'desktop.ini', 'UTG/open.csv', '.bad/UTG_open.txt', 'readme.txt']
     .map(path => ({ ...file(path, 'x'), text: never }));
-  const ok = file('CO_raise.rNg', 'AA');
+  const ok = file('CO_raise.tXt', 'AA');
   const { accepted, skipped } = await readPioRanges([...junk, ok, { ...ok, size: 0, text: never },
     { ...ok, size: 200000, text: never }, { ...ok, text: async () => { throw Error('gone'); } },
     ...['   ', 'QQ:0', 'invalid', '#Range0#AA'].map(s => file('UTG_open.txt', s))], parse);
-  assert.deepEqual(accepted.map(f => f.path), ['CO_raise.rNg']);
+  assert.deepEqual(accepted.map(f => f.path), ['CO_raise.tXt']);
   assert.equal(skipped.length, 12);
   assert.ok(skipped.some(f => f.reason.includes('Setup')));
   assert.deepEqual((await readPioRanges([], parse)).charts, []);
@@ -216,7 +244,7 @@ test('skip junk before reading it and distinguish a bad range from a lost server
   await assert.rejects(readPioRanges([ok], async () => ({ weights: [1] })), /full range/);
   const big = { ...ok, size: 128 * 1024, text: never };
   await assert.rejects(readPioRanges(Array(65).fill(big), parse), /8 MB/);
-  await assert.rejects(readPioRanges(Array(1001).fill(big), parse), /1,000/);
+  await assert.rejects(readPioRanges(Array(5001).fill(big), parse), /5,000/);
 });
 
 test('a dropped directory is read past the first batch, with the full relative names', async () => {
@@ -232,7 +260,7 @@ test('a dropped directory is read past the first batch, with the full relative n
   assert.equal(pioView(charts, 0, [1]).actor_pos, 'BB');
   const signal = new AbortController().signal;
   await assert.rejects(droppedRanges({ items: [drop.items[0], drop.items[0]] }, signal), /one folder/);
-  await assert.rejects(droppedRanges({ items: Array(1001).fill(drop.items[0]) }, signal), /1,000/);
+  await assert.rejects(droppedRanges({ items: Array(5001).fill(drop.items[0]) }, signal), /5,000/);
 });
 
 // The real markup and wiring, with a two-seat game already solved.

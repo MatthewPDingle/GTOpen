@@ -4260,7 +4260,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     v.actions.forEach((a, i) => {
       // In a player model the call share also holds a blind's free check.
       const key = a.kind === 'check' ? 'call' : a.kind;
-      policy[key] = v.strategy.slice(i * 169, (i + 1) * 169);
+      const share = v.strategy.slice(i * 169, (i + 1) * 169);
+      policy[key] = policy[key]?.map((x, h) => x + share[h]) ?? share; // two raise sizes are one there
     });
     chartClip = { chart: copyChart(policy), from: v.label, who: 'PioSOLVER' };
     toast('Chart copied. Switch to GTOpen’s solver, edit a player model and press paste.');

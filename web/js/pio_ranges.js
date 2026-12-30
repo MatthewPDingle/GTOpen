@@ -12,18 +12,24 @@ const hands = Array.from({ length: 169 }, (_, h) =>
   cellCombos(cellInfo(12 - Math.floor(h / 13), 12 - h % 13)).map(([a, b]) => comboIndex(a, b)));
 
 const seat = name => ({
-  BU: 'BTN', BUTTON: 'BTN', 'UTG+1': 'UTG1', 'UTG+2': 'MP', UTG2: 'MP', EP: 'UTG',
+  B: 'BTN', BU: 'BTN', BUTTON: 'BTN', 'UTG+1': 'UTG1', 'UTG+2': 'MP', UTG2: 'MP', EP: 'UTG',
 })[name] || name;
 const isSeat = word => SEATS.includes(seat(word));
 const ACTION_WORDS = new Set([
   'FOLD', 'CHECK', 'CALL', 'FLAT', 'LIMP', 'COMPLETE',
-  'JAM', 'ALLIN', 'SHOVE', 'OPEN', 'RFI', 'ISO', 'ISOLATE', 'RAISE',
+  'JAM', 'ALLIN', 'SHOVE', 'OPEN', 'RFI', 'ISO', 'ISOLATE', 'RAISE', 'RANGE',
 ]);
-const isActionWord = word => ACTION_WORDS.has(word) || /^[3-9]BET$/.test(word);
+// "2.5bb", "3x", "60%": a raise that says its size.
+const SIZE_WORD = /^(\d+(?:\.\d+)?)(BB|X|%)$/;
+const isActionWord = word => ACTION_WORDS.has(word) || /^[2-9]BET$/.test(word) || SIZE_WORD.test(word);
 const isLineSegment = tokens =>
   tokens.length === 1 ? isSeat(tokens[0])
     : tokens.length >= 2 && isSeat(tokens[0])
       && (tokens[1] === 'VS' || tokens[1] === 'VS.' || isActionWord(tokens[1]));
+// "LJ2bets", "Bcalls": a seat and its action without a space between them.
+const GLUED = /^(UTG\+?[12]?|EP|MP|LJ|HJ|CO|BTN|BU|B|SB|BB)([2-9]BETS?|FOLDS?|CHECKS?|CALLS?|LIMPS?|RAISES?|JAMS?|SHOVES?|ALLINS?)$/;
+const PLURAL = /^([2-9]BET|FOLD|CHECK|CALL|LIMP|RAISE|JAM|SHOVE|ALLIN)S$/;
+const NAMES_SEAT = /^(?:UTG|EP|MP|LJ|HJ|CO|BTN|BU|SB|BB)(?![A-Z])/;
 
 function words(part) {
   const raw = part.trim();
@@ -33,12 +39,14 @@ function words(part) {
     return [raw.toUpperCase().replace(/[ ._-]+/g, '')];
   }
   return raw.toUpperCase()
-    .replace(/(^|[\s_-])([3-9])[ _-]+BET\b/g, '$1$2BET')
-    .replace(/^\d+[ ._-]+/, '')
+    .replace(/\s*\(\d+\)$/, '') // "call(1)", a file saved twice
+    .replace(/(^|[\s_-])([2-9])[ _-]+BET\b/g, '$1$2BET')
+    .replace(/^\d+(?:[ _-]|\.(?!\d))[ ._-]*/, '')
     .replace(/ALL[ _-]+IN/g, 'ALLIN')
     .replace(/([A-Z1])VS\.?([A-Z])/g, '$1 VS $2')
     .split(/[\s_-]+/).filter(Boolean)
-    .map(w => w.replace(/^([3-9])B$/, '$1BET'));
+    .flatMap(w => w.match(GLUED)?.slice(1) || [w])
+    .map(w => w.replace(/^([2-9])B$/, '$1BET').replace(PLURAL, '$1'));
 }
 
 // "BB vs BTN / Call" and "BTN_open / BB_call" describe the same line.
@@ -47,7 +55,8 @@ function words(part) {
 function pairs(tokens) {
   if (tokens[1] === 'VS' || tokens[1] === 'VS.') {
     const [who, , other, facing, action] = tokens;
-    if (tokens.length === 4) return [[other, 'OPEN'], [who, facing]];
+    // "BB vs BTN 2.5bb" can be the open it faces or the raise it makes
+    if (tokens.length === 4) return SIZE_WORD.test(facing) ? [] : [[other, 'OPEN'], [who, facing]];
     if (tokens.length !== 5) return [];
     if (facing === '3BET') return [[who, 'OPEN'], [other, facing], [who, action]];
     if (facing === '4BET') return [[other, 'OPEN'], [who, '3BET'], [other, facing], [who, action]];
@@ -67,32 +76,85 @@ function play(word, raises, limps, free) {
   if (['JAM', 'ALLIN', 'SHOVE'].includes(word)) return 'jam';
   if (['OPEN', 'RFI'].includes(word) && !raises && !limps) return 'raise';
   if (['ISO', 'ISOLATE'].includes(word) && !raises && limps) return 'raise';
-  if (word === 'RAISE' || (raises && word === `${raises + 2}BET`)) return 'raise';
+  if (word === 'RAISE' || word === `${raises + 2}BET` || SIZE_WORD.test(word)) return 'raise';
   return null;
 }
 
-function actionLabel(kind, raises, limps) {
-  if (kind === 'raise') return raises ? `${raises + 2}-bet` : limps ? 'Raise over limpers' : 'Open';
+function actionLabel(kind, raises, limps, size) {
+  if (kind === 'raise') return (raises ? `${raises + 2}-bet` : limps ? 'Raise over limpers' : 'Open') + (size && ` ${size}`);
   if (kind === 'call') return raises ? 'Call' : 'Limp';
   return { fold: 'Fold', check: 'Check', jam: 'All-in' }[kind];
 }
 
-/** The folders before the first seat name the set (e.g. 50bb and 100bb
- *  must never supply each other's ranges). Insert intervening folds in the
- *  key, so we can follow a line past any seats with no chart. */
+/** The line may start at any folder that names a seat: libraries also sort
+ *  their files by seat ("BTN/vs_3bet/BTN_2.5bb_BB_11bb_BTN_Call.txt"). */
 export function pioLine(path) {
-  const parts = path.replaceAll('\\', '/').replace(/\.(txt|rng)$/i, '').split('/');
-  const start = parts.findIndex(part => isLineSegment(words(part)));
-  if (start < 0) return null;
-  const group = parts.slice(0, start).join('/');
-  const tokens = parts.slice(start).flatMap(words);
+  const parts = path.replaceAll('\\', '/').replace(/\.txt$/i, '').split('/');
+  const tokens = parts.map(words);
+  for (let start = 0; start < parts.length; start++) {
+    const line = isLineSegment(tokens[start]) && walkLine(tokens.slice(start).flat());
+    const group = line && gameOf(parts.slice(0, start), tokens, line);
+    if (typeof group !== 'string') continue;
+    for (const s of line) s.key = JSON.stringify(group) + s.key;
+    const last = line.pop();
+    const before = line.filter(s => s.kind !== 'fold').map(s => `${s.pos} ${s.label.toLowerCase()}`);
+    const label = [group, ...before, last.pos].filter(Boolean).join(' · ');
+    return { ...last, action: last.label, label, line };
+  }
+  return null;
+}
+
+/** Did the line come to this action? */
+function happened(word, line) {
+  const raises = line.filter(s => s.kind === 'raise' || s.kind === 'jam').length;
+  const bets = word.match(/^(\d)BET$/);
+  if (bets) return raises >= bets[1] - 1;
+  if (['OPEN', 'RFI', 'RAISE', 'ISO', 'ISOLATE'].includes(word)) return raises > 0;
+  if (['LIMP', 'COMPLETE'].includes(word)) return line.some(s => s.label === 'Limp');
+  const kind = { FLAT: 'call', ALLIN: 'jam', SHOVE: 'jam' }[word] || word.toLowerCase();
+  return word === 'RANGE' || line.some(s => s.kind === kind);
+}
+
+/** The folders before the line name the game (50bb and 100bb must never supply
+ *  each other's ranges). Folders that only sort the files ("BTN", "vs_3bet")
+ *  are left out. One that names an action or a seat the line has not is a part
+ *  of the play we could not read. Without it a 3-bet would pass for an open,
+ *  so then there is no answer. */
+function gameOf(folders, tokens, line) {
+  const actor = line.at(-1).pos, game = [];
+  for (const [i, folder] of folders.entries()) {
+    let sorts = tokens[i].length > 0;
+    if (NAMES_SEAT.test(folder) && !isSeat(tokens[i][0])) return null; // "UTGmin"
+    for (const [k, word] of tokens[i].entries()) {
+      const next = tokens[i][k + 1] ?? '';
+      if (word === 'VS' || word === 'VS.') continue;
+      if (isActionWord(word) && !SIZE_WORD.test(word)) {
+        if (!happened(word, line)) return null;
+      } else if (isSeat(word) && (word !== 'B' || isActionWord(next))) {
+        if (next.match(SIZE_WORD)?.[1] >= 20) sorts = false; // a stack: "CO_100bb"
+        else if (seat(word) !== actor || isActionWord(next)) return null;
+      } else sorts = false;
+    }
+    if (!sorts) game.push(folder);
+  }
+  return game.join('/');
+}
+
+/** Every turn from the first seat to the one that acts, or null for a line
+ *  that cannot happen. Insert intervening folds in the key, so we can follow
+ *  a line past any seats with no chart. */
+function walkLine(tokens) {
+  // "UTG/2.5bb/BTN/Call/UTG_range": the hands UTG has once the betting is
+  // over, which are those of UTG's own last action.
+  const whose = tokens.at(-1) === 'RANGE' ? seat(tokens.at(-2)) : null;
+  if (whose) tokens = tokens.slice(0, -2);
   const queue = [...SEATS], live = new Set(SEATS), line = [];
-  let raises = 0, limps = 0, allIn = false, prefix = JSON.stringify(group);
-  function step(pos, kind) {
+  let raises = 0, limps = 0, allIn = false, prefix = '';
+  function step(pos, kind, size = '') {
     queue.shift();
-    const key = `${prefix}/${pos}`;
-    line.push({ pos, kind, key, label: actionLabel(kind, raises, limps), rest: pos === 'BB' && !raises ? 'check' : 'fold' });
-    prefix = `${key}.${kind}`;
+    const key = `${prefix}/${pos}`, move = kind + size;
+    line.push({ pos, kind, move, key, label: actionLabel(kind, raises, limps, size), rest: pos === 'BB' && !raises ? 'check' : 'fold' });
+    prefix = `${key}.${move}`;
     if (kind === 'fold') live.delete(pos);
     if (kind === 'call' && !raises) limps++;
     if (kind === 'raise' || kind === 'jam') {
@@ -109,13 +171,11 @@ export function pioLine(path) {
     while (queue[0] !== pos) step(queue[0], 'fold');
     const kind = play(word, raises, limps, pos === 'BB' && !raises);
     if (!kind || live.size < 2 || (allIn && (kind === 'raise' || (kind === 'jam' && live.size <= 2)))) return null;
-    step(pos, kind);
+    const [, amount, unit] = (kind === 'raise' && word.match(SIZE_WORD)) || [];
+    step(pos, kind, amount ? `${+amount}${unit === 'BB' ? ' bb' : unit.toLowerCase()}` : '');
   }
-  const last = line.pop();
-  if (!last) return null;
-  const before = line.filter(s => s.kind !== 'fold').map(s => `${s.pos} ${s.label.toLowerCase()}`);
-  const label = [group, ...before, last.pos].filter(Boolean).join(' · ');
-  return { ...last, action: last.label, label, line };
+  while (whose && line.length && line.at(-1).pos !== whose) line.pop();
+  return line.length ? line : null;
 }
 
 const full = new Float32Array(COMBOS).fill(1);
@@ -136,19 +196,21 @@ function chartOf(files, arriving) {
   const { pos, label, rest } = files[0];
   const rows = new Map();
   for (const file of files) {
-    const other = rows.get(file.kind);
-    if (!other) rows.set(file.kind, file);
-    else if (same(file.weights, other.weights)) file.reason = `Same range as ${other.path}.`;
-    else throw new Error(`Two different ranges for ${pos}’s ${file.action.toLowerCase()}.`);
+    const other = rows.get(file.move);
+    if (!other) rows.set(file.move, file);
+    else if (same(file.weights, other.weights)) {
+      file.repeat = true;
+      file.reason = `Same range as ${other.path}.`;
+    } else throw new Error(`Two different ranges for ${pos}’s ${file.action.toLowerCase()}.`);
   }
   const listed = new Float64Array(COMBOS);
   for (const { weights } of rows.values()) {
     for (let i = 0; i < COMBOS; i++) listed[i] += weights[i];
   }
-  // Range exports round each action (and parent range) to 3-6 decimals (up to
-  // 0.0005 per file). Allow that rounding on hands that reached this spot, but
+  // Range exports round each action (and parent range) to 2-6 decimals (up to
+  // 0.005 per file). Allow that rounding on hands that reached this spot, but
   // never allow a hand that the seat folded earlier (arriving[i] === 0).
-  const slack = 0.0005 * (rows.size + (arriving && arriving !== full ? 1 : 0)) + 1e-5;
+  const slack = 0.005 * (rows.size + (arriving && arriving !== full ? 1 : 0)) + 1e-5;
   const excess = listed.findIndex((w, i) => {
     const avail = arriving?.[i] ?? 1;
     return w > (avail === 0 ? 0 : avail + slack);
@@ -159,7 +221,7 @@ function chartOf(files, arriving) {
   // its earlier file is missing. An explicit, partial fold file is similar.
   const partial = !arriving || (rows.has(rest) && arriving.some((w, i) => w > 0 && listed[i] < w - slack));
   const scaled = new Map();
-  for (const [kind, row] of rows) scaled.set(kind, { kind, action: row.action, weights: Float32Array.from(row.weights) });
+  for (const [move, row] of rows) scaled.set(move, { kind: row.kind, move, action: row.action, weights: Float32Array.from(row.weights) });
   // Renormalize combos whose rounded action weights slightly exceed the
   // arriving reach so per-hand action shares never sum past 100%.
   for (let i = 0; i < COMBOS; i++) {
@@ -171,7 +233,7 @@ function chartOf(files, arriving) {
     }
   }
   if (arriving && !rows.has(rest)) {
-    scaled.set(rest, { kind: rest, action: rest === 'fold' ? 'Fold' : 'Check',
+    scaled.set(rest, { kind: rest, move: rest, action: rest === 'fold' ? 'Fold' : 'Check',
       weights: arriving.map((w, i) => Math.max(0, w - listed[i])) });
   } else if (arriving && !partial) {
     const restRow = scaled.get(rest);
@@ -183,10 +245,10 @@ function chartOf(files, arriving) {
   const count = sum(weights);
   const reach = hands.map(indices => total(weights, indices) / indices.length);
   const actions = [], strategy = [];
-  for (const kind of ORDER) {
-    const row = scaled.get(kind);
-    if (!row) continue;
-    actions.push({ kind, label: row.action, freq: sum(row.weights) / count, weights: row.weights });
+  const sized = row => parseFloat(row.move.replace(row.kind, '')) || 0;
+  for (const row of [...scaled.values()].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || sized(a) - sized(b))) {
+    const { kind, move } = row;
+    actions.push({ kind, move, label: row.action, freq: sum(row.weights) / count, weights: row.weights });
     hands.forEach((indices, h) => strategy.push(reach[h] ? total(row.weights, indices) / (reach[h] * indices.length) : 0));
   }
   return { kind: 'action', actor_pos: pos, label, actions, reach, strategy, weights, partial };
@@ -211,7 +273,7 @@ function chartsOf(files) {
       const earlier = byKey.get(s.key);
       if (!earlier && s.kind === 'fold') continue;
       parent = earlier;
-      action = earlier?.actions.find(a => a.kind === s.kind);
+      action = earlier?.actions.find(a => a.move === s.move);
       if (s.pos === pos) arriving = action?.weights;
     }
     try {
@@ -251,8 +313,8 @@ export function pioView(charts, root, path) {
 
 // Bound the whole selection before reading a file or asking the server.
 // Even a range listing every combo separately fits easily in 128 KB.
-const FILES = 1000, SIZE = 128 * 1024, TOTAL = 8 * 1024 * 1024;
-const tooMany = 'More than 1,000 files. Pick a smaller folder of ranges.';
+const FILES = 5000, SIZE = 128 * 1024, TOTAL = 8 * 1024 * 1024;
+const tooMany = 'More than 5,000 files. Pick a smaller folder of ranges.';
 
 /** A dropped directory may come in batches of 100. Read until the empty
  *  batch, limiting the walk itself, not just the files we end up using. */
@@ -266,7 +328,7 @@ export async function droppedRanges(transfer, signal) {
   let visited = 0;
   async function visit(entry) {
     signal?.throwIfAborted();
-    if (++visited > 3000 || entry.fullPath.length > 1024) throw new Error('Pick a smaller folder with fewer subfolders.');
+    if (++visited > 15000 || entry.fullPath.length > 1024) throw new Error('Pick a smaller folder with fewer subfolders.');
     if (entry.isFile) {
       if (files.length >= FILES) throw new Error(tooMany);
       const file = await new Promise((ok, fail) => entry.file(ok, fail)).catch(() => null);
@@ -302,7 +364,8 @@ export async function readPioRanges(picked, parseRange, { signal, progress } = {
   let bytes = 0;
   for (const row of files) {
     const { path, file } = row;
-    if (!/\.(txt|rng)$/i.test(path) || /(^|\/)\./.test(path)) row.reason = 'Not a range file.';
+    if (/\.rng$/i.test(path)) row.reason = 'A MonkerSolver file. GTOpen reads .txt ranges.';
+    else if (!/\.txt$/i.test(path) || /(^|\/)\./.test(path)) row.reason = 'Not a range file.';
     else if (!file) row.reason = 'Could not read this file.';
     else if (!file.size) row.reason = 'Empty file.';
     else if (file.size > SIZE) row.reason = 'Larger than 128 KB.';
@@ -340,10 +403,10 @@ export async function readPioRanges(picked, parseRange, { signal, progress } = {
     }
   }
   const charts = chartsOf(files);
-  const accepted = [], skipped = [];
-  for (const { path, reason, label, action, weights, partial } of files) {
-    if (reason) skipped.push({ path, reason });
+  const accepted = [], repeats = [], skipped = [];
+  for (const { path, reason, repeat, label, action, weights, partial } of files) {
+    if (reason) (repeat ? repeats : skipped).push({ path, reason });
     else accepted.push({ path, label: `${label} ${action.toLowerCase()}`, combos: sum(weights), partial });
   }
-  return { name: folder || 'PioSOLVER ranges', charts, accepted, skipped };
+  return { name: folder || 'PioSOLVER ranges', charts, accepted, repeats, skipped };
 }

@@ -10,14 +10,14 @@ export function pioFolder({ parseRange, apply }) {
   dialog.setAttribute('aria-labelledby', 'pio-folder-title');
   dialog.innerHTML = `
     <h2 id="pio-folder-title">Open a PioSOLVER range folder</h2>
-    <p>Choose a folder or drop it here. Give each action a .txt or .rng file, like <b>BTN/Open.txt</b> and <b>BB_vs_BTN_call.txt</b>.</p>
+    <p>Choose a folder or drop it here. Each action has its own .txt file, named by the line of play, like <b>BB_vs_BTN_call.txt</b> or <b>BTN_2.5bb_BB_Call.txt</b>.</p>
     <div role="status"></div>
     <div class="pio-files"></div>
     <p class="bs-error" role="alert" hidden></p>
     <div class="btn-row">
-      <button type="button" class="btn ghost" data-pio="file" autofocus>CHOOSE FOLDER…</button>
-      <button type="button" class="btn ghost" data-pio="cancel">CANCEL</button>
-      <button type="button" class="btn primary" data-pio="open" disabled>OPEN RANGES</button>
+      <button type="button" class="btn ghost" data-pio="file" autofocus data-tip="Pick the folder that holds your range files. Folders inside it are read too.">CHOOSE FOLDER…</button>
+      <button type="button" class="btn ghost" data-pio="cancel" data-tip="Closes this window. The charts you had open stay.">CANCEL</button>
+      <button type="button" class="btn primary" data-pio="open" disabled data-tip="Shows these ranges in the Preflop Lab. Your solve stays as it is, and you can switch back to it at any time.">OPEN RANGES</button>
     </div>
     <input type="file" webkitdirectory multiple hidden>`;
   document.body.appendChild(dialog);
@@ -71,9 +71,10 @@ export function pioFolder({ parseRange, apply }) {
       const picked = drop ? await droppedRanges(drop, signal) : files;
       const result = await readPioRanges(picked, parseRange, { signal, progress });
       if (signal.aborted || !dialog.open) return;
-      const { name, charts, accepted, skipped } = result;
-      status.textContent = `${name} · ${count(accepted.length, 'range')} at ${count(charts.length, 'decision')} · ${skipped.length} skipped`;
+      const { name, charts, accepted, repeats, skipped } = result;
+      status.textContent = `${name} · ${count(accepted.length, 'range')} at ${count(charts.length, 'decision')}${repeats.length ? ` · ${count(repeats.length, 'repeat')}` : ''} · ${skipped.length} skipped`;
       list('Ranges found', accepted, true);
+      list('Files that repeat a range', repeats, false);
       list('Files skipped and why', skipped, !accepted.length);
       if (!charts.length) throw new Error('No ranges to open. Check the file names and the hands in each file.');
       const note = document.createElement('p');
