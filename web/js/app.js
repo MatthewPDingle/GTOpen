@@ -1884,8 +1884,9 @@ async function saveSolve() {
   const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
   if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
   const spot = state.builtFingerprint;
+  const noRivers = Boolean($('save-no-rivers')?.checked);
   try {
-    await whileBusy($('btn-save'), 'saving…', () => api.save(name));
+    await whileBusy($('btn-save'), 'saving…', () => api.save(name, { noRivers }));
     clearError();
     // (another spot can be built and solved before a big one is written)
     if (state.builtFingerprint === spot) state.saved = true;

@@ -349,6 +349,13 @@ b { font-weight: inherit; }
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
   letter-spacing: .16em; text-transform: uppercase; color: var(--ink-faint);
 }
+.solve-saves h3 .save-small-opt {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: auto;
+  font-family: var(--font-ui, inherit); font-size: 11px; font-weight: 600;
+  letter-spacing: .04em; text-transform: none; color: var(--ink-dim);
+  cursor: pointer; user-select: none;
+}
+.solve-saves h3 .save-small-opt input { margin: 0; accent-color: var(--accent, currentColor); cursor: pointer; }
 .solve-saves .btn-row { flex-wrap: nowrap; }
 .solve-saves .btn-row input, .solve-saves .btn-row select { flex: 1; min-width: 0; }
 .solve-saves .btn-row .btn { min-width: 58px; }

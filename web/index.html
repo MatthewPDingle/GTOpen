@@ -244,7 +244,7 @@
             <canvas id="convergence-chart" width="900" height="320" tabindex="0" data-tip="Exploitability over iterations on a log scale. The dashed line is your target — when the curve crosses it, the solve stops."></canvas>
           </div>
           <div class="solve-saves">
-            <h3>Saved solves <button type="button" class="info-dot" aria-label="Saving and loading" data-tip="Writes the full solution to ./saves/. Loading replaces the spot that is loaded now. The list holds 2-player and 3-player solves.">?</button></h3>
+            <h3>Saved solves <button type="button" class="info-dot" aria-label="Saving and loading" data-tip="Writes the solution to ./saves/. Loading replaces the spot that is loaded now. The list holds 2-player and 3-player solves.">?</button><label class="save-small-opt" data-tip="Leaves out river strategies (10–20× smaller file). Flop &amp; turn EVs stay exact; individual rivers solve on demand in milliseconds when opened in Browse (2-player solves)."><input type="checkbox" id="save-no-rivers"> small save</label></h3>
             <div class="btn-row">
               <input type="text" id="save-name" placeholder="save name…">
               <button id="btn-save" class="btn">save</button>

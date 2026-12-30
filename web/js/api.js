@@ -301,7 +301,7 @@ export const api = {
   handRunouts: (path, player, hand) => req('POST', '/api/hand_runouts', { path, player, hand }),
   parseRange: text => req('POST', '/api/range/parse', { text }),
   presets: () => req('GET', '/api/presets'),
-  save: name => req('POST', postflop('save'), { name }),
+  save: (name, opts = {}) => req('POST', postflop('save'), opts.noRivers && spotPlayers() === 2 ? { name, no_rivers: true } : { name }),
   /** Load a saved solve; `n` is how many players it has (from `saves`). */
   async load(name, n = 2) {
     const out = await req('POST', postflop('load', n), { name });
