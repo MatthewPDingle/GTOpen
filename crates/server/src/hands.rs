@@ -1282,7 +1282,7 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
         return Err(JobErr::Stopped);
     }
     let cap_mb = check.cap_mb;
-    let policy = batch_storage_policy();
+    let policy = storage_policy();
     let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
     let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;

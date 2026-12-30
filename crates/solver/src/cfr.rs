@@ -257,6 +257,16 @@ impl Default for RunOptions {
     }
 }
 
+/// A new array of player `p`: regrets or predictions (`signed`), or sums.
+fn new_store(spot: &Spot, storage: Storage, p: usize, signed: bool) -> Store {
+    let len = spot.tree.data_size[p];
+    match storage {
+        Storage::F32 => Store::f32(len),
+        Storage::Compressed if signed => Store::i16(len, spot.tree.nodes.len()),
+        Storage::Compressed => Store::u16(len, spot.tree.nodes.len()),
+    }
+}
+
 impl Solver {
     /// One externally reached continuation sweep for an integrated research game.
     /// Returns unnormalized counterfactual values BEFORE this player's updates.
@@ -306,21 +316,12 @@ impl Solver {
     }
 
     pub fn with_storage(spot: Arc<Spot>, storage: Storage) -> Solver {
-        let num_nodes = spot.tree.nodes.len();
-        let ds = spot.tree.data_size;
-        let signed = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, num_nodes),
-        };
-        let unsigned = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::u16(len, num_nodes),
-        };
+        let new = |p, signed| new_store(&spot, storage, p, signed);
         Solver {
+            regrets: [new(0, true), new(1, true)],
+            strat: [new(0, false), new(1, false)],
             spot,
             storage,
-            regrets: [signed(ds[0]), signed(ds[1])],
-            strat: [unsigned(ds[0]), unsigned(ds[1])],
             preds: None,
             iteration: 0,
             algo: Algorithm::Dcfr,
@@ -478,13 +479,45 @@ impl Solver {
         if self.preds.is_some() {
             return;
         }
-        let num_nodes = self.spot.tree.nodes.len();
-        let ds = self.spot.tree.data_size;
-        let mk = |len: u64| match self.storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, num_nodes),
+        let new = |p| new_store(&self.spot, self.storage, p, true);
+        self.preds = Some(Box::new([new(0), new(1)]));
+    }
+
+    /// Goes on from here with its numbers kept in `storage`, with all it has
+    /// learned (16 bits round it). One array after the other: only one is there
+    /// twice at a time.
+    pub fn keep_in(&mut self, storage: Storage) {
+        if storage == self.storage {
+            return;
+        }
+        let spot = self.spot.clone();
+        let change = |store: &mut Store, p: usize, signed: bool| {
+            let new = new_store(&spot, storage, p, signed);
+            let nodes = spot.tree.nodes.par_iter().enumerate();
+            let blocks = nodes
+                .filter(|(_, n)| n.has_data() && n.player as usize == p)
+                .map(|(i, n)| {
+                    let len = n.num_children as usize * spot.hands[p].len();
+                    (i as u32, n.data_offset, len)
+                });
+            new.take_over(store, blocks);
+            *store = new;
         };
-        self.preds = Some(Box::new([mk(ds[0]), mk(ds[1])]));
+        for p in 0..2 {
+            change(&mut self.regrets[p], p, true);
+            change(&mut self.strat[p], p, false);
+            if let Some(preds) = &mut self.preds {
+                change(&mut preds[p], p, true);
+            }
+        }
+        if let Some(free) = self.free_arenas.as_deref_mut() {
+            change(&mut free.regrets, free.villain, true);
+            change(&mut free.strat, free.villain, false);
+            if let Some(preds) = &mut free.preds {
+                change(preds, free.villain, true);
+            }
+        }
+        self.storage = storage;
     }
 
     pub fn iterate(&mut self) {

@@ -146,7 +146,7 @@ async fn a_model_is_reapplied_to_each_menu_and_the_parent_is_read_only() {
     }
     let root = ok(&app, "/api/node", json!({"path":[]})).await;
     let req = |menus: Value| json!({"path":[],"solve":root["solve"],"menus":menus});
-    if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+    if crate::storage_policy() == crate::StoragePolicy::Auto {
         let b = Arc::new(browse_lock(&solver).branch_at(&[]).unwrap());
         let sizes = parse_sizes("25 50").unwrap();
         let spot = b.spot(Some(&sizes), None).unwrap();
@@ -194,7 +194,7 @@ async fn a_model_is_reapplied_to_each_menu_and_the_parent_is_read_only() {
         assert!(label(slot).ends_with(target), "{}", label(slot));
         assert_eq!(label(3 - slot), "manual");
         assert_eq!(r.solver.trust(), Some(0.65));
-        if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+        if crate::storage_policy() == crate::StoragePolicy::Auto {
             assert_eq!(r.solver.storage, Storage::F32);
         }
     }
@@ -341,7 +341,7 @@ async fn three_player_models_are_put_on_each_menu_and_answered() {
             let to = [PathStep::Action { index: 1 }];
             let at = solver::multiway::query::walk(&r.solver, &to).unwrap().0;
             told.push(r.solver.lock_labels[&at].clone());
-            if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+            if crate::storage_policy() == crate::StoragePolicy::Auto {
                 assert_eq!(r.solver.storage, Storage::F32);
             }
         }
@@ -391,7 +391,7 @@ async fn three_player_models_cost_what_they_are_used_for() {
     let decision = Decision::Three(with.clone());
     assert_eq!(decision.about(), (0, 30.0, true));
     let built = |room: f64| build(&decision, Some(&sizes), room);
-    if crate::batch_storage_policy() == crate::StoragePolicy::Auto {
+    if crate::storage_policy() == crate::StoragePolicy::Auto {
         for (room, storage) in [
             (tight, Storage::Compressed),
             (wide - 1e-6, Storage::Compressed),

@@ -6,6 +6,7 @@ use solver::{
     cards::*,
     evaluator::evaluate7,
     game::Dealt,
+    query::PostflopStats,
     tree::{parse_sizes, StreetSizing, TreeConfig},
     Algorithm, LockMode, Solver, Spot, SpotConfig, Storage,
 };
@@ -855,6 +856,46 @@ fn save_load_roundtrip_compressed() {
         "compressed->f32 load changed exploitability: {e_before} vs {e_f32}"
     );
     std::fs::remove_file(path).ok();
+}
+
+/// A solve goes on in full numbers, and back in 16 bits, with all it has learned:
+/// with "trust the read" and PCFR+ that is every array there is.
+#[test]
+fn a_solve_goes_on_in_other_numbers() {
+    let spot = Arc::new(Spot::new(small_flop_config()).unwrap());
+    let mut s = Solver::with_storage(spot.clone(), Storage::Compressed);
+    s.algo = Algorithm::PcfrPlus;
+    (0..20).for_each(|_| s.iterate());
+    let nit: PostflopStats = serde_json::from_value(serde_json::json!({
+        "cbet": [70, 60, 50], "fold_to_bet": [60, 60, 60], "raise_bet": 5, "donk": 5
+    }))
+    .unwrap();
+    s.lock_profile(1, &nit, Some(1)).unwrap();
+    s.set_trust(Some(0.5)).unwrap();
+    (0..5).for_each(|_| s.iterate());
+    let save = |s: &mut Solver| {
+        let path = std::env::temp_dir().join("gto_test_other_numbers.bin");
+        s.save(path.to_str().unwrap()).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).ok();
+        bytes
+    };
+    let (small, saved) = (s.arena_bytes(), save(&mut s));
+    s.keep_in(Storage::F32);
+    // three arrays each, and three more of the free villain's
+    let entries = spot.tree.data_size[0] + 2 * spot.tree.data_size[1];
+    assert_eq!(
+        (s.storage, s.arena_bytes()),
+        (Storage::F32, entries * 3 * 4)
+    );
+    assert!(saved == save(&mut s));
+    s.keep_in(Storage::Compressed);
+    assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
+    assert!(saved == save(&mut s));
+    s.keep_in(Storage::F32);
+    let before = s.exploitability();
+    (0..50).for_each(|_| s.iterate());
+    assert!(s.exploitability() < before);
 }
 
 /// Save/load roundtrip preserves the solution.
