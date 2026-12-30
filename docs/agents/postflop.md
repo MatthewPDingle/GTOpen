@@ -443,10 +443,10 @@ is not yet supported (`MwSolver::branch_at` refuses it clearly).
   With two players it was up to 10% of the pot, and it moved with how closely
   the spot was solved before; in 32 bits it stays put.
   So a solve is kept in 32 bits where they fit, on a card and on the processor
-  (three players: `has_room`, `MwSolver::keep_in_full`; two: `solve_in_full`,
-  `Solver::keep_in`; no slower than 16 bits). It has to be the solve the model is
-  put on: 32 bits after that change nothing. A small save keeps enough of it,
-  whatever it is opened in.
+  (`keep_in` of both solvers; `has_room` says so for three players,
+  `solve_in_full` for two; no slower than 16 bits). It has to be the solve the
+  model is put on: 32 bits after that change nothing. A small save keeps enough
+  of it, whatever it is opened in.
 - To check a model's values, compare with a solve in 32 bits (`Storage::F32`,
   or a card): `SOLVER_MEM_MB` too small for them gives the 16-bit answer.
 - Saves: see [Saves](#saves). The locks of a full one go in the header, which may

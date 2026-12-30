@@ -3465,7 +3465,8 @@ impl MwGpuSolver {
         if self.twins.is_some() || self.folded.is_some() || !s.locks.is_empty() {
             s.mark_sym_dirty();
         }
-        s.store_in(self.storage);
+        // (not emptied: were this copy to break off, all it has learned would go)
+        s.keep_in(self.storage);
         let ds = self.spot.tree.data_size;
         let nn = self.spot.tree.nodes.len();
         let st = &self.stream;
@@ -4907,6 +4908,44 @@ mod tests {
                 let here = place(&host);
                 assert_eq!(*before.get_or_insert(here), here, "{label}: new arenas");
             }
+        }
+    }
+
+    /// The first copy after an opened save is solved further breaks off, with the
+    /// card's numbers kept otherwise than the save's: what the save had learned
+    /// is still there. Emptied, it would be off by a third of the pot.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn a_copy_that_breaks_off_keeps_what_was_learned() {
+        let sp = spot("Ks9s4c7s2d", [60.0; 3], "50", "a", 0.0);
+        let off = |s: &mut MwSolver| {
+            s.ensure_symmetric();
+            s.progress(0.0).exploit_pct_pot
+        };
+        for (held, storage) in [
+            (Storage::Compressed, Storage::F32),
+            (Storage::F32, Storage::Compressed),
+        ] {
+            let mut host = MwSolver::new(sp.clone(), held);
+            (0..200).for_each(|_| host.iterate());
+            let before = off(&mut host);
+            let mut g = MwGpuSolver::from_solver_with(&host, &opts(storage, None)).unwrap();
+            (0..20).for_each(|_| g.iterate().unwrap());
+            // nothing there to copy for the second player's averages
+            match &mut g.bufs.arenas {
+                DevArenas::F32 { str, .. } => str[1] = g.stream.alloc_zeros(1).unwrap(),
+                DevArenas::Q { str, .. } => str[1] = g.stream.alloc_zeros(1).unwrap(),
+            }
+            let copy = std::panic::AssertUnwindSafe(|| g.sync_to_cpu(&mut host));
+            let broken = std::panic::catch_unwind(copy);
+            assert!(!matches!(broken, Ok(Ok(()))), "the copy went through");
+            assert_eq!((host.storage, host.iteration), (storage, 200));
+            let after = off(&mut host);
+            println!("{held:?} to {storage:?}: {before:.3}% of the pot, {after:.3}% after");
+            assert!(
+                after < 2.0 * before + 0.01,
+                "{before}% before, {after}% after"
+            );
         }
     }
 
