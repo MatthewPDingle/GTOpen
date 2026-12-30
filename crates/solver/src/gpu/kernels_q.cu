@@ -9,7 +9,19 @@
 //  - Reaches: square-root scaled u16, reach = (q / 65535)^2 in [0, 1].
 //
 // copy_root, down_chance, up_fold, up_show and rnr_mix are the kernels of the
-// same name in kernels.cu with such reaches: keep them in step.
+// same name in kernels.cu with such reaches: keep what they compute in step.
+//
+// A node has one block of BLOCK threads, and mostly hand i is thread i % BLOCK's.
+// That is little work and much waiting for the card's memory. So:
+//  - What no earlier read decides is asked for together, before the first use:
+//    all about the node, several hands' numbers, the tables of the next step.
+//  - Warps without a hand (narrow ranges) leave early and make room for the next
+//    block: whole ones only, so that no shuffle finds a part of a warp (IDLE).
+//  - A thread keeps few registers, so that more blocks run at once: hence
+//    `#pragma unroll 1` on the loops over hands, and BLOCKS_AT_ONCE.
+//  - The order of a sum and the products that are fused (FUSED) decide its last
+//    bits. Keep them, and a solve stays reproducible: tests/gpu_kernels_q_parity.rs
+//    checks every storage mode, menu size, range width, lock, rake, and prize case.
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
@@ -20,6 +32,60 @@ typedef unsigned short u16;
 #define FIT_STRIDE 48
 #define FIT_NA 8
 #define SENTINEL 0xFFFFFFFFu
+#define BLOCK 128 // as in mod.rs
+
+#if defined(__CUDACC_RTC__) || defined(__NVCC__) // NVIDIA's compiler
+// So few registers for a thread that n blocks run at once on a multiprocessor
+// (8 before Blackwell: Turing takes no more, and Ampere/Ada spill heavily at 12).
+#if __CUDA_ARCH__ >= 1200
+#define BLOCKS_AT_ONCE(n) __launch_bounds__(BLOCK, n)
+#else
+#define BLOCKS_AT_ONCE(n) __launch_bounds__(BLOCK, (n) > 8 ? 8 : (n))
+#endif
+#if __CUDA_ARCH__ >= 700
+// The block's first n threads wait for each other (n: whole warps). The others
+// do not count: they need not come, they may have left (MAY_LEAVE). A kernel
+// they leave early has no other barrier. (NVIDIA's PTX manual: "barrier".)
+#define SYNC(n) asm volatile("barrier.sync 0, %0;" : : "r"(n) : "memory")
+#define MAY_LEAVE 1
+#endif
+// a * b + c, rounded once, and a + b with nothing fused into it, not even a
+// product that b was. Left alone, a compiler fuses what it likes, and something
+// else after the next change of the text.
+#define FUSED(a, b, c) fmaf(a, b, c)
+#define PLAIN_SUM(a, b) __fadd_rn(a, b)
+// Memory to bring near (L2). Nothing waits for it, no result depends on it.
+#define ASK_FOR(at) asm volatile("prefetch.global.L2 [%0];" : : "l"(at))
+#else // AMD's
+#define BLOCKS_AT_ONCE(n)
+#define FUSED(a, b, c) __builtin_fmaf(a, b, c)
+__device__ __forceinline__ float PLAIN_SUM(float a, float b)
+{
+#pragma clang fp contract(off)
+    return a + b;
+}
+#define ASK_FOR(at) ((void)(at))
+#endif
+#ifndef SYNC // AMD's cards, and NVIDIA's up to GTX 10: all threads come to each barrier
+#define SYNC(n) __syncthreads()
+#define MAY_LEAVE 0
+#endif
+
+// This thread's whole warp has none of nh hands. It may leave where no barrier
+// follows, and before a SYNC that does not count it, given MAY_LEAVE.
+#define IDLE(nh) ((int)(threadIdx.x & ~31u) >= (nh))
+
+// Four words that travel in one read or write (16-byte aligned).
+struct __attribute__((aligned(16))) F4 { float x, y, z, w; };
+struct __attribute__((aligned(16))) U4 { u32 x, y, z, w; };
+
+// f<NA>(...) for a node with na actions: 2, 3 and 4 have code of their own, any
+// other number shares one (NA = 0).
+#define BY_MENU(na, f, ...) do { \
+    if ((na) == 2) f<2>(__VA_ARGS__); \
+    else if ((na) == 3) f<3>(__VA_ARGS__); \
+    else if ((na) == 4) f<4>(__VA_ARGS__); \
+    else f<0>(__VA_ARGS__); } while (0)
 
 __device__ __forceinline__ float rounding_uniform(u64 seed)
 {
@@ -41,36 +107,25 @@ __device__ __forceinline__ u32 hash32(u32 x)
     return x;
 }
 
-__device__ __forceinline__ float round_unbiased(float value, float uniform)
-{
-    float fl = floorf(value);
-    return fl + (uniform < (value - fl) ? 1.0f : 0.0f);
-}
-
+// v in steps of max_v / 32767 (k = 32767 / max_v), one more where the threshold
+// is below what is left over. max_v is the largest of the node, above 0. What
+// is not a number becomes 0. No branches: a warp's hands would part at them.
 __device__ __forceinline__ short quant_i16_elem(float v, float max_v, float k, float uniform)
 {
-    if (v == 0.f || isnan(v)) return 0;
-    if (v == max_v) return 32767;
-    if (v == -max_v) return -32767;
-    float s = v * k;
-    if (s >= 32767.0f) return 32767;
-    if (s <= -32767.0f) return -32767;
-    int q = (int)round_unbiased(s, uniform);
-    if (q > 32767) q = 32767;
-    if (q < -32767) q = -32767;
-    return (short)q;
+    float s = fminf(fmaxf(v * k, -32767.0f), 32767.0f);
+    float fl = floorf(s);
+    int q = (int)fl + (uniform < s - fl ? 1 : 0);
+    if (fabsf(v) == max_v) q = v > 0.f ? 32767 : -32767;
+    return (short)(fabsf(v) > 0.f ? q : 0);
 }
 
 __device__ __forceinline__ unsigned short quant_u16_elem(float v, float max_v, float k, float uniform)
 {
-    if (v <= 0.f || isnan(v)) return 0;
-    if (v == max_v) return 65535;
-    float s = v * k;
-    if (s >= 65535.0f) return 65535;
-    int q = (int)round_unbiased(s, uniform);
-    if (q > 65535) q = 65535;
-    if (q < 0) q = 0;
-    return (unsigned short)q;
+    float s = fminf(fmaxf(v * k, 0.0f), 65535.0f);
+    float fl = floorf(s);
+    int q = (int)fl + (uniform < s - fl ? 1 : 0);
+    if (v == max_v) q = 65535;
+    return (unsigned short)(v > 0.f ? q : 0);
 }
 
 __device__ __forceinline__ float decode_i8_sqrt(i8 q, float max_v)
@@ -84,12 +139,12 @@ __device__ __forceinline__ i8 quant_i8_sqrt_unbiased(float v, float max_v, float
     if (v == 0.f || isnan(v) || !(max_v > 0.f)) return 0;
     float av = fabsf(v);
     if (av >= max_v) return v > 0.f ? 127 : -127;
-    float y = av * scale_sq;
+    float y = isfinite(scale_sq) ? av * scale_sq : (av / max_v) * 16129.0f;
     int k = (int)__fsqrt_rn(y);
     int k2 = k * k;
     if ((float)k2 > y) { k--; k2 = k * k; }
     if (k >= 127) return v > 0.f ? 127 : -127;
-    int q = k + (fmaf(u, (float)(2 * k + 1), (float)k2) < y ? 1 : 0);
+    int q = k + (FUSED(u, (float)(2 * k + 1), (float)k2) < y ? 1 : 0);
     return (i8)(v > 0.f ? q : -q);
 }
 
@@ -103,12 +158,12 @@ __device__ __forceinline__ u8 quant_u8_sqrt_unbiased(float v, float max_v, float
 {
     if (v <= 0.f || isnan(v) || !(max_v > 0.f)) return 0u;
     if (v >= max_v) return 255u;
-    float y = v * scale_sq;
+    float y = isfinite(scale_sq) ? v * scale_sq : (v / max_v) * 65025.0f;
     int k = (int)__fsqrt_rn(y);
     int k2 = k * k;
     if ((float)k2 > y) { k--; k2 = k * k; }
     if (k >= 255) return 255u;
-    int q = k + (fmaf(u, (float)(2 * k + 1), (float)k2) < y ? 1 : 0);
+    int q = k + (FUSED(u, (float)(2 * k + 1), (float)k2) < y ? 1 : 0);
     return (u8)q;
 }
 
@@ -132,140 +187,196 @@ __device__ __forceinline__ float load_reach(const u16* buf, u64 idx)
     return decode_reach_u16(buf[idx]);
 }
 
-__device__ __forceinline__ void store_reach(u16* buf, u64 idx, float v)
-{
-    buf[idx] = encode_reach_u16(v);
-}
+// What a number weighs in the strategy: a regret where it is above zero, a
+// strategy sum as it is, squared where its square root is kept. The scale of
+// the node cancels.
+__device__ __forceinline__ u32 weight(i16 q) { return q > 0 ? (u32)q : 0u; }
+__device__ __forceinline__ u32 weight(u16 q) { return q; }
+__device__ __forceinline__ u32 weight(i8 q) { return q > 0 ? (u32)q * (u32)q : 0u; }
+__device__ __forceinline__ u32 weight(u8 q) { return (u32)q * (u32)q; }
 
-// Two-sync block-wide max reduction for 128-thread blocks (non-NaN >= 0 inputs).
-__device__ __forceinline__ void block_max2_128(
-    float rval, float sval, float* sh_rmax, float* sh_smax, float& rmax_out, float& smax_out)
+// Asks for what the block AHEAD ones behind this one reads first: its node's
+// entry of each of these arrays (a thread of the calling warp for each), and
+// the list of nodes further on. AHEAD has to be more than run at once, 12 to a
+// multiprocessor: 360 on an RTX 5060, 2040 on an RTX 5090. (On an RTX 5060 512
+// to 4096 are alike, with 16384 a round takes 5% longer, with none up to 8%.)
+#define AHEAD 3072
+template<class... A>
+__device__ __forceinline__ void ask_ahead(const u32* __restrict__ nodes, int at, int end, const A*... of_node)
 {
+    const int lane = threadIdx.x & 31, many = sizeof...(A);
+    if (at + AHEAD >= end || lane > many) return;
+    const u32 n = nodes[at + AHEAD];
+    const void* entry[] = {of_node + n...};
+    const void* x = nodes + min(at + AHEAD + 64, end - 1);
     #pragma unroll
-    for (int off = 16; off > 0; off >>= 1) {
-        rval = fmaxf(rval, __shfl_down_sync(0xffffffffu, rval, off));
-        sval = fmaxf(sval, __shfl_down_sync(0xffffffffu, sval, off));
-    }
-    int lane = threadIdx.x & 31;
-    int warp = threadIdx.x >> 5;
-    if (lane == 0) {
-        sh_rmax[warp] = rval;
-        sh_smax[warp] = sval;
-    }
-    __syncthreads();
-    if (warp == 0) {
-        float rv = lane < 4 ? sh_rmax[lane] : 0.f;
-        float sv = lane < 4 ? sh_smax[lane] : 0.f;
-        rv = fmaxf(rv, __shfl_down_sync(0xffffffffu, rv, 2));
-        sv = fmaxf(sv, __shfl_down_sync(0xffffffffu, sv, 2));
-        rv = fmaxf(rv, __shfl_down_sync(0xffffffffu, rv, 1));
-        sv = fmaxf(sv, __shfl_down_sync(0xffffffffu, sv, 1));
-        if (lane == 0) { sh_rmax[0] = rv; sh_smax[0] = sv; }
-    }
-    __syncthreads();
-    rmax_out = sh_rmax[0];
-    smax_out = sh_smax[0];
+    for (int k = 0; k < many; k++) if (lane == k) x = entry[k];
+    ASK_FOR(x);
 }
 
-
-// Down sweep reading i16 regrets (or i8 sqrt river regrets; scale cancels).
+// Where the children of a node have their rows (slot_of: rsrc or cfv_slot): 2 to
+// 4 in registers, up to 8 in shared memory (each warp has its own there, so that
+// no barrier needs the others), more are looked up each time.
 template<int NA>
-__device__ __forceinline__ void down_action_i16_impl(
-    u32 n, int actor, int nh_a,
+struct Slots {
+    u32 own[NA > 0 ? NA : 1];
+    const u32* shared;
+    const u32* slot_of;
+    const u32* child;
+    bool few;
+    __device__ __forceinline__ Slots(int na, const u32* __restrict__ child, const u32* __restrict__ slot_of, u32* shared)
+        : shared(shared), slot_of(slot_of), child(child), few(na <= 8)
+    {
+        if (NA > 0) {
+            #pragma unroll
+            for (int a = 0; a < NA; a++) own[a] = slot_of[child[a]];
+        } else if (few) {
+            const int a = threadIdx.x & 31;
+            if (a < na) shared[a] = slot_of[child[a]];
+            __syncwarp();
+        }
+    }
+    __device__ __forceinline__ u32 operator[](int a) const
+    {
+        return NA > 0 ? own[NA > 0 ? a : 0] : few ? shared[a] : slot_of[child[a]];
+    }
+};
+
+// Down sweep, one action node: each child's reach of the actor is the node's
+// (from) times what the strategy gives the action. rows: what the strategy
+// follows from, regrets or strategy sums, a row per action.
+template<int NA, class Q>
+__device__ __forceinline__ void down_action_free(
+    int many, const Q* __restrict__ rows,
+    const u32* __restrict__ child, const u32* __restrict__ rsrc_a, u32* shared,
+    const u16* from, u16* reach_a, int nh_a)
+{
+    const int na = NA > 0 ? NA : many;
+    constexpr int UNROLL = NA > 0 ? NA : 1;
+    const Slots<NA> slots(na, child, rsrc_a, shared);
+    // A thread takes three hands at a time, so that their numbers are on the way
+    // together, and has asked for the reach of the next three by then.
+    u16 next[3];
+    #pragma unroll
+    for (int h = 0; h < 3; h++) {
+        const int j = threadIdx.x + h * BLOCK;
+        next[h] = j < nh_a ? from[j] : 0;
+    }
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh_a; i += 3 * BLOCK) {
+        u16 here[3];
+        u32 w[3][NA > 0 ? NA : 1], sum[3];
+        #pragma unroll
+        for (int h = 0; h < 3; h++) {
+            const int j = i + (h + 3) * BLOCK;
+            here[h] = next[h];
+            next[h] = j < nh_a ? from[j] : 0;
+            sum[h] = 0;
+        }
+        // A hand that does not get here (reach 0: most of them, once a solve
+        // settles) gets no further, whatever its numbers: they stay unread.
+        #pragma unroll
+        for (int h = 0; h < 3; h++) {
+            #pragma unroll UNROLL
+            for (int a = 0; a < na; a++) {
+                const u32 x = here[h] ? weight(rows[(u64)a * nh_a + i + h * BLOCK]) : 0u;
+                if (NA > 0) w[h][NA > 0 ? a : 0] = x;
+                sum[h] += x;
+            }
+        }
+        #pragma unroll
+        for (int h = 0; h < 3; h++) {
+            const int j = i + h * BLOCK;
+            if (j >= nh_a) break;
+            // (a hand without a weight plays every action alike)
+            const float part = decode_reach_u16(here[h]) / (float)(sum[h] > 0 ? sum[h] : (u32)na);
+            #pragma unroll UNROLL
+            for (int a = 0; a < na; a++) {
+                const u32 x = NA > 0 ? w[h][NA > 0 ? a : 0] : here[h] ? weight(rows[(u64)a * nh_a + j]) : 0u;
+                reach_a[(u64)slots[a] * nh_a + j] = encode_reach_u16(sum[h] > 0 ? (float)x * part : part);
+            }
+        }
+    }
+}
+
+// The same at a locked node: its fixed strategy sig.
+template<int NA>
+__device__ __forceinline__ void down_action_locked(
+    int many, const float* __restrict__ sig,
+    const u32* __restrict__ child, const u32* __restrict__ rsrc_a, u32* shared,
+    const u16* from, u16* reach_a, int nh_a)
+{
+    const int na = NA > 0 ? NA : many;
+    constexpr int UNROLL = NA > 0 ? NA : 1;
+    const Slots<NA> slots(na, child, rsrc_a, shared);
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh_a; i += BLOCK) {
+        const float pr = load_reach(from, i);
+        #pragma unroll UNROLL
+        for (int a = 0; a < na; a++) reach_a[(u64)slots[a] * nh_a + i] = encode_reach_u16(pr * sig[a * nh_a + i]);
+    }
+}
+
+// rows: the players' 16-bit numbers; river: those of the river's own arenas,
+// where it has some, in 8 bits (Q8) or as elsewhere.
+template<class Q16, class Q8>
+__device__ __forceinline__ void down_action(
+    const u32* __restrict__ nodes, int start, int count,
+    const int* __restrict__ node_player,
     const int* __restrict__ node_na,
     const u8* __restrict__ node_street, int river_mode,
     const u64* __restrict__ node_data_off,
     const u32* __restrict__ node_children_start,
     const u32* __restrict__ children,
     const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
-    const short* __restrict__ regrets0, const short* __restrict__ regrets1,
-    const i8* __restrict__ regrets_rv0, const i8* __restrict__ regrets_rv1,
+    const Q16* __restrict__ rows0, const Q16* __restrict__ rows1,
+    const void* __restrict__ river0, const void* __restrict__ river1, bool river8,
     const long long* __restrict__ lock_off,
     const float* __restrict__ lock_sigma,
-    u16* reach0, u16* reach1)
+    u16* reach0, u16* reach1,
+    int nh0, int nh1)
 {
-    const int na = NA == 0 ? node_na[n] : NA;
-    u64 doff = node_data_off[n];
-    u32 cs = node_children_start[n];
-    const short* regs = actor == 0 ? regrets0 : regrets1;
-    u16* reach_a = actor == 0 ? reach0 : reach1;
+    __shared__ u32 slots[BLOCK / 32][8]; // the children's, where there are 5 to 8
+    u32* shared = slots[threadIdx.x >> 5];
+    const int at = start + blockIdx.x;
+    if (blockIdx.x >= (u32)count) return;
+    if (threadIdx.x >= BLOCK - 32)
+        ask_ahead(nodes, at, start + count, node_player, node_na, node_data_off, node_children_start, rsrc0, rsrc1, lock_off);
+    if (IDLE(max(nh0, nh1))) return;
+    const u32 n = nodes[at];
+    const int actor = node_player[n];
+    const int na = node_na[n];
+    const u32* child = children + node_children_start[n];
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const bool river = river_mode != 0 && node_street[n] >= 2;
+    const int nh_a = actor == 0 ? nh0 : nh1;
+    if (nh_a <= 0) return;
     const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
-    u32 src = rsrc_a[n];
-    u64 parent_base = (u64)src * nh_a;
-
-    u32 cslot[NA > 0 ? NA : 1];
-    __shared__ u32 sh_cslot[8];
-    bool small = na <= 8;
-    if (NA > 0) {
-        for (int a = 0; a < NA; a++) {
-            cslot[a] = rsrc_a[children[cs + a]];
-        }
-    } else if (small) {
-        for (int a = threadIdx.x; a < na; a += blockDim.x) {
-            sh_cslot[a] = rsrc_a[children[cs + a]];
-        }
-        __syncthreads();
+    u16* reach_a = actor == 0 ? reach0 : reach1;
+    const u16* from = reach_a + (u64)rsrc_a[n] * nh_a;
+    if (na == 1) {
+        u16* to = reach_a + (u64)rsrc_a[child[0]] * nh_a;
+        #pragma unroll 1
+        for (int i = threadIdx.x; i < nh_a; i += BLOCK)
+            to[i] = loff >= 0 ? encode_reach_u16(load_reach(from, i) * lock_sigma[loff + i]) : from[i];
+        return;
     }
-
-    long long loff = lock_off[n];
     if (loff >= 0) {
-        const float* sig = lock_sigma + loff;
-        for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            float pr = load_reach(reach_a, parent_base + i);
-            for (int a = 0; a < na; a++) {
-                u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-                u64 dst = (u64)dst_slot * nh_a + i;
-                store_reach(reach_a, dst, pr * sig[a * nh_a + i]);
-            }
-        }
+        BY_MENU(na, down_action_locked, na, lock_sigma + loff, child, rsrc_a, shared, from, reach_a, nh_a);
         return;
     }
-
-    if (river_mode != 0 && node_street[n] >= 2) {
-        const i8* rrv = actor == 0 ? regrets_rv0 : regrets_rv1;
-        for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            int sum = 0;
-            for (int a = 0; a < na; a++) {
-                i8 q = rrv[doff + (u64)a * nh_a + i];
-                if (q > 0) sum += (int)q * (int)q;
-            }
-            float pr = load_reach(reach_a, parent_base + i);
-            float uni = pr / (float)na;
-            float inv = sum > 0 ? (pr / (float)sum) : 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-                i8 q = rrv[doff + (u64)a * nh_a + i];
-                int w = q > 0 ? ((int)q * (int)q) : 0;
-                float v = sum > 0 ? ((float)w * inv) : uni;
-                u64 dst = (u64)dst_slot * nh_a + i;
-                store_reach(reach_a, dst, v);
-            }
-        }
-        return;
-    }
-
-    short rc[NA > 0 ? NA : 8];
-    for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-        int sum = 0;
-        for (int a = 0; a < na; a++) {
-            short r = regs[doff + (u64)a * nh_a + i];
-            if (small) rc[a] = r;
-            sum += r > 0 ? (int)r : 0;
-        }
-        float pr = load_reach(reach_a, parent_base + i);
-        float uni = pr / (float)na;
-        float inv = sum > 0 ? (pr / (float)sum) : 0.f;
-        for (int a = 0; a < na; a++) {
-            u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-            short r = small ? rc[a] : regs[doff + (u64)a * nh_a + i];
-            float v = sum > 0 ? (r > 0 ? (float)r * inv : 0.f) : uni;
-            u64 dst = (u64)dst_slot * nh_a + i;
-            store_reach(reach_a, dst, v);
-        }
+    const void* apart = actor == 0 ? river0 : river1;
+    if (river && river8) {
+        BY_MENU(na, down_action_free, na, (const Q8*)apart + doff, child, rsrc_a, shared, from, reach_a, nh_a);
+    } else {
+        const Q16* rows = river ? (const Q16*)apart : actor == 0 ? rows0 : rows1;
+        BY_MENU(na, down_action_free, na, rows + doff, child, rsrc_a, shared, from, reach_a, nh_a);
     }
 }
 
-extern "C" __global__ void down_action_i16(
+// Down sweep reading i16 regrets (or i8 sqrt river regrets; scale cancels).
+extern "C" __global__ BLOCKS_AT_ONCE(12) void down_action_i16(
     const u32* __restrict__ nodes, int start, int count,
     const int* __restrict__ node_player,
     const int* __restrict__ node_na,
@@ -281,150 +392,14 @@ extern "C" __global__ void down_action_i16(
     u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
-    if (blockIdx.x >= (u32)count) return;
-    u32 n = nodes[start + blockIdx.x];
-    int actor = node_player[n];
-    int nh_a = actor == 0 ? nh0 : nh1;
-    if (nh_a <= 0) return;
-    const int na = node_na[n];
-    if (na == 1) {
-        u32 cs = node_children_start[n];
-        u16* reach_a = actor == 0 ? reach0 : reach1;
-        const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
-        u64 parent_base = (u64)rsrc_a[n] * nh_a;
-        u64 dst_base = (u64)rsrc_a[children[cs]] * nh_a;
-        long long loff = lock_off[n];
-        if (loff >= 0) {
-            const float* sig = lock_sigma + loff;
-            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
-                store_reach(reach_a, dst_base + i, load_reach(reach_a, parent_base + i) * sig[i]);
-        } else {
-            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
-                reach_a[dst_base + i] = reach_a[parent_base + i];
-        }
-        return;
-    }
-    if (na == 2) down_action_i16_impl<2>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
-    else if (na == 3) down_action_i16_impl<3>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
-    else if (na == 4) down_action_i16_impl<4>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
-    else down_action_i16_impl<0>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, regrets0, regrets1, regrets_rv0, regrets_rv1, lock_off, lock_sigma, reach0, reach1);
+    down_action<i16, i8>(nodes, start, count, node_player, node_na, node_street, river_mode,
+        node_data_off, node_children_start, children, rsrc0, rsrc1,
+        regrets0, regrets1, regrets_rv0, regrets_rv1, true,
+        lock_off, lock_sigma, reach0, reach1, nh0, nh1);
 }
 
 // Down sweep reading u16 strategy sums (or u8 sqrt / u16 river strategy; scale cancels).
-template<int NA>
-__device__ __forceinline__ void down_action_u16_impl(
-    u32 n, int actor, int nh_a,
-    const int* __restrict__ node_na,
-    const u8* __restrict__ node_street, int river_mode,
-    const u64* __restrict__ node_data_off,
-    const u32* __restrict__ node_children_start,
-    const u32* __restrict__ children,
-    const u32* __restrict__ rsrc0, const u32* __restrict__ rsrc1,
-    const unsigned short* __restrict__ strat0, const unsigned short* __restrict__ strat1,
-    const u8* __restrict__ strat_rv0, const u8* __restrict__ strat_rv1,
-    const long long* __restrict__ lock_off,
-    const float* __restrict__ lock_sigma,
-    u16* reach0, u16* reach1)
-{
-    const int na = NA == 0 ? node_na[n] : NA;
-    u64 doff = node_data_off[n];
-    u32 cs = node_children_start[n];
-    const unsigned short* st = actor == 0 ? strat0 : strat1;
-    u16* reach_a = actor == 0 ? reach0 : reach1;
-    const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
-    u32 src = rsrc_a[n];
-    u64 parent_base = (u64)src * nh_a;
-
-    u32 cslot[NA > 0 ? NA : 1];
-    __shared__ u32 sh_cslot[8];
-    bool small = na <= 8;
-    if (NA > 0) {
-        for (int a = 0; a < NA; a++) {
-            cslot[a] = rsrc_a[children[cs + a]];
-        }
-    } else if (small) {
-        for (int a = threadIdx.x; a < na; a += blockDim.x) {
-            sh_cslot[a] = rsrc_a[children[cs + a]];
-        }
-        __syncthreads();
-    }
-
-    long long loff = lock_off[n];
-    if (loff >= 0) {
-        const float* sig = lock_sigma + loff;
-        for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            float pr = load_reach(reach_a, parent_base + i);
-            for (int a = 0; a < na; a++) {
-                u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-                u64 dst = (u64)dst_slot * nh_a + i;
-                store_reach(reach_a, dst, pr * sig[a * nh_a + i]);
-            }
-        }
-        return;
-    }
-
-    if (river_mode != 0 && node_street[n] >= 2) {
-        if (river_mode == 2) {
-            const unsigned short* srv = (const unsigned short*)(actor == 0 ? strat_rv0 : strat_rv1);
-            for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-                u32 sum = 0;
-                for (int a = 0; a < na; a++) sum += (u32)srv[doff + (u64)a * nh_a + i];
-                float pr = load_reach(reach_a, parent_base + i);
-                float uni = pr / (float)na;
-                float inv = sum > 0 ? (pr / (float)sum) : 0.f;
-                for (int a = 0; a < na; a++) {
-                    u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-                    u32 s = (u32)srv[doff + (u64)a * nh_a + i];
-                    float v = sum > 0 ? ((float)s * inv) : uni;
-                    u64 dst = (u64)dst_slot * nh_a + i;
-                    store_reach(reach_a, dst, v);
-                }
-            }
-            return;
-        }
-        const u8* srv = actor == 0 ? strat_rv0 : strat_rv1;
-        for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-            u32 sum = 0;
-            for (int a = 0; a < na; a++) {
-                u32 s = (u32)srv[doff + (u64)a * nh_a + i];
-                sum += s * s;
-            }
-            float pr = load_reach(reach_a, parent_base + i);
-            float uni = pr / (float)na;
-            float inv = sum > 0 ? (pr / (float)sum) : 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-                u32 s = (u32)srv[doff + (u64)a * nh_a + i];
-                float v = sum > 0 ? ((float)(s * s) * inv) : uni;
-                u64 dst = (u64)dst_slot * nh_a + i;
-                store_reach(reach_a, dst, v);
-            }
-        }
-        return;
-    }
-
-    unsigned short sc[NA > 0 ? NA : 8];
-    for (int i = threadIdx.x; i < nh_a; i += blockDim.x) {
-        u32 sum = 0;
-        for (int a = 0; a < na; a++) {
-            unsigned short s = st[doff + (u64)a * nh_a + i];
-            if (small) sc[a] = s;
-            sum += (u32)s;
-        }
-        float pr = load_reach(reach_a, parent_base + i);
-        float uni = pr / (float)na;
-        float inv = sum > 0 ? (pr / (float)sum) : 0.f;
-        for (int a = 0; a < na; a++) {
-            u32 dst_slot = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : rsrc_a[children[cs + a]]);
-            unsigned short s = small ? sc[a] : st[doff + (u64)a * nh_a + i];
-            float v = sum > 0 ? ((float)s * inv) : uni;
-            u64 dst = (u64)dst_slot * nh_a + i;
-            store_reach(reach_a, dst, v);
-        }
-    }
-}
-
-extern "C" __global__ void down_action_u16(
+extern "C" __global__ BLOCKS_AT_ONCE(12) void down_action_u16(
     const u32* __restrict__ nodes, int start, int count,
     const int* __restrict__ node_player,
     const int* __restrict__ node_na,
@@ -440,509 +415,321 @@ extern "C" __global__ void down_action_u16(
     u16* reach0, u16* reach1,
     int nh0, int nh1)
 {
-    if (blockIdx.x >= (u32)count) return;
-    u32 n = nodes[start + blockIdx.x];
-    int actor = node_player[n];
-    int nh_a = actor == 0 ? nh0 : nh1;
-    if (nh_a <= 0) return;
-    const int na = node_na[n];
-    if (na == 1) {
-        u32 cs = node_children_start[n];
-        u16* reach_a = actor == 0 ? reach0 : reach1;
-        const u32* rsrc_a = actor == 0 ? rsrc0 : rsrc1;
-        u64 parent_base = (u64)rsrc_a[n] * nh_a;
-        u64 dst_base = (u64)rsrc_a[children[cs]] * nh_a;
-        long long loff = lock_off[n];
-        if (loff >= 0) {
-            const float* sig = lock_sigma + loff;
-            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
-                store_reach(reach_a, dst_base + i, load_reach(reach_a, parent_base + i) * sig[i]);
-        } else {
-            for (int i = threadIdx.x; i < nh_a; i += blockDim.x)
-                reach_a[dst_base + i] = reach_a[parent_base + i];
+    down_action<u16, u8>(nodes, start, count, node_player, node_na, node_street, river_mode,
+        node_data_off, node_children_start, children, rsrc0, rsrc1,
+        strat0, strat1, strat_rv0, strat_rv1, river_mode == 1,
+        lock_off, lock_sigma, reach0, reach1, nh0, nh1);
+}
+
+// Up sweep, a node that learns nothing: the opponent's (its strategy is in the
+// reaches, so its children add up), a locked one (sig: its fixed strategy), or
+// one with a single action.
+template<int NA>
+__device__ __forceinline__ void up_action_pass_impl(
+    int many, const float* __restrict__ sig,
+    const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    const float* cfv, float* cfv_n, int nh_p, int nh_max)
+{
+    const int na = NA > 0 ? NA : many;
+    constexpr int UNROLL = NA > 0 ? NA : 1;
+    const Slots<NA> slots(na, child, cfv_slot, shared);
+    if (sig) {
+        #pragma unroll 1
+        for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
+            float out = 0.f;
+            #pragma unroll UNROLL
+            for (int a = 0; a < na; a++) out = FUSED(sig[a * nh_p + i], cfv[(u64)slots[a] * nh_max + i], out);
+            cfv_n[i] = out;
         }
         return;
     }
-    if (na == 2) down_action_u16_impl<2>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
-    else if (na == 3) down_action_u16_impl<3>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
-    else if (na == 4) down_action_u16_impl<4>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
-    else down_action_u16_impl<0>(n, actor, nh_a, node_na, node_street, river_mode, node_data_off, node_children_start, children, rsrc0, rsrc1, strat0, strat1, strat_rv0, strat_rv1, lock_off, lock_sigma, reach0, reach1);
+    // (three hands of a thread at a time: their values are on the way together)
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh_p; i += 3 * BLOCK) {
+        float acc[3];
+        #pragma unroll
+        for (int h = 0; h < 3; h++) acc[h] = 0.f;
+        #pragma unroll UNROLL
+        for (int a = 0; a < na; a++) {
+            const float* v = cfv + ((u64)slots[a] * nh_max + i);
+            #pragma unroll
+            for (int h = 0; h < 3; h++) acc[h] += i + h * BLOCK < nh_p ? v[h * BLOCK] : 0.f;
+        }
+        #pragma unroll
+        for (int h = 0; h < 3; h++) if (i + h * BLOCK < nh_p) cfv_n[i + h * BLOCK] = acc[h];
+    }
+}
+
+__device__ __forceinline__ void up_action_pass(
+    int na, const float* __restrict__ sig,
+    const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    const float* cfv, float* cfv_n, int nh_p, int nh_max)
+{
+    if (na == 1) {
+        const float* v = cfv + (u64)cfv_slot[child[0]] * nh_max;
+        #pragma unroll 1
+        for (int i = threadIdx.x; i < nh_p; i += BLOCK) cfv_n[i] = sig ? sig[i] * v[i] : v[i];
+        return;
+    }
+    BY_MENU(na, up_action_pass_impl, na, sig, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
+}
+
+// A node of the traverser that learns (R, S: how its regrets and sums are kept).
+template<class R, class S>
+struct OwnNode {
+    R* regrets;     // a row per action
+    S* sums;
+    const u16* reach;
+    float* values;  // the node's own
+    const float* cfv;
+    float kr, ks;   // what makes an old number big again: its scale, the sums' with this round's discount
+    float pos, neg; // the discounts of regrets above and below 0
+    int nh_p, nh_max;
+};
+
+__device__ __forceinline__ float old_number(i16 q, float k) { return (float)q * k; }
+__device__ __forceinline__ float old_number(u16 q, float k) { return (float)q * k; }
+__device__ __forceinline__ float old_number(i8 q, float k) { return decode_i8_sqrt(q, k); }
+__device__ __forceinline__ float old_number(u8 q, float k) { return decode_u8_sqrt(q, k); }
+
+// What is read of one hand. (Past the last one: a hand that weighs nothing.)
+template<int NA, class R, class S>
+struct Hand { R q[NA]; S s[NA]; float v[NA]; u16 reach; };
+
+template<int NA, class R, class S>
+__device__ __forceinline__ Hand<NA, R, S> read_hand(const OwnNode<R, S>& node, const Slots<NA>& slots, int i)
+{
+    const bool is = i < node.nh_p;
+    Hand<NA, R, S> hand;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) hand.q[a] = is ? node.regrets[(u64)a * node.nh_p + i] : (R)0;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) hand.s[a] = is ? node.sums[(u64)a * node.nh_p + i] : (S)0;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) hand.v[a] = is ? node.cfv[(u64)slots[a] * node.nh_max + i] : 0.f;
+    hand.reach = is ? node.reach[i] : (u16)0;
+    return hand;
+}
+
+// One hand: its value, its new regrets and sums, and the largest so far.
+template<int NA, class R, class S>
+__device__ __forceinline__ float learn(
+    const Hand<NA, R, S>& hand, const OwnNode<R, S>& node, float* nr, float* ns, float& most_r, float& most_s)
+{
+    const float reach = decode_reach_u16(hand.reach);
+    u32 sum = 0;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) sum += weight(hand.q[a]);
+    const float inv = sum > 0 ? 1.f / (float)sum : 0.f;
+    float out = 0.f;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) {
+        const float sig = sum > 0 ? (float)weight(hand.q[a]) * inv : 1.f / (float)NA;
+        out = FUSED(sig, hand.v[a], out);
+        ns[a] = FUSED(reach, sig, old_number(hand.s[a], node.ks));
+        most_s = fmaxf(most_s, ns[a]);
+    }
+    #pragma unroll
+    for (int a = 0; a < NA; a++) {
+        nr[a] = FUSED(old_number(hand.q[a], node.kr), hand.q[a] > 0 ? node.pos : node.neg, hand.v[a] - out);
+        most_r = fmaxf(most_r, fabsf(nr[a]));
+    }
+    return out;
+}
+
+// How a node's new numbers are kept: the largest regret and sum (0: there is
+// none), and what they are rounded with.
+struct NewScale {
+    float r, s;
+    float r_inv, s_inv;
+    float r_scale_sq, s_scale_sq;
+    float r_chance, s_chance; // one threshold for the whole node (16-bit numbers)
+    u32 base_seed;            // for one per number (square-root ones)
+};
+
+// From each thread's largest: the warps find theirs first (parts). The node's
+// new scales go to the card.
+__device__ __forceinline__ NewScale new_scale(
+    float r, float s, float (*parts)[BLOCK / 32], int nh_p, u32 n, u32 iteration, float* rscale_p, float* sscale_p)
+{
+    const int t = threadIdx.x;
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        r = fmaxf(r, __shfl_xor_sync(0xffffffffu, r, o));
+        s = fmaxf(s, __shfl_xor_sync(0xffffffffu, s, o));
+    }
+    if ((t & 31) == 0) {
+        parts[0][t >> 5] = r;
+        parts[1][t >> 5] = s;
+    }
+    SYNC(min((nh_p + 31) & ~31, BLOCK)); // the warps with a hand
+    r = parts[0][0];
+    s = parts[1][0];
+    if (nh_p > 32) { r = fmaxf(r, parts[0][1]); s = fmaxf(s, parts[1][1]); }
+    if (nh_p > 64) { r = fmaxf(r, parts[0][2]); s = fmaxf(s, parts[1][2]); }
+    if (nh_p > 96) { r = fmaxf(r, parts[0][3]); s = fmaxf(s, parts[1][3]); }
+    NewScale to;
+    to.r = r > 0.f && isfinite(r) ? r : 0.f;
+    to.s = s > 0.f && isfinite(s) ? s : 0.f;
+    if (t == 0) {
+        rscale_p[n] = to.r;
+        sscale_p[n] = to.s;
+    }
+    const u64 seed = ((u64)iteration << 32) | (u64)n;
+    to.r_inv = to.r > 0.f ? 32767.0f / to.r : 0.f;
+    to.s_inv = to.s > 0.f ? 65535.0f / to.s : 0.f;
+    to.r_scale_sq = to.r > 0.f ? 16129.0f / to.r : 0.f;
+    to.s_scale_sq = to.s > 0.f ? 65025.0f / to.s : 0.f;
+    to.r_chance = rounding_uniform(seed);
+    to.s_chance = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
+    to.base_seed = hash32(iteration * 0x9E3779B9u ^ n);
+    return to;
+}
+
+// Many numbers come out as they were (only the scale changes, where a player
+// no longer gets): those are not written, which spares the memory the way back.
+template<class Q>
+__device__ __forceinline__ void put(Q* at, Q q) { if (*at != q) *at = q; }
+
+__device__ __forceinline__ void put_regret(i16* at, float v, const NewScale& to, u32)
+{
+    put(at, to.r > 0.f ? quant_i16_elem(v, to.r, to.r_inv, to.r_chance) : (i16)0);
+}
+__device__ __forceinline__ void put_regret(i8* at, float v, const NewScale& to, u32 h)
+{
+    const float ur = (float)(h & 0xFFFFu) * (1.0f / 65536.0f);
+    put(at, to.r > 0.f ? quant_i8_sqrt_unbiased(v, to.r, to.r_scale_sq, ur) : (i8)0);
+}
+__device__ __forceinline__ void put_sum(u16* at, float v, const NewScale& to, u32)
+{
+    put(at, to.s > 0.f ? quant_u16_elem(v, to.s, to.s_inv, to.s_chance) : (u16)0);
+}
+__device__ __forceinline__ void put_sum(u8* at, float v, const NewScale& to, u32 h)
+{
+    const float us = (float)(h >> 16) * (1.0f / 65536.0f);
+    put(at, to.s > 0.f ? quant_u8_sqrt_unbiased(v, to.s, to.s_scale_sq, us) : (u8)0);
+}
+
+template<int NA, class R, class S>
+__device__ __forceinline__ void put_hand(const OwnNode<R, S>& node, const NewScale& to, int i, const float (&nr)[NA], const float (&ns)[NA])
+{
+    constexpr bool need_h = sizeof(R) == 1 || sizeof(S) == 1;
+    const u32 h_i = need_h ? (to.base_seed ^ ((u32)i * 0x9E3779B9u)) : 0u;
+    #pragma unroll
+    for (int a = 0; a < NA; a++) {
+        const u32 h = need_h ? hash32(h_i + (u32)a * 0x85EBCA6Bu) : 0u;
+        put_regret(&node.regrets[(u64)a * node.nh_p + i], nr[a], to, h);
+        put_sum(&node.sums[(u64)a * node.nh_p + i], ns[a], to, h);
+    }
+}
+
+// KEEP: so many hands of a thread are read together, and keep their new numbers
+// in registers until the new scale is known. The others are worked out twice.
+template<int NA, int KEEP, class R, class S>
+__device__ __forceinline__ void up_action_learn(
+    const OwnNode<R, S>& node, const u32* __restrict__ child, const u32* __restrict__ cfv_slot,
+    float (*parts)[BLOCK / 32], u32 n, u32 iteration, float* rscale_p, float* sscale_p)
+{
+    const int t = threadIdx.x;
+    const Slots<NA> slots(NA, child, cfv_slot, 0);
+    Hand<NA, R, S> hand[KEEP];
+    float kept_r[KEEP][NA], kept_s[KEEP][NA];
+    float most_r = 0.f, most_s = 0.f;
+    #pragma unroll
+    for (int h = 0; h < KEEP; h++) hand[h] = read_hand(node, slots, t + h * BLOCK);
+    #pragma unroll
+    for (int h = 0; h < KEEP; h++) {
+        const float out = learn(hand[h], node, kept_r[h], kept_s[h], most_r, most_s);
+        if (t + h * BLOCK < node.nh_p) node.values[t + h * BLOCK] = out;
+    }
+    #pragma unroll 1
+    for (int i = t + KEEP * BLOCK; i < node.nh_p; i += BLOCK) {
+        float nr[NA], ns[NA];
+        node.values[i] = learn(read_hand(node, slots, i), node, nr, ns, most_r, most_s);
+    }
+    const NewScale to = new_scale(most_r, most_s, parts, node.nh_p, n, iteration, rscale_p, sscale_p);
+    #pragma unroll
+    for (int h = 0; h < KEEP; h++)
+        if (t + h * BLOCK < node.nh_p) put_hand(node, to, t + h * BLOCK, kept_r[h], kept_s[h]);
+    #pragma unroll 1
+    for (int i = t + KEEP * BLOCK; i < node.nh_p; i += BLOCK) {
+        float nr[NA], ns[NA];
+        learn(read_hand(node, slots, i), node, nr, ns, most_r, most_s);
+        put_hand(node, to, i, nr, ns);
+    }
+}
+
+// The same for any number of actions: nothing is kept, what is needed again is
+// read again.
+template<class R, class S>
+__device__ __forceinline__ void up_action_learn_many(
+    int na, const OwnNode<R, S>& node, const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    float (*parts)[BLOCK / 32], u32 n, u32 iteration, float* rscale_p, float* sscale_p)
+{
+    const int nh = node.nh_p;
+    const Slots<0> slots(na, child, cfv_slot, shared);
+    const float uni = 1.f / (float)na;
+    float most_r = 0.f, most_s = 0.f;
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh; i += BLOCK) {
+        u32 sum = 0;
+        #pragma unroll 1
+        for (int a = 0; a < na; a++) sum += weight(node.regrets[(u64)a * nh + i]);
+        const float inv = sum > 0 ? 1.f / (float)sum : 0.f;
+        const float reach = load_reach(node.reach, i);
+        float out = 0.f;
+        #pragma unroll 1
+        for (int a = 0; a < na; a++) {
+            const float sig = sum > 0 ? (float)weight(node.regrets[(u64)a * nh + i]) * inv : uni;
+            out = FUSED(sig, node.cfv[(u64)slots[a] * node.nh_max + i], out);
+            most_s = fmaxf(most_s, FUSED(reach, sig, old_number(node.sums[(u64)a * nh + i], node.ks)));
+        }
+        node.values[i] = out;
+        #pragma unroll 1
+        for (int a = 0; a < na; a++) {
+            const R q = node.regrets[(u64)a * nh + i];
+            const float gain = node.cfv[(u64)slots[a] * node.nh_max + i] - out;
+            most_r = fmaxf(most_r, fabsf(FUSED(old_number(q, node.kr), q > 0 ? node.pos : node.neg, gain)));
+        }
+    }
+    const NewScale to = new_scale(most_r, most_s, parts, nh, n, iteration, rscale_p, sscale_p);
+    constexpr bool need_h = sizeof(R) == 1 || sizeof(S) == 1;
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh; i += BLOCK) {
+        u32 sum = 0;
+        #pragma unroll 1
+        for (int a = 0; a < na; a++) sum += weight(node.regrets[(u64)a * nh + i]);
+        const float inv = sum > 0 ? 1.f / (float)sum : 0.f;
+        const float reach = load_reach(node.reach, i), out = node.values[i];
+        const u32 h_i = need_h ? (to.base_seed ^ ((u32)i * 0x9E3779B9u)) : 0u;
+        #pragma unroll 1
+        for (int a = 0; a < na; a++) {
+            const u64 at = (u64)a * nh + i;
+            const R q = node.regrets[at];
+            const float sig = sum > 0 ? (float)weight(q) * inv : uni;
+            const float gain = node.cfv[(u64)slots[a] * node.nh_max + i] - out;
+            const u32 h = need_h ? hash32(h_i + (u32)a * 0x85EBCA6Bu) : 0u;
+            put_regret(&node.regrets[at], FUSED(old_number(q, node.kr), q > 0 ? node.pos : node.neg, gain), to, h);
+            put_sum(&node.sums[at], FUSED(reach, sig, old_number(node.sums[at], node.ks)), to, h);
+        }
+    }
+}
+
+template<class R, class S>
+__device__ __forceinline__ void up_action_own(
+    int na, const OwnNode<R, S>& node, const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    float (*parts)[BLOCK / 32], u32 n, u32 iteration, float* rscale_p, float* sscale_p)
+{
+    // (as many kept hands as fit into the registers, see BLOCKS_AT_ONCE)
+    if (na == 2) up_action_learn<2, 3>(node, child, cfv_slot, parts, n, iteration, rscale_p, sscale_p);
+    else if (na == 3) up_action_learn<3, 2>(node, child, cfv_slot, parts, n, iteration, rscale_p, sscale_p);
+    else if (na == 4) up_action_learn<4, 2>(node, child, cfv_slot, parts, n, iteration, rscale_p, sscale_p);
+    else up_action_learn_many(na, node, child, cfv_slot, shared, parts, n, iteration, rscale_p, sscale_p);
 }
 
 // Up sweep, quantized action nodes (i16 regrets + u16 strategy + per-node f32 scales,
 // plus sqrt-companded i8/u8 or i8/u16 river modes).
-template<int NA>
-__device__ __forceinline__ void up_action_q_impl(
-    u32 n, int p,
-    const int* __restrict__ node_player, const int* __restrict__ node_na,
-    const u8* __restrict__ node_street, int river_mode,
-    const u64* __restrict__ node_data_off,
-    const u32* __restrict__ node_children_start,
-    const u32* __restrict__ children,
-    short* regrets_p, float* rscale_p,
-    unsigned short* strat_p, float* sscale_p,
-    i8* regrets_rv_p, u8* strat_rv_p,
-    const u32* __restrict__ rsrc_p,
-    const u16* __restrict__ reach_p_buf,
-    const long long* __restrict__ lock_off,
-    const float* __restrict__ lock_sigma,
-    const u32* __restrict__ cfv_slot, float* cfv,
-    const float* __restrict__ disc,
-    const u32* __restrict__ iter_ptr,
-    int nh_p, int nh_max)
-{
-    __shared__ float sh_rmax[128];
-    __shared__ float sh_smax[128];
-    __shared__ u32 sh_cslot[8];
-
-    const int na = NA == 0 ? node_na[n] : NA;
-    u32 cs = node_children_start[n];
-    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-
-    u32 cslot[NA > 0 ? NA : 1];
-    bool small = na <= 8;
-    if (NA > 0) {
-        for (int a = 0; a < NA; a++) {
-            cslot[a] = cfv_slot[children[cs + a]];
-        }
-    } else if (small) {
-        for (int a = threadIdx.x; a < na; a += blockDim.x) {
-            sh_cslot[a] = cfv_slot[children[cs + a]];
-        }
-        __syncthreads();
-    }
-
-    if (node_player[n] != p) {
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float acc = 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                acc += cfv[(u64)cs_a * nh_max + i];
-            }
-            cfv_n[i] = acc;
-        }
-        return;
-    }
-
-    long long loff = lock_off[n];
-    if (loff >= 0) {
-        const float* sig = lock_sigma + loff;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float out = 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                out += sig[a * nh_p + i] * cfv[(u64)cs_a * nh_max + i];
-            }
-            cfv_n[i] = out;
-        }
-        return;
-    }
-
-    float pos = disc[0], neg = disc[1], ds = disc[2];
-    float kr = rscale_p[n] * (1.0f / 32767.0f);
-    float kss = sscale_p[n] * (1.0f / 65535.0f) * ds;
-    u64 doff = node_data_off[n];
-    u64 rp_base = (u64)rsrc_p[n] * nh_p;
-    float uni = 1.f / (float)na;
-
-    if (river_mode == 1 && node_street[n] >= 2) {
-        float old_rmax = rscale_p[n];
-        float old_smax_ds = sscale_p[n] * ds;
-        i8 qc[NA > 0 ? NA : 8];
-        float vc[NA > 0 ? NA : 8];
-        float local_rmax = 0.f, local_smax = 0.f;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            int sum = 0;
-            for (int a = 0; a < na; a++) {
-                i8 qv = regrets_rv_p[doff + (u64)a * nh_p + i];
-                if (small) qc[a] = qv;
-                if (qv > 0) sum += (int)qv * (int)qv;
-            }
-            float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i);
-            float out = 0.f;
-            for (int a = 0; a < na; a++) {
-                i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
-                int w = qv > 0 ? ((int)qv * (int)qv) : 0;
-                float sig = sum > 0 ? ((float)w * inv_sum) : uni;
-                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                float v = cfv[(u64)cs_a * nh_max + i];
-                if (small) vc[a] = v;
-                out += sig * v;
-                u8 sq = strat_rv_p[doff + (u64)a * nh_p + i];
-                float ns = decode_u8_sqrt(sq, old_smax_ds) + reach * sig;
-                if (ns > local_smax) local_smax = ns;
-            }
-            cfv_n[i] = out;
-            for (int a = 0; a < na; a++) {
-                i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
-                float val = small ? vc[a] : cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-                float nr = decode_i8_sqrt(qv, old_rmax) * (qv > 0 ? pos : neg) + (val - out);
-                float ar = fabsf(nr);
-                if (ar > local_rmax) local_rmax = ar;
-            }
-        }
-        sh_rmax[threadIdx.x] = local_rmax;
-        sh_smax[threadIdx.x] = local_smax;
-        __syncthreads();
-        for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
-            if (threadIdx.x < (u32)step) {
-                if (sh_rmax[threadIdx.x + step] > sh_rmax[threadIdx.x]) sh_rmax[threadIdx.x] = sh_rmax[threadIdx.x + step];
-                if (sh_smax[threadIdx.x + step] > sh_smax[threadIdx.x]) sh_smax[threadIdx.x] = sh_smax[threadIdx.x + step];
-            }
-            __syncthreads();
-        }
-        float rmax = sh_rmax[0], smax = sh_smax[0];
-        bool r_valid = (rmax > 0.f) && isfinite(rmax);
-        bool s_valid = (smax > 0.f) && isfinite(smax);
-        if (threadIdx.x == 0) {
-            rscale_p[n] = r_valid ? rmax : 0.f;
-            sscale_p[n] = s_valid ? smax : 0.f;
-        }
-        if (!r_valid && !s_valid) {
-            u64 total_len = (u64)na * nh_p;
-            for (u64 t = threadIdx.x; t < total_len; t += blockDim.x) {
-                regrets_rv_p[doff + t] = 0;
-                strat_rv_p[doff + t] = 0u;
-            }
-            return;
-        }
-        u32 base_seed = hash32((*iter_ptr) * 0x9E3779B9u ^ n);
-        float r_scale_sq = r_valid ? (16129.0f / rmax) : 0.f;
-        float s_scale_sq = s_valid ? (65025.0f / smax) : 0.f;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            int sum = 0;
-            for (int a = 0; a < na; a++) {
-                i8 qv = regrets_rv_p[doff + (u64)a * nh_p + i];
-                if (small) qc[a] = qv;
-                if (qv > 0) sum += (int)qv * (int)qv;
-            }
-            float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = s_valid ? load_reach(reach_p_buf, rp_base + i) : 0.f;
-            float out = r_valid ? cfv_n[i] : 0.f;
-            u32 h_i = base_seed ^ ((u32)i * 0x9E3779B9u);
-            for (int a = 0; a < na; a++) {
-                u64 idx = doff + (u64)a * nh_p + i;
-                i8 qv = small ? qc[a] : regrets_rv_p[idx];
-                u32 h = hash32(h_i + (u32)a * 0x85EBCA6Bu);
-                if (r_valid) {
-                    u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                    float val = cfv[(u64)cs_a * nh_max + i];
-                    float nr = decode_i8_sqrt(qv, old_rmax) * (qv > 0 ? pos : neg) + (val - out);
-                    float ur = (float)(h & 0xFFFFu) * (1.0f / 65536.0f);
-                    regrets_rv_p[idx] = quant_i8_sqrt_unbiased(nr, rmax, r_scale_sq, ur);
-                } else {
-                    regrets_rv_p[idx] = 0;
-                }
-                if (s_valid) {
-                    int w = qv > 0 ? ((int)qv * (int)qv) : 0;
-                    float sig = sum > 0 ? ((float)w * inv_sum) : uni;
-                    u8 sq = strat_rv_p[idx];
-                    float ns = decode_u8_sqrt(sq, old_smax_ds) + reach * sig;
-                    float us = (float)(h >> 16) * (1.0f / 65536.0f);
-                    strat_rv_p[idx] = quant_u8_sqrt_unbiased(ns, smax, s_scale_sq, us);
-                } else {
-                    strat_rv_p[idx] = 0u;
-                }
-            }
-        }
-        return;
-    }
-
-    if (river_mode == 2 && node_street[n] >= 2) {
-        float old_rmax = rscale_p[n];
-        float kss_rv = sscale_p[n] * (1.0f / 65535.0f) * ds;
-        unsigned short* strat_rv_u16 = (unsigned short*)strat_rv_p;
-        i8 qc[NA > 0 ? NA : 8];
-        float vc[NA > 0 ? NA : 8];
-        float local_rmax = 0.f, local_smax = 0.f;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            int sum = 0;
-            for (int a = 0; a < na; a++) {
-                i8 qv = regrets_rv_p[doff + (u64)a * nh_p + i];
-                if (small) qc[a] = qv;
-                if (qv > 0) sum += (int)qv * (int)qv;
-            }
-            float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = load_reach(reach_p_buf, rp_base + i);
-            float out = 0.f;
-            for (int a = 0; a < na; a++) {
-                i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
-                int w = qv > 0 ? ((int)qv * (int)qv) : 0;
-                float sig = sum > 0 ? ((float)w * inv_sum) : uni;
-                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                float v = cfv[(u64)cs_a * nh_max + i];
-                if (small) vc[a] = v;
-                out += sig * v;
-                float ns = (float)strat_rv_u16[doff + (u64)a * nh_p + i] * kss_rv + reach * sig;
-                if (ns > local_smax) local_smax = ns;
-            }
-            cfv_n[i] = out;
-            for (int a = 0; a < na; a++) {
-                i8 qv = small ? qc[a] : regrets_rv_p[doff + (u64)a * nh_p + i];
-                float val = small ? vc[a] : cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-                float nr = decode_i8_sqrt(qv, old_rmax) * (qv > 0 ? pos : neg) + (val - out);
-                float ar = fabsf(nr);
-                if (ar > local_rmax) local_rmax = ar;
-            }
-        }
-        sh_rmax[threadIdx.x] = local_rmax;
-        sh_smax[threadIdx.x] = local_smax;
-        __syncthreads();
-        for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
-            if (threadIdx.x < (u32)step) {
-                if (sh_rmax[threadIdx.x + step] > sh_rmax[threadIdx.x]) sh_rmax[threadIdx.x] = sh_rmax[threadIdx.x + step];
-                if (sh_smax[threadIdx.x + step] > sh_smax[threadIdx.x]) sh_smax[threadIdx.x] = sh_smax[threadIdx.x + step];
-            }
-            __syncthreads();
-        }
-        float rmax = sh_rmax[0], smax = sh_smax[0];
-        bool r_valid = (rmax > 0.f) && isfinite(rmax);
-        bool s_valid = (smax > 0.f) && isfinite(smax);
-        if (threadIdx.x == 0) {
-            rscale_p[n] = r_valid ? rmax : 0.f;
-            sscale_p[n] = s_valid ? smax : 0.f;
-        }
-        if (!r_valid && !s_valid) {
-            u64 total_len = (u64)na * nh_p;
-            for (u64 t = threadIdx.x; t < total_len; t += blockDim.x) {
-                regrets_rv_p[doff + t] = 0;
-                strat_rv_u16[doff + t] = 0;
-            }
-            return;
-        }
-        u64 seed = ((u64)(*iter_ptr) << 32) | (u64)n;
-        u32 base_seed = hash32((*iter_ptr) * 0x9E3779B9u ^ n);
-        float us_node = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
-        float r_scale_sq = r_valid ? (16129.0f / rmax) : 0.f;
-        float s_inv = s_valid ? (65535.0f / smax) : 0.f;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            int sum = 0;
-            for (int a = 0; a < na; a++) {
-                i8 qv = regrets_rv_p[doff + (u64)a * nh_p + i];
-                if (small) qc[a] = qv;
-                if (qv > 0) sum += (int)qv * (int)qv;
-            }
-            float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float reach = s_valid ? load_reach(reach_p_buf, rp_base + i) : 0.f;
-            float out = r_valid ? cfv_n[i] : 0.f;
-            u32 h_i = base_seed ^ ((u32)i * 0x9E3779B9u);
-            for (int a = 0; a < na; a++) {
-                u64 idx = doff + (u64)a * nh_p + i;
-                i8 qv = small ? qc[a] : regrets_rv_p[idx];
-                if (r_valid) {
-                    u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                    float val = cfv[(u64)cs_a * nh_max + i];
-                    float nr = decode_i8_sqrt(qv, old_rmax) * (qv > 0 ? pos : neg) + (val - out);
-                    u32 h = hash32(h_i + (u32)a * 0x85EBCA6Bu);
-                    float ur = (float)(h & 0xFFFFu) * (1.0f / 65536.0f);
-                    regrets_rv_p[idx] = quant_i8_sqrt_unbiased(nr, rmax, r_scale_sq, ur);
-                } else {
-                    regrets_rv_p[idx] = 0;
-                }
-                if (s_valid) {
-                    int w = qv > 0 ? ((int)qv * (int)qv) : 0;
-                    float sig = sum > 0 ? ((float)w * inv_sum) : uni;
-                    float ns = (float)strat_rv_u16[idx] * kss_rv + reach * sig;
-                    strat_rv_u16[idx] = quant_u16_elem(ns, smax, s_inv, us_node);
-                } else {
-                    strat_rv_u16[idx] = 0;
-                }
-            }
-        }
-        return;
-    }
-
-    // Single-pass fast path for common small action counts and <= 384 hands:
-    // buffers nr/ns in registers to eliminate all Pass-2 global reads.
-    if (NA > 0 && blockDim.x == 128 && nh_p <= 384) {
-        enum { NA_SZ = NA > 0 ? NA : 1 };
-        float nr_buf[3][NA_SZ];
-        float ns_buf[3][NA_SZ];
-        float local_rmax = 0.f;
-        float local_smax = 0.f;
-        #pragma unroll
-        for (int it = 0; it < 3; it++) {
-            int i = (int)threadIdx.x + it * 128;
-            if (i < nh_p) {
-                short qc[NA_SZ];
-                float vc[NA_SZ];
-                int sum = 0;
-                #pragma unroll
-                for (int a = 0; a < NA_SZ; a++) {
-                    short qv = regrets_p[doff + (u64)a * nh_p + i];
-                    qc[a] = qv;
-                    sum += qv > 0 ? (int)qv : 0;
-                }
-                float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-                float reach = load_reach(reach_p_buf, rp_base + i);
-                float out = 0.f;
-                #pragma unroll
-                for (int a = 0; a < NA_SZ; a++) {
-                    short qv = qc[a];
-                    float sig = sum > 0 ? (qv > 0 ? (float)qv * inv_sum : 0.f) : uni;
-                    float v = cfv[(u64)cslot[a] * nh_max + i];
-                    vc[a] = v;
-                    out += sig * v;
-                    float ns = (float)strat_p[doff + (u64)a * nh_p + i] * kss + reach * sig;
-                    ns_buf[it][a] = ns;
-                    if (ns > local_smax) local_smax = ns;
-                }
-                cfv_n[i] = out;
-                #pragma unroll
-                for (int a = 0; a < NA_SZ; a++) {
-                    short qv = qc[a];
-                    float d = qv > 0 ? pos : neg;
-                    float nr = (float)qv * kr * d + (vc[a] - out);
-                    nr_buf[it][a] = nr;
-                    float ar = fabsf(nr);
-                    if (ar > local_rmax) local_rmax = ar;
-                }
-            }
-        }
-        float rmax, smax;
-        block_max2_128(local_rmax, local_smax, sh_rmax, sh_smax, rmax, smax);
-        bool r_valid = (rmax > 0.f) && isfinite(rmax);
-        bool s_valid = (smax > 0.f) && isfinite(smax);
-        if (threadIdx.x == 0) {
-            rscale_p[n] = r_valid ? rmax : 0.f;
-            sscale_p[n] = s_valid ? smax : 0.f;
-        }
-        if (!r_valid && !s_valid) {
-            u64 total_len = (u64)NA_SZ * nh_p;
-            for (u64 t = threadIdx.x; t < total_len; t += 128) {
-                regrets_p[doff + t] = 0;
-                strat_p[doff + t] = 0;
-            }
-            return;
-        }
-        u64 seed = ((u64)(*iter_ptr) << 32) | (u64)n;
-        float ur = rounding_uniform(seed);
-        float us = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
-        float r_inv = r_valid ? (32767.0f / rmax) : 0.f;
-        float s_inv = s_valid ? (65535.0f / smax) : 0.f;
-        #pragma unroll
-        for (int it = 0; it < 3; it++) {
-            int i = (int)threadIdx.x + it * 128;
-            if (i < nh_p) {
-                #pragma unroll
-                for (int a = 0; a < NA_SZ; a++) {
-                    u64 idx = doff + (u64)a * nh_p + i;
-                    strat_p[idx] = s_valid ? quant_u16_elem(ns_buf[it][a], smax, s_inv, us) : 0;
-                    regrets_p[idx] = r_valid ? quant_i16_elem(nr_buf[it][a], rmax, r_inv, ur) : 0;
-                }
-            }
-        }
-        return;
-    }
-
-
-    short qc[NA > 0 ? NA : 8];
-    float vc[NA > 0 ? NA : 8];
-
-    float local_rmax = 0.f;
-    float local_smax = 0.f;
-    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-        int sum = 0;
-        for (int a = 0; a < na; a++) {
-            short qv = regrets_p[doff + (u64)a * nh_p + i];
-            if (small) qc[a] = qv;
-            sum += qv > 0 ? (int)qv : 0;
-        }
-        float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-        float reach = load_reach(reach_p_buf, rp_base + i);
-        float out = 0.f;
-        for (int a = 0; a < na; a++) {
-            short qv = small ? qc[a] : regrets_p[doff + (u64)a * nh_p + i];
-            float sig = sum > 0 ? (qv > 0 ? (float)qv * inv_sum : 0.f) : uni;
-            u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-            float v = cfv[(u64)cs_a * nh_max + i];
-            if (small) vc[a] = v;
-            out += sig * v;
-            float ns = (float)strat_p[doff + (u64)a * nh_p + i] * kss + reach * sig;
-            if (ns > local_smax) local_smax = ns;
-        }
-        cfv_n[i] = out;
-        for (int a = 0; a < na; a++) {
-            short qv = small ? qc[a] : regrets_p[doff + (u64)a * nh_p + i];
-            float val = small ? vc[a] : cfv[(u64)cfv_slot[children[cs + a]] * nh_max + i];
-            float d = qv > 0 ? pos : neg;
-            float nr = (float)qv * kr * d + (val - out);
-            float ar = fabsf(nr);
-            if (ar > local_rmax) local_rmax = ar;
-        }
-    }
-
-    sh_rmax[threadIdx.x] = local_rmax;
-    sh_smax[threadIdx.x] = local_smax;
-    __syncthreads();
-    for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
-        if (threadIdx.x < (u32)step) {
-            float rr = sh_rmax[threadIdx.x + step];
-            if (rr > sh_rmax[threadIdx.x]) sh_rmax[threadIdx.x] = rr;
-            float sr = sh_smax[threadIdx.x + step];
-            if (sr > sh_smax[threadIdx.x]) sh_smax[threadIdx.x] = sr;
-        }
-        __syncthreads();
-    }
-
-    float rmax = sh_rmax[0];
-    float smax = sh_smax[0];
-    bool r_valid = (rmax > 0.f) && isfinite(rmax);
-    bool s_valid = (smax > 0.f) && isfinite(smax);
-    if (threadIdx.x == 0) {
-        rscale_p[n] = r_valid ? rmax : 0.f;
-        sscale_p[n] = s_valid ? smax : 0.f;
-    }
-    if (!r_valid && !s_valid) {
-        u64 total_len = (u64)na * nh_p;
-        for (u64 t = threadIdx.x; t < total_len; t += blockDim.x) {
-            regrets_p[doff + t] = 0;
-            strat_p[doff + t] = 0;
-        }
-        return;
-    }
-
-    u64 seed = ((u64)(*iter_ptr) << 32) | (u64)n;
-    float ur = rounding_uniform(seed);
-    float us = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
-    float r_inv = r_valid ? (32767.0f / rmax) : 0.f;
-    float s_inv = s_valid ? (65535.0f / smax) : 0.f;
-
-    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-        int sum = 0;
-        for (int a = 0; a < na; a++) {
-            short qv = regrets_p[doff + (u64)a * nh_p + i];
-            if (small) qc[a] = qv;
-            sum += qv > 0 ? (int)qv : 0;
-        }
-        float inv_sum = sum > 0 ? (1.f / (float)sum) : 0.f;
-        float reach = s_valid ? load_reach(reach_p_buf, rp_base + i) : 0.f;
-        float out = r_valid ? cfv_n[i] : 0.f;
-        for (int a = 0; a < na; a++) {
-            u64 idx = doff + (u64)a * nh_p + i;
-            short qv = small ? qc[a] : regrets_p[idx];
-            if (s_valid) {
-                float sig = sum > 0 ? (qv > 0 ? (float)qv * inv_sum : 0.f) : uni;
-                float ns = (float)strat_p[idx] * kss + reach * sig;
-                strat_p[idx] = quant_u16_elem(ns, smax, s_inv, us);
-            } else {
-                strat_p[idx] = 0;
-            }
-            if (r_valid) {
-                u32 cs_a = NA > 0 ? cslot[NA > 0 ? a : 0] : (small ? sh_cslot[a] : cfv_slot[children[cs + a]]);
-                float val = cfv[(u64)cs_a * nh_max + i];
-                float d = qv > 0 ? pos : neg;
-                float nr = (float)qv * kr * d + (val - out);
-                regrets_p[idx] = quant_i16_elem(nr, rmax, r_inv, ur);
-            } else {
-                regrets_p[idx] = 0;
-            }
-        }
-    }
-}
-
-extern "C" __global__ void up_action_q(
+extern "C" __global__ BLOCKS_AT_ONCE(12) void up_action_q(
     const u32* __restrict__ nodes, int start, int count, int p,
     const int* __restrict__ node_player, const int* __restrict__ node_na,
     const u8* __restrict__ node_street, int river_mode,
@@ -961,34 +748,93 @@ extern "C" __global__ void up_action_q(
     const u32* __restrict__ iter_ptr,
     int nh_p, int nh_max)
 {
-    if (blockIdx.x >= (u32)count) return;
-    u32 n = nodes[start + blockIdx.x];
+    __shared__ float parts[2][BLOCK / 32]; // each warp's largest regret and sum
+    __shared__ u32 slots[BLOCK / 32][8]; // the children's, where there are 5 to 8
+    u32* shared = slots[threadIdx.x >> 5];
+    if (blockIdx.x >= (u32)count || nh_p <= 0 || (MAY_LEAVE && IDLE(nh_p))) return;
+    const u32 n = nodes[start + blockIdx.x];
     const int na = node_na[n];
-    if (na == 1) {
-        u32 cs = node_children_start[n];
-        u32 cslot0 = cfv_slot[children[cs]];
-        float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-        if (node_player[n] == p) {
-            long long loff = lock_off[n];
-            if (loff >= 0) {
-                const float* sig = lock_sigma + loff;
-                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
-                return;
-            }
-        }
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const u16* reach = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    if (na == 1 || !own || loff >= 0) {
+        const float* sig = own && loff >= 0 ? lock_sigma + loff : 0;
+        up_action_pass(na, sig, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
         return;
     }
-    if (na == 2) up_action_q_impl<2>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else if (na == 3) up_action_q_impl<3>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else if (na == 4) up_action_q_impl<4>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
-    else up_action_q_impl<0>(n, p, node_player, node_na, node_street, river_mode, node_data_off, node_children_start, children, regrets_p, rscale_p, strat_p, sscale_p, regrets_rv_p, strat_rv_p, rsrc_p, reach_p_buf, lock_off, lock_sigma, cfv_slot, cfv, disc, iter_ptr, nh_p, nh_max);
+    const float r_old = rscale_p[n], s_old = sscale_p[n];
+    const float pos = disc[0], neg = disc[1], ds = disc[2];
+    const u32 iteration = *iter_ptr;
+    #define OWN(R, S, regrets, sums, kr, ks) do { \
+        const OwnNode<R, S> node = {regrets, sums, reach, cfv_n, cfv, kr, ks, pos, neg, nh_p, nh_max}; \
+        up_action_own(na, node, child, cfv_slot, shared, parts, n, iteration, rscale_p, sscale_p); } while (0)
+    if (river_mode == 0 || node_street[n] < 2)
+        OWN(i16, u16, regrets_p + doff, strat_p + doff, r_old * (1.0f / 32767.0f), s_old * (1.0f / 65535.0f) * ds);
+    else if (river_mode == 1)
+        OWN(i8, u8, regrets_rv_p + doff, strat_rv_p + doff, r_old, s_old * ds);
+    else
+        OWN(i8, u16, regrets_rv_p + doff, (u16*)strat_rv_p + doff, r_old, s_old * (1.0f / 65535.0f) * ds);
+    #undef OWN
+}
+
+// Evaluation, one node of the traverser: a best response takes each hand's best
+// action.
+template<int NA>
+__device__ __forceinline__ void up_action_best(
+    int many, const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    const float* cfv, float* cfv_n, int nh_p, int nh_max)
+{
+    const int na = NA > 0 ? NA : many;
+    constexpr int UNROLL = NA > 0 ? NA : 1;
+    const Slots<NA> slots(na, child, cfv_slot, shared);
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
+        float best = cfv[(u64)slots[0] * nh_max + i];
+        #pragma unroll UNROLL
+        for (int a = 1; a < na; a++) {
+            const float v = cfv[(u64)slots[a] * nh_max + i];
+            if (v > best) best = v;
+        }
+        cfv_n[i] = best;
+    }
+}
+
+// The same for the average strategy. rows: the node's strategy sums.
+template<int NA, class S>
+__device__ __forceinline__ void up_action_average(
+    int many, const S* __restrict__ rows, const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
+    const float* cfv, float* cfv_n, int nh_p, int nh_max)
+{
+    const int na = NA > 0 ? NA : many;
+    constexpr int UNROLL = NA > 0 ? NA : 1;
+    const Slots<NA> slots(na, child, cfv_slot, shared);
+    const float uni = 1.f / (float)na;
+    #pragma unroll 1
+    for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
+        u32 w[NA > 0 ? NA : 1];
+        u32 sum = 0;
+        #pragma unroll UNROLL
+        for (int a = 0; a < na; a++) {
+            const u32 x = weight(rows[(u64)a * nh_p + i]);
+            if (NA > 0) w[NA > 0 ? a : 0] = x;
+            sum += x;
+        }
+        const float inv = sum > 0 ? 1.f / (float)sum : 0.f;
+        float out = 0.f;
+        #pragma unroll UNROLL
+        for (int a = 0; a < na; a++) {
+            const u32 x = NA > 0 ? w[NA > 0 ? a : 0] : weight(rows[(u64)a * nh_p + i]);
+            out = FUSED(sum > 0 ? (float)x * inv : uni, cfv[(u64)slots[a] * nh_max + i], out);
+        }
+        cfv_n[i] = out;
+    }
 }
 
 // Evaluation up sweep reading u16 strategy sums (or u8 sqrt / u16 river strategy).
-extern "C" __global__ void up_action_eval_u16(
+extern "C" __global__ BLOCKS_AT_ONCE(12) void up_action_eval_u16(
     const u32* __restrict__ nodes, int start, int count, int p, int mode,
     const int* __restrict__ node_player, const int* __restrict__ node_na,
     const u8* __restrict__ node_street, int river_mode,
@@ -1002,124 +848,34 @@ extern "C" __global__ void up_action_eval_u16(
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_max)
 {
-    __shared__ u32 sh_cslot[8];
-    int b = blockIdx.x;
-    if (b >= count) return;
-    u32 n = nodes[start + b];
-    int na = node_na[n];
-    u32 cs = node_children_start[n];
+    __shared__ u32 slots[BLOCK / 32][8]; // the children's, where there are 5 to 8
+    u32* shared = slots[threadIdx.x >> 5];
+    if (blockIdx.x >= (u32)count || IDLE(nh_p)) return;
+    const u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const bool river = river_mode != 0 && node_street[n] >= 2;
     float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-    if (na == 1) {
-        u32 cslot0 = cfv_slot[children[cs]];
-        if (node_player[n] == p) {
-            long long loff = lock_off[n];
-            if (loff >= 0) {
-                const float* sig = lock_sigma + loff;
-                for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-                    cfv_n[i] = sig[i] * cfv[(u64)cslot0 * nh_max + i];
-                return;
-            }
-        }
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-            cfv_n[i] = cfv[(u64)cslot0 * nh_max + i];
+    if (na == 1 || !own || loff >= 0) {
+        // (a locked strategy is fixed for the best responder too)
+        const float* sig = own && loff >= 0 ? lock_sigma + loff : 0;
+        up_action_pass(na, sig, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
         return;
     }
-    bool small = na > 0 && na <= 8;
-    if (small) {
-        for (int a = threadIdx.x; a < na; a += blockDim.x) {
-            sh_cslot[a] = cfv_slot[children[cs + a]];
-        }
-        __syncthreads();
-    }
-    if (node_player[n] != p) {
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float acc = 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                acc += cfv[(u64)cs_a * nh_max + i];
-            }
-            cfv_n[i] = acc;
-        }
+    if (mode == 0 && loff != -2) {
+        BY_MENU(na, up_action_best, na, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
         return;
     }
-    long long loff = lock_off[n];
-    if (loff == -2) mode = 1;
-    if (loff >= 0) {
-        const float* sig = lock_sigma + loff;
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float out = 0.f;
-            for (int a = 0; a < na; a++) {
-                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                out += sig[a * nh_p + i] * cfv[(u64)cs_a * nh_max + i];
-            }
-            cfv_n[i] = out;
-        }
-        return;
-    }
-    if (mode == 0) {
-        u32 cs0 = small ? sh_cslot[0] : cfv_slot[children[cs]];
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            float best = cfv[(u64)cs0 * nh_max + i];
-            for (int a = 1; a < na; a++) {
-                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                float v = cfv[(u64)cs_a * nh_max + i];
-                if (v > best) best = v;
-            }
-            cfv_n[i] = best;
-        }
+    // mode 1, or a running least-exploitable fit (loff == -2): the lock it will
+    // become is its average strategy, fixed for the best responder too
+    if (river && river_mode == 1) {
+        BY_MENU(na, up_action_average, na, strat_rv_p + doff, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
     } else {
-        u64 doff = node_data_off[n];
-        float uni = 1.f / (float)na;
-        if (river_mode != 0 && node_street[n] >= 2) {
-            if (river_mode == 2) {
-                const unsigned short* srv = (const unsigned short*)strat_rv_p;
-                for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-                    u32 sum = 0;
-                    for (int a = 0; a < na; a++) sum += (u32)srv[doff + (u64)a * nh_p + i];
-                    float inv = sum > 0 ? (1.f / (float)sum) : 0.f;
-                    float out = 0.f;
-                    for (int a = 0; a < na; a++) {
-                        u32 s = (u32)srv[doff + (u64)a * nh_p + i];
-                        float sig = sum > 0 ? ((float)s * inv) : uni;
-                        u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                        out += sig * cfv[(u64)cs_a * nh_max + i];
-                    }
-                    cfv_n[i] = out;
-                }
-                return;
-            }
-            for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-                u32 sum = 0;
-                for (int a = 0; a < na; a++) {
-                    u32 s = (u32)strat_rv_p[doff + (u64)a * nh_p + i];
-                    sum += s * s;
-                }
-                float inv = sum > 0 ? (1.f / (float)sum) : 0.f;
-                float out = 0.f;
-                for (int a = 0; a < na; a++) {
-                    u32 s = (u32)strat_rv_p[doff + (u64)a * nh_p + i];
-                    float sig = sum > 0 ? ((float)(s * s) * inv) : uni;
-                    u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                    out += sig * cfv[(u64)cs_a * nh_max + i];
-                }
-                cfv_n[i] = out;
-            }
-            return;
-        }
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-            u32 sum = 0;
-            for (int a = 0; a < na; a++)
-                sum += (u32)strat_p[doff + (u64)a * nh_p + i];
-            float inv = sum > 0 ? (1.f / (float)sum) : 0.f;
-            float out = 0.f;
-            for (int a = 0; a < na; a++) {
-                unsigned short s = strat_p[doff + (u64)a * nh_p + i];
-                float sig = sum > 0 ? ((float)s * inv) : uni;
-                u32 cs_a = small ? sh_cslot[a] : cfv_slot[children[cs + a]];
-                out += sig * cfv[(u64)cs_a * nh_max + i];
-            }
-            cfv_n[i] = out;
-        }
+        const u16* rows = river ? (const u16*)strat_rv_p : strat_p;
+        BY_MENU(na, up_action_average, na, rows + doff, child, cfv_slot, shared, cfv, cfv_n, nh_p, nh_max);
     }
 }
 
@@ -1270,7 +1026,7 @@ extern "C" __global__ void down_chance(
     unsigned short* reach0, unsigned short* reach1, int nh0, int nh1)
 {
     int e = blockIdx.x;
-    if (e >= count) return;
+    if (e >= count || IDLE(max(nh0, nh1))) return;
     u32 pn = parents[start + e], cn = childs[start + e];
     u64 cm = 1ull << cards[start + e];
     if (nh0 > 0) {
@@ -1287,6 +1043,15 @@ extern "C" __global__ void down_chance(
     }
 }
 
+// A hand in one word: its two cards and the opponent's same hand (0xffff: none).
+#define HAND_WORD(i) (pc1[i] | (pc2[i] << 8) | (same_p[i] << 16))
+__device__ __forceinline__ float fold_value(u32 hand, float amount, float total, const float* s, const float* ro)
+{
+    const float same_r = hand >> 16 != 0xffffu ? ro[hand >> 16] : 0.f;
+    const float valid = (total - s[hand & 0xffu] - s[(hand >> 8) & 0xffu]) + same_r;
+    return amount * valid;
+}
+
 extern "C" __global__ void up_fold(
     const u32* __restrict__ nodes, int start, int count, int p,
     const int* __restrict__ node_player,
@@ -1299,69 +1064,354 @@ extern "C" __global__ void up_fold(
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_o, int nh_max)
 {
-    extern __shared__ float local_reach[];
-    __shared__ float s[52];
-    __shared__ float total_parts[256];
-    int b = blockIdx.x;
-    if (b >= count) return;
-    u32 n = nodes[start + b];
-    const unsigned short* global_reach = (p == 0 ? reach1 : reach0)
-        + (u64)(p == 0 ? rsrc1[n] : rsrc0[n]) * nh_o;
-    for (int j = threadIdx.x; j < nh_o; j += blockDim.x)
-        local_reach[j] = decode_reach_u16(global_reach[j]);
-    __syncthreads();
-    const float* ro = local_reach;
-    float T;
-    if (blockDim.x == 128) {
-        if (threadIdx.x < 52) {
-            int card = (int)threadIdx.x;
-            float sum = 0.0f;
-            for (u32 k = card_off[card]; k < card_off[card + 1]; k++)
-                sum += ro[card_idx[k]];
-            s[card] = sum;
-        } else if (threadIdx.x >= 64) {
-            int tid = (int)threadIdx.x - 64;
-            float partial = 0.0f;
-            for (int j = tid; j < nh_o; j += 64)
-                partial += ro[j];
-            #pragma unroll
-            for (int off = 16; off > 0; off >>= 1)
-                partial += __shfl_down_sync(0xffffffffu, partial, off);
-            if ((tid & 31) == 0)
-                total_parts[tid >> 5] = partial;
+    extern __shared__ float ro[]; // the opponent's reach, nh_o entries
+    __shared__ float s[52];       // and its sum over the hands with a card
+    __shared__ float total_parts[BLOCK];
+    __shared__ float total;
+    const int t = threadIdx.x, at = start + blockIdx.x;
+    if (blockIdx.x >= (u32)count) return;
+    const u32* rsrc_o = p == 0 ? rsrc1 : rsrc0;
+    if (t >= BLOCK - 32) ask_ahead(nodes, at, start + count, node_player, node_twin, node_tlose, rsrc_o, cfv_slot);
+    const u32 n = nodes[at];
+    const u16* row = (p == 0 ? reach1 : reach0) + (u64)rsrc_o[n] * nh_o;
+
+    // After the reaches the first 64 threads have the 52 cards, and the others the
+    // hands: they read what they will need while the reaches come in.
+    const bool cards = t < 64;
+    u32 k = 0, end = 0; // the card's list
+    u32 hand[5];        // the thread's first hands
+    float amount = 0.f;
+    float* cfv_n = cfv;
+    if (cards) {
+        if (t < 52) {
+            k = card_off[t];
+            end = card_off[t + 1];
         }
-        __syncthreads();
-        T = total_parts[0] + total_parts[1];
     } else {
-        for (int card = threadIdx.x; card < 52; card += blockDim.x) {
-            float sum = 0.0f;
-            for (u32 k = card_off[card]; k < card_off[card + 1]; k++)
-                sum += ro[card_idx[k]];
-            s[card] = sum;
-        }
-        float partial = 0.0f;
-        for (int j = threadIdx.x; j < nh_o; j += blockDim.x)
-            partial += ro[j];
-        total_parts[threadIdx.x] = partial;
-        __syncthreads();
-        for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
-            if (threadIdx.x < (u32)step)
-                total_parts[threadIdx.x] += total_parts[threadIdx.x + step];
-            __syncthreads();
-        }
-        T = total_parts[0];
+        amount = node_player[n] == p ? node_tlose[n] : node_twin[n];
+        cfv_n += (u64)cfv_slot[n] * nh_max;
     }
-    float amount = node_player[n] == p ? node_tlose[n] : node_twin[n];
-    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-    for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-        u32 sc = same_p[i];
-        float same_r = sc != SENTINEL ? ro[sc] : 0.f;
-        float valid = (T - s[pc1[i]] - s[pc2[i]]) + same_r;
-        cfv_n[i] = amount * valid;
+    float partial = 0.f;
+    {
+        u16 r[3];
+        #pragma unroll
+        for (int h = 0; h < 3; h++) r[h] = t + h * BLOCK < nh_o ? row[t + h * BLOCK] : 0;
+        if (!cards) {
+            #pragma unroll
+            for (int h = 0; h < 5; h++) {
+                const int i = t - 64 + h * 64;
+                hand[h] = i < nh_p ? HAND_WORD(i) : 0u;
+            }
+        }
+        #pragma unroll
+        for (int h = 0; h < 3; h++) {
+            const float x = decode_reach_u16(r[h]);
+            if (t + h * BLOCK < nh_o) ro[t + h * BLOCK] = x;
+            partial = PLAIN_SUM(partial, x);
+        }
     }
+    #pragma unroll 1
+    for (int j = t + 3 * BLOCK; j < nh_o; j += BLOCK) {
+        const float x = load_reach(row, j);
+        ro[j] = x;
+        partial = PLAIN_SUM(partial, x);
+    }
+    total_parts[t] = partial;
+    __syncthreads();
+    if (t < 52) {
+        // The card's list in its order: what is over eight first, all of it
+        // asked for at once, then eight by eight.
+        float sum = 0.f;
+        const int over = (end - k) & 7;
+        #pragma unroll
+        for (int h = 0; h < 7; h++) sum += h < over ? ro[card_idx[k + h]] : 0.f;
+        #pragma unroll 1
+        for (k += over; k < end; k += 8) {
+            #pragma unroll
+            for (int h = 0; h < 8; h++) sum += ro[card_idx[k + h]];
+        }
+        s[t] = sum;
+    } else if (t >= 64 && t < 96) {
+        // The threads' parts in pairs: t with t + 64, then + 32, 16, 8, ...
+        const float* x4 = total_parts + (t & 31);
+        float x = (x4[0] + x4[64]) + (x4[32] + x4[96]);
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) x += __shfl_down_sync(0xffffffffu, x, o);
+        if (t == 64) total = x;
+    }
+    __syncthreads();
+    if (cards) return;
+    const float all = total;
+    #pragma unroll
+    for (int h = 0; h < 5; h++) {
+        const int i = t - 64 + h * 64;
+        if (i < nh_p) cfv_n[i] = fold_value(hand[h], amount, all, s, ro);
+    }
+    #pragma unroll 1
+    for (int i = t - 64 + 5 * 64; i < nh_p; i += 64) cfv_n[i] = fold_value(HAND_WORD(i), amount, all, s, ro);
 }
 
 // O(m_o + m_p) showdown kernel for sqrt-companded u16 opponent reach.
+//
+// Shared memory from the host has the opponent's reach three times: by hand
+// (ro, nh_o words), by strength (by_rank, m_o words, then their running sum in
+// place) and, 2 * m_o words on, by card (by_card, the lists of the 52 cards
+// behind each other, 2 * m_o words, then the running sum of each in place).
+// The rest is here:
+struct __attribute__((aligned(8))) CardSum { u32 first; float total; };
+struct __attribute__((aligned(16))) ShowSums {
+    CardSum card[52];       // where a card's list starts in by_card, and its sum
+    float chunk[BLOCK + 1]; // the threads' parts of the sum by strength, then what is before each
+    u32 seen[BLOCK / 32];   // by warp: 0 if the opponent gets here with none of its hands
+    U4 at;                  // the node's p_off, p_cnt, cfv_slot and o_off
+    F4 pay;                 // what a win, a loss and a tie pay
+};
+
+// T: so many threads of the block work, whole warps. The others have left.
+template<int T>
+__device__ __forceinline__ void up_show_node(
+    float* ro, ShowSums& sums, u32 n,
+    const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
+    const float* __restrict__ node_ttie,
+    const int* __restrict__ node_river_slot,
+    const u32* __restrict__ rsrc_o,
+    const unsigned short* __restrict__ reach_o_buf,
+    const u32* __restrict__ p_off, const u32* __restrict__ p_cnt,
+    const u32* __restrict__ p_idx,
+    const u32* __restrict__ p_rank_bounds, const u32* __restrict__ p_card_bounds,
+    const u32* __restrict__ o_off, const u32* __restrict__ o_cnt,
+    const u32* __restrict__ o_idx,
+    const u32* __restrict__ o_card_off, const u32* __restrict__ o_card_pos,
+    const u32* __restrict__ same_p,
+    const u32* __restrict__ pc1, const u32* __restrict__ pc2,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    int nh_p, int nh_o, int nh_max)
+{
+    const int t = threadIdx.x, lane = t & 31;
+    int m_o, lo_k, hi_k; // the thread's chunk by strength: lo_k to hi_k
+    u32 card_base;
+    u32 idx[4], pos[4];  // the first four entries it needs of o_idx and o_card_pos
+    {
+        const u32 slot = node_river_slot[n], src = rsrc_o[n];
+        F4 pay;
+        U4 of_node;
+        if (t == 0) {
+            pay.x = node_twin[n];
+            pay.y = node_tlose[n];
+            pay.z = node_ttie[n];
+            pay.w = 0.f;
+            of_node.z = cfv_slot[n];
+        }
+        const u16* row = reach_o_buf + (u64)src * nh_o + t;
+        const u32* off = o_card_off + (u64)slot * 53;
+        u16 r[4];
+        #pragma unroll
+        for (int h = 0; h < 4; h++) r[h] = t + h * T < nh_o ? row[h * T] : 0;
+        m_o = o_cnt[slot];
+        const u32 ob = o_off[slot];
+        card_base = off[0];
+        const u32 first = t < 52 ? off[t] : 0;
+        if (t == 0) {
+            of_node.x = p_off[slot];
+            of_node.y = p_cnt[slot];
+            of_node.w = ob;
+            sums.at = of_node;
+            sums.pay = pay;
+        }
+        // (chunks for BLOCK threads whatever T is: the order of the sum)
+        const int chunk = (m_o + BLOCK - 1) / BLOCK;
+        lo_k = t * chunk;
+        hi_k = min(lo_k + chunk, m_o);
+        const u32* by_strength = o_idx + (ob + lo_k);
+        #pragma unroll
+        for (int h = 0; h < 4; h++) idx[h] = lo_k + h < hi_k ? by_strength[h] : 0u;
+        if (t < 52) sums.card[t].first = first - card_base;
+        // whether the opponent gets here with none of the warp's hands (a win
+        // that costs something would give the zeros a sign: no shortcut then)
+        bool none = t != 0 || (int)__float_as_uint(pay.x) >= 0;
+        #pragma unroll
+        for (int h = 0; h < 4; h++) {
+            if (t + h * T < nh_o) ro[t + h * T] = decode_reach_u16(r[h]);
+            none &= r[h] == 0;
+        }
+        #pragma unroll 1
+        for (int j = 4 * T; t + j < nh_o; j += T) {
+            const u16 x = row[j];
+            ro[t + j] = decode_reach_u16(x);
+            none &= x == 0;
+        }
+        none = __all_sync(0xffffffffu, none);
+        if (lane == 0) sums.seen[t >> 5] = none ? 0u : 1u;
+        const u32* list = o_card_pos + (card_base + t);
+        #pragma unroll
+        for (int h = 0; h < 4; h++) pos[h] = t + h * T < 2 * m_o ? list[h * T] : 0u;
+    }
+    SYNC(T);
+
+    float* by_rank = ro + nh_o;
+    float* by_card = by_rank + 2 * m_o;
+    {
+        // zero my full cfv span (hands missing from this river's sorted list stay 0)
+        float* cfv_n = cfv + (u64)sums.at.z * nh_max;
+        #pragma unroll 1
+        for (int i = t; i < nh_p; i += T) cfv_n[i] = 0.f;
+        u32 any_seen = sums.seen[0];
+        if (T > 32) any_seen |= sums.seen[1];
+        if (T > 64) any_seen |= sums.seen[2];
+        if (T > 96) any_seen |= sums.seen[3];
+        if (any_seen == 0u) return;
+        float acc = 0.f;
+        #pragma unroll
+        for (int h = 0; h < 4; h++)
+            if (lo_k + h < hi_k) {
+                const float r = ro[idx[h]];
+                by_rank[lo_k + h] = r;
+                acc += r;
+            }
+        #pragma unroll 1
+        for (int k = lo_k + 4; k < hi_k; k++) {
+            const float r = ro[o_idx[sums.at.w + k]];
+            by_rank[k] = r;
+            acc += r;
+        }
+        sums.chunk[t + 1] = acc;
+    }
+    SYNC(T);
+    #pragma unroll
+    for (int h = 0; h < 4; h++)
+        if (t + h * T < 2 * m_o) by_card[t + h * T] = by_rank[pos[h]];
+    #pragma unroll 1
+    for (int j = t + 4 * T; j < 2 * m_o; j += 2 * T) {
+        const u32* list = o_card_pos + (card_base + j);
+        const bool two = j + T < 2 * m_o;
+        const u32 pos0 = list[0], pos1 = two ? list[T] : 0u;
+        by_card[j] = by_rank[pos0];
+        if (two) by_card[j + T] = by_rank[pos1];
+    }
+    // the first hand's tables, on their way while the sums are made
+    const int m_p = sums.at.y;
+    const u32 pb = sums.at.x;
+    const bool any = t < m_p;
+    u32 i = any ? p_idx[pb + t] : 0u;
+    u32 rb = any ? p_rank_bounds[pb + t] : 0u;
+    u32 cb = any ? p_card_bounds[pb + t] : 0u;
+    if (t < 32) {
+        // what is before each chunk: a running sum over T chunks, four a lane
+        const bool ok = lane < T / 4;
+        const int base4 = lane * 4 + 1;
+        const float v0 = ok ? sums.chunk[base4] : 0.f;
+        const float v1 = ok ? v0 + sums.chunk[base4 + 1] : 0.f;
+        const float v2 = ok ? v1 + sums.chunk[base4 + 2] : 0.f;
+        const float v3 = ok ? v2 + sums.chunk[base4 + 3] : 0.f;
+        float w = v3;
+        #pragma unroll
+        for (int o = 1; o < 32; o <<= 1) {
+            const float other = __shfl_up_sync(0xffffffffu, w, o);
+            if (lane >= o) w += other;
+        }
+        float prev = __shfl_up_sync(0xffffffffu, w, 1);
+        if (lane == 0) {
+            prev = 0.f;
+            sums.chunk[0] = 0.f;
+        }
+        if (ok) {
+            sums.chunk[base4]     = prev + v0;
+            sums.chunk[base4 + 1] = prev + v1;
+            sums.chunk[base4 + 2] = prev + v2;
+            sums.chunk[base4 + 3] = prev + v3;
+        }
+    }
+    SYNC(T);
+
+    u32 cards = any ? (pc1[i] | (pc2[i] << 8)) : 0u;
+    {
+        const float base = sums.chunk[t];
+        float acc = 0.f;
+        #pragma unroll 1
+        for (int k = lo_k; k < hi_k; k++) {
+            acc += by_rank[k];
+            by_rank[k] = acc + base;
+        }
+    }
+    if (t < 52) {
+        // a card's running sum, four words at a time where they are aligned
+        float* x = by_card + sums.card[t].first;
+        float* end = t < 51 ? by_card + sums.card[t + 1].first : by_card + 2 * m_o;
+        float acc = 0.f;
+        #pragma unroll 1
+        for (; x < end && ((u64)x & 15); x++) {
+            acc += *x;
+            *x = acc;
+        }
+        #pragma unroll 1
+        for (; x + 4 <= end; x += 4) {
+            F4 q = *(const F4*)x;
+            q.x = acc + q.x;
+            q.y = q.x + q.y;
+            q.z = q.y + q.z;
+            q.w = q.z + q.w;
+            acc = q.w;
+            *(F4*)x = q;
+        }
+        #pragma unroll 1
+        for (; x < end; x++) {
+            acc += *x;
+            *x = acc;
+        }
+        sums.card[t].total = acc;
+    }
+    SYNC(T);
+
+    const float total = m_o > 0 ? by_rank[m_o - 1] : 0.f;
+    #pragma unroll 1
+    for (int k = t; k < m_p; k += T) {
+        if (k != t) {
+            i = p_idx[pb + k];
+            rb = p_rank_bounds[pb + k];
+            cb = p_card_bounds[pb + k];
+            cards = pc1[i] | (pc2[i] << 8);
+        }
+        // the opponent's reach below and above the hand: first with one of its
+        // two cards, then all of it less that
+        float lower, higher, tot_c;
+        {
+            const CardSum c = sums.card[cards & 0xffu];
+            const float* clist = by_card + c.first;
+            const u32 l1 = cb & 0xffu, u1 = (cb >> 8) & 0xffu;
+            lower = l1 > 0 ? clist[l1 - 1] : 0.f;
+            higher = c.total - (u1 > 0 ? clist[u1 - 1] : 0.f);
+            tot_c = c.total;
+        }
+        {
+            const CardSum c = sums.card[cards >> 8];
+            const float* clist = by_card + c.first;
+            const u32 l2 = (cb >> 16) & 0xffu, u2 = cb >> 24;
+            const float low2 = l2 > 0 ? clist[l2 - 1] : 0.f;
+            const float high2 = c.total - (u2 > 0 ? clist[u2 - 1] : 0.f);
+            lower += low2;
+            higher += high2;
+            tot_c += c.total;
+        }
+        {
+            const u32 lb = rb & 0xffffu, ub = rb >> 16;
+            const float low = lb > 0 ? by_rank[lb - 1] : 0.f;
+            const float high = total - (ub > 0 ? by_rank[ub - 1] : 0.f);
+            lower = low - lower;
+            higher = high - higher;
+        }
+        const F4 pay = sums.pay;
+        float v = FUSED(pay.x, lower, pay.y * higher);
+        if (pay.z != 0.f) {
+            const u32 sc = same_p[i];
+            const float same_r = sc != SENTINEL ? ro[sc] : 0.f;
+            const float valid = total - tot_c + same_r;
+            const float tied = valid - lower - higher;
+            v = FUSED(pay.z, tied, v);
+        }
+        cfv[(u64)sums.at.z * nh_max + i] = v;
+    }
+}
+
 extern "C" __global__ void up_show(
     const u32* __restrict__ nodes, int start, int count,
     const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
@@ -1380,141 +1430,20 @@ extern "C" __global__ void up_show(
     const u32* __restrict__ cfv_slot, float* cfv,
     int nh_p, int nh_o, int nh_max)
 {
-    extern __shared__ char shraw[];
-    int b = blockIdx.x;
-    if (b >= count) return;
-    u32 n = nodes[start + b];
-    int slot = node_river_slot[n];
-    int m_o = o_cnt[slot];
-    u32 ob = o_off[slot];
-    float* reach_sh = (float*)shraw;
-    float* prefix = reach_sh + m_o;
-    u32* card_sh = (u32*)(prefix + m_o);
-    __shared__ u32 card_rel[53];
-    __shared__ float card_tot[52];
-    u32 card_base = o_card_off[(u64)slot * 53];
-    const unsigned short* ro_g = reach_o_buf + (u64)rsrc_o[n] * nh_o;
-    int m_p = p_cnt[slot];
-
-    for (int k = threadIdx.x; k < m_o; k += blockDim.x)
-        reach_sh[k] = decode_reach_u16(ro_g[o_idx[ob + k]]);
-    for (int j = threadIdx.x; j < 2 * m_o; j += blockDim.x)
-        card_sh[j] = o_card_pos[card_base + j];
-    if (threadIdx.x < 53)
-        card_rel[threadIdx.x] = o_card_off[(u64)slot * 53 + threadIdx.x] - card_base;
-    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-    if (m_p < nh_p) {
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-            cfv_n[i] = 0.f;
-    }
-    __syncthreads();
-    __shared__ float chunk_sum[257];
-    {
-        int chunk = (m_o + blockDim.x - 1) / blockDim.x;
-        int lo_k = threadIdx.x * chunk;
-        int hi_k = min(lo_k + chunk, m_o);
-        float acc = 0.f;
-        for (int k = lo_k; k < hi_k; k++) {
-            acc += reach_sh[k];
-            prefix[k] = acc;
-        }
-        chunk_sum[threadIdx.x + 1] = acc;
-        __syncthreads();
-        if (blockDim.x == 128) {
-            if (threadIdx.x < 32) {
-                int lane = (int)threadIdx.x;
-                int base4 = lane * 4 + 1;
-                float v0 = chunk_sum[base4];
-                float v1 = v0 + chunk_sum[base4 + 1];
-                float v2 = v1 + chunk_sum[base4 + 2];
-                float v3 = v2 + chunk_sum[base4 + 3];
-                float w = v3;
-                #pragma unroll
-                for (int off = 1; off < 32; off <<= 1) {
-                    float other = __shfl_up_sync(0xffffffffu, w, off);
-                    if (lane >= off) w += other;
-                }
-                float prev = __shfl_up_sync(0xffffffffu, w, 1);
-                if (lane == 0) {
-                    prev = 0.f;
-                    chunk_sum[0] = 0.f;
-                }
-                chunk_sum[base4]     = prev + v0;
-                chunk_sum[base4 + 1] = prev + v1;
-                chunk_sum[base4 + 2] = prev + v2;
-                chunk_sum[base4 + 3] = prev + v3;
-            } else if (threadIdx.x < 84) {
-                int c = (int)threadIdx.x - 32;
-                u32 c0 = card_rel[c];
-                u32 c1 = card_rel[c + 1];
-                float cacc = 0.f;
-                for (u32 t = c0; t < c1; t++) {
-                    u32 pos = card_sh[t];
-                    cacc += reach_sh[pos];
-                    card_sh[t] = __float_as_uint(cacc);
-                }
-                card_tot[c] = cacc;
-            }
-        } else {
-            if (threadIdx.x == 0) {
-                chunk_sum[0] = 0.f;
-                for (int t = 1; t <= (int)blockDim.x; t++) chunk_sum[t] += chunk_sum[t - 1];
-            }
-            for (int c = (int)threadIdx.x; c < 52; c += (int)blockDim.x) {
-                u32 c0 = card_rel[c];
-                u32 c1 = card_rel[c + 1];
-                float cacc = 0.f;
-                for (u32 t = c0; t < c1; t++) {
-                    u32 pos = card_sh[t];
-                    cacc += reach_sh[pos];
-                    card_sh[t] = __float_as_uint(cacc);
-                }
-                card_tot[c] = cacc;
-            }
-        }
-        __syncthreads();
-        float base = chunk_sum[threadIdx.x];
-        for (int k = lo_k; k < hi_k; k++) prefix[k] += base;
-    }
-    __syncthreads();
-    float total = m_o > 0 ? prefix[m_o - 1] : 0.f;
-    float win = node_twin[n], lose = node_tlose[n], tie = node_ttie[n];
-
-    u32 pb = p_off[slot];
-    for (int k = threadIdx.x; k < m_p; k += blockDim.x) {
-        u32 i = p_idx[pb + k];
-        u32 rb = p_rank_bounds[pb + k];
-        u32 lb = rb & 0xffffu, ub = rb >> 16;
-        float lower = lb > 0 ? prefix[lb - 1] : 0.f;
-        float higher = total - (ub > 0 ? prefix[ub - 1] : 0.f);
-        u32 cb = p_card_bounds[pb + k];
-        u32 l1 = cb & 0xffu;
-        u32 u1 = (cb >> 8) & 0xffu;
-        u32 l2 = (cb >> 16) & 0xffu;
-        u32 u2 = cb >> 24;
-        u32 c1 = pc1[i], c2 = pc2[i];
-        u32 o1 = card_rel[c1], o2 = card_rel[c2];
-        float tot1 = card_tot[c1];
-        float low1 = l1 > 0 ? __uint_as_float(card_sh[o1 + l1 - 1]) : 0.f;
-        float high1 = tot1 - (u1 > 0 ? __uint_as_float(card_sh[o1 + u1 - 1]) : 0.f);
-        float tot2 = card_tot[c2];
-        float low2 = l2 > 0 ? __uint_as_float(card_sh[o2 + l2 - 1]) : 0.f;
-        float high2 = tot2 - (u2 > 0 ? __uint_as_float(card_sh[o2 + u2 - 1]) : 0.f);
-        float lower_c = low1 + low2;
-        float higher_c = high1 + high2;
-        lower -= lower_c;
-        higher -= higher_c;
-        if (tie != 0.f) {
-            float tot_c = tot1 + tot2;
-            u32 sc = same_p[i];
-            float same_r = sc != SENTINEL ? decode_reach_u16(ro_g[sc]) : 0.f;
-            float valid = total - tot_c + same_r;
-            float tied = valid - lower - higher;
-            cfv_n[i] = win * lower + lose * higher + tie * tied;
-        } else {
-            cfv_n[i] = win * lower + lose * higher;
-        }
-    }
+    extern __shared__ F4 shraw[];
+    __shared__ ShowSums sums;
+    // (the warps with a hand or with one of the 52 cards)
+    const int most = max(max(nh_p, nh_o), 52);
+    if (blockIdx.x >= (u32)count || (MAY_LEAVE && IDLE(most))) return;
+    #define NODE(T) up_show_node<T>((float*)shraw, sums, nodes[start + blockIdx.x], \
+        node_twin, node_tlose, node_ttie, node_river_slot, rsrc_o, reach_o_buf, \
+        p_off, p_cnt, p_idx, p_rank_bounds, p_card_bounds, \
+        o_off, o_cnt, o_idx, o_card_off, o_card_pos, \
+        same_p, pc1, pc2, cfv_slot, cfv, nh_p, nh_o, nh_max)
+    if (MAY_LEAVE && most <= 64) NODE(64);
+    else if (MAY_LEAVE && most <= 96) NODE(96);
+    else NODE(BLOCK);
+    #undef NODE
 }
 
 extern "C" __global__ void rnr_mix(
