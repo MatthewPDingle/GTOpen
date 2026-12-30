@@ -540,8 +540,10 @@ impl Solver {
         for (p, strat) in arenas.strat.into_iter().enumerate() {
             change(&mut self.strat[p], strat, p);
         }
-        for (p, preds) in self.preds.iter_mut().flatten().enumerate() {
-            change(preds, new(p, true), p);
+        if let Some(preds) = self.preds.as_deref_mut() {
+            for (p, preds) in preds.iter_mut().enumerate() {
+                change(preds, new(p, true), p);
+            }
         }
         if let Some(free) = self.free_arenas.as_deref_mut() {
             let p = free.villain;

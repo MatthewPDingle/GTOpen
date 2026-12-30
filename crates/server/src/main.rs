@@ -16,7 +16,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use solver::{
-    cfr::{Algorithm, Arenas, Solver},
+    cfr::{Algorithm, Solver},
     check_plan::{CheckPlan, POSTFLOP_EVERY, PREFLOP_EVERY},
     game::{Spot, SpotConfig},
     query::PathStep,
@@ -1988,7 +1988,7 @@ fn show_held(s: &Solver, app: &AppState) {
 /// `solve_in_full` for a solve on the card, which needs the arrays here only
 /// when a first copy comes back: their memory is made ready while it works.
 #[cfg(feature = "card")]
-struct FullNumbers(Option<std::thread::JoinHandle<Arenas>>);
+struct FullNumbers(Option<std::thread::JoinHandle<solver::cfr::Arenas>>);
 
 #[cfg(feature = "card")]
 impl FullNumbers {
@@ -1998,7 +1998,7 @@ impl FullNumbers {
         let wanted = whole && s.storage != Storage::F32 && room_in_full(s);
         FullNumbers(wanted.then(|| {
             let spot = s.spot.clone();
-            std::thread::spawn(move || Arenas::ready(&spot, Storage::F32))
+            std::thread::spawn(move || solver::cfr::Arenas::ready(&spot, Storage::F32))
         }))
     }
 
