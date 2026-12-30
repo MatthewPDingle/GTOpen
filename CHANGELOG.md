@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.5 - 2026-12-30
+
+- Three-player solves on a graphics card check their accuracy about twice as fast, with the same answers.
+
 ## 1.124.4 - 2026-12-30
 
 - Three-player solves on NVIDIA graphics cards take about half the time they did, with the same answers.
