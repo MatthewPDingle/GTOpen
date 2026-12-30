@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.10 - 2026-12-30
+
+- On a graphics card the first solve of a flop with two players is nearly as fast again as before version 1.126.2, with the same answers. Since then it had taken 0.2 to 0.4 seconds longer on our RTX 5090 PC, because GTOpen keeps such a solve in full; now that costs less than 0.1. Solving further after that is as fast as before or faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.126.9 - 2026-12-30
 
 - SAVE of a solve after the flop takes about half as long and LOAD about a third less, with two and with three players. On a computer with four threads a big flop is saved in 3.4 seconds instead of 7.

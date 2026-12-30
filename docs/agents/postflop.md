@@ -458,7 +458,7 @@ is not yet supported (`MwSolver::branch_at` refuses it clearly).
   the spot was solved before; in 32 bits it stays put.
   So a solve is kept in 32 bits where they fit, on a card and on the processor
   (`keep_in` of both solvers; `has_room` says so for three players,
-  `solve_in_full` for two; no slower than 16 bits). It has to be the solve the
+  `solve_in_full` for two; times: `solving.md`). It has to be the solve the
   model is put on: 32 bits after that change nothing. A small save keeps enough
   of it, whatever it is opened in.
 - To check a model's values, compare with a solve in 32 bits (`Storage::F32`,
