@@ -2,12 +2,36 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.130.3 - 2026-12-31
+## 1.130.7 - 2026-12-31
 
 - Three players: solves after the flop are faster without a graphics card, because the processor now shares out the betting among its cores and not only the cards still to come. Until now a river used one core. On a 16-core PC rivers were about 3 times as fast, turns 1.5 times and flops 1.1 times.
 - Browse is a little quicker on a three-player turn, also when the solve ran on a graphics card.
 - The answers are the same, to the last digit.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 639).
+
+## 1.130.6 - 2026-12-31
+
+- Solves with four players after the flop are faster on the processor, cash and tournaments, because all its cores now share the bets of the street you start on. Until now a river used only one core. The accuracy checks are faster for the same reason. The answers are the same, to the last digit.
+- Together with 1.130.3, on a processor with 16 cores: a cash river with wide ranges runs about 9 times as fast as before, turns about 2 to 3 times, and a flop with a few hands per player about twice.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 638 led to it and whose test came with it.
+
+## 1.130.5 - 2026-12-31
+
+- Postflop Reports: the files for a spreadsheet keep two bet or raise sizes apart when they are almost the same, such as 33.3% and 33.33% of the pot. Both read "Bet 3.33 (33%)", and until now the files left one of them out or gave both the same numbers. The larger one now reads "Bet 3.33 (33%) #2".
+- The numbers on the page were right, and files with other sizes are the same as before. Refresh the page to get this.
+
+## 1.130.4 - 2026-12-31
+
+- Preflop Lab, PioSOLVER folder: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
+- Some folders look the same inside a set and at its top, like `BTN`. The window then asks you to pick the bigger folder, if there is one. Picking the top folder always worked, and still does.
+- It also reads a few more names, like `RFI/BTN_fold.txt`.
+- Refresh the page to get this.
+
+## 1.130.3 - 2026-12-31
+
+- Cash solves with four players after the flop are 1.2 to 1.5 times faster on the processor. After a fold to a bet GTOpen worked out the same pot twice, and now it does so once. The answers are the same. Tournament solves and very small ranges take as long as before.
+- Browse opens four-player decisions faster too. On a computer with four threads, the first decision of a wide turn takes 1.4 seconds instead of 2.5, and that of a river 0.02 instead of 0.1.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 634 led to it.
 
 ## 1.130.2 - 2026-12-31
 

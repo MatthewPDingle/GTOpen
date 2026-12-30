@@ -38,6 +38,12 @@ postflop action order. The API is independent of the three-seat solver.
   `progress().exploit_chips` is their summed gain divided by four.
   Divide by the **starting** pot for the fraction of pot. Four-player
   CFR has no general guarantee of convergence to Nash.
+- Threads share the cards still to come and, on the street the spot starts
+  on, the actions of a decision: a river has no cards left. The accuracy
+  check also does its four seats side by side. Values are added up in the
+  order of the actions, so the thread count never changes a bit. In training
+  `fade` replaces the walk where an opponent never comes: every value there
+  is zero, but regrets are discounted and averages grow all the same.
 - Regret increments are in chips per compatible root deal for each
   hand. The divisor is fixed across all its actions and iterations,
   so fold frequencies and opponent action reach still affect regret.
@@ -112,10 +118,12 @@ triple scans one surviving range and queries one pair per hand. In the
 pathological case in which all these rescans nest, the conservative bound is
 O(H²(C+H)) per layer. No path enumerates all four hands.
 
-Form matched pots at contribution levels. With four seats there can be a main
-pot and two contested side pots. A fourth, single-payer level is uncalled and
-returned in full. Rake is taken once on matched chips, capped once and split
-pro rata. No flop means no drop. All supported roots have already seen a flop.
+Form matched pots at contribution levels. Levels with the same contenders, as
+after a fold to a bet, are one pot: each pot costs a showdown. With four seats
+there can be a main pot and two contested side pots. A fourth, single-payer
+level is uncalled and returned in full. Rake is taken once on matched chips,
+capped once and split pro rata. No flop means no drop. All supported roots have
+already seen a flop.
 
 ICM uses the existing tournament pricer in bb equivalents, including the finish
 ordering of simultaneous busts. PKO takers are winners of the last contested
