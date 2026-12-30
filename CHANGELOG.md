@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.127.3 - 2026-12-30
+
+- Preflop Lab: big tournament games now solve on the graphics card even when they do not fit in its memory. They go through it a part at a time. Until now such a game went to the processor, which takes many times longer. The same goes for bounties, squid, stand-up and seven-deuce games, a seat prize, players with different stacks, and games where you set how far to trust the read on a player.
+- An example: an eight-handed final table with limps, 3.1 million decisions, now runs in 7 GB of card memory. A round takes about 2 seconds on our older test card (Tesla T4), against 40 to 50 on a processor with four threads.
+- Tournament and side games that only just fit on the card go in parts too when that is faster. A nine-handed game took 0.5 seconds a round instead of 1.2.
+- The answers are the same. Games that fit easily, and cash games with equal stacks, solve as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 623).
+
 ## 1.127.2 - 2026-12-30
 
 - Preflop Lab: who may limp and who may cold call is now set by clicking the seats, which are always in view. A lit seat may. The tick box in front is everyone or nobody, so limps from the small blind only are one or two clicks. A dash marks a seat that has no such choice, and its tip says why.
