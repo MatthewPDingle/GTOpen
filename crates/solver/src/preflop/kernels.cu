@@ -539,15 +539,14 @@ extern "C" __global__ void pf_multiway_terminal(
         if (h < (u32)np) {
             int q = h;
             if ((opponents >> q) & 1) {
-                int nopponents = __popc(opponents & ((1u << q) - 1));
+                int index = __popc(opponents & ((1u << q) - 1));
                 u32 source = reach_src[(size_t)nd * np + q];
                 u32 global_slot = slots[source];
                 u32 cdf_slot = compact
                     ? compact_slots[(size_t)p * union_slots + global_slot] : global_slot;
-                // The reuse and narrow-source generators match this
-                // assignment, including the post-increment.
+                // The generators of the other programs look for this line.
                 // Cast before multiplying: large CDF caches exceed 32-bit offsets.
-                opponent_bases[nopponents++] = (size_t)cdf_slot * batch_capacity * (NC + 1);
+                opponent_bases[index] = (size_t)cdf_slot * batch_capacity * (NC + 1);
             }
         }
         __syncthreads();
@@ -597,12 +596,12 @@ extern "C" __global__ void pf_multiway_terminal_minimal(
     if (!(prob <= 0.f)) {
         int q = threadIdx.x;
         if (q < np && ((opponents >> q) & 1)) {
-            int nopponents = __popc(opponents & ((1u << q) - 1));
+            int index = __popc(opponents & ((1u << q) - 1));
             u32 source = reach_src[(size_t)nd * np + q];
             u32 global_slot = slots[source];
             u32 cdf_slot = compact
                 ? compact_slots[(size_t)p * union_slots + global_slot] : global_slot;
-            opponent_bases[nopponents++] = (size_t)cdf_slot * batch_capacity * (NC + 1);
+            opponent_bases[index] = (size_t)cdf_slot * batch_capacity * (NC + 1);
         }
         __syncthreads();
     }
