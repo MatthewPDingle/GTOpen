@@ -15,6 +15,11 @@
 typedef unsigned int u32;
 #define NC 169
 #define MAX_NA 16
+// The lanes of a block when a launch has many of them (`cfg` in gpu.rs; when it
+// has few, every hand class gets a lane). Lane h then has the classes h, h + 64
+// and, below 41, h + 128, and the kernels that read the most take the three at
+// once: they wait for memory together and not one after the other.
+#define PF_WIDE 64
 
 // sigma for one (node, hand) from regrets (mode 0: max(r,0)/sum) or from
 // strategy sums (modes 1/2), uniform when the sum vanishes — identical to
@@ -75,24 +80,26 @@ extern "C" __global__ void pf_init_root(
 // play), 2 = forced sigma (point lock / profile) read from forced[foff..].
 template<int NA>
 __device__ __forceinline__ void pf_down_impl(
-    const u32* __restrict__ nodes, int start, int count,
-    const int* __restrict__ actor_arr, const int* __restrict__ na_arr,
-    const u32* __restrict__ off_arr, const u32* __restrict__ cstart_arr,
+    u32 nd, int act, int runtime_na, u32 off, u32 cs, int src,
     const u32* __restrict__ children,
     const float* __restrict__ regrets, const float* __restrict__ strat,
-    const int* __restrict__ src_arr, const u32* __restrict__ foff_arr,
-    const float* __restrict__ forced,
+    const u32* __restrict__ foff_arr, const float* __restrict__ forced,
     const u32* __restrict__ reach_src,
     float* reach, int np, int mode)
 {
-    if (blockIdx.x >= (u32)count) return;
-    u32 nd = nodes[start + blockIdx.x];
-    int act = actor_arr[nd];
-    const int na = NA == 0 ? na_arr[nd] : NA;
-    u32 off = off_arr[nd];
-    u32 cs = cstart_arr[nd];
-    int src = src_arr[nd];
+    const int na = NA == 0 ? runtime_na : NA;
+    // The actor's reach here, and the blocks its reach at the children goes to.
+    size_t own = (size_t)reach_src[(size_t)nd * np + act] * NC;
+    u32 to[NA == 0 ? MAX_NA : NA];
+    for (int a = 0; a < na; a++) to[a] = reach_src[(size_t)children[cs + a] * np + act];
     for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+        float r = reach[own + h];
+        // A hand that does not get here gets to no child either. Often that is
+        // true of a whole warp, which then reads no regrets.
+        if (r == 0.f) {
+            for (int a = 0; a < na; a++) reach[(size_t)to[a] * NC + h] = r;
+            continue;
+        }
         float sig[NA == 0 ? MAX_NA : NA];
         if (src == 2) {
             u32 fo = foff_arr[nd];
@@ -102,11 +109,7 @@ __device__ __forceinline__ void pf_down_impl(
         } else {
             node_sigma_regret(regrets, off, na, h, sig);
         }
-        for (int a = 0; a < na; a++) {
-            u32 c = children[cs + a];
-            float r = reach[(size_t)reach_src[(size_t)nd * np + act] * NC + h];
-            reach[(size_t)reach_src[(size_t)c * np + act] * NC + h] = r * sig[a];
-        }
+        for (int a = 0; a < na; a++) reach[(size_t)to[a] * NC + h] = r * sig[a];
     }
 }
 
@@ -122,35 +125,48 @@ extern "C" __global__ void pf_down(
     float* reach, int np, int mode)
 {
     if (blockIdx.x >= (u32)count) return;
-    const int na = na_arr[nodes[start + blockIdx.x]];
-    if (na == 2) pf_down_impl<2>(nodes, start, count, actor_arr, na_arr, off_arr, cstart_arr, children, regrets, strat, src_arr, foff_arr, forced, reach_src, reach, np, mode);
-    else if (na == 3) pf_down_impl<3>(nodes, start, count, actor_arr, na_arr, off_arr, cstart_arr, children, regrets, strat, src_arr, foff_arr, forced, reach_src, reach, np, mode);
-    else if (na == 4) pf_down_impl<4>(nodes, start, count, actor_arr, na_arr, off_arr, cstart_arr, children, regrets, strat, src_arr, foff_arr, forced, reach_src, reach, np, mode);
-    else pf_down_impl<0>(nodes, start, count, actor_arr, na_arr, off_arr, cstart_arr, children, regrets, strat, src_arr, foff_arr, forced, reach_src, reach, np, mode);
+    // Everything about the node is read before the branch on its actions.
+    u32 nd = nodes[start + blockIdx.x];
+    int act = actor_arr[nd], na = na_arr[nd], src = src_arr[nd];
+    u32 off = off_arr[nd], cs = cstart_arr[nd];
+    if (na == 2) pf_down_impl<2>(nd, act, na, off, cs, src, children, regrets, strat, foff_arr, forced, reach_src, reach, np, mode);
+    else if (na == 3) pf_down_impl<3>(nd, act, na, off, cs, src, children, regrets, strat, foff_arr, forced, reach_src, reach, np, mode);
+    else if (na == 4) pf_down_impl<4>(nd, act, na, off, cs, src, children, regrets, strat, foff_arr, forced, reach_src, reach, np, mode);
+    else pf_down_impl<0>(nd, act, na, off, cs, src, children, regrets, strat, foff_arr, forced, reach_src, reach, np, mode);
 }
 
-// Compute each reach total using the original 256-lane addition tree.
-// Only 169 inputs exist: 128 threads reproduce the first 128 pair sums,
-// then perform exactly the same 64/32/.../1 reductions. Launch with 128 lanes.
+// Compute each reach total using the original 256-lane addition tree. Only 169
+// inputs exist, so one warp does it without barriers: the tree's first three
+// steps (128, 64 and 32 lanes apart) join up to six inputs of a lane, and
+// shuffles are the steps 16/8/4/2/1. Launch with 128 lanes: the other three
+// warps leave at once.
 extern "C" __global__ void pf_reach_mass(
     const float* __restrict__ reach, float* mass)
 {
-    __shared__ float smem[128];
     u32 h = threadIdx.x;
-    float lo = 0.f, hi = 0.f;
-    lo += reach[(size_t)blockIdx.x * NC + h];
-    if (h + 128 < NC) hi += reach[(size_t)blockIdx.x * NC + h + 128];
-    smem[h] = lo + hi;
-    __syncthreads();
-    for (int step = 64; step > 0; step >>= 1) {
-        if (h < (u32)step) smem[h] += smem[h + step];
-        __syncthreads();
+    if (h >= 32) return;
+    const float* r = reach + (size_t)blockIdx.x * NC + h;
+    float last = 0.f;
+    if (h + 160 < NC) last += r[160];
+    // (0.f + x is the tree's own first step: it turns a negative zero positive)
+    float a = (0.f + r[0]) + (0.f + r[128]), b = (0.f + r[32]) + last;
+    float c = 0.f + r[64], d = 0.f + r[96];
+    float sum = (a + c) + (b + d);
+    #pragma unroll
+    for (int step = 16; step > 0; step >>= 1) {
+        float add = __shfl_down_sync(0xffffffff, sum, step);
+        if (h < (u32)step) sum += add;
     }
-    if (h == 0) mass[blockIdx.x] = smem[0];
+    if (h == 0) mass[blockIdx.x] = sum;
 }
 
 // One normalized equity vector per distinct required opponent reach block.
 // Each hero dot product keeps the original opponent-class accumulation order.
+//
+// Classes the opponent does not hold would add zero. In a launch of many blocks
+// the first warp lists the others and the products run over the list, as
+// strategies that are being learned leave most classes out of most ranges. In a
+// launch of few the card has lanes to spare, and the list would only cost time.
 extern "C" __global__ void pf_equities(
     const u32* __restrict__ work, u32 start,
     const u32* __restrict__ blocks, const float* __restrict__ eqtab,
@@ -159,19 +175,60 @@ extern "C" __global__ void pf_equities(
 {
     u32 slot = work[start + blockIdx.x];
     u32 block = blocks[slot];
-    __shared__ float rq[NC];
-    for (int j = threadIdx.x; j < NC; j += blockDim.x)
-        rq[j] = reach[(size_t)block * NC + j];
-    __syncthreads();
-    for (int h = threadIdx.x; h < NC; h += blockDim.x) {
-        float value = 0.f;
-        if (mass[block] > 0.f) {
-            float d = 0.f;
-            for (int j = 0; j < NC; j++) d += eqtab[(u32)j * NC + h] * rq[j];
-            value = d / mass[block];
-        }
-        cache[(size_t)slot * NC + h] = value;
+    float total = mass[block];
+    float* out = cache + (size_t)slot * NC;
+    if (!(total > 0.f)) {
+        for (u32 h = threadIdx.x; h < NC; h += blockDim.x) out[h] = 0.f;
+        return;
     }
+    __shared__ float rq[NC];
+    u32 h = threadIdx.x;
+    if (blockDim.x != PF_WIDE) {
+        for (u32 j = h; j < NC; j += blockDim.x) rq[j] = reach[(size_t)block * NC + j];
+        __syncthreads();
+        for (; h < NC; h += blockDim.x) {
+            float d = 0.f;
+            #pragma unroll 8
+            for (u32 j = 0; j < NC; j++) d += eqtab[j * NC + h] * rq[j];
+            out[h] = d / total;
+        }
+        return;
+    }
+    // The classes held, in order: their reach and their row in the table.
+    __shared__ u32 row[NC];
+    __shared__ u32 held;
+    if (h < 32) {
+        u32 before = 0;
+        for (u32 tile = 0; tile < NC; tile += 32) {
+            u32 j = tile + h;
+            float r = j < NC ? reach[(size_t)block * NC + j] : 0.f;
+            u32 upto = r != 0.f; // of this tile's classes up to this lane's, those held
+            #pragma unroll
+            for (int step = 1; step < 32; step <<= 1) {
+                u32 add = __shfl_up_sync(0xffffffff, upto, step);
+                if (h >= (u32)step) upto += add;
+            }
+            if (r != 0.f) {
+                rq[before + upto - 1] = r;
+                row[before + upto - 1] = j * NC;
+            }
+            before += __shfl_sync(0xffffffff, upto, 31);
+        }
+        if (h == 0) held = before;
+    }
+    __syncthreads();
+    const bool third = h + 2 * PF_WIDE < NC;
+    float d = 0.f, d1 = 0.f, d2 = 0.f;
+    for (u32 i = 0; i < held; i++) {
+        const float* line = eqtab + row[i] + h;
+        float r = rq[i];
+        d += line[0] * r;
+        d1 += line[PF_WIDE] * r;
+        if (third) d2 += line[2 * PF_WIDE] * r;
+    }
+    out[h] = d / total;
+    out[h + PF_WIDE] = d1 / total;
+    if (third) out[h + 2 * PF_WIDE] = d2 / total;
 }
 
 // Reset the scratch before each traverser. No host readback or dynamic launch.
@@ -685,6 +742,29 @@ __device__ __forceinline__ void pf_up_impl(
     u32 cs = cstart_arr[nd];
     int src = src_arr[nd];
     int learning = src == 0;
+    if (NA != 0 && act != p && blockDim.x == PF_WIDE) {
+        // Another seat decides here: the children's values add up.
+        const u32 h = threadIdx.x;
+        const bool third = h + 2 * PF_WIDE < NC;
+        float v[NA == 0 ? 1 : NA], v1[NA == 0 ? 1 : NA], v2[NA == 0 ? 1 : NA];
+        for (int a = 0; a < NA; a++) {
+            const float* child = val + (size_t)val_slot[children[cs + a]] * NC + h;
+            v[a] = child[0];
+            v1[a] = child[PF_WIDE];
+            v2[a] = third ? child[2 * PF_WIDE] : 0.f;
+        }
+        float out = 0.f, out1 = 0.f, out2 = 0.f;
+        for (int a = 0; a < NA; a++) {
+            out += v[a];
+            out1 += v1[a];
+            out2 += v2[a];
+        }
+        float* mine = val + (size_t)val_slot[nd] * NC + h;
+        mine[0] = out;
+        mine[PF_WIDE] = out1;
+        if (third) mine[2 * PF_WIDE] = out2;
+        return;
+    }
     for (int h = threadIdx.x; h < NC; h += blockDim.x) {
         float out;
         if (act == p) {
@@ -707,17 +787,17 @@ __device__ __forceinline__ void pf_up_impl(
                 } else {
                     node_sigma_regret(regrets, off, na, h, sig);
                 }
-                out = 0.f;
+                float v[NA == 0 ? MAX_NA : NA];
                 for (int a = 0; a < na; a++)
-                    out += sig[a] *
-                           val[(size_t)val_slot[children[cs + a]] * NC + h];
+                    v[a] = val[(size_t)val_slot[children[cs + a]] * NC + h];
+                out = 0.f;
+                for (int a = 0; a < na; a++) out += sig[a] * v[a];
                 if (mode == 0 && learning) {
                     float rp = reach[(size_t)reach_src[(size_t)nd * np + p] * NC + h];
-                    for (int a = 0; a < na; a++) {
-                        u32 ix = off + (u32)a * NC + h;
-                        regrets[ix] += val[(size_t)val_slot[children[cs + a]] * NC + h] - out;
-                        strat[ix] += rp * sig[a];
-                    }
+                    for (int a = 0; a < na; a++) regrets[off + (u32)a * NC + h] += v[a] - out;
+                    // A hand that does not get here adds nothing to its sums.
+                    if (rp != 0.f)
+                        for (int a = 0; a < na; a++) strat[off + (u32)a * NC + h] += rp * sig[a];
                 }
             }
         } else {
