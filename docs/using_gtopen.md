@@ -15,7 +15,26 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ## Preflop Lab
 
-**Ranges from.** Leave this on **GTOpen's solver (Leafnet model)** to work out the ranges for the game you set up. The other choice, **Pre-solved GTO charts**, shows ready-made charts in place of a solve. The chart files are not part of GTOpen, so that choice only works if you have them on your computer.
+**Ranges from.** Leave this on **GTOpen's solver (Leafnet model)** to work out the ranges for the game you set up. **Pre-solved GTO charts** shows ready-made charts if you have the chart files on your computer.
+
+### Open a PioSOLVER range folder
+
+Choose **PioSOLVER folder…** under **Ranges from**. Pick a folder or drop it in the window. Check which files GTOpen recognized and why it skipped any others, then press **OPEN RANGES**. You can switch back to your solve at any time. The folder stays open in this tab until you reload.
+
+Give each action its own `.txt` file. Put the hands in it as you would in Setup, like `AA,KK:0.5,AKs:0.75`. Name the files by the line of play.
+
+| Decision | Folders and files | In one folder |
+| --- | --- | --- |
+| UTG opens | `UTG/RFI.txt` | `UTG_open.txt` |
+| BTN calls the open | `UTG/Raise/BTN/Call.txt` | `BTN_vs_UTG_call.txt` |
+| BTN 3-bets instead | `UTG_Raise/BTN_3bet.txt` | `BTN_vs_UTG_3bet.txt` |
+| BB raises over a limp | `SB_Limp/BB_Iso.txt` | `SB_limp_BB_iso.txt` |
+| BB 3-bets to 11 bb | `BTN/2.5bb/BB/11bb.txt` | `BTN_2.5bb_BB_11bb.txt` |
+| CO 3-bets | `LJ2bets/HJfolds/CO_raise.txt` | |
+
+Keep different games in separate folders, for example `50bb` and `100bb`. GTOpen skips a file when it cannot tell the whole line from its name. A range includes how often the hand got there. If UTG opens half its aces and calls a 3-bet with half of those, put `AA:0.5` in the open file and `AA:0.25` in the call file. At each decision the remaining hands fold, or check for free. When the files only show part of the starting range, the chart says so.
+
+Pick a **Decision** or click actions above the chart. At the end of a line you see the hands that took the last action. **Copy range** keeps the individual suits for Setup. The chart averages suits. To keep a chart in a player model, press **COPY CHART FOR A PLAYER MODEL**, switch to **GTOpen's solver**, edit the player, choose the situation and press **paste**. Check the chart before **SAVE PLAYER**.
 
 ### Raise sizes
 
@@ -131,6 +150,8 @@ Reports use the configuration in **Setup/Solve Postflop** and solve each flop in
 - **Compare** reads a second report at the same point of the action line, over the flops both reports share. Each step of the line is matched by action label, or by the same kind of action at the nearest pot-relative size (within 5% of the pot), so a 50% bet in a 10bb pot matches a 50% bet in a 20bb pot. When the starting pots differ, EV is shown as a share of the pot. IP's EV change mirrors OOP's, so only OOP's is listed per flop.
 - **Find the best bet size** (a best size sweep) finds the best single size for one bet: IP's flop bet after a check, or OOP's first flop bet. Each flop is solved once per candidate size (default 25 / 33 / 50 / 75 / 125% pot, to 0.15% pot), then up to 3 more times between the best size's neighbours. The **Best size** view shows the best size per flop, the tie band (sizes whose EV gap is within the solves' combined exploitability, which the solves cannot separate), the best size mix by texture, and the EV lost by always using one size. Each candidate size is also kept as an ordinary report you can browse by node. A sweep costs about (sizes + 3) solves per flop. After the first size of a flop, each solve starts from what the solve of the nearest size learned, so it needs about half the rounds; the accuracy it stops at is the same.
 - **As CSV.** The button at the top right of an open report saves the point of the hand you are reading for a spreadsheet: a line per flop with both players' equity, EV and EQR and how often each action is taken, or in the Hand classes view a line per player and kind of hand on each flop. Only the flops your filter shows are in it. The first line is all of them together, as on the page, and "Weight %" is how much each flop counts in it. An empty field is a number the report does not have. If your spreadsheet puts everything into one column, import the file with a comma between the columns and a point for decimals.
+  - **Combos as CSV** in the arrow menu saves both players' exact hands at the start of a heads-up flop or after the first check. Each row gives one hand on one flop. "Reach %" includes its starting weight and how often it takes this line. "Opponent combos" counts the opposing hands left after card removal, weighted by their reach. "Share of range %" multiplies these two numbers and divides by the total for that player on that flop. Only the player to act has a frequency and an EV for each action. Run an older report again to save combos. Excel opens about a million lines, and a report over all 1,755 flops with wide ranges has more: filter the flops first.
+  - **Pio-style CSV** in the same menu gives a PioViewer-style aggregation table for heads-up flop decisions with chip EV. The column names are on line four and the weighted average comes last. "Global %" is how often the hand gets here on that flop, so it starts at 100 on every flop. The EQR of the player facing a bet uses the pot before the unmatched bet. Both files follow your filter and sort order.
 - **Open in Browse** rebuilds and solves the selected report spot; it does not load a stored full solve. Match the board, action line, sizes, and modeling assumptions when comparing frequencies. Different convergence targets can still produce differences.
 
 The players are named by seat (BB, BTN) when the report's spot knows the seats, otherwise OOP and IP. Sorted by board rank, the chart names each run of flops with the same high card under its bars. Use **Group by → High card** in Chart or Table, click column headings to sort, or switch to Hand classes and Textures. Hover a strategy bar for every action's frequency, including zeroes. Search and delete completed reports from the library.

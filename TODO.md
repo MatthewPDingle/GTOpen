@@ -514,12 +514,6 @@ same exploitability, before keeping any of them.
 
 ### Working with other tools
 
-- **Read PioSOLVER's range folders.** A folder of ranges with one file per
-  action, named by its line, into the Preflop Lab as a range set. (Setup
-  already reads single ranges and whole trees.)
-- **Report export, the rest.** A report can be saved as CSV, per flop and
-  per hand class. Open: per combo (a report keeps no combos), and the
-  layout other tools already read.
 - **A text interface for scripts, the rest.** `solve-cli upi`
   (`docs/upi.md`) covers two and three players, trees given line by line
   (`add_line`) with two. Open: the tool in the installers.

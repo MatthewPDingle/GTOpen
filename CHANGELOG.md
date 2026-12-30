@@ -2,13 +2,28 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.127.3 - 2026-12-30
+## 1.129.1 - 2026-12-30
 
 - Preflop Lab: big tournament games now solve on the graphics card even when they do not fit in its memory. They go through it a part at a time. Until now such a game went to the processor, which takes many times longer. The same goes for bounties, squid, stand-up and seven-deuce games, a seat prize, players with different stacks, and games where you set how far to trust the read on a player.
 - An example: an eight-handed final table with limps, 3.1 million decisions, now runs in 7 GB of card memory. A round takes about 2 seconds on our older test card (Tesla T4), against 40 to 50 on a processor with four threads.
 - Tournament and side games that only just fit on the card go in parts too when that is faster. A nine-handed game took 0.5 seconds a round instead of 1.2.
 - The answers are the same. Games that fit easily, and cash games with equal stacks, solve as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 623).
+
+## 1.129.0 - 2026-12-30
+
+- Preflop Lab: open a folder of your own preflop ranges, as PioSOLVER keeps them, one `.txt` file per action. Pick **PioSOLVER folder…** under "Ranges from", choose the folder or drop it in, check what was found, and press OPEN RANGES. Then follow the hand action by action, as with a solve.
+- GTOpen reads the line of play from the names of the files and folders, in the ways players and range libraries write it: `BB_vs_BTN_call.txt`, `BTN_2.5bb_BB_Call.txt`, `UTG/Raise/BTN/3bet.txt`, `LJ2bets/HJfolds/CO_raise.txt`. A file whose name it cannot read is skipped, and the window says why.
+- **copy range** takes a range to Setup with every single combo. COPY CHART FOR A PLAYER MODEL lets you paste a chart into a player's ranges.
+- Your own solve stays as it was, and you can switch back to it at any time. The folder stays open until you reload the page.
+- A refresh of the page is enough. Thanks to Atatapupu, who built it (pull request 627).
+
+## 1.128.0 - 2026-12-30
+
+- Postflop Reports: the small arrow beside FLOPS AS CSV has two more files for a spreadsheet, for two players.
+- COMBOS AS CSV has a line for every exact hand of both players on each flop: how often it gets there, its EV and equity, and how often it takes each action and what each is worth. It is there at the start of the flop and after the first check. A report made before this version has to be run again for it.
+- PIO-STYLE CSV has a line per flop in the column order of PioViewer's report, for sheets and scripts made for that. It works at every decision on the flop, on older reports too.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 628).
 
 ## 1.127.2 - 2026-12-30
 
