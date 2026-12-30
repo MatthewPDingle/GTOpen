@@ -12,6 +12,8 @@
 //!   goes on with the most common way to stay in. The hand's own fold ends it.
 //! - **Put in**: an average over everything that can happen, folds included.
 
+use std::ops::Range;
+
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -134,10 +136,11 @@ impl Solver {
             2 => deck.iter().map(|&c| Some(c)).collect(),
             _ => vec![None],
         };
-        let rows: Vec<Row> = turns
-            .par_iter()
-            .map(|&turn| sweep.row(walk.node_idx, turn, &deck, &walk.reach[1 - player]))
-            .collect();
+        let row = |&turn| sweep.row(walk.node_idx, turn, &deck, &walk.reach[1 - player]);
+        let rows: Vec<Row> = match &turns[..] {
+            [only] => vec![row(only)], // quicker than calling for help
+            _ => turns.par_iter().map(row).collect(),
+        };
 
         let cells: Vec<Option<&Cell>> = (rows.iter())
             .flat_map(|row| deck.iter().map(|&c| row.cells[c as usize].as_ref()))
@@ -226,7 +229,7 @@ impl Solver {
                 streets.push(Vec::new());
                 *cards.next().expect("a card for every card step") as usize
             } else {
-                let view = &self.action_views(idx)[step as usize];
+                let view = self.action_view(node, step as usize);
                 let all_in = view.label.starts_with("All-in");
                 let (word, what) = match tree.actions[node.actions_start as usize + step as usize] {
                     _ if all_in => ("All-in".to_string(), "allin"),
@@ -291,18 +294,23 @@ struct Row {
 /// thread's own pool in one counter for all threads. A map needs hundreds of
 /// thousands of buffers, and sixteen threads were no faster than four.
 #[derive(Default)]
-struct Spare(Vec<Vec<f32>>);
+struct Spare {
+    /// A number for each of the other player's hands.
+    rows: Vec<Vec<f32>>,
+    short: Vec<Vec<f32>>,
+}
 
 impl Spare {
-    /// A buffer with anything in it.
-    fn take(&mut self, len: usize) -> Vec<f32> {
-        let mut v = self.0.pop().unwrap_or_default();
-        v.resize(len, 0.0);
-        v
+    /// A row of `n` numbers, whatever they are. It is always the same `n`.
+    fn row(&mut self, n: usize) -> Vec<f32> {
+        self.rows.pop().unwrap_or_else(|| vec![0.0; n])
     }
 
-    fn give(&mut self, v: Vec<f32>) {
-        self.0.push(v);
+    /// A few numbers, whatever they are.
+    fn short(&mut self, len: usize) -> Vec<f32> {
+        let mut v = self.short.pop().unwrap_or_default();
+        v.resize(len, 0.0);
+        v
     }
 }
 
@@ -322,6 +330,101 @@ impl Mass {
             left
         } else {
             0.0
+        }
+    }
+}
+
+/// The betting of a river, the same whatever card it is. The tree builds the
+/// cards of a chance node from one state, one after another, so the nodes and
+/// the strategies of each card lie like those of any other: only the
+/// strategies have to be read card by card.
+///
+/// It is for maps with two streets to come. Those read far more than the
+/// memory close to a core holds, and a plan tells where the numbers of the next
+/// card are. With one street to come it costs more than it saves: a hand gets
+/// to few of the decisions, a plan reads them all.
+#[derive(Debug, Default, PartialEq)]
+struct Plan {
+    /// The decisions after which the hand can still put chips in, the first
+    /// one first.
+    steps: Vec<Step>,
+    moves: Vec<Move>,
+    /// The first decision of each player that has a strategy to look up.
+    first: [u32; 2],
+}
+
+#[derive(Debug, PartialEq)]
+struct Step {
+    player: usize,
+    /// The node, counted from that of the card's first decision.
+    node: u32,
+    /// Where its strategy is, counted from that of the player's first one.
+    data: Option<u64>,
+    moves: Range<usize>,
+}
+
+/// An action of a step.
+#[derive(Debug, PartialEq)]
+struct Move {
+    /// What the hand puts in with it.
+    chips: f64,
+    /// The step it leads to.
+    next: Option<usize>,
+}
+
+/// A river card of a plan.
+struct River<'p, 'a> {
+    plan: &'p Plan,
+    /// The strategies of this card, step by step, then those of the next ones:
+    /// while one card is worked out, the processor fetches the next one's.
+    known: &'p [Rows<'a>],
+}
+
+/// The strategy at a node: a row for each action, with a number for each hand.
+#[derive(Clone, Copy)]
+enum Rows<'a> {
+    /// There is only one action.
+    One,
+    /// How often the hand takes it.
+    Lock(&'a [f32]),
+    /// What the hand gathered for it in the solve.
+    F32(&'a [f32]),
+    U16(&'a [u16]),
+}
+
+impl Rows<'_> {
+    /// Has the processor fetch `n` numbers from `from` on: they are read soon.
+    #[inline(always)]
+    fn fetch(self, from: usize, n: usize) {
+        match self {
+            Rows::One => {}
+            Rows::Lock(x) | Rows::F32(x) => fetch(&x[from..][..n]),
+            Rows::U16(x) => fetch(&x[from..][..n]),
+        }
+    }
+
+    /// What each hand gathered for all its actions, if that is what is here.
+    fn add_up(self, sums: &mut [f32]) {
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2
+            return unsafe { self.add_up_avx2(sums) };
+        }
+        self.add_up_any(sums)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn add_up_avx2(self, sums: &mut [f32]) {
+        self.add_up_any(sums)
+    }
+
+    #[inline(always)]
+    fn add_up_any(self, sums: &mut [f32]) {
+        match self {
+            Rows::One | Rows::Lock(_) => {}
+            Rows::F32(x) => add_up(x, |x| x.max(0.0), sums),
+            Rows::U16(x) => add_up(x, |x| x as f32, sums),
         }
     }
 }
@@ -379,11 +482,12 @@ impl<'a> Sweep<'a> {
         }
     }
 
-    /// `mass` at `node`: on the river the hands that hold its card are out.
-    fn mass_on(&self, node: &Node, v: &[f32]) -> Mass {
+    /// `mass` at `node` of hands that weigh `all`: on the river the hands that
+    /// hold its card are out.
+    fn mass_on(&self, node: &Node, v: &[f32], all: f64) -> Mass {
         match node.street {
             2 => Mass {
-                all: total(v),
+                all,
                 with: [0.0; 52],
             },
             _ => self.mass(v),
@@ -427,7 +531,8 @@ impl<'a> Sweep<'a> {
         let node = self.node(idx);
         match node.kind {
             KIND_ACTION if node.player as usize == self.me => {
-                let play = self.own(idx, node, &mut row.spare);
+                let na = node.num_children as usize;
+                let play = self.own(self.rows_at(idx, node), None, na, &mut row.spare);
                 let chips = self.chips_now(node, &play);
                 if chips > 0.0 {
                     let here = self.mass(v);
@@ -440,34 +545,53 @@ impl<'a> Sweep<'a> {
                         self.chips(self.child(node, a), h * p as f64, v, row);
                     }
                 }
-                row.spare.give(play);
+                row.spare.short.push(play);
             }
             KIND_ACTION => {
-                let mut c = row.spare.take(v.len());
-                for a in 0..node.num_children as usize {
+                let na = node.num_children as usize;
+                let theirs = self.theirs(self.rows_at(idx, node), None, na, &mut row.spare);
+                let mut c = row.spare.row(v.len());
+                for a in 0..na {
                     let child = self.child(node, a);
-                    if self.node(child).kind != KIND_TERM_FOLD
-                        && self.part(idx, node, a, v, &mut c) > 0.0
-                    {
+                    if self.node(child).kind != KIND_TERM_FOLD && theirs.part(a, v, &mut c) > 0.0 {
                         self.chips(child, h, &mut c, row);
                     }
                 }
-                row.spare.give(c);
+                row.spare.rows.push(c);
+                row.spare.rows.push(theirs.sums);
             }
             KIND_CHANCE => match row.turn {
                 // the turn's hands left at the start of the row
                 Some(t) if node.street == 1 => self.chips(self.child(node, t as usize), h, v, row),
                 _ => {
                     let here = self.mass(v);
-                    let betting = !self.solver.action_free_runout(node);
-                    for k in 0..row.rivers.len() {
-                        let r = row.rivers[k];
+                    for &r in &row.rivers {
+                        row.river[r as usize] += h * here.without(r);
+                    }
+                    if self.solver.action_free_runout(node) {
+                        return;
+                    }
+                    let root = |r: Card| self.child(node, r as usize);
+                    let plan = row.turn.map(|_| self.plan(root(row.rivers[0])));
+                    let mut known = Vec::new();
+                    if let Some(plan) = &plan {
+                        known.reserve(plan.steps.len() * row.rivers.len());
+                        for &r in &row.rivers {
+                            self.river_rows(plan, root(r), &mut known);
+                        }
+                    }
+                    for (k, &r) in row.rivers.iter().enumerate() {
                         let left = here.without(r);
-                        row.river[r as usize] += h * left;
-                        if betting && left > 0.0 {
+                        if left > 0.0 {
                             let kept = self.deal(r, v, &mut row.spare);
-                            let child = self.child(node, r as usize);
-                            let chips = self.river_chips(child, v, left, &mut row.spare);
+                            let chips = match &plan {
+                                Some(plan) => {
+                                    let known = &known[k * plan.steps.len()..];
+                                    let river = River { plan, known };
+                                    self.planned_chips(&river, 0, v, left, &mut row.spare)
+                                }
+                                None => self.river_chips(root(r), v, left, &mut row.spare),
+                            };
                             row.added[r as usize] += h * chips;
                             self.undo(r, v, kept, &mut row.spare);
                         }
@@ -481,7 +605,7 @@ impl<'a> Sweep<'a> {
     /// Takes the hands that hold `r` out of `v`, for `undo` to put back.
     fn deal(&self, r: Card, v: &mut [f32], spare: &mut Spare) -> Vec<f32> {
         let held = &self.holding[r as usize];
-        let mut kept = spare.take(held.len());
+        let mut kept = spare.short(held.len());
         for (k, &j) in kept.iter_mut().zip(held) {
             *k = std::mem::take(&mut v[j as usize]);
         }
@@ -492,34 +616,127 @@ impl<'a> Sweep<'a> {
         for (&k, &j) in kept.iter().zip(&self.holding[r as usize]) {
             v[j as usize] = k;
         }
-        spare.give(kept);
+        spare.short.push(kept);
+    }
+
+    /// The betting from the river node `root` on.
+    fn plan(&self, root: u32) -> Plan {
+        let kids = |node: &'a Node| (0..node.num_children as usize).map(|a| self.child(node, a));
+        let decides = |idx: u32| self.node(idx).kind == KIND_ACTION;
+        // a call, a fold or a second check of the other player ends the hand
+        let goes_on = |idx: u32| {
+            let node = self.node(idx);
+            decides(idx) && (node.player as usize == self.me || kids(node).any(decides))
+        };
+        let mut plan = Plan::default();
+        // where each player's strategies begin
+        let mut from = [None; 2];
+        let mut nodes = vec![root];
+        while let Some(&idx) = nodes.get(plan.steps.len()) {
+            let (node, moves) = (self.node(idx), plan.moves.len());
+            for child in kids(node) {
+                let next = goes_on(child).then_some(nodes.len());
+                nodes.extend(next.map(|_| child));
+                let chips = self.node(child).put[self.me] - node.put[self.me];
+                plan.moves.push(Move { chips, next });
+            }
+            let player = node.player as usize;
+            let data = node.has_data().then(|| {
+                let from = from[player].get_or_insert_with(|| {
+                    plan.first[player] = idx - root;
+                    node.data_offset
+                });
+                node.data_offset - *from
+            });
+            plan.steps.push(Step {
+                player,
+                node: idx - root,
+                data,
+                moves: moves..plan.moves.len(),
+            });
+        }
+        plan
+    }
+
+    /// Adds the strategies of the river card with the first decision `root`.
+    /// Where they are follows from the first one of each player: the nodes
+    /// themselves are not looked at.
+    fn river_rows(&self, plan: &Plan, root: u32, known: &mut Vec<Rows<'a>>) {
+        let from = plan.first.map(|n| self.node(root + n).data_offset);
+        known.extend(plan.steps.iter().map(|step| {
+            let data = step.data.map(|d| from[step.player] + d);
+            self.rows(root + step.node, step.player, step.moves.len(), data)
+        }));
     }
 
     /// Chips the hand puts in on the river below `idx` times the weight of the
     /// hands `v`, which is `left` in all.
     fn river_chips(&self, idx: u32, v: &[f32], left: f64, spare: &mut Spare) -> f64 {
         let node = self.node(idx);
+        let na = node.num_children as usize;
         // a call, a fold or a second check ends the hand
-        let on = (0..node.num_children as usize)
+        let on = (0..na)
             .map(|a| (a, self.child(node, a)))
             .filter(|&(_, child)| self.node(child).kind == KIND_ACTION);
         let mut sum = 0f64;
         if node.player as usize == self.me {
-            let play = self.own(idx, node, spare);
+            let play = self.own(self.rows_at(idx, node), None, na, spare);
             sum += left * self.chips_now(node, &play);
             for (a, child) in on.filter(|&(a, _)| play[a] > 0.0) {
                 sum += play[a] as f64 * self.river_chips(child, v, left, spare);
             }
-            spare.give(play);
-        } else {
-            let mut c = spare.take(v.len());
+            spare.short.push(play);
+        } else if on.clone().next().is_some() {
+            let theirs = self.theirs(self.rows_at(idx, node), None, na, spare);
+            let mut c = spare.row(v.len());
             for (a, child) in on {
-                let left = self.part(idx, node, a, v, &mut c);
+                let left = theirs.part(a, v, &mut c);
                 if left > 0.0 {
                     sum += self.river_chips(child, &c, left, spare);
                 }
             }
-            spare.give(c);
+            spare.rows.push(c);
+            spare.rows.push(theirs.sums);
+        }
+        sum
+    }
+
+    /// `river_chips` from step `at` of a plan on.
+    fn planned_chips(
+        &self,
+        river: &River,
+        at: usize,
+        v: &[f32],
+        left: f64,
+        spare: &mut Spare,
+    ) -> f64 {
+        let step = &river.plan.steps[at];
+        let moves = &river.plan.moves[step.moves.clone()];
+        let here = river.known[at];
+        let next = river.known.get(river.plan.steps.len() + at).copied();
+        let mut sum = 0f64;
+        if step.player == self.me {
+            let play = self.own(here, next, moves.len(), spare);
+            let taken = || play.iter().zip(moves).filter(|(&p, _)| p > 0.0);
+            sum += left * taken().map(|(&p, m)| p as f64 * m.chips).sum::<f64>();
+            for (&p, m) in taken() {
+                if let Some(next) = m.next {
+                    sum += p as f64 * self.planned_chips(river, next, v, left, spare);
+                }
+            }
+            spare.short.push(play);
+        } else {
+            let theirs = self.theirs(here, next, moves.len(), spare);
+            let mut c = spare.row(v.len());
+            for (a, m) in moves.iter().enumerate() {
+                let Some(next) = m.next else { continue };
+                let left = theirs.part(a, v, &mut c);
+                if left > 0.0 {
+                    sum += self.planned_chips(river, next, &c, left, spare);
+                }
+            }
+            spare.rows.push(c);
+            spare.rows.push(theirs.sums);
         }
         sum
     }
@@ -541,25 +758,28 @@ impl<'a> Sweep<'a> {
         let depth = steps.len();
         match node.kind {
             KIND_ACTION if node.player as usize == self.me => {
-                let play = self.own(idx, node, &mut row.spare);
+                let na = node.num_children as usize;
+                let play = self.own(self.rows_at(idx, node), None, na, &mut row.spare);
                 let mut best = (0, 0f64);
                 for (a, &p) in play.iter().enumerate() {
                     if p as f64 > best.1 * (1.0 + TIE) {
                         best = (a, p as f64);
                     }
                 }
-                row.spare.give(play);
+                row.spare.short.push(play);
                 steps.push(best.0 as u8);
                 self.follow(self.child(node, best.0), h * best.1, v, on, steps, row);
             }
             KIND_ACTION => {
                 let na = node.num_children as usize;
-                let mut c = row.spare.take(v.len());
+                let theirs = self.theirs(self.rows_at(idx, node), None, na, &mut row.spare);
+                let mut parts = Vec::with_capacity(na);
                 // the most common action on each river, and the rivers of each
                 let mut best = [(None, 0f64); 52];
                 for a in 0..na {
-                    self.part(idx, node, a, v, &mut c);
-                    let here = self.mass_on(node, &c);
+                    let mut c = row.spare.row(v.len());
+                    let all = theirs.part(a, v, &mut c);
+                    let here = self.mass_on(node, &c, all);
                     // a fold with cards to come is the last resort
                     let last =
                         node.street < 2 && self.node(self.child(node, a)).kind == KIND_TERM_FOLD;
@@ -570,19 +790,20 @@ impl<'a> Sweep<'a> {
                             (*at, *most) = (Some(a), share);
                         }
                     }
+                    parts.push(c);
                 }
-                for a in 0..na {
-                    let theirs = rivers(on)
+                row.spare.rows.push(theirs.sums);
+                for (a, c) in parts.iter_mut().enumerate() {
+                    let on = rivers(on)
                         .filter(|&r| best[r as usize].0 == Some(a))
                         .fold(0u64, |m, r| m | card_mask(r));
-                    if theirs != 0 {
-                        self.part(idx, node, a, v, &mut c);
+                    if on != 0 {
                         steps.push(a as u8);
-                        self.follow(self.child(node, a), h, &mut c, theirs, steps, row);
+                        self.follow(self.child(node, a), h, c, on, steps, row);
                         steps.truncate(depth);
                     }
                 }
-                row.spare.give(c);
+                row.spare.rows.append(&mut parts);
             }
             KIND_CHANCE => {
                 steps.push(CARD);
@@ -602,7 +823,7 @@ impl<'a> Sweep<'a> {
                 }
             }
             _ => {
-                let here = self.mass_on(node, v);
+                let here = self.mass_on(node, v, total(v));
                 for r in rivers(on) {
                     let weight = row.weight[r as usize];
                     row.cells[r as usize] = Some(Cell {
@@ -617,105 +838,186 @@ impl<'a> Sweep<'a> {
         steps.truncate(depth);
     }
 
-    /// How often the hand takes each action at `node`: its column of
-    /// `Solver::average_strategy`.
-    fn own(&self, idx: u32, node: &Node, spare: &mut Spare) -> Vec<f32> {
-        let na = node.num_children as usize;
-        let nh = self.solver.spot.hands[self.me].len();
-        let mut play = spare.take(na);
-        let column = |a: usize| a * nh + self.index;
+    /// What `Solver::average_strategy` reads at the node `idx`, where `player`
+    /// has `na` actions. `data` is where the solve keeps the strategy, if it
+    /// does; a lock comes first.
+    #[inline(always)] // as the next three: else a map takes up to 5% longer
+    fn rows(&self, idx: u32, player: usize, na: usize, data: Option<u64>) -> Rows<'a> {
         if let Some(lock) = self.solver.lock_view(idx, false) {
-            for (a, p) in play.iter_mut().enumerate() {
-                *p = lock[column(a)];
-            }
-            return play;
+            return Rows::Lock(lock);
         }
-        if na == 1 || !node.has_data() {
-            play.fill(1.0);
-            return play;
-        }
-        match self.solver.arenas(self.me, false).1 {
-            Store::F32(b) => {
-                let strat = unsafe { b.slice(node.data_offset, na * nh) };
-                for (a, p) in play.iter_mut().enumerate() {
-                    *p = strat[column(a)].max(0.0);
-                }
-            }
-            Store::U16 { q, .. } => {
-                let strat = unsafe { q.slice(node.data_offset, na * nh) };
-                for (a, p) in play.iter_mut().enumerate() {
-                    *p = strat[column(a)] as f32;
-                }
-            }
+        let Some(from) = data.filter(|_| na > 1) else {
+            return Rows::One;
+        };
+        let at = from as usize..from as usize + na * self.solver.spot.hands[player].len();
+        match self.solver.arenas(player, false).1 {
+            Store::F32(b) => Rows::F32(&b.as_slice()[at]),
+            Store::U16 { q, .. } => Rows::U16(&q.as_slice()[at]),
             _ => unreachable!("strategy store mismatch"),
         }
-        let sum: f64 = play.iter().map(|&p| p as f64).sum();
-        for p in play.iter_mut() {
-            *p = if sum > 1e-12 {
-                (*p as f64 / sum) as f32
-            } else {
-                1.0 / na as f32
+    }
+
+    #[inline(always)]
+    fn rows_at(&self, idx: u32, node: &Node) -> Rows<'a> {
+        let (player, na) = (node.player as usize, node.num_children as usize);
+        let data = node.has_data().then_some(node.data_offset);
+        self.rows(idx, player, na, data)
+    }
+
+    /// How often the hand takes each of `na` actions. `next` is read soon.
+    #[inline(always)]
+    fn own(&self, rows: Rows, next: Option<Rows>, na: usize, spare: &mut Spare) -> Vec<f32> {
+        let nh = self.solver.spot.hands[self.me].len();
+        let mut play = spare.short(na);
+        for (a, p) in play.iter_mut().enumerate() {
+            let at = a * nh + self.index;
+            *p = match rows {
+                Rows::One => 1.0,
+                Rows::Lock(x) => x[at],
+                Rows::F32(x) => x[at].max(0.0),
+                Rows::U16(x) => x[at] as f32,
             };
+            if let Some(next) = next {
+                next.fetch(at, 1);
+            }
+        }
+        if let Rows::F32(_) | Rows::U16(_) = rows {
+            let sum: f64 = play.iter().map(|&p| p as f64).sum();
+            for p in play.iter_mut() {
+                *p = if sum > 1e-12 {
+                    (*p as f64 / sum) as f32
+                } else {
+                    1.0 / na as f32
+                };
+            }
         }
         play
     }
 
-    /// The part of the other player's hands `v` that takes action `a` at
-    /// `node`, as `Solver::average_strategy` has it, and its weight.
-    fn part(&self, idx: u32, node: &Node, a: usize, v: &[f32], out: &mut [f32]) -> f64 {
-        let na = node.num_children as usize;
-        if let Some(lock) = self.solver.lock_view(idx, false) {
-            for ((o, &w), &x) in out.iter_mut().zip(v).zip(&lock[a * v.len()..]) {
-                *o = w * x;
+    /// How the other player plays, with `na` actions. `next` is read soon.
+    #[inline(always)]
+    fn theirs<'r>(
+        &self,
+        rows: Rows<'r>,
+        next: Option<Rows<'r>>,
+        na: usize,
+        spare: &mut Spare,
+    ) -> Theirs<'r> {
+        let n = self.pairs.len();
+        let ahead = match next {
+            Some(Rows::Lock(lock)) => Some(lock),
+            Some(next) => {
+                next.fetch(0, na * n);
+                None
             }
-            return total(out);
-        }
-        if na == 1 || !node.has_data() {
-            out.copy_from_slice(v);
-            return total(out);
-        }
-        match self.solver.arenas(1 - self.me, false).1 {
-            Store::F32(b) => {
-                let strat = unsafe { b.slice(node.data_offset, na * v.len()) };
-                take(strat, a, v, 1e-12, |x| x.max(0.0), out)
-            }
-            Store::U16 { q, .. } => {
-                let strat = unsafe { q.slice(node.data_offset, na * v.len()) };
-                take(strat, a, v, 0.0, |x| x as f32, out)
-            }
-            _ => unreachable!("strategy store mismatch"),
+            None => None,
+        };
+        let mut sums = spare.row(n);
+        rows.add_up(&mut sums);
+        let even = 1.0 / na as f32;
+        Theirs {
+            rows,
+            ahead,
+            sums,
+            even,
         }
     }
 }
 
-/// `out` = each weight of `v` times how often its hand takes action `a`: what
-/// `strat` gathered for it there over what it gathered in all, or an even
-/// share when that is no more than `none`. Returns the sum of `out`.
-fn take<T: Copy>(
-    strat: &[T],
-    a: usize,
-    v: &[f32],
-    none: f32,
-    num: impl Fn(T) -> f32,
-    out: &mut [f32],
-) -> f64 {
-    out.fill(0.0);
-    for action in strat.chunks_exact(v.len()) {
-        for (sum, &x) in out.iter_mut().zip(action) {
+/// How the other player plays a node.
+struct Theirs<'a> {
+    rows: Rows<'a>,
+    /// The next card's lock. Of a lock only the actions that are asked for are
+    /// read, so only those are fetched.
+    ahead: Option<&'a [f32]>,
+    /// What each hand gathered for all its actions, if that is what `rows` has.
+    sums: Vec<f32>,
+    even: f32,
+}
+
+impl Theirs<'_> {
+    /// The part of the hands `v` that takes action `a`, and its weight.
+    fn part(&self, a: usize, v: &[f32], out: &mut [f32]) -> f64 {
+        if let Some(lock) = self.ahead {
+            fetch(&lock[a * v.len()..][..v.len()]);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2
+            return unsafe { self.part_avx2(a, v, out) };
+        }
+        self.part_any(a, v, out)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn part_avx2(&self, a: usize, v: &[f32], out: &mut [f32]) -> f64 {
+        self.part_any(a, v, out)
+    }
+
+    #[inline(always)]
+    fn part_any(&self, a: usize, v: &[f32], out: &mut [f32]) -> f64 {
+        let (row, even) = (a * v.len(), self.even);
+        match self.rows {
+            Rows::One => out.copy_from_slice(v),
+            Rows::Lock(x) => take(out, v, &x[row..], v, |w, x, _| w * x),
+            Rows::F32(x) => take(out, v, &x[row..], &self.sums, |w, x, sum| {
+                // divided before it is known to be of use: that way the loop
+                // is done several hands at a time
+                let share = x.max(0.0) / sum;
+                w * if sum > 1e-12 { share } else { even }
+            }),
+            Rows::U16(x) => take(out, v, &x[row..], &self.sums, |w, x, sum| {
+                let share = x as f32 / sum;
+                w * if sum > 0.0 { share } else { even }
+            }),
+        }
+        total(out)
+    }
+}
+
+/// Has the processor fetch `soon`.
+#[inline(always)]
+fn fetch<T>(soon: &[T]) {
+    #[cfg(target_arch = "x86_64")]
+    for line in soon.chunks(64 / size_of::<T>()) {
+        use std::arch::x86_64::*;
+        // SAFETY: a hint about memory we hold, it changes nothing
+        unsafe { _mm_prefetch::<_MM_HINT_T0>(line.as_ptr().cast()) };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = soon;
+}
+
+/// `sums` = the numbers of each hand in all rows of `rows`, added up. There are
+/// two rows at least.
+#[inline(always)]
+fn add_up<T: Copy>(rows: &[T], num: impl Fn(T) -> f32, sums: &mut [f32]) {
+    let (one, rows) = rows.split_at(sums.len());
+    let (two, rows) = rows.split_at(sums.len());
+    for ((sum, &x), &y) in sums.iter_mut().zip(one).zip(two) {
+        *sum = num(x) + num(y);
+    }
+    for row in rows.chunks_exact(sums.len()) {
+        for (sum, &x) in sums.iter_mut().zip(row) {
             *sum += num(x);
         }
     }
-    let even = v.len() as f32 / strat.len() as f32;
-    for ((o, &w), &x) in out.iter_mut().zip(v).zip(&strat[a * v.len()..]) {
-        // divided before it is known to be of use: that way the loop is done
-        // eight hands at a time, and most of a map's time is spent in it
-        let share = num(x) / *o;
-        *o = w * if *o > none { share } else { even };
+}
+
+/// `out` = `f` of each hand's numbers in `v`, `x` and `y`. Most of a map's time
+/// goes in here and in `total`. Both are plain loops that every processor does
+/// several hands at a time; look at the build for old processors after a change
+/// (`-C target-cpu=x86-64`): there that is easily lost.
+#[inline(always)]
+fn take<X: Copy>(out: &mut [f32], v: &[f32], x: &[X], y: &[f32], f: impl Fn(f32, X, f32) -> f32) {
+    for (((out, &v), &x), &y) in out.iter_mut().zip(v).zip(x).zip(y) {
+        *out = f(v, x, y);
     }
-    total(out)
 }
 
 /// The sum of the weights, eight at a time.
+#[inline(always)]
 fn total(v: &[f32]) -> f64 {
     let mut lanes = [0f64; 8];
     let (eights, rest) = v.as_chunks::<8>();
@@ -728,9 +1030,13 @@ fn total(v: &[f32]) -> f64 {
     rest + lanes.iter().sum::<f64>()
 }
 
-/// The cards of a mask.
-fn rivers(mask: u64) -> impl Iterator<Item = Card> {
-    (0..52).filter(move |&c| mask & card_mask(c) != 0)
+/// The cards of a mask, the lowest first.
+fn rivers(mut mask: u64) -> impl Iterator<Item = Card> {
+    std::iter::from_fn(move || {
+        let card = (mask != 0).then(|| mask.trailing_zeros() as Card);
+        mask &= mask.wrapping_sub(1);
+        card
+    })
 }
 
 #[cfg(test)]
@@ -740,7 +1046,7 @@ mod tests {
         game::{Spot, SpotConfig},
         query::LockMode,
         store::Storage,
-        tree::{parse_sizes, StreetSizing, TreeConfig},
+        tree::{parse_sizes, StreetSizing, TreeConfig, SENTINEL},
     };
     use std::sync::Arc;
 
@@ -1008,6 +1314,115 @@ mod tests {
             let all = full.hand_runouts(&path("0"), me, hand).unwrap();
             for runout in one.runouts() {
                 assert!(alike(&one, &runout, &all, &runout), "{hand} {runout}");
+            }
+        }
+    }
+
+    /// What `Plan` relies on, for trees with sizes of all kinds.
+    #[test]
+    fn every_river_card_has_the_betting_of_the_first() {
+        let menu = |bet: &str, raise: &str, donk: &str| StreetSizing {
+            bet: parse_sizes(bet).unwrap(),
+            raise: parse_sizes(raise).unwrap(),
+            donk: parse_sizes(donk).unwrap(),
+        };
+        for single_action_rows in [None, Some(true)] {
+            let spot = Spot::new(SpotConfig {
+                board: "Ks8h4d".into(),
+                range_oop: "AK,88,A8s".into(),
+                range_ip: "AA,KQ,77,T9s,65s".into(),
+                tree: TreeConfig {
+                    starting_pot: 10.0,
+                    effective_stack: 45.0,
+                    oop: [
+                        menu("50", "60", ""),
+                        menu("", "3x", "40"),
+                        menu("33,75", "60", ""),
+                    ],
+                    ip: [
+                        menu("50", "60", ""),
+                        menu("75", "", ""),
+                        menu("60,a", "50,a", ""),
+                    ],
+                    single_action_rows,
+                    ..Default::default()
+                },
+            });
+            let s = Solver::with_storage(Arc::new(spot.unwrap()), Storage::Compressed);
+            for me in 0..2 {
+                let sweep = Sweep::new(&s, me, 0, s.spot.hands[me][0].mask);
+                let mut different = Vec::new();
+                for node in &s.spot.tree.nodes {
+                    if node.kind != KIND_CHANCE || node.street != 2 || s.action_free_runout(node) {
+                        continue;
+                    }
+                    let mut plans = (0..52)
+                        .map(|c| sweep.child(node, c))
+                        .filter(|&root| root != SENTINEL)
+                        .map(|root| sweep.plan(root));
+                    let first = plans.next().unwrap();
+                    assert_eq!(plans.filter(|plan| *plan == first).count(), 48);
+                    if !different.contains(&first) {
+                        different.push(first);
+                    }
+                }
+                assert!(different.len() > 5, "only {} plans", different.len());
+            }
+        }
+    }
+
+    /// The part of a range and its weight: of every kind of strategy, for any
+    /// number of hands, and with the code of every processor.
+    #[test]
+    fn a_part_weighs_what_its_hands_do() {
+        // of all sizes, so that the order they are added up in shows
+        let size = |i: usize| (i * 7919 % 1009) as f32 * 10f32.powi(-((i * 5 % 17) as i32));
+        // eight sums side by side, then one after another
+        let weigh = |v: &[f32]| {
+            let sum = |of: &mut dyn Iterator<Item = f64>| of.fold(0f64, |sum, x| sum + x);
+            let (whole, rest) = v.split_at(v.len() / 8 * 8);
+            let lane = |l: usize| sum(&mut whole.iter().skip(l).step_by(8).map(|&x| x as f64));
+            sum(&mut rest.iter().map(|&x| x as f64)) + sum(&mut (0..8).map(lane))
+        };
+        for n in 1..70 {
+            let v: Vec<f32> = (0..n).map(size).collect();
+            // every seventh hand never gathered anything
+            let some = |i: usize| i % n % 7 != 3;
+            let gathered = |i| if some(i) { size(i + 5) - 1e-3 } else { -1.0 };
+            let x: Vec<f32> = (0..3 * n).map(gathered).collect();
+            let count = |i| if some(i) { i * 40503 % 977 } else { 0 };
+            let q: Vec<u16> = (0..3 * n).map(|i| count(i) as u16).collect();
+            for rows in [Rows::One, Rows::Lock(&x), Rows::F32(&x), Rows::U16(&q)] {
+                let [mut sums, mut any] = [vec![0.0; n], vec![0.0; n]];
+                rows.add_up(&mut sums);
+                rows.add_up_any(&mut any);
+                assert_eq!(sums, any);
+                let theirs = Theirs {
+                    rows,
+                    ahead: None,
+                    sums,
+                    even: 0.25,
+                };
+                for a in 0..3 {
+                    let share = |of: [f32; 3], none: f32| match of[0] + of[1] + of[2] {
+                        sum if sum > none => of[a] / sum,
+                        _ => 0.25,
+                    };
+                    let plain = |i: usize| match rows {
+                        Rows::One => v[i],
+                        Rows::Lock(x) => v[i] * x[a * n + i],
+                        Rows::F32(x) => {
+                            v[i] * share([0, 1, 2].map(|b| x[b * n + i].max(0.0)), 1e-12)
+                        }
+                        Rows::U16(q) => v[i] * share([0, 1, 2].map(|b| q[b * n + i] as f32), 0.0),
+                    };
+                    let plain: Vec<f32> = (0..n).map(plain).collect();
+                    let [mut out, mut any] = [vec![9.0; n], vec![9.0; n]];
+                    let weight = theirs.part(a, &v, &mut out);
+                    assert_eq!(weight.to_bits(), theirs.part_any(a, &v, &mut any).to_bits());
+                    assert_eq!((&out, &any), (&plain, &plain), "{n} hands");
+                    assert_eq!(weight.to_bits(), weigh(&plain).to_bits(), "{n} hands");
+                }
             }
         }
     }
