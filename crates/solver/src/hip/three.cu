@@ -16,10 +16,12 @@
 // this kernel has no other. The inner loop asks this way because the compiler
 // adds that start, a zero, to every address of its own.
 #define gto_at(T, byte) (*(const __attribute__((address_space(3))) T*)(u32)(byte))
+#define gto_ctzll(x) __builtin_ctzll(x)
 #else
 #define gto_same(x) ((u32)(x))
-#define gto_or(to, bits) (*(to) |= (bits))
+#define gto_or(to, bits) atomicOr((to), (bits))
 #define gto_at(T, byte) (*(const T*)((const char*)sh + (byte)))
+#define gto_ctzll(x) (__ffsll((long long)(x)) - 1)
 #endif
 
 // Every pair of 52 cards, the higher one first, and each card with itself, which
@@ -156,7 +158,11 @@ struct gto_shared {
     float sq_tot[52], sr_tot[52];
     u32 held[2];
 };
+#ifdef __AMDGCN__
 #define gto_byte(field) ((u32)__builtin_offsetof(gto_shared, field))
+#else
+#define gto_byte(field) ((u32)(u64)(&((const gto_shared*)0)->field))
+#endif
 
 __device__ __forceinline__ int lower_bound_u16(const unsigned short* a, int n, u32 v) {
     int lo = 0, hi = n;
@@ -241,7 +247,7 @@ __device__ __forceinline__ void over_cards(
     for (int t = 0; t < 9; t++) dot[t] = 0.f;
     z[0] = z[1] = z[2] = 0.f;
     while (act) {
-        int c = __builtin_ctzll(act);
+        int c = gto_ctzll(act);
         act &= act - 1;
         int at_c = pairs_of(c);
         u32 cq = rowq + c * row_q, cr = rowr + c * row_r;

@@ -182,16 +182,87 @@ __device__ void block_scan(float* a, int n, float* chunk_sum) {
     __syncthreads();
 }
 
-__device__ float block_sum(float v, float* scratch) {
-    scratch[threadIdx.x] = v;
-    __syncthreads();
-    for (int s = blockDim.x >> 1; s > 0; s >>= 1) {
-        if (threadIdx.x < (u32)s) scratch[threadIdx.x] += scratch[threadIdx.x + s];
-        __syncthreads();
+// Fused block-wide inclusive scan of two arrays of the same length n.
+// chunk_sum must hold at least 64 floats.
+__device__ void block_scan2(float* a, float* b, int n, float* chunk_sum) {
+    int chunk = (n + blockDim.x - 1) / blockDim.x;
+    int lo = threadIdx.x * chunk;
+    int hi = min(lo + chunk, n);
+    float acc_a = 0.f, acc_b = 0.f;
+    for (int k = lo; k < hi; k++) {
+        acc_a += a[k]; a[k] = acc_a;
+        acc_b += b[k]; b[k] = acc_b;
     }
-    float r = scratch[0];
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    float xa = acc_a, xb = acc_b;
+    #pragma unroll
+    for (int o = 1; o < 32; o <<= 1) {
+        float ya = __shfl_up_sync(0xffffffffu, xa, o);
+        float yb = __shfl_up_sync(0xffffffffu, xb, o);
+        if (lane >= o) { xa += ya; xb += yb; }
+    }
+    if (lane == 31) {
+        chunk_sum[warp] = xa;
+        chunk_sum[32 + warp] = xb;
+    }
     __syncthreads();
-    return r;
+    if (warp == 0) {
+        int nw = blockDim.x >> 5;
+        float wa = lane < nw ? chunk_sum[lane] : 0.f;
+        float wb = lane < nw ? chunk_sum[32 + lane] : 0.f;
+        #pragma unroll
+        for (int o = 1; o < 32; o <<= 1) {
+            float ya = __shfl_up_sync(0xffffffffu, wa, o);
+            float yb = __shfl_up_sync(0xffffffffu, wb, o);
+            if (lane >= o) { wa += ya; wb += yb; }
+        }
+        if (lane < nw) {
+            chunk_sum[lane] = wa;
+            chunk_sum[32 + lane] = wb;
+        }
+    }
+    __syncthreads();
+    float base_a = xa - acc_a + (warp > 0 ? chunk_sum[warp - 1] : 0.f);
+    float base_b = xb - acc_b + (warp > 0 ? chunk_sum[32 + warp - 1] : 0.f);
+    for (int k = lo; k < hi; k++) {
+        a[k] += base_a;
+        b[k] += base_b;
+    }
+    __syncthreads();
+}
+
+// Two-barrier warp-shuffle block sum for three floats (scratch >= 96 floats).
+__device__ __forceinline__ void block_sum3(float& a, float& b, float& c, float* scratch) {
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        a += __shfl_down_sync(0xffffffffu, a, o);
+        b += __shfl_down_sync(0xffffffffu, b, o);
+        c += __shfl_down_sync(0xffffffffu, c, o);
+    }
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    if (lane == 0) {
+        scratch[warp] = a;
+        scratch[32 + warp] = b;
+        scratch[64 + warp] = c;
+    }
+    __syncthreads();
+    if (warp == 0) {
+        int nw = blockDim.x >> 5;
+        float va = lane < nw ? scratch[lane] : 0.f;
+        float vb = lane < nw ? scratch[32 + lane] : 0.f;
+        float vc = lane < nw ? scratch[64 + lane] : 0.f;
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            va += __shfl_down_sync(0xffffffffu, va, o);
+            vb += __shfl_down_sync(0xffffffffu, vb, o);
+            vc += __shfl_down_sync(0xffffffffu, vc, o);
+        }
+        if (lane == 0) { scratch[0] = va; scratch[32] = vb; scratch[64] = vc; }
+    }
+    __syncthreads();
+    a = scratch[0];
+    b = scratch[32];
+    c = scratch[64];
 }
 
 // Strength-independent terminals: cfv(h) = C_AA * M(A, A)(h).
@@ -211,7 +282,7 @@ extern "C" __global__ void mw_up_fold(
     float* Pq = sh;
     float* Pr = sh + 2704;
     __shared__ float Sq[52], Sr[52];
-    __shared__ float red[256];
+    __shared__ float red[96];
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
@@ -243,9 +314,7 @@ extern "C" __global__ void mw_up_fold(
             tr += w;
         }
     }
-    tq = block_sum(tq, red);
-    tr = block_sum(tr, red);
-    kk = block_sum(kk, red);
+    block_sum3(tq, tr, kk, red);
     if (tq == 0.f || tr == 0.f || amount == 0.f) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) out[i] = 0.f;
         return;
@@ -283,8 +352,11 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
     return lo;
 }
 
-// The reach on hands holding c, strictly below the hero (L), below
-// or tied (Q), and total (A). Read the same prefix sums in both layouts.
+// One opponent's reach on hands that hold card c, for the sets L (positions
+// below lb), Q (below ub) and A (all): out[0], out[1], out[2]. n0 and n1 say
+// whether L and Q are asked for. The hands from lb to ub tie with the hero's,
+// usually a few, so Q's end is walked to from L's (a second search is no
+// faster, not even on boards where almost everyone ties).
 __device__ __forceinline__ void card_sums(
     int c, const u32* off, const u32* pos, const float* cpre, const float* tot,
     bool n0, bool n1, int lb, int ub, float out[3])
@@ -292,9 +364,6 @@ __device__ __forceinline__ void card_sums(
     float t = tot[c];
     out[2] = t;
     if (t == 0.f) { out[0] = 0.f; out[1] = 0.f; return; }
-#ifdef SMALL_NUMBERS
-    // Keep the compact layout on its original path. n0 and n1 select
-    // the required bounds. Walk from the first to the second across ties.
     u32 o0 = off[c], o1 = off[c + 1];
     int len = (int)(o1 - o0);
     const u32* ps = pos + o0;
@@ -319,24 +388,6 @@ __device__ __forceinline__ void card_sums(
             out[1] = 0.f;
         }
     }
-#else
-    // Most look-ups after a fold need the total alone.
-    if (!n0 && !n1) { out[0] = 0.f; out[1] = 0.f; return; }
-    u32 start = off[c];
-    u32 lo = start, hi = start;
-    // Nonzero reach implies a nonempty sorted list. Move the two bounds
-    // together. For a shared blocker every lane now takes the same number
-    // of steps, even when many hands tie. Unused sums have zero coefficients.
-    for (u32 n = off[c + 1] - start; n > 1; n -= n >> 1) {
-        u32 step = n >> 1;
-        if (pos[lo + step - 1] < (u32)lb) lo += step;
-        if (pos[hi + step - 1] < (u32)ub) hi += step;
-    }
-    lo += pos[lo] < (u32)lb;
-    hi += pos[hi] < (u32)ub;
-    out[0] = lo > start ? cpre[lo - 1] : 0.f;
-    out[1] = hi > start ? cpre[hi - 1] : 0.f;
-#endif
 }
 
 // River showdowns. One block per terminal.
@@ -379,6 +430,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     __shared__ float sq_tot[52], sr_tot[52];
     __shared__ unsigned char act_c[52];
     __shared__ int n_act;
+    __shared__ u32 act_mask[2];
     int b = blockIdx.x;
     if (b >= count) return;
     u32 n = nodes[start + b];
@@ -455,30 +507,32 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
         else sr_tot[c] = acc;
     }
     __syncthreads();
-#if defined(SMALL_NUMBERS) || defined(GTO_HERE)
-    if (threadIdx.x == 0) {
+    if (blockDim.x >= 64) {
+        if (threadIdx.x < 64) {
+            int c = (int)threadIdx.x;
+            bool active = (c < 52) && (sq_tot[c] != 0.f && sr_tot[c] != 0.f);
+            u32 m = __ballot_sync(0xffffffffu, active);
+            if ((threadIdx.x & 31) == 0) act_mask[threadIdx.x >> 5] = m;
+        }
+    } else if (threadIdx.x == 0) {
         int na_c = 0;
         for (int c = 0; c < 52; c++) {
             if (sq_tot[c] != 0.f && sr_tot[c] != 0.f) act_c[na_c++] = (unsigned char)c;
         }
         n_act = na_c;
     }
-#else
-    // Compact the shared blockers in ascending card order. Only the first
-    // warp writes the list. The scan's next barrier publishes it to everyone.
-    if (threadIdx.x < 32) {
-        int i = threadIdx.x, j = 32 + i;
-        unsigned a = __ballot_sync(0xffffffffu, sq_tot[i] != 0.f && sr_tot[i] != 0.f);
-        unsigned b = __ballot_sync(0xffffffffu, j < 52 && sq_tot[j] != 0.f && sr_tot[j] != 0.f);
-        unsigned low = (1u << i) - 1u;
-        int n = __popc(a);
-        if (a & (1u << i)) act_c[__popc(a & low)] = (unsigned char)i;
-        if (b & (1u << i)) act_c[n + __popc(b & low)] = (unsigned char)j;
-        if (i == 0) n_act = n + __popc(b);
+    block_scan2(preq, kpre, mq, chunk_sum);
+    if (blockDim.x >= 64 && threadIdx.x < 52) {
+        u32 m0 = act_mask[0], m1 = act_mask[1];
+        int c = (int)threadIdx.x;
+        u32 m = c < 32 ? m0 : m1;
+        int bit = c & 31;
+        if ((m >> bit) & 1u) {
+            int pos = (c < 32 ? 0 : __popc(m0)) + __popc(m & ((1u << bit) - 1u));
+            act_c[pos] = (unsigned char)c;
+        }
+        if (c == 0) n_act = __popc(m0) + __popc(m1);
     }
-#endif
-    block_scan(preq, mq, chunk_sum);
-    block_scan(kpre, mq, chunk_sum);
     block_scan(prer, mr, chunk_sum);
     float tq_all = mq > 0 ? preq[mq - 1] : 0.f;
     float tr_all = mr > 0 ? prer[mr - 1] : 0.f;
@@ -486,7 +540,11 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     float k_all = kpre[mq - 1];
     bool nq0 = need[0], nq1 = need[1], nr0 = need[3], nr1 = need[4];
     int act_n = n_act;
-
+    u32 coef_mask = 0u;
+    #pragma unroll
+    for (int t = 0; t < 9; t++) {
+        if (coefs[t] != 0.f) coef_mask |= (1u << t);
+    }
     for (int k = threadIdx.x; k < mp; k += blockDim.x) {
         u32 i = srt_idxp[op + k];
         u32 s = srt_strp[op + k];
@@ -530,7 +588,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
             for (int x = 0; x < 3; x++) {
                 #pragma unroll
                 for (int y = 0; y < 3; y++) {
-                    if (coefs[x * 3 + y] == 0.f) continue;
+                    if (!(coef_mask & (1u << (x * 3 + y)))) continue;
                     z[x * 3 + y] += xa[x] * ya[y] + xb[x] * yb[y];
                     if (!inh) dot[x * 3 + y] += (sq[x] - xa[x] - xb[x]) * (sr[y] - ya[y] - yb[y]);
                 }
@@ -726,6 +784,15 @@ __device__ __forceinline__ float rounding_uniform(u64 seed) {
     bits ^= bits >> 31;
     return (float)(bits >> 40) * (1.0f / 16777216.0f);
 }
+ 
+__device__ __forceinline__ u32 hash32(u32 x) {
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
 
 __device__ __forceinline__ float round_unbiased(float v, float u) {
     float f = floorf(v);
@@ -757,13 +824,16 @@ __device__ __forceinline__ float river_weight(const i8* rq, const u8* sq, int ri
     return (float)(q * q);
 }
 
-// Rounds x (0 to 1) to (q / top)^2, up or down at odds that keep its mean.
-__device__ __forceinline__ int round_sqrt(float x, int top, float u) {
-    if (x >= 1.f) return top;
-    float t = 1.f / ((float)top * (float)top);
-    int k = min((int)floorf(sqrtf(x) * (float)top), top - 1);
-    float lo = (float)(k * k) * t, hi = (float)((k + 1) * (k + 1)) * t;
-    return k + (u < (x - lo) / (hi - lo) ? 1 : 0);
+// Division-free unbiased sqrt quantization: scale_sq = (top*top) / max_v.
+__device__ __forceinline__ int round_sqrt_fast(float av, float max_v, float scale_sq, int top, float u) {
+    if (!(av > 0.f) || isnan(av) || !(max_v > 0.f)) return 0;
+    if (av >= max_v) return top;
+    float y = av * scale_sq;
+    int k = (int)__fsqrt_rn(y);
+    int k2 = k * k;
+    if ((float)k2 > y) { k--; k2 = k * k; }
+    if (k >= top) return top;
+    return k + (fmaf(u, (float)(2 * k + 1), (float)k2) < y ? 1 : 0);
 }
 #endif
 
@@ -795,18 +865,22 @@ extern "C" __global__ void mw_down_action_q(
     int nh = k == 0 ? nh0 : (k == 1 ? nh1 : nh2);
     const u32* rs = picku(rs0, rs1, rs2, k);
     reach_t* reach = pick(reach0, reach1, reach2, k);
+    u32 cs = node_cs[n];
+    __shared__ u32 sh_cslot[16];
+    for (int a = threadIdx.x; a < na; a += blockDim.x)
+        sh_cslot[a] = rs[children[cs + a]];
+    __syncthreads();
+    const reach_t* src = reach + (u64)rs[n] * nh;
     // Block-uniform early exit for locked nodes: keeps full f32 lock precision
     // (even on 8-bit SMALL_NUMBERS river nodes) with zero divergence or
     // register overhead on unlocked blocks.
     long long lo = lock_off[n];
     if (lo >= 0) {
-        const reach_t* src = reach + (u64)rs[n] * nh;
         for (int i = threadIdx.x; i < nh; i += blockDim.x) {
             float r = src[i];
             for (int a = 0; a < na; a++) {
                 float sg = lock_sigma[lo + (long long)a * nh + i];
-                u32 c = children[node_cs[n] + a];
-                reach[(u64)rs[c] * nh + i] = r * sg;
+                reach[(u64)sh_cslot[a] * nh + i] = r * sg;
             }
         }
         return;
@@ -817,14 +891,16 @@ extern "C" __global__ void mw_down_action_q(
         const i8* rrq = k == 0 ? rrq0 : (k == 1 ? rrq1 : rrq2);
         const u8* rsq = k == 0 ? rsq0 : (k == 1 ? rsq1 : rsq2);
         for (int i = threadIdx.x; i < nh; i += blockDim.x) {
-            float r = reach[(u64)rs[n] * nh + i];
+            float r = src[i];
             float w[16], sum = 0.f;
             for (int a = 0; a < na; a++) {
                 w[a] = river_weight(rrq, rsq, (int)river_mode, mode, at + (u64)a * nh + i);
                 sum += w[a];
             }
+            float inv = sum > 0.f ? (r / sum) : 0.f;
+            float uni = r / (float)na;
             for (int a = 0; a < na; a++)
-                reach[(u64)rs[children[node_cs[n] + a]] * nh + i] = r * (sum > 0.f ? w[a] / sum : 1.f / na);
+                reach[(u64)sh_cslot[a] * nh + i] = sum > 0.f ? (w[a] * inv) : uni;
         }
         return;
     }
@@ -838,67 +914,127 @@ extern "C" __global__ void mw_down_action_q(
         kp = (k == 0 ? psc0 : (k == 1 ? psc1 : psc2))[n] / 32767.f;
     }
     u64 off = node_off[n];
-    const reach_t* src = reach + (u64)rs[n] * nh;
+    float thresh = mode == 0 ? 1e-12f : 0.f;
     for (int i = threadIdx.x; i < nh; i += blockDim.x) {
         float r = src[i];
-        float sum = 0.f;
-        for (int a = 0; a < na; a++) sum += qweight(rq, pq, sq, kr, kp, mode, off + (u64)a * nh + i);
-        bool uni = !(sum > (mode == 0 ? 1e-12f : 0.f));
+        float w[16], sum = 0.f;
         for (int a = 0; a < na; a++) {
-            float sg = uni ? 1.f / na : qweight(rq, pq, sq, kr, kp, mode, off + (u64)a * nh + i) / sum;
-            u32 c = children[node_cs[n] + a];
-            reach[(u64)rs[c] * nh + i] = r * sg;
+            w[a] = qweight(rq, pq, sq, kr, kp, mode, off + (u64)a * nh + i);
+            sum += w[a];
+        }
+        bool ok = sum > thresh;
+        float inv = ok ? (r / sum) : 0.f;
+        float uni = r / (float)na;
+        for (int a = 0; a < na; a++) {
+            reach[(u64)sh_cslot[a] * nh + i] = ok ? (w[a] * inv) : uni;
         }
     }
 }
 
-__device__ float block_max(float v, float* scratch) {
-    scratch[threadIdx.x] = v;
-    __syncthreads();
-    for (int s = blockDim.x >> 1; s > 0; s >>= 1) {
-        if (threadIdx.x < (u32)s) scratch[threadIdx.x] = fmaxf(scratch[threadIdx.x], scratch[threadIdx.x + s]);
-        __syncthreads();
+__device__ __forceinline__ void block_max2(float& a, float& b, float* scratch) {
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        a = fmaxf(a, __shfl_down_sync(0xffffffffu, a, o));
+        b = fmaxf(b, __shfl_down_sync(0xffffffffu, b, o));
     }
-    float r = scratch[0];
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    if (lane == 0) {
+        scratch[warp] = a;
+        scratch[32 + warp] = b;
+    }
     __syncthreads();
-    return r;
+    if (warp == 0) {
+        int nw = blockDim.x >> 5;
+        float va = lane < nw ? scratch[lane] : 0.f;
+        float vb = lane < nw ? scratch[32 + lane] : 0.f;
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            va = fmaxf(va, __shfl_down_sync(0xffffffffu, va, o));
+            vb = fmaxf(vb, __shfl_down_sync(0xffffffffu, vb, o));
+        }
+        if (lane == 0) { scratch[0] = va; scratch[32] = vb; }
+    }
+    __syncthreads();
+    a = scratch[0];
+    b = scratch[32];
+}
+
+__device__ __forceinline__ void block_max3(float& a, float& b, float& c, float* scratch) {
+    #pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        a = fmaxf(a, __shfl_down_sync(0xffffffffu, a, o));
+        b = fmaxf(b, __shfl_down_sync(0xffffffffu, b, o));
+        c = fmaxf(c, __shfl_down_sync(0xffffffffu, c, o));
+    }
+    int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    if (lane == 0) {
+        scratch[warp] = a;
+        scratch[32 + warp] = b;
+        scratch[64 + warp] = c;
+    }
+    __syncthreads();
+    if (warp == 0) {
+        int nw = blockDim.x >> 5;
+        float va = lane < nw ? scratch[lane] : 0.f;
+        float vb = lane < nw ? scratch[32 + lane] : 0.f;
+        float vc = lane < nw ? scratch[64 + lane] : 0.f;
+        #pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            va = fmaxf(va, __shfl_down_sync(0xffffffffu, va, o));
+            vb = fmaxf(vb, __shfl_down_sync(0xffffffffu, vb, o));
+            vc = fmaxf(vc, __shfl_down_sync(0xffffffffu, vc, o));
+        }
+        if (lane == 0) { scratch[0] = va; scratch[32] = vb; scratch[64] = vc; }
+    }
+    __syncthreads();
+    a = scratch[0];
+    b = scratch[32];
+    c = scratch[64];
 }
 
 #ifdef SMALL_NUMBERS
 // mw_up_action_q at one river node of the traverser. The new numbers are
 // rounded one by one, not with the node's threshold: 8-bit steps are wide, and
 // a shared threshold would move all of a node's hands the same way.
-__device__ void river_up(u32 n, int na, const u32* ch, int mode, u64 at, i8* rq, u8* sq, int river_mode,
-                         float* rsc, float* ssc, const reach_t* rp, const float* disc,
-                         const u32* cs, float* cfv, int nh_p, int nh_max, float* red)
+__device__ void river_up(u32 n, int na, const u32* sh_cslot, int mode, u64 at, i8* rq, u8* sq, int river_mode,
+                        float* rsc, float* ssc, const reach_t* rp, const float* disc,
+                         u32 my_slot, float* cfv, int nh_p, int nh_max, float* red)
 {
     const int smode = mode == 2 ? 1 : 0;
     const float dpos = disc[0], dneg = disc[1];
     const float kr = rsc[n] * (1.f / 16129.f);
     const float ks = ssc[n] * disc[2] * (river_mode == 2 ? 1.f / 65535.f : 1.f / 65025.f);
+    const float uni = 1.f / (float)na;
     float rmax = 0.f, smax = 0.f;
+    const u32 iter = __float_as_uint(disc[3]);
+    const u32 base_seed = hash32(iter * 0x9E3779B9u ^ n);
     // Twice over the hands, as there: the largest numbers, then the codes.
     for (int pass = 0; pass < 2; pass++) {
         const bool rok = rmax > 0.f && isfinite(rmax), sok = smax > 0.f && isfinite(smax);
-        const u64 seed = ((u64)__float_as_uint(disc[3]) << 32) | (u64)n;
+        const float r_scale_sq = rok ? (16129.0f / rmax) : 0.f;
+        const float s_scale_sq = sok ? (65025.0f / smax) : 0.f;
+        const float s_inv_u16 = sok ? (65535.0f / smax) : 0.f;
+        const u64 seed = ((u64)iter << 32) | (u64)n;
         const float us = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float val[16], w[16], sum = 0.f, v = mode == 1 ? -3.0e38f : 0.f;
             for (int a = 0; a < na; a++) {
-                val[a] = cfv[(u64)cs[ch[a]] * nh_max + i];
+                val[a] = cfv[(u64)sh_cslot[a] * nh_max + i];
                 if (mode == 1) { v = fmaxf(v, val[a]); continue; }
                 w[a] = river_weight(rq, sq, river_mode, smode, at + (u64)a * nh_p + i);
                 sum += w[a];
             }
             if (mode != 1) {
+                float inv = sum > 0.f ? (1.f / sum) : 0.f;
                 for (int a = 0; a < na; a++) {
-                    w[a] = sum > 0.f ? w[a] / sum : 1.f / na;
+                    w[a] = sum > 0.f ? (w[a] * inv) : uni;
                     v += w[a] * val[a];
                 }
             }
-            if (pass == 0) cfv[(u64)cs[n] * nh_max + i] = v;
+            if (pass == 0) cfv[(u64)my_slot * nh_max + i] = v;
             if (mode != 0) continue;
             const float reach = rp[i];
+            const u32 h_i = base_seed ^ ((u32)i * 0x9E3779B9u);
             for (int a = 0; a < na; a++) {
                 const u64 k = at + (u64)a * nh_p + i;
                 const int q = rq[k];
@@ -909,19 +1045,21 @@ __device__ void river_up(u32 n, int na, const u32* ch, int mode, u64 at, i8* rq,
                     smax = fmaxf(smax, s);
                     continue;
                 }
-                const u64 es = seed ^ ((u64)i * 0x9E3779B185EBCA87ull + (u64)a * 0xBF58476D1CE4E5B9ull);
-                const int c = rok ? round_sqrt(fabsf(nr) / rmax, 127, rounding_uniform(es)) : 0;
+                const u32 h = hash32(h_i + (u32)a * 0x85EBCA6Bu);
+                const float ur = (float)(h & 0xFFFFu) * (1.0f / 65536.0f);
+                const int c = rok ? round_sqrt_fast(fabsf(nr), rmax, r_scale_sq, 127, ur) : 0;
                 rq[k] = (i8)(nr < 0.f ? -c : c);
                 if (river_mode == 2)
-                    ((u16*)sq)[k] = !sok ? 0 : (s >= smax ? 65535 : (u16)round_unbiased(s / smax * 65535.f, us));
-                else
-                    sq[k] = !sok ? 0 : (u8)round_sqrt(s / smax, 255, rounding_uniform(es ^ 0xD1B54A32D192ED03ull));
+                    ((u16*)sq)[k] = !sok ? 0 : (s >= smax ? 65535 : (u16)round_unbiased(s * s_inv_u16, us));
+                else {
+                    const float us_e = (float)(h >> 16) * (1.0f / 65536.0f);
+                    sq[k] = !sok ? 0 : (u8)round_sqrt_fast(s, smax, s_scale_sq, 255, us_e);
+                }            
             }
         }
         if (mode != 0) return;
         if (pass == 0) {
-            rmax = block_max(rmax, red);
-            smax = block_max(smax, red);
+            block_max2(rmax, smax, red);
         } else if (threadIdx.x == 0) {
             rsc[n] = rok ? rmax : 0.f;
             ssc[n] = sok ? smax : 0.f;
@@ -947,7 +1085,8 @@ extern "C" __global__ void mw_up_action_q(
 #endif
     )
 {
-    __shared__ float red[256];
+    __shared__ float red[96];
+    __shared__ u32 sh_cslot[16];
     // disc = {pos, neg, strat, iteration (bits)}
     unsigned int iteration = __float_as_uint(disc[3]);
     int b = blockIdx.x;
@@ -955,11 +1094,16 @@ extern "C" __global__ void mw_up_action_q(
     u32 n = nodes[start + b];
     int na = node_na[n];
     const u32* ch = children + node_cs[n];
+    for (int a = threadIdx.x; a < na; a += blockDim.x)
+        sh_cslot[a] = cs[ch[a]];
+    __syncthreads();
+    u32 my_slot = cs[n];
+    float* cfv_n = cfv + (u64)my_slot * nh_max;
     if (node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float v = 0.f;
-            for (int a = 0; a < na; a++) v += cfv[(u64)cs[ch[a]] * nh_max + i];
-            cfv[(u64)cs[n] * nh_max + i] = v;
+            for (int a = 0; a < na; a++) v += cfv[(u64)sh_cslot[a] * nh_max + i];
+            cfv_n[i] = v;
         }
         return;
     }
@@ -971,16 +1115,16 @@ extern "C" __global__ void mw_up_action_q(
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float v = 0.f;
             for (int a = 0; a < na; a++)
-                v += lock_sigma[lo + (long long)a * nh_p + i] * cfv[(u64)cs[ch[a]] * nh_max + i];
-            cfv[(u64)cs[n] * nh_max + i] = v;
+                v += lock_sigma[lo + (long long)a * nh_p + i] * cfv[(u64)sh_cslot[a] * nh_max + i];
+            cfv_n[i] = v;
         }
         return;
     }
     u64 off = node_off[n];
 #ifdef SMALL_NUMBERS
     if (off & RIVER_BIT) {
-        river_up(n, na, ch, mode, off & ~RIVER_BIT, rrq, rsq, (int)river_mode, rsc, ssc,
-                 reach_p + (u64)rsp[n] * nh_p, disc, cs, cfv, nh_p, nh_max, red);
+        river_up(n, na, sh_cslot, mode, off & ~RIVER_BIT, rrq, rsq, (int)river_mode, rsc, ssc,
+                 reach_p + (u64)rsp[n] * nh_p, disc, my_slot, cfv, nh_p, nh_max, red);
         return;
     }
 #endif
@@ -990,60 +1134,137 @@ extern "C" __global__ void mw_up_action_q(
     float kss = ssc[n] / 65535.f * dstr;
     const reach_t* rp = reach_p + (u64)rsp[n] * nh_p;
     int smode = mode == 2 ? 1 : 0;
+    float uni = 1.f / (float)na;
+
+    // Single-pass register-buffered fast path for common DCFR/CFR+ action nodes:
+    // eliminates all Pass-2 global reads of rq, sq, cfv, and reach_p.
+    if (mode == 0 && !pq && na <= 4 && blockDim.x == 128 && nh_p <= 384) {
+        float nr_buf[3][4];
+        float ns_buf[3][4];
+        float rmax = 0.f, smax = 0.f;
+        #pragma unroll
+        for (int it = 0; it < 3; it++) {
+            int i = (int)threadIdx.x + it * 128;
+            if (i < nh_p) {
+                float qc[4], vc[4];
+                float sum = 0.f;
+                for (int a = 0; a < na; a++) {
+                    float q = (float)rq[off + (u64)a * nh_p + i];
+                    qc[a] = q;
+                    sum += q > 0.f ? q : 0.f;
+                }
+                bool ok = sum > 1e-12f;
+                float inv = ok ? (1.f / sum) : 0.f;
+                float rr = rp[i];
+                float v = 0.f;
+                for (int a = 0; a < na; a++) {
+                    float sg = ok ? ((qc[a] > 0.f ? qc[a] : 0.f) * inv) : uni;
+                    float cv = cfv[(u64)sh_cslot[a] * nh_max + i];
+                    vc[a] = cv;
+                    v += sg * cv;
+                    float s = (float)sq[off + (u64)a * nh_p + i] * kss + rr * sg;
+                    ns_buf[it][a] = s;
+                    smax = fmaxf(smax, s);
+                }
+                cfv_n[i] = v;
+                for (int a = 0; a < na; a++) {
+                    float q = qc[a];
+                    float nr = q * kr * (q > 0.f ? dpos : dneg) + (vc[a] - v);
+                    nr_buf[it][a] = nr;
+                    rmax = fmaxf(rmax, fabsf(nr));
+                }
+            }
+        }
+        block_max2(rmax, smax, red);
+        bool rok = rmax > 0.f && isfinite(rmax), sok = smax > 0.f && isfinite(smax);
+        u64 seed = ((u64)iteration << 32) | (u64)n;
+        float ur = rounding_uniform(seed);
+        float us = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
+        float rk = rok ? 32767.f / rmax : 0.f, sk = sok ? 65535.f / smax : 0.f;
+        #pragma unroll
+        for (int it = 0; it < 3; it++) {
+            int i = (int)threadIdx.x + it * 128;
+            if (i < nh_p) {
+                for (int a = 0; a < na; a++) {
+                    u64 k = off + (u64)a * nh_p + i;
+                    float nr = nr_buf[it][a], s = ns_buf[it][a];
+                    rq[k] = !rok ? 0 : (nr == rmax ? 32767 : (nr == -rmax ? -32767 : (i16)round_unbiased(nr * rk, ur)));
+                    sq[k] = !sok ? 0 : (s == smax ? 65535 : (u16)round_unbiased(fmaxf(s, 0.f) * sk, us));
+                }
+            }
+        }
+        if (threadIdx.x == 0) {
+            rsc[n] = rok ? rmax : 0.f;
+            ssc[n] = sok ? smax : 0.f;
+        }
+        return;
+    }
+
     float rmax = 0.f, smax = 0.f, pmax = 0.f;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         float v;
         if (mode == 1) {
             v = -3.0e38f;
-            for (int a = 0; a < na; a++) v = fmaxf(v, cfv[(u64)cs[ch[a]] * nh_max + i]);
+            for (int a = 0; a < na; a++) v = fmaxf(v, cfv[(u64)sh_cslot[a] * nh_max + i]);
         } else {
+            float w[16], vc[16];
             float sum = 0.f;
-            for (int a = 0; a < na; a++) sum += qweight(rq, pq, sq, kr, kp, smode, off + (u64)a * nh_p + i);
-            bool uni = !(sum > (smode == 0 ? 1e-12f : 0.f));
+            for (int a = 0; a < na; a++) {
+                w[a] = qweight(rq, pq, sq, kr, kp, smode, off + (u64)a * nh_p + i);
+                sum += w[a];
+            }
+            bool ok = sum > (smode == 0 ? 1e-12f : 0.f);
+            float inv = ok ? (1.f / sum) : 0.f;
             v = 0.f;
             for (int a = 0; a < na; a++) {
-                float sg = uni ? 1.f / na : qweight(rq, pq, sq, kr, kp, smode, off + (u64)a * nh_p + i) / sum;
-                v += sg * cfv[(u64)cs[ch[a]] * nh_max + i];
+                float sg = ok ? (w[a] * inv) : uni;
+                w[a] = sg;
+                float cv = cfv[(u64)sh_cslot[a] * nh_max + i];
+                vc[a] = cv;
+                v += sg * cv;
             }
             if (mode == 0) {
                 float rr = rp[i];
                 for (int a = 0; a < na; a++) {
                     u64 k = off + (u64)a * nh_p + i;
-                    float sg = uni ? 1.f / na : qweight(rq, pq, sq, kr, kp, 0, k) / sum;
-                    float d = cfv[(u64)cs[ch[a]] * nh_max + i] - v;
+                    float d = vc[a] - v;
                     float q = (float)rq[k];
                     float nr = q * kr * (q > 0.f ? dpos : dneg) + d;
-                    float s = (float)sq[k] * kss + rr * sg;
+                    float s = (float)sq[k] * kss + rr * w[a];
                     rmax = fmaxf(rmax, fabsf(nr));
                     smax = fmaxf(smax, s);
                     pmax = fmaxf(pmax, fabsf(d));
                 }
             }
         }
-        cfv[(u64)cs[n] * nh_max + i] = v;
+        cfv_n[i] = v;
     }
     if (mode != 0) return;
-    rmax = block_max(rmax, red);
-    smax = block_max(smax, red);
-    if (pq) pmax = block_max(pmax, red);
+    if (pq) block_max3(rmax, smax, pmax, red);
+    else block_max2(rmax, smax, red);
     u64 seed = ((u64)iteration << 32) | (u64)n;
     float ur = rounding_uniform(seed);
     float us = rounding_uniform(seed ^ 0xD1B54A32D192ED03ull);
     bool rok = rmax > 0.f && isfinite(rmax), sok = smax > 0.f && isfinite(smax), pok = pmax > 0.f && isfinite(pmax);
     float rk = rok ? 32767.f / rmax : 0.f, sk = sok ? 65535.f / smax : 0.f, pk = pok ? 32767.f / pmax : 0.f;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
-        float v = cfv[(u64)cs[n] * nh_max + i];
+        float v = cfv_n[i];
+        float w[16];
         float sum = 0.f;
-        for (int a = 0; a < na; a++) sum += qweight(rq, pq, sq, kr, kp, 0, off + (u64)a * nh_p + i);
-        bool uni = !(sum > 1e-12f);
+        for (int a = 0; a < na; a++) {
+            w[a] = qweight(rq, pq, sq, kr, kp, 0, off + (u64)a * nh_p + i);
+            sum += w[a];
+        }
+        bool ok = sum > 1e-12f;
+        float inv = ok ? (1.f / sum) : 0.f;
         float rr = rp[i];
         // Every action's new values are computed from the old ones before
         // any entry of this hand is overwritten.
         float nrs[16], ss[16], ds[16];
         for (int a = 0; a < na; a++) {
             u64 k = off + (u64)a * nh_p + i;
-            float sg = uni ? 1.f / na : qweight(rq, pq, sq, kr, kp, 0, k) / sum;
-            float d = cfv[(u64)cs[ch[a]] * nh_max + i] - v;
+            float sg = ok ? (w[a] * inv) : uni;
+            float d = cfv[(u64)sh_cslot[a] * nh_max + i] - v;
             float q = (float)rq[k];
             nrs[a] = q * kr * (q > 0.f ? dpos : dneg) + d;
             ss[a] = (float)sq[k] * kss + rr * sg;

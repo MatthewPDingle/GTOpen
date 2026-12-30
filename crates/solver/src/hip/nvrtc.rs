@@ -61,12 +61,13 @@ impl From<String> for CompileError {
     }
 }
 
-/// Kernels of three players the way an AMD card likes them.
+/// Kernels of three players (now bundled directly in `multiway::gpu::KERNELS`).
+#[cfg(test)]
 const THREE: &str = include_str!("three.cu");
 
 /// The text the compiler gets. Line numbers in its messages are the kernel file's.
 ///
-/// The kernels of three players get [`THREE`] in addition. `mw_up_show` is left
+/// `multiway::gpu::KERNELS` already appends `hip/three.cu`. `mw_up_show` is left
 /// for ranges too wide for the one in there, always in its lean layout: which
 /// numbers it reads from shared memory is then known to the compiler. An AMD
 /// card is slow at reading an address that can lie in shared memory or not.
@@ -76,7 +77,7 @@ fn program_text(source: &str) -> String {
         return text;
     };
     let after = after.replacen('{', "{ const int lean = 1;", 1);
-    format!("{before}int){after}\n#line 1 \"three.cu\"\n{THREE}")
+    format!("{before}int){after}")
 }
 
 /// Options for a card of `arch`. Waves of 32 are the compiler's default from
