@@ -94,23 +94,27 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
-- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps list) takes
+- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps line) takes
   them from the listed seats, which then raise or fold with no raise in. A
-  stack no bigger than the blind keeps its all-in call. The page lists only
+  stack no bigger than the blind keeps its all-in call. The page offers only
   seats that owe something, sends `limp: false` when all of those are off, and
   finds the small blind by its seat name (heads-up it is the button). Saves as
   `GTOPREFLOPI` (v18), never offered to the pool. See "Limps by seat" in
   `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/limp_tests.rs` and
-  `node tools/test_preflop_limps.mjs`. Limps and cold calls share the list
-  (`web/js/preflop_seat_list.js`): keep the two alike.
-- Cold calls: `no_cold_call_seats` (the form's Cold calls list) takes the call
+  `node tools/test_preflop_limps.mjs`. Limps and cold calls share one
+  control (`web/js/preflop_seat_list.js`): a tick box for everyone or nobody
+  and every seat in view, a dash where a seat has no such choice. Matt picked
+  it on 2026-12-30 over the two drop-down lists it was before. Keep the two
+  alike. "Only the small blind" and "only the big blind" are kept as such
+  (`sb`, `bb`), so they still hold when the number of players changes.
+- Cold calls: `no_cold_call_seats` (the form's Cold calls line) takes the call
   from the listed seats where they face a raise before they have acted, the
   blinds included. The rule is one line at the end of `legal_actions_of`
   (`cold_call_barred`), which the builder and the size estimate share. A seat
   keeps the call against an all-in, or without a raise of its own to make: do
-  not drop that, or aces fold to a shove. The page never lists the first seat
-  to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
+  not drop that, or aces fold to a shove. The page never offers it to the first
+  seat to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
   calls by seat" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/cold_call_tests.rs` and
   `node tools/test_preflop_cold_calls.mjs`.

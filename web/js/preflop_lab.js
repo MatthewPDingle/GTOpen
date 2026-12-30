@@ -130,25 +130,20 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // The big blind is 1 bb, or 0 at a table where nobody posts a blind.
   const blinds = () => ({ smallBlind: +els.smallBlind.value, bigBlind: +els.bigBlind.value > 0 ? 1 : 0 });
   const seatsFor = n => positionsFor(n, !noBlinds(blinds()));
-  // Without blinds the table has other seats, and what is about a blind (a
-  // straddle, a limp, the big blind's ante) has nobody to be about. This comes
-  // before the controls below: they read it when the players change.
+  // Without blinds the table has other seats, and everyone pays the ante. This
+  // comes before the controls below: they read it when the players change.
   let bare = false;
-  const wasBigBlind = new Set(); // lists that said "big blind", for when there is one again
+  let bbPaid = false; // who paid the ante, for when there is a big blind again
   function syncBlinds() {
     bare = noBlinds(blinds());
-    for (const el of [els.anteBy, els.limps]) el.disabled = bare;
-    els.limps.closest('label').classList.toggle('pfl-off', bare);
-    for (const [el, instead] of [[els.anteBy, 'each'], [els.coldCalls, 'none']]) {
-      [...el.options].find(o => o.value === 'bb').disabled = bare;
-      if (bare && el.value === 'bb') { el.value = instead; wasBigBlind.add(el); }
-      else if (!bare && wasBigBlind.delete(el) && el.value === instead) el.value = 'bb';
-    }
+    els.anteBy.disabled = bare;
+    if (bare && els.anteBy.value === 'bb') { els.anteBy.value = 'each'; bbPaid = true; }
+    else if (!bare && bbPaid) { els.anteBy.value = 'bb'; bbPaid = false; }
   }
   function setBlinds(smallBlind, bigBlind) {
     els.smallBlind.value = smallBlind;
     els.bigBlind.value = bigBlind;
-    wasBigBlind.clear();
+    bbPaid = false;
     syncBlinds();
   }
   els.players.addEventListener('change', syncBlinds);
@@ -158,11 +153,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // who may limp and who may cold call: the blinds and the straddle decide who can
   const table = () => ({ positions: seatsFor(+els.players.value),
     scenario: { ...blinds(), ...straddle.scenario() } });
-  const limps = createLimps({ select: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
-  const coldCalls = createColdCalls({ select: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
-  els.smallBlind.addEventListener('input', limps.render);
+  const limps = createLimps({ all: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
+  const coldCalls = createColdCalls({ all: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
   for (const el of [els.smallBlind, els.bigBlind]) el.addEventListener('input', () => {
-    if (noBlinds(blinds()) === bare) return;
+    if (noBlinds(blinds()) === bare) return limps.render();
     // the table has other seats now, as when the number of players changes
     els.players.dispatchEvent(new Event('change'));
     syncAnteBy();

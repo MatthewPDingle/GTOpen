@@ -380,14 +380,13 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   await keepScenario('a short button');
   await keepScenario('a copy of it');
   await set(els.opens, '2.50, 4');
-  await set(els.limps, 'none'); // the box for limpers keeps its 1
+  await tick(els.limps, false); // the box for limpers keeps its 1
   await set(els.sideGame, 'seven_deuce');
   await set(els.splash, '5');
-  await set(els.coldCalls, 'pick');
   for (const b of els.coldCallSeats.querySelectorAll('button').slice(0, 2)) await b.click();
   await keepScenario('my table');
   assert.deepEqual(sent.no_cold_call_seats, [1, 2]);
-  await set(els.limps, 'sb');
+  await els.limpSeats.querySelectorAll('button').at(-1).click();
   await keepScenario('only the small blind limps');
   assert.deepEqual(sent.no_limp_seats, [0, 1, 2, 3]);
   await set(els.splash, '6');
@@ -410,28 +409,36 @@ test('a game without blinds: both boxes at 0, its scenario, and back', async () 
   fresh();
   const p = await page(), { els } = p;
   const set = async (e, value) => { e.value = value; await e.fire('input'); await e.fire('change'); };
-  const lists = () => [els.anteBy, els.straddleType, els.coldCalls].map(e => e.value);
+  const tick = async (e, on) => { e.checked = on; await e.fire('change'); };
+  const seat = (box, name) => box.querySelectorAll('button').find(b => b.textContent === name);
+  const lit = box => box.querySelectorAll('button').filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.textContent).join(' ');
+  const lines = () => [els.anteBy.value, els.straddleType.value, lit(els.limpSeats), lit(els.coldCallSeats)];
   await p.pick('6-max 100bb low-stakes: limps + 5% rake');
   await set(els.ante, '1');
   await set(els.anteBy, 'bb');
-  await set(els.coldCalls, 'bb');
-  await set(els.limps, 'pick');
+  await tick(els.limps, false);
+  await seat(els.limpSeats, 'SB').click();
+  await tick(els.coldCalls, false);
+  await seat(els.coldCallSeats, 'BB').click();
   // one blind at 0 changes nothing yet, and BUILD says what is missing
   await set(els.smallBlind, '0');
-  assert.ok(!els.limps.disabled && !els.limpSeats.hidden);
+  assert.deepEqual(lines(), ['bb', 'none', 'SB', 'BB']);
   await els.build.click();
   assert.match(errors.pop(), /set both blinds to 0/);
   await set(els.bigBlind, '0');
-  // everyone pays the ante, and nothing is left that is about a blind
-  assert.deepEqual(lists(), ['each', 'none', 'none']);
-  assert.ok([els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && els.limpSeats.hidden);
-  // with a big blind again the lists say what they said, and the box is 1 whatever is typed
+  // everyone pays the ante, no seat has anything to limp for, and there is no big blind to call
+  assert.deepEqual(lines(), ['each', 'none', '', '']);
+  assert.ok([els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && !els.coldCalls.disabled);
+  assert.equal(els.limpSeats.querySelectorAll('span').length, 6);
+  // the small blind first and then the big one: all is as it was, and the box is 1 whatever is typed
+  await set(els.smallBlind, '0.5');
   await set(els.bigBlind, '2');
-  assert.deepEqual([els.bigBlind.value, ...lists()].map(String), ['1', 'bb', 'none', 'bb']);
-  assert.ok(!els.limps.disabled && !els.limpSeats.hidden);
+  assert.deepEqual([els.bigBlind.value, ...lines()].map(String), ['1', 'bb', 'none', 'SB', 'BB']);
+  assert.ok(![els.anteBy, els.limps, els.straddleType].some(e => e.disabled));
 
+  await set(els.smallBlind, '0');
   await set(els.bigBlind, '0');
-  await set(els.coldCalls, '');
+  await tick(els.coldCalls, true);
   yes = true;
   name = 'boot game';
   await els.build.click(); // some game is open: from now on the list goes by the form
