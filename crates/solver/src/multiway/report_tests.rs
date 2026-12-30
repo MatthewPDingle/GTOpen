@@ -1,10 +1,11 @@
 //! A flop report's line summaries (`MwSolver::report_lines`) against what
-//! Browse shows at the same points.
+//! Browse shows at the same points, and Browse's walk for several questions
+//! against one for each.
 
 use std::sync::Arc;
 
 use super::{
-    query::{node_view, MwNodeView},
+    query::{node_view, values_below, walk, Asked, MwNodeView},
     MwSolver, MwSpot, MwSpotConfig, MwTreeConfig, NP,
 };
 use crate::{
@@ -18,12 +19,15 @@ fn act(index: usize) -> PathStep {
     PathStep::Action { index }
 }
 
+const FLOP: &str = "AhKhQh";
+
 fn solved(isomorphism: bool, lock: Option<&[PathStep]>) -> MwSolver {
-    solved_for(|_| (), isomorphism, lock)
+    solved_for(FLOP, |_| (), isomorphism, lock)
 }
 
 /// `game` says what the pots are played for: chips when it changes nothing.
 fn solved_for(
+    board: &str,
     game: impl Fn(&mut MwTreeConfig),
     isomorphism: bool,
     lock: Option<&[PathStep]>,
@@ -32,7 +36,7 @@ fn solved_for(
     let mut tree = MwTreeConfig::uniform(30.0, 60.0, &bets, &[]);
     game(&mut tree);
     let spot = MwSpot::new(MwSpotConfig {
-        board: "AhKhQh".into(),
+        board: board.into(),
         ranges: ["JJ,AKs", "JJ,AKs,TT", "AA,JJ"].map(String::from),
         tree,
         seats: None,
@@ -47,6 +51,16 @@ fn solved_for(
     (0..12).for_each(|_| s.iterate());
     s.ensure_symmetric();
     s
+}
+
+fn prizes(tree: &mut MwTreeConfig) {
+    let icm = r#"{"payouts":[50,30],"others":[45.0]}"#;
+    tree.icm = Some(serde_json::from_str(icm).unwrap());
+}
+
+fn side_game(tree: &mut MwTreeConfig) {
+    let gains = [[8.0, -4.0, -4.0], [-2.0, 3.0, -1.0], [-3.0, -3.0, 6.0]];
+    tree.side_gains = Some(gains.map(Vec::from).into());
 }
 
 /// The views a line pools: its actions on every card.
@@ -173,15 +187,8 @@ fn a_line_is_what_browse_shows_there() {
 /// pot and there is no EQR.
 #[test]
 fn a_line_is_what_browse_shows_with_prizes_and_a_side_game() {
-    let icm: crate::icm::postflop::PostflopIcm =
-        serde_json::from_str(r#"{"payouts":[50,30],"others":[45.0]}"#).unwrap();
-    let gains = vec![
-        vec![8.0, -4.0, -4.0],
-        vec![-2.0, 3.0, -1.0],
-        vec![-3.0, -3.0, 6.0],
-    ];
-    let prizes = solved_for(|t| t.icm = Some(icm.clone()), true, None);
-    let side = solved_for(|t| t.side_gains = Some(gains.clone()), true, None);
+    let prizes = solved_for(FLOP, prizes, true, None);
+    let side = solved_for(FLOP, side_game, true, None);
     for s in [prizes, side] {
         assert!(!s.spot.tree.config.chip_ev());
         let lines = s.report_lines();
@@ -240,4 +247,38 @@ fn a_line_that_is_never_played_can_still_be_read() {
     let never = &lines["a0,a0,a0,c"];
     assert_eq!(never.actions.len(), 2);
     assert!(never.players.iter().all(|p| p.w == 0.0 && p.ev == 0.0));
+}
+
+/// Every player's values, and the best reply beside the solved play, come out
+/// of one walk to the last digit as each does of its own.
+#[test]
+fn one_walk_answers_what_a_walk_for_each_does() {
+    let turn = "AhKhQh2c";
+    let games = [
+        solved_for(turn, |_| (), false, Some(&[act(0)])),
+        solved_for(turn, prizes, true, None),
+        solved_for(turn, side_game, true, None),
+    ];
+    let river = PathStep::Card { card: "7d".into() };
+    // the start, a bet that one player or both folded to, and a river after one
+    let paths = [
+        vec![],
+        vec![act(1), act(0)],
+        vec![act(1), act(0), act(0)],
+        vec![act(1), act(0), act(1), river],
+    ];
+    let all: Vec<Asked> = (0..NP).flat_map(|p| [(p, true), (p, false)]).collect();
+    let some = [(2, false), (0, false)];
+    for (s, path) in games.iter().flat_map(|s| paths.iter().map(move |p| (s, p))) {
+        let (idx, reach, dealt) = walk(s, path).unwrap();
+        let reach = reach.each_ref().map(|r| &r[..]);
+        for asked in [&all[..], &some] {
+            let got = values_below(s, idx, reach, dealt, asked);
+            for (&(p, best), got) in asked.iter().zip(got) {
+                let want = s.node_values(idx, p, reach, dealt, best);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&got), bits(&want), "{path:?} {p} {best}");
+            }
+        }
+    }
 }

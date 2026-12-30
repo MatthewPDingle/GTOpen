@@ -4,6 +4,10 @@
 //! marked `out` and has no numbers. EVs count from giving up the pot, as in
 //! Browse (`query::display_ev`): in chips, without rake, those of the players
 //! still in it add up to the pot.
+//!
+//! Where cards differ only by their suits, the walk goes down one of them and
+//! counts it for all: per-hand CFVs match bit-for-bit, and pooled line totals
+//! match up to f64 summation order across twin cards.
 
 use std::collections::BTreeMap;
 
@@ -13,12 +17,12 @@ use super::{
     eval::{compatible_mass, showdown_equity, terminal_cfv},
     game::MwSpot,
     query::{action_views, display_ev},
-    solver::{Dealt, MwSolver},
+    solver::{possible_cards, Dealt, MwSolver, NextCard},
     tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
 };
 use crate::{
+    cards::permute_card,
     report::{add, after, Cats, Line, LineSummary, Lines, Look, Seat, Step},
-    tree::SENTINEL,
 };
 
 /// Where the walk is.
@@ -32,12 +36,29 @@ struct At<'a> {
     /// The player who has just acted, and what they meet: the others' hands
     /// are what they were before.
     acted: Option<(usize, &'a Met)>,
+    /// Cards that differ only by their suits are still walked as one.
+    as_one: bool,
+    /// The turn cards that this one is walked for: the swap of suits
+    /// (`MwSpot::suit_perms`) that makes each into it. Its own comes first and
+    /// swaps nothing.
+    twins: &'a [usize],
+}
+
+/// Every player's values, a row for each of `At::twins`: the rivers after a twin
+/// add up in an order of its own, and so to last digits of its own.
+type Values = [Vec<f32>; NP];
+
+/// Row `k` of the values of a player with so many `hands`.
+fn row(values: &[f32], hands: usize, k: usize) -> &[f32] {
+    &values[k * hands..][..hands]
 }
 
 /// What a player's hands meet: the mass of the other players' hands, and the
 /// equity against them where the line keeps it.
 struct Met {
     mass: Vec<f32>,
+    /// `mass` as a `Seat` has it.
+    valid: Vec<f64>,
     eq: Option<Vec<f32>>,
 }
 
@@ -46,6 +67,8 @@ struct Walk<'a> {
     spot: &'a MwSpot,
     lines: Lines<NP>,
     cats: Cats<'a, NP>,
+    /// By card, each player's hands that hold it.
+    holding: Vec<[Vec<u16>; NP]>,
 }
 
 impl MwSolver {
@@ -66,19 +89,30 @@ impl MwSolver {
                 next: after(node.kind, node.num_children, children),
             }
         };
+        let holding = |c: u8| {
+            spot.hands.each_ref().map(|hands| {
+                let holds = |&i: &u16| hands[i as usize].mask & (1 << c) != 0;
+                (0..hands.len() as u16).filter(holds).collect()
+            })
+        };
         let walk = Walk {
             solver: self,
             spot,
             lines: Lines::new(spot.board.len(), &look),
             cats: Cats::new(&spot.board, &spot.hands),
+            holding: (0..52).map(holding).collect(),
         };
         let mut sums = vec![0f64; walk.lines.len];
+        // (after a card a lock is exact on one of the twins, on the others rounded)
+        let no_card = |i: &u32| spot.tree.nodes[*i as usize].street == spot.tree.root_street;
         let at = At {
             node: 0,
             step: 0,
             reach: spot.weights.each_ref().map(|w| &w[..]),
             dealt: Dealt::default(),
             acted: None,
+            as_one: self.locks.keys().all(no_card),
+            twins: &[0],
         };
         walk.below(at, &mut sums);
         walk.lines.finish(&sums, spot.tree.config.chip_ev())
@@ -92,12 +126,13 @@ impl Walk<'_> {
     /// Where somebody's range never gets, nothing counts for anybody: the
     /// lines are still there (they can be opened, at 0%), but nothing is
     /// worked out.
-    fn below(&self, at: At, sums: &mut [f64]) -> [Vec<f32>; NP] {
+    fn below(&self, at: At, sums: &mut [f64]) -> Values {
         let (spot, step) = (self.spot, &self.lines.steps[at.step]);
         let node = &spot.tree.nodes[at.node as usize];
-        let mut cfv: [Vec<f32>; NP] = std::array::from_fn(|p| vec![0f32; spot.hands[p].len()]);
+        let rows = at.twins.len();
+        let mut cfv: Values = std::array::from_fn(|p| vec![0f32; rows * spot.hands[p].len()]);
         if at.reach.iter().any(|r| r.iter().all(|&x| x <= 0.0)) {
-            self.unplayed(step, at.dealt, sums);
+            self.unplayed(step, at.dealt, rows, sums);
             return cfv;
         }
         let (line, sums, after) = self.line(step, sums);
@@ -105,55 +140,14 @@ impl Walk<'_> {
             KIND_TERM_FOLD | KIND_TERM_SHOWDOWN => {
                 for (p, v) in cfv.iter_mut().enumerate() {
                     let dealt = at.dealt.as_slice();
-                    terminal_cfv::<f64>(spot, node, dealt, p, at.reach, v, None);
+                    let (row, others) = v.split_at_mut(spot.hands[p].len());
+                    terminal_cfv::<f64>(spot, node, dealt, p, at.reach, row, None);
+                    let others = others.chunks_exact_mut(row.len());
+                    others.for_each(|other| other.copy_from_slice(row));
                 }
             }
             KIND_CHANCE => {
-                let child = |c: u8| spot.tree.children[node.children_start as usize + c as usize];
-                let cards: Vec<u8> = (0..52u8)
-                    .filter(|&c| child(c) != SENTINEL && !at.dealt.contains(c))
-                    .collect();
-                let run = |&c: &u8| {
-                    let holds = |p: usize, i: usize| spot.hands[p][i].mask & (1u64 << c) != 0;
-                    let reach: [Vec<f32>; NP] = std::array::from_fn(|p| {
-                        let r = at.reach[p].iter().enumerate();
-                        r.map(|(i, &x)| if holds(p, i) { 0.0 } else { x }).collect()
-                    });
-                    let next = At {
-                        node: child(c),
-                        step: step.next,
-                        reach: reach.each_ref().map(|r| &r[..]),
-                        dealt: at.dealt.push(c),
-                        acted: None,
-                    };
-                    let mut sums = vec![0f64; after.len()];
-                    let mut v = self.below(next, &mut sums);
-                    // a hand holding the dealt card does not exist here
-                    for (p, v) in v.iter_mut().enumerate() {
-                        for (i, x) in v.iter_mut().enumerate() {
-                            if holds(p, i) {
-                                *x = 0.0;
-                            }
-                        }
-                    }
-                    (v, sums)
-                };
-                // (the last card of a bare runout is too little to share out)
-                let last = |&c: &u8| spot.tree.nodes[child(c) as usize].kind == KIND_TERM_SHOWDOWN;
-                let results: Vec<([Vec<f32>; NP], Vec<f64>)> = if cards.first().is_some_and(last) {
-                    cards.iter().map(run).collect()
-                } else {
-                    cards.par_iter().map(run).collect()
-                };
-                for (v, part) in results {
-                    for (sum, v) in cfv.iter_mut().zip(&v) {
-                        add(sum, v);
-                    }
-                    add(after, &part);
-                }
-                // 52 - board - 6 hole cards: turn 43, river 42
-                let inv = 1.0 / (44 - node.street as i32) as f32;
-                cfv.iter_mut().flatten().for_each(|x| *x *= inv);
+                self.deal(node, step, at, after, &mut cfv);
                 if let Some(line) = line {
                     // EV going INTO the street, for the ribbon
                     let met = self.met(node, at, Some(line));
@@ -166,9 +160,9 @@ impl Walk<'_> {
                 let sigma = self.solver.average_strategy(at.node);
                 let met = self.met(node, at, line);
                 // how much of each hand takes each action
-                let mut taken = sigma.clone();
-                for taken in taken.chunks_exact_mut(nh) {
-                    taken.iter_mut().zip(at.reach[q]).for_each(|(x, r)| *x *= r);
+                let mut taken = Vec::with_capacity(sigma.len());
+                for play in sigma.chunks_exact(nh) {
+                    taken.extend(play.iter().zip(at.reach[q]).map(|(s, r)| s * r));
                 }
                 let run = |(a, (step, sums)): (usize, (usize, &mut [f64]))| {
                     let mut reach = at.reach;
@@ -177,18 +171,21 @@ impl Walk<'_> {
                         node: spot.tree.child(node, a),
                         step,
                         reach,
-                        dealt: at.dealt,
                         acted: self.what(q, at, &met).map(|met| (q, met)),
+                        ..at
                     };
                     self.below(next, sums)
                 };
                 // with prizes or a side game the actor's EVs count from a fold
                 let mut each = Vec::new();
-                let keep = |(v, play): ([Vec<f32>; NP], &[f32])| {
+                let keep = |(v, play): (Values, &[f32])| {
                     for (p, (sum, v)) in cfv.iter_mut().zip(&v).enumerate() {
                         if p == q {
-                            for ((x, y), s) in sum.iter_mut().zip(v).zip(play) {
-                                *x += s * y;
+                            let rows = sum.chunks_exact_mut(nh).zip(v.chunks_exact(nh));
+                            for (sum, v) in rows {
+                                for ((x, y), s) in sum.iter_mut().zip(v).zip(play) {
+                                    *x += s * y;
+                                }
                             }
                         } else {
                             add(sum, v);
@@ -211,16 +208,121 @@ impl Walk<'_> {
                 }
                 if let Some(line) = line {
                     self.note(line, sums, node, at, &cfv, &met, Some(&sigma), &each);
-                    // a flop board's turn decision: the same numbers again
-                    // under each thing this turn card did to the flop
-                    if line.split {
-                        line.split_turn(sums, &spot.board, at.dealt.as_slice()[0]);
-                    }
                 }
             }
             _ => unreachable!(),
         }
         cfv
+    }
+
+    /// `below` at a chance `node`: adds up what its cards bring in `cfv`, and in
+    /// `after` the lines after it.
+    ///
+    /// Of cards that differ only by their suits the first is walked for all.
+    /// What is kept after the others is a copy, their hands swapped
+    /// (`MwSolver::ensure_symmetric`), so their numbers are the same once hands
+    /// that turn into one another got here equally often. After a solve on a
+    /// graphics card their last digits can differ: then each card is walked.
+    fn deal(&self, node: &MwNode, step: &Step, at: At, after: &mut [f64], cfv: &mut Values) {
+        let spot = self.spot;
+        let child = |c: u8| spot.tree.children[node.children_start as usize + c as usize];
+        let turn = node.street == 1;
+        let mut cards = self.solver.next_cards(node, at.dealt);
+        let as_one = at.as_one && self.alike(&cards, at.reach);
+        if !as_one {
+            for next in &mut cards {
+                (next.stands, next.swap) = (next.card, 0);
+            }
+        }
+        let walked = cards.iter().filter(|next| next.card == next.stands);
+        let walked: Vec<u8> = walked.map(|next| next.card).collect();
+        let run = |&c: &u8| {
+            let mut reach = at.reach.map(<[f32]>::to_vec);
+            self.take_out(c, &mut reach);
+            let twins = cards.iter().filter(|next| next.stands == c);
+            let twins: Vec<usize> = twins.map(|next| next.swap).collect();
+            let next = At {
+                node: child(c),
+                step: step.next,
+                reach: reach.each_ref().map(|r| &r[..]),
+                dealt: at.dealt.push(c),
+                acted: None,
+                as_one,
+                // (no card adds up after a river: its values are its twins' too)
+                twins: if turn { &twins } else { &[0] },
+            };
+            let mut sums = vec![0f64; after.len()];
+            let mut v = self.below(next, &mut sums);
+            // a hand holding the dealt card does not exist here
+            self.take_out(c, &mut v);
+            // The lines after a turn card have its twins in them already. Those
+            // after a river have it alone, after the first of the turn's twins.
+            let alone = twins.len() * at.twins.len();
+            let times = if turn { 1 } else { alone };
+            (v, sums, times as f64)
+        };
+        // (the last card of a bare runout is too little to share out)
+        let last = |&c: &u8| spot.tree.nodes[child(c) as usize].kind == KIND_TERM_SHOWDOWN;
+        let results: Vec<(Values, Vec<f64>, f64)> = if walked.first().is_some_and(last) {
+            walked.iter().map(run).collect()
+        } else {
+            walked.par_iter().map(run).collect()
+        };
+        for (_, part, times) in &results {
+            let sums = after.iter_mut().zip(part);
+            sums.for_each(|(sum, x)| *sum += x * times);
+        }
+        // by card: its values, which row of them, and the swap to read it by
+        let mut by_card = [None; 52];
+        for (k, next) in cards.iter().enumerate() {
+            let of = walked.iter().position(|&c| c == next.stands).unwrap();
+            let before = cards[..k].iter().filter(|x| x.stands == next.stands);
+            let own = if turn { before.count() } else { 0 };
+            by_card[next.card as usize] = Some((&results[of].0, own, next.swap));
+        }
+        let inv = 1.0 / possible_cards(node);
+        for (p, sums) in cfv.iter_mut().enumerate() {
+            let nh = spot.hands[p].len();
+            for (sum, &twin) in sums.chunks_exact_mut(nh).zip(at.twins) {
+                // the cards after this twin in their order, as they are here
+                let cards = (0..52).map(|c| permute_card(c, &spot.suit_perms[twin]));
+                for (v, own, swap) in cards.filter_map(|c| by_card[c as usize]) {
+                    let v = row(&v[p], nh, own);
+                    if swap == 0 {
+                        add(sum, v);
+                    } else {
+                        let sums = sum.iter_mut().zip(&spot.hand_perm[p][swap]);
+                        sums.for_each(|(x, &i)| *x += v[i as usize]);
+                    }
+                }
+                sum.iter_mut().for_each(|x| *x *= inv);
+            }
+        }
+    }
+
+    /// Whether every hand got here exactly as often as those it turns into when
+    /// one of the `cards` is swapped for the first of its twins.
+    fn alike(&self, cards: &[NextCard], reach: [&[f32]; NP]) -> bool {
+        let mut swaps: Vec<usize> = cards.iter().map(|next| next.swap).collect();
+        swaps.sort_unstable();
+        swaps.dedup();
+        let same =
+            |r: &[f32], twins: &[u16]| r.iter().zip(twins).all(|(x, &i)| *x == r[i as usize]);
+        swaps.into_iter().all(|swap| {
+            let mut players = reach.iter().zip(&self.spot.hand_perm);
+            players.all(|(r, twins)| same(r, &twins[swap]))
+        })
+    }
+
+    /// Zeroes, in every row of each player's `numbers`, the hands that hold a
+    /// card.
+    fn take_out(&self, card: u8, numbers: &mut Values) {
+        for (p, numbers) in numbers.iter_mut().enumerate() {
+            for row in numbers.chunks_exact_mut(self.spot.hands[p].len()) {
+                let hands = self.holding[card as usize][p].iter();
+                hands.for_each(|&i| row[i as usize] = 0.0);
+            }
+        }
     }
 
     /// The line of a step, its own `sums`, and those of the lines after it.
@@ -235,19 +337,19 @@ impl Walk<'_> {
     }
 
     /// The lines from a step on that nobody gets to: nothing in them but the
-    /// first turn card.
-    fn unplayed(&self, step: &Step, dealt: Dealt, sums: &mut [f64]) {
+    /// first turn card, or this one and its `twins`.
+    fn unplayed(&self, step: &Step, dealt: Dealt, twins: usize, sums: &mut [f64]) {
         let (line, sums, after) = self.line(step, sums);
-        if let Some(line) = line.filter(|line| line.split) {
-            line.split_turn(sums, &self.spot.board, dealt.as_slice()[0]);
+        if let Some(line) = line {
+            self.each_twin(line, sums, dealt, twins, |_, _| ());
         }
         if step.kind == KIND_CHANCE {
             let free = |&c: &u8| self.spot.board_mask & (1 << c) == 0 && !dealt.contains(c);
             let card = (0..52).find(free).expect("a card is left");
-            self.unplayed(&self.lines.steps[step.next], dealt.push(card), after);
+            self.unplayed(&self.lines.steps[step.next], dealt.push(card), 1, after);
         } else {
             for (next, sums) in self.lines.split(step, after) {
-                self.unplayed(&self.lines.steps[next], dealt, sums);
+                self.unplayed(&self.lines.steps[next], dealt, twins, sums);
             }
         }
     }
@@ -267,7 +369,8 @@ impl Walk<'_> {
                 let dealt = at.dealt.as_slice();
                 showdown_equity(self.spot, node.live, dealt, p, at.reach, &mass)
             });
-            Some(Met { mass, eq })
+            let valid = mass.iter().map(|&m| m as f64).collect();
+            Some(Met { mass, valid, eq })
         })
     }
 
@@ -276,6 +379,32 @@ impl Walk<'_> {
         match at.acted {
             Some((who, met)) if who == p => Some(met),
             _ => met[p].as_ref(),
+        }
+    }
+
+    /// Has `note` write the row of each of the `twins` to a line's `sums`. A flop
+    /// board's turn decision has the same numbers again under each thing the
+    /// turn card did to the flop.
+    fn each_twin(
+        &self,
+        line: &Line<NP>,
+        sums: &mut [f64],
+        dealt: Dealt,
+        twins: usize,
+        mut note: impl FnMut(usize, &mut [f64]),
+    ) {
+        if !line.split {
+            return (0..twins).for_each(|k| note(k, sums));
+        }
+        let mut card = |k: usize, sums: &mut [f64]| {
+            note(k, sums);
+            line.split_turn(sums, &self.spot.board, dealt.as_slice()[0]);
+        };
+        card(0, sums);
+        for k in 1..twins {
+            let mut own = vec![0f64; line.len()];
+            card(k, &mut own);
+            add(sums, &own);
         }
     }
 
@@ -289,30 +418,33 @@ impl Walk<'_> {
         sums: &mut [f64],
         node: &MwNode,
         at: At,
-        cfv: &[Vec<f32>; NP],
+        cfv: &Values,
         met: &[Option<Met>; NP],
         play: Option<&[f32]>,
         each: &[Vec<f32>],
     ) {
         let cats = line.full.then(|| self.cats.on(at.dealt.as_slice()));
-        for p in 0..NP {
-            if node.live & (1 << p) == 0 {
-                continue;
+        let mut ev = Vec::new();
+        self.each_twin(line, sums, at.dealt, at.twins.len(), |k, sums| {
+            for p in (0..NP).filter(|p| node.live & (1 << p) != 0) {
+                let met = self.what(p, at, met).expect("worked out for the line");
+                let acts = play.is_some() && p == node.player as usize;
+                let own = |v: &Vec<f32>| row(v, met.mass.len(), k).to_vec();
+                let each: Vec<_> = each.iter().filter(|_| acts).map(own).collect();
+                let display = display_ev(self.solver, node, node.live, p, &met.mass, &each);
+                let evs = row(&cfv[p], met.mass.len(), k).iter().enumerate();
+                ev.clear();
+                ev.extend(evs.map(|(i, &v)| display(v, i).unwrap_or(0.0) as f64));
+                let seat = Seat {
+                    reach: at.reach[p],
+                    valid: &met.valid,
+                    ev: &ev,
+                    eq: met.eq.as_deref().filter(|_| line.full),
+                    cats: cats.map(|c| &c[p][..]),
+                    plays: play.filter(|_| acts),
+                };
+                line.note(sums, p, &seat);
             }
-            let Met { mass, eq } = self.what(p, at, met).expect("worked out for the line");
-            let acts = play.is_some() && p == node.player as usize;
-            let each = if acts { each } else { &[] };
-            let display = display_ev(self.solver, node, node.live, p, mass, each);
-            let ev = |(i, &v): (usize, &f32)| display(v, i).unwrap_or(0.0) as f64;
-            let seat = Seat {
-                reach: at.reach[p],
-                valid: &mass.iter().map(|&m| m as f64).collect::<Vec<_>>(),
-                ev: &cfv[p].iter().enumerate().map(ev).collect::<Vec<_>>(),
-                eq: eq.as_deref().filter(|_| line.full),
-                cats: cats.map(|c| &c[p][..]),
-                plays: play.filter(|_| acts),
-            };
-            line.note(sums, p, &seat);
-        }
+        });
     }
 }
