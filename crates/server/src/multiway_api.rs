@@ -98,7 +98,8 @@ pub struct MwTreeInfo {
     pub action_nodes: usize,
     pub entries: u64,
     pub hands: [usize; NP],
-    /// Solver memory (MB) as stored (compressed), the heads-up field name.
+    /// Solver memory (MB) as stored, the heads-up field name: compressed until
+    /// a solve finds room for full numbers.
     pub arena_mb: f64,
     pub arena_mb_f32: f64,
     /// Estimated GPU memory for a fully resident f32 solve (`vram_mb`, the
@@ -524,13 +525,28 @@ fn has_room(s: &MwSolver, algo: Algorithm, storage: Storage) -> bool {
 
 /// Memory (MB) of a solve of `spot`, its tree included.
 fn solve_mb(spot: &MwSpot, algo: Algorithm, storage: Storage) -> f64 {
-    let arenas = spot.arena_bytes(storage) as f64;
-    let arenas = if algo == Algorithm::PcfrPlus {
+    solver_mb(spot, algo, storage) + spot.tree.bytes() as f64 / 1e6
+}
+
+/// ... and without the tree.
+fn solver_mb(spot: &MwSpot, algo: Algorithm, storage: Storage) -> f64 {
+    let arenas = spot.arena_bytes(storage) as f64 / 1e6;
+    if algo == Algorithm::PcfrPlus {
         1.5 * arenas
     } else {
         arenas
-    };
-    (arenas + spot.tree.bytes() as f64) / 1e6
+    }
+}
+
+/// The open spot now holds its numbers as `s` does: what it takes, and what
+/// there will be once it makes room (`arena_credit_mb`).
+fn show_memory(s: &MwSolver, status: &Mutex<MwStatus>, sess_gen: u64) {
+    let mb = solver_mb(&s.spot, s.algo, s.storage);
+    with_status_gen(status, sess_gen, |st| {
+        if let Some(tree) = &mut st.tree {
+            tree.arena_mb = mb;
+        }
+    });
 }
 
 /// Solver memory (MB) of the loaded 3-way spot, credited back to the RAM
@@ -1115,7 +1131,10 @@ fn copy_back(
     status: &Mutex<MwStatus>,
     sess_gen: u64,
 ) -> Result<(), String> {
-    let copied = g.sync_to_cpu(&mut lock_unpoisoned(solver));
+    let mut s = lock_unpoisoned(solver);
+    let copied = g.sync_to_cpu(&mut s);
+    show_memory(&s, status, sess_gen);
+    drop(s);
     if copied.is_err() {
         with_status_gen(status, sess_gen, |st| st.part_of_round = true);
     }
@@ -1434,6 +1453,12 @@ fn on_cpu(
     let mut measured = true;
     let base = {
         let mut s = lock_unpoisoned(solver);
+        // As fast as 16 bits here, and a player model put on later is only
+        // right with full numbers: it goes by what a hand hardly ever does.
+        if has_room(&s, s.algo, Storage::F32) {
+            s.keep_in_full();
+        }
+        show_memory(&s, status, sess_gen);
         let cur = s.iteration;
         if s.locks_moved() {
             if cur > solver::warm::WARM_CLOCK {
@@ -3024,20 +3049,22 @@ mod size_tests {
 mod room_tests {
     use super::*;
 
+    fn request() -> MwSpotRequest {
+        serde_json::from_value(serde_json::json!({
+            "board": "Ks9d4c2h8d",
+            "ranges": ["AA,KQs", "QQ,JTs", "TT,AKs"],
+            "starting_pot": 20.0,
+            "stacks": [40.0, 40.0, 40.0],
+            "sizes": [{"bet": "50", "raise": ""}],
+        }))
+        .unwrap()
+    }
+
     /// What a solve is let into memory with is what its solver then holds.
     #[test]
     fn a_solve_is_counted_as_large_as_it_gets() {
-        let config = spot_config(
-            &serde_json::from_value(serde_json::json!({
-                "board": "Ks9d4c2h8d",
-                "ranges": ["AA,KQs", "QQ,JTs", "TT,AKs"],
-                "starting_pot": 20.0,
-                "stacks": [40.0, 40.0, 40.0],
-                "sizes": [{"bet": "50", "raise": ""}],
-            }))
-            .unwrap(),
-        );
-        let spot = Arc::new(MwSpot::new(config.unwrap()).unwrap());
+        let config = spot_config(&request()).unwrap();
+        let spot = Arc::new(MwSpot::new(config).unwrap());
         for storage in [Storage::Compressed, Storage::F32] {
             for algo in [Algorithm::Dcfr, Algorithm::PcfrPlus] {
                 let mut s = MwSolver::new(spot.clone(), storage);
@@ -3050,6 +3077,46 @@ mod room_tests {
                     "{storage:?} {algo:?}: {told} {held}"
                 );
             }
+        }
+    }
+
+    /// The processor solves in full numbers where there is room, an opened save
+    /// too, and the memory shown is what that takes.
+    #[test]
+    fn the_processor_solves_in_full_numbers() {
+        let config = spot_config(&request()).unwrap();
+        let spot = Arc::new(MwSpot::new(config).unwrap());
+        let mut opened = MwSolver::new(spot.clone(), Storage::Compressed);
+        (0..5).for_each(|_| opened.iterate());
+        for solver in [MwSolver::new(spot.clone(), Storage::Compressed), opened] {
+            let last = solver.iteration + 3;
+            let solver = Arc::new(Mutex::new(solver));
+            let status = Arc::new(Mutex::new(MwStatus {
+                tree: Some(tree_info(&spot, 0.0)),
+                ..Default::default()
+            }));
+            let [stop, discard] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
+            let req = SolveRequest {
+                max_iterations: 3,
+                target_exploit_pct: 0.0,
+                check_every: None,
+                engine: None,
+                algorithm: None,
+            };
+            let ended = run(
+                solver.clone(),
+                stop,
+                discard,
+                status.clone(),
+                0,
+                req,
+                "cpu".into(),
+            );
+            assert_eq!(ended, Ok("done"));
+            let s = lock_unpoisoned(&solver);
+            assert_eq!((s.storage, s.iteration), (Storage::F32, last));
+            let shown = lock_unpoisoned(&status).tree.as_ref().unwrap().arena_mb;
+            assert_eq!(shown, s.arena_bytes() as f64 / 1e6);
         }
     }
 }

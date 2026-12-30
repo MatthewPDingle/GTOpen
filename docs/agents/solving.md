@@ -290,10 +290,13 @@ the open game stays until the new one is built.
   program has just written is among them), the purgeable ones on top of the
   inactive (they are among them), the resident size as what GTOpen holds (memory
   the allocator gave back stays in it).
+- THREE PLAYERS: a solve is kept in full numbers (`Storage::F32`) where they fit,
+  on the card and on the processor. They take twice what the build checked, so
+  `has_room` in `multiway_api.rs` asks again as the solve starts, and without the
+  room it stays in 16 bits (`full` in the reports and My Hands, for the card
+  only). `tree.arena_mb` then says what is held, and `arena_credit_mb` goes by it.
 - THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved
-  in. Full ones take twice what the build checked, so a computer without the room
-  for them solves in 16 bits on the card too (`has_room` in `multiway_api.rs`, `full`
-  in the reports and My Hands). A copy fills the arenas the solver already has
+  in. A copy fills the arenas the solver already has
   (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
   until 1.124.2 a solve took four times what Setup said that way, and Linux
   ended the app. `to_cpu` is for a solver that has no copy yet.
