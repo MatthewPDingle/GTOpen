@@ -13,14 +13,14 @@ use super::*;
 use crate::preflop::icm::IcmFlat;
 
 /// Ranges that a block works on side by side (`ICM_RANGES` in icm.cu).
-const RANGES: usize = 8;
+pub(super) const RANGES: usize = 8;
 /// Pairs of one first range that a block takes at most. Most have one or two;
 /// a few have hundreds, and one block with all of them would keep the rest waiting.
 const PAIRS: usize = 8;
 /// Row length of the 169 x 169 tables on the card (`ICM_ROW`).
-const ROW: usize = 192;
+pub(super) const ROW: usize = 192;
 /// No range, or no pair (`ICM_NONE`).
-const NONE: u32 = u32::MAX;
+pub(super) const NONE: u32 = u32::MAX;
 /// Room of a thread of `pf_icm_prepare` for seats' products and the sums of them
 /// (`ICM_KEPT`).
 const KEPT: usize = 28;
@@ -94,15 +94,15 @@ pub(super) struct IcmGpu {
 /// What a pair comes to depends on the two reach blocks alone, so one number
 /// serves all the terminals and traversers that ask for it. The range of the
 /// lower seat goes first: that settles the order of the additions.
-struct PairPlan {
+pub(super) struct PairPlan {
     /// Where terminal t's pairs start in `pairs`: those of its live seats in
     /// the order (first, second), (first, third) ... (second, third) ...
-    start: Vec<u32>,
-    pairs: Vec<u32>,
+    pub(super) start: Vec<u32>,
+    pub(super) pairs: Vec<u32>,
     /// The pair whose chance of a split terminal t's folded seats ask for.
-    tie: Vec<u32>,
+    pub(super) tie: Vec<u32>,
     /// The reach block of each pair's second range, and the seat it is of.
-    seconds: Vec<u32>,
+    pub(super) seconds: Vec<u32>,
     second_seats: Vec<usize>,
     /// The first ranges: the key (its reach block * 2, + 1 for the chance of a
     /// split), the seat it is of and its pairs. Those for a split come last.
@@ -112,16 +112,26 @@ struct PairPlan {
 
 impl PairPlan {
     fn new(s: &PreflopSolver, flat: &IcmFlat, sources: &[u32]) -> Self {
+        Self::new_range(s, flat, sources, 0..flat.nodes.len())
+    }
+
+    pub(super) fn new_range(
+        s: &PreflopSolver,
+        flat: &IcmFlat,
+        sources: &[u32],
+        range: Range<usize>,
+    ) -> Self {
         // The question (split?, first range, second range), who holds the two
         // and where the number of the pair goes.
         let mut asked: Vec<(u64, [usize; 2], usize)> = Vec::new();
         let question = |split: bool, first: u32, second: u32| {
             (split as u64) << 63 | (first as u64) << 32 | second as u64
         };
-        let mut start = Vec::with_capacity(flat.nodes.len());
+        let mut start = Vec::with_capacity(range.len());
         let mut pairs = Vec::new();
-        let mut tie = vec![NONE; flat.nodes.len()];
-        for (t, &node) in flat.nodes.iter().enumerate() {
+        let mut tie = vec![NONE; range.len()];
+        for (local, t) in range.enumerate() {
+            let node = flat.nodes[t];
             start.push(pairs.len() as u32);
             let live = s.nodes[node as usize].live;
             let of = |seat: usize| sources[node as usize * s.n + seat];
@@ -139,7 +149,7 @@ impl PairPlan {
             }
             if let (&[a, b], false) = (&seats[..], flat.split.is_empty()) {
                 if (0..s.n).any(|p| live & (1 << p) == 0 && flat.split[t * s.n + p] != 0.) {
-                    asked.push((question(true, of(a), of(b)), [a, b], t));
+                    asked.push((question(true, of(a), of(b)), [a, b], local));
                 }
             }
         }
@@ -182,11 +192,11 @@ impl PairPlan {
 /// of it. `RANGES` entries in a row go to a block, which reads one table for all
 /// of them; `NONE` fills up.
 #[derive(Default)]
-struct Lists {
+pub(super) struct Lists {
     spans: Vec<Range<usize>>,
-    keys: Vec<u32>,
-    from: Vec<u32>,
-    list: Vec<u32>,
+    pub(super) keys: Vec<u32>,
+    pub(super) from: Vec<u32>,
+    pub(super) list: Vec<u32>,
     /// Where the inner sums of the first range are kept. A pair whose second
     /// range alone has changed reads them (all of a block's entries, or none of
     /// them); the first entry of a range that has changed itself writes them.
@@ -231,6 +241,31 @@ impl Lists {
         lists
     }
 
+    /// Append one uncached work list covering every pair of `plan`.
+    pub(super) fn push_all(&mut self, plan: &PairPlan) -> Range<usize> {
+        let begin = self.keys.len();
+        let mut last = None;
+        for (key, _, its) in &plan.firsts {
+            if its.is_empty() {
+                continue;
+            }
+            let kind = Some(key & 1 != 0);
+            if kind != last {
+                self.fill_up(begin);
+                last = kind;
+            }
+            let mine: Vec<u32> = its.clone().map(|i| i as u32).collect();
+            for some in mine.chunks(PAIRS) {
+                self.push(*key, 0, some);
+            }
+        }
+        begin..self.keys.len()
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.from.push(self.list.len() as u32);
+    }
+
     fn push(&mut self, key: u32, slot: u32, pairs: &[u32]) {
         self.keys.push(key);
         self.slots.push(slot);
@@ -252,9 +287,9 @@ impl Lists {
 /// hand can end are gone through once here and not by every thread. The order
 /// of the additions and multiplications is that of `icm_v` in preflop/icm.rs.
 #[derive(Default)]
-struct Steps {
-    start: Vec<u32>,
-    all: Vec<u32>,
+pub(super) struct Steps {
+    pub(super) start: Vec<u32>,
+    pub(super) all: Vec<u32>,
 }
 
 /// Seats go by their place among the live ones. The pots by who is in them, and
@@ -418,68 +453,79 @@ fn places(live: u32, mask: u32) -> u32 {
 /// That hangs on who is in which pot and on the traverser's own place there. A
 /// warp's threads wait for each other wherever they take different steps, so
 /// the longest programs go first and equal ones together.
-struct Work {
+pub(super) struct Work {
     /// The terminals, all of them for each traverser, and the program of each.
-    order: Vec<u32>,
-    program: Vec<u32>,
-    steps: Steps,
+    pub(super) order: Vec<u32>,
+    pub(super) program: Vec<u32>,
+    pub(super) steps: Steps,
 }
 
 impl Work {
     fn new(s: &PreflopSolver, flat: &IcmFlat) -> Result<Self, String> {
+        Self::for_ranges(s, flat, &[0..flat.nodes.len()])
+    }
+
+    pub(super) fn for_ranges(
+        s: &PreflopSolver,
+        flat: &IcmFlat,
+        ranges: &[Range<usize>],
+    ) -> Result<Self, String> {
         let mut steps = Steps::default();
         let mut shapes = HashMap::new();
         let mut programs = HashMap::new();
-        let mut work: Vec<Vec<(Reverse<u32>, u32, u32)>> = vec![Vec::new(); s.n];
-        for (t, &node) in flat.nodes.iter().enumerate() {
-            let live = s.nodes[node as usize].live;
-            let pots = |start: &[u32], masks: &[u32], ways: &[u32], winners: &[u32]| -> Pots {
-                let masks = &masks[start[t] as usize..start[t + 1] as usize];
-                let ways = &winners[ways[t] as usize..ways[t + 1] as usize];
-                let place = |won: u32, k: usize| {
-                    let winner = 1 << (won >> (4 * k) & 15);
-                    places(live, winner).trailing_zeros() << (4 * k)
-                };
-                let ways = ways
-                    .iter()
-                    .map(|&won| (0..masks.len()).fold(0, |out, k| out | place(won, k)));
-                (
-                    masks.iter().map(|&m| places(live, m)).collect(),
-                    ways.collect(),
-                )
-            };
-            let parts = [
-                pots(&flat.pot_start, &flat.masks, &flat.out_start, &flat.winners),
-                pots(
-                    &flat.a_pot_start,
-                    &flat.a_masks,
-                    &flat.a_out_start,
-                    &flat.a_winners,
-                ),
-            ];
-            if parts[0].1.len() + parts[1].1.len() > 512 {
-                return Err("an ICM terminal can end in more than 512 ways".into());
-            }
-            let next = shapes.len();
-            let shape = *shapes.entry((flat.kinds[t], parts.clone())).or_insert(next);
-            for (p, work) in work.iter_mut().enumerate() {
-                let me = places(live, live & (1 << p));
-                let sides = flat.kinds[t] == 2 && me != 0;
-                let weigh =
-                    flat.needs_odds[t] & (1 << p) != 0 && (live & !(1 << p)).count_ones() >= 2;
-                let program = *programs
-                    .entry((shape, me, weigh))
-                    .or_insert_with(|| steps.add(&parts, me, live.count_ones(), sides, weigh));
-                let number = (program & !Steps::WEIGHED) as usize;
-                let length = steps.start[number + 1] - steps.start[number];
-                work.push((Reverse(length), program, t as u32));
-            }
-        }
         let (mut order, mut program) = (Vec::new(), Vec::new());
-        for work in &mut work {
-            work.sort_unstable();
-            order.extend(work.iter().map(|w| w.2));
-            program.extend(work.iter().map(|w| w.1));
+        for range in ranges {
+            let mut work: Vec<Vec<(Reverse<u32>, u32, u32)>> = vec![Vec::new(); s.n];
+            for t in range.clone() {
+                let node = flat.nodes[t];
+                let live = s.nodes[node as usize].live;
+                let pots = |start: &[u32], masks: &[u32], ways: &[u32], winners: &[u32]| -> Pots {
+                    let masks = &masks[start[t] as usize..start[t + 1] as usize];
+                    let ways = &winners[ways[t] as usize..ways[t + 1] as usize];
+                    let place = |won: u32, k: usize| {
+                        let winner = 1 << (won >> (4 * k) & 15);
+                        places(live, winner).trailing_zeros() << (4 * k)
+                    };
+                    let ways = ways
+                        .iter()
+                        .map(|&won| (0..masks.len()).fold(0, |out, k| out | place(won, k)));
+                    (
+                        masks.iter().map(|&m| places(live, m)).collect(),
+                        ways.collect(),
+                    )
+                };
+                let parts = [
+                    pots(&flat.pot_start, &flat.masks, &flat.out_start, &flat.winners),
+                    pots(
+                        &flat.a_pot_start,
+                        &flat.a_masks,
+                        &flat.a_out_start,
+                        &flat.a_winners,
+                    ),
+                ];
+                if parts[0].1.len() + parts[1].1.len() > 512 {
+                    return Err("an ICM terminal can end in more than 512 ways".into());
+                }
+                let next = shapes.len();
+                let shape = *shapes.entry((flat.kinds[t], parts.clone())).or_insert(next);
+                for (p, work) in work.iter_mut().enumerate() {
+                    let me = places(live, live & (1 << p));
+                    let sides = flat.kinds[t] == 2 && me != 0;
+                    let weigh =
+                        flat.needs_odds[t] & (1 << p) != 0 && (live & !(1 << p)).count_ones() >= 2;
+                    let program = *programs
+                        .entry((shape, me, weigh))
+                        .or_insert_with(|| steps.add(&parts, me, live.count_ones(), sides, weigh));
+                    let number = (program & !Steps::WEIGHED) as usize;
+                    let length = steps.start[number + 1] - steps.start[number];
+                    work.push((Reverse(length), program, t as u32));
+                }
+            }
+            for work in &mut work {
+                work.sort_unstable();
+                order.extend(work.iter().map(|w| w.2));
+                program.extend(work.iter().map(|w| w.1));
+            }
         }
         Ok(Self {
             order,
@@ -490,7 +536,7 @@ impl Work {
 }
 
 /// A 169 x 169 table in the kernels' rows: `at(row, column)`, summed over rows.
-fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+pub(super) fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
     let mut table = vec![0f32; NUM_CLASSES * ROW];
     for (r, row) in table.as_chunks_mut::<ROW>().0.iter_mut().enumerate() {
         for (c, x) in row[..NUM_CLASSES].iter_mut().enumerate() {
@@ -498,6 +544,22 @@ fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
         }
     }
     table
+}
+
+/// Pack every terminal's main-pot and stack-off outcome prizes into one flat array.
+pub(super) fn pack_values(s: &PreflopSolver, flat: &IcmFlat) -> (Vec<u32>, Vec<f32>) {
+    let count = flat.nodes.len();
+    let (mut way_start, mut values) = (Vec::with_capacity(count), Vec::new());
+    for t in 0..count {
+        way_start.push((values.len() / s.n) as u32);
+        for (starts, all) in [
+            (&flat.out_start, &flat.values),
+            (&flat.a_out_start, &flat.a_values),
+        ] {
+            values.extend_from_slice(&all[starts[t] as usize * s.n..starts[t + 1] as usize * s.n]);
+        }
+    }
+    (way_start, values)
 }
 
 impl IcmGpu {
@@ -617,18 +679,7 @@ impl IcmGpu {
             "ICM steps table exceeded the 4 MB budget in IcmGpu::bytes"
         );
         let count = flat.nodes.len();
-        let (mut way_start, mut values) = (Vec::with_capacity(count), Vec::new());
-        for t in 0..count {
-            way_start.push((values.len() / s.n) as u32);
-            for (starts, all) in [
-                (&flat.out_start, &flat.values),
-                (&flat.a_out_start, &flat.a_values),
-            ] {
-                values.extend_from_slice(
-                    &all[starts[t] as usize * s.n..starts[t + 1] as usize * s.n],
-                );
-            }
-        }
+        let (way_start, values) = pack_values(s, &flat);
         let sums = Self::room(stream, &plan, spare);
         let lists = Lists::new(&plan, sums.is_some());
         static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
