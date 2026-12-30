@@ -18,8 +18,7 @@
 //    `#pragma unroll 1` on the loops over hands, and BLOCKS_AT_ONCE.
 //  - The order of a sum decides its last bits. Keep it, and a solve stays the
 //    same to the bit.
-// (up_fold and up_show of kernels_q.cu still have the older form: same numbers,
-// more waiting.)
+// (kernels_q.cu, for small numbers, is written the same way.)
 
 typedef unsigned int u32;
 typedef unsigned long long u64;

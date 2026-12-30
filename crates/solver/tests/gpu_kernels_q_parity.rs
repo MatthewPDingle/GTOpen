@@ -117,11 +117,55 @@ fn check_compressed_finite_and_locks(name: &str, before: &Solver, host: &Solver)
     }
 }
 
+/// After one round from the same start in 16 bits: every regret and strategy
+/// sum of the card next to the processor's. They round alike; a few steps
+/// remain where a node's numbers are small next to what they are made of.
+fn check_every_number(name: &str, cpu: &Solver, card: &Solver) {
+    const OFF: f64 = 0.03; // of the node's largest number (a wrong hand is off by about all of it)
+    let numbers = |store: &Store, node: usize, at: usize| match store {
+        Store::I16 { q, scale } => {
+            f64::from(q.as_slice()[at]) / 32767.0 * f64::from(scale.as_slice()[node])
+        }
+        Store::U16 { q, scale } => {
+            f64::from(q.as_slice()[at]) / 65535.0 * f64::from(scale.as_slice()[node])
+        }
+        Store::F32(_) => panic!("{name}: expected compressed numbers"),
+    };
+    let spot = &card.spot;
+    for (ni, node) in spot.tree.nodes.iter().enumerate() {
+        if !node.has_data() {
+            continue;
+        }
+        let p = node.player as usize;
+        let hands = spot.hands[p].len();
+        let from = node.data_offset as usize;
+        let rows = from..from + node.num_children as usize * hands;
+        for (what, a, b) in [
+            ("regret", &cpu.regrets[p], &card.regrets[p]),
+            ("sum", &cpu.strat[p], &card.strat[p]),
+        ] {
+            let largest = rows
+                .clone()
+                .fold(0.0, |m: f64, at| m.max(numbers(a, ni, at).abs()));
+            for at in rows.clone() {
+                let (x, y) = (numbers(a, ni, at), numbers(b, ni, at));
+                assert!(
+                    (x - y).abs() <= OFF * largest,
+                    "{name}: {what} of action {} hand {} at node {ni}: {x} on the processor, {y} on the card",
+                    (at - from) / hands,
+                    (at - from) % hands,
+                );
+            }
+        }
+    }
+}
+
 /// Warm-start on CPU in `Storage::Compressed`, then run `gpu_rounds` on the card
 /// in `mode`. Checks:
 ///  1. Every synced scale is finite and non-negative, locked nodes are untouched.
 ///  2. GPU exploitability matches CPU exploitability on the synced arenas.
-///  3. In `Exact16` (on one step), decoded GPU regrets/sums stay close to CPU.
+///  3. In `Exact16` (on one step), every regret and sum is the CPU's, and so is
+///     the exploitability.
 fn check_small(
     name: &str,
     cfg: SpotConfig,
@@ -172,6 +216,7 @@ fn check_small(
 
     if mode == RiverMode::Exact16 && gpu_rounds == 1 {
         cpu.iterate();
+        check_every_number(name, &cpu, &host);
         let cpu_expl = cpu.exploitability() / pot * 100.0;
         let gpu_expl = on_cpu / pot * 100.0;
         let step_diff = (cpu_expl - gpu_expl).abs();
