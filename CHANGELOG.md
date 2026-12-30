@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.8 - 2026-12-30
+
+- SAVE of a solve after the flop takes about half as long and LOAD about a third less, with two and with three players. On a computer with four threads a big flop is saved in 3.4 seconds instead of 7.
+- The files are the same to the last byte, so your saves open as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 600).
+
 ## 1.126.7 - 2026-12-30
 
 - Four players: solves are faster on the processor, with the same answers to the last digit. In our tests rivers and turns took 30 to 50% less time, and tournament spots with side pots take about a third as long as before. Macs and very old PCs gain less.

@@ -110,7 +110,8 @@ pub(crate) trait PackedSolve: Sync {
     fn after(&self, node: u32, a: usize) -> u32;
     /// The cards the solver walks at a deal, with the node after each.
     fn deals(&self, node: u32, dealt: &[u8]) -> Vec<(u8, u32)>;
-    /// Cards still to come at the start of the tree.
+    /// Cards still to come at the start of the tree: two on a flop, the most
+    /// there are.
     fn to_come(&self) -> usize;
     /// Whether this player's decisions are packed. Those of one whose are not
     /// are only walked through.
@@ -1631,16 +1632,8 @@ impl<S: PackedSolve> Shared<'_, S> {
                 .chunks(BATCH)
                 .try_for_each(|some| last(some).iter().try_for_each(|b| put_block(w, b)));
         }
-        if first.dealt.len() + 2 < self.solve.to_come() {
-            for job in jobs {
-                let (block, next) = self.pack(job);
-                put_block(w, &block)?;
-                self.write(&next, w)?;
-            }
-            return Ok(());
-        }
-        // a deal of the turn is work for one thread: overlap the next turn deal
-        // with only the last <= BATCH chunk of rivers so peak RAM stays bounded
+        // a deal of the turn is work for one thread: the next one goes beside the
+        // last batch of rivers, so no more than that is held at once
         let mut turn = self.pack(first);
         for i in 1..=jobs.len() {
             put_block(w, &turn.0)?;
@@ -1674,15 +1667,6 @@ impl<S: PackedSolve> Shared<'_, S> {
         };
         if self.is_last(first) {
             return batches(jobs, r);
-        }
-        if first.dealt.len() + 2 < self.solve.to_come() {
-            for job in jobs {
-                let block = one_block(r)?;
-                block.check()?;
-                let next = self.unpack(job, &block)?;
-                self.read(&next, r)?;
-            }
-            return Ok(());
         }
         let turn = |job: &Job, block: Result<Block, String>| {
             let block = block?;
@@ -2588,183 +2572,119 @@ mod tests {
         assert_eq!(read(&many, 201).unwrap_err(), SHORT);
     }
 
-    /// Multi-street synthetic solve testing both the pipelined 2-street path
-    /// (with > BATCH river jobs per turn block and simultaneous fault precedence)
-    /// and the recursive fallback for `to_come() >= 3`.
-    struct MultiStreet {
-        depth: usize,
-        /// Number of turn deals per turn block (only used on street 1 when depth == 2).
-        turn_deals: usize,
-        /// Actions on street `depth - 1` that each lead to a final-street Deal.
-        branch_to_river: usize,
+    /// A flop with two deals of the turn, `TURNS` cards each, and at every one of
+    /// those a decision with `RIVERS` actions that all end in a deal of the river:
+    /// more than `BATCH` for each turn deal. A node is its street, and 1 behind
+    /// it for the deal that ends it.
+    struct Flop {
         hands: [Vec<HandInfo>; 2],
         weights: [Vec<f32>; 2],
+        /// How many decisions were read into it.
         seen: Mutex<usize>,
     }
 
-    impl MultiStreet {
-        fn new(depth: usize, turn_deals: usize, branch_to_river: usize) -> Self {
-            let hand = |(c1, c2)| HandInfo {
+    impl Flop {
+        const TURNS: u8 = 18;
+        const RIVERS: usize = 15;
+
+        fn new() -> Flop {
+            let hand = |c1: u8| HandInfo {
                 c1,
-                c2,
+                c2: 0,
                 weight: 1.0,
-                mask: 1 << c1 | 1 << c2,
+                mask: 1 << c1 | 1,
             };
-            let hands: Vec<HandInfo> = [(1, 0), (2, 0), (3, 0)].into_iter().map(hand).collect();
-            Self {
-                depth,
-                turn_deals,
-                branch_to_river,
-                weights: [vec![1.0; hands.len()], vec![1.0; hands.len()]],
+            let hands: Vec<HandInfo> = (1..4).map(hand).collect();
+            Flop {
+                weights: [(); 2].map(|()| vec![1.0; hands.len()]),
                 hands: [hands.clone(), hands],
                 seen: Mutex::new(0),
             }
         }
     }
 
-    // Node encoding:
-    //   0xFFFF_FFFF = Step::End
-    //   (street << 16) | 1 = Step::Deal for `street` (1..=depth)
-    //   (street << 16) | 0 = Step::Decision on `street` (0..=depth)
-    impl PackedSolve for MultiStreet {
+    impl PackedSolve for Flop {
         fn hands(&self) -> &[Vec<HandInfo>] {
             &self.hands
         }
+
         fn weights(&self) -> &[Vec<f32>] {
             &self.weights
         }
+
         fn step(&self, node: u32) -> Step {
-            if node == u32::MAX {
-                return Step::End;
-            }
-            let street = (node >> 16) as usize;
-            if (node & 1) == 1 {
-                Step::Deal
-            } else {
-                let actions = if street + 1 == self.depth {
-                    self.branch_to_river.max(2)
-                } else {
-                    2
-                };
-                Step::Decision {
-                    player: street % 2,
-                    actions,
-                }
+            match node {
+                1 | 3 => Step::Deal,
+                5 => Step::End,
+                street => Step::Decision {
+                    player: street as usize / 2 % 2,
+                    actions: if street == 2 { Flop::RIVERS } else { 2 },
+                },
             }
         }
-        fn after(&self, node: u32, a: usize) -> u32 {
-            let street = (node >> 16) as usize;
-            if street == self.depth {
-                return u32::MAX;
-            }
-            if street + 1 == self.depth {
-                if a < self.branch_to_river {
-                    (((street + 1) as u32) << 16) | 1
-                } else {
-                    u32::MAX
-                }
-            } else if a == 0 || (self.depth == 2 && street == 0) {
-                // On depth == 2 root, both actions lead to turn Deal jobs so
-                // Shared::write/read gets 2 turn jobs to pipeline across.
-                (((street + 1) as u32) << 16) | 1
-            } else {
-                u32::MAX
-            }
+
+        fn after(&self, node: u32, _: usize) -> u32 {
+            node + 1
         }
-        fn deals(&self, node: u32, dealt: &[u8]) -> Vec<(u8, u32)> {
-            let street = (node >> 16) as usize;
-            let count = if self.depth == 2 && street == 1 {
-                self.turn_deals
-            } else {
-                2
+
+        fn deals(&self, node: u32, _: &[u8]) -> Vec<(u8, u32)> {
+            let cards = match node {
+                1 => 4..4 + Flop::TURNS,
+                _ => 30..31,
             };
-            let base = 4 + (street as u8 - 1) * 20;
-            (0..count)
-                .map(|k| (base + k as u8, (street as u32) << 16))
-                .filter(|(c, _)| !dealt.contains(c))
-                .collect()
+            cards.map(|card| (card, node + 1)).collect()
         }
+
         fn to_come(&self) -> usize {
-            self.depth
+            2
         }
+
         fn read(&self, _: u32, shares: &mut [f32], regrets: &mut [f32]) {
-            let na = shares.len() / self.hands[0].len();
-            shares.fill(1.0 / na as f32);
+            let actions = shares.len() / self.hands[0].len();
+            shares.fill(1.0 / actions as f32);
             regrets.fill(3.0);
         }
+
         fn write(&self, _: u32, _: &[f32], _: &[f32]) {
             *self.seen.lock().unwrap() += 1;
         }
+
         fn lock(&self, _: u32) -> Option<&[f32]> {
             None
         }
     }
 
     #[test]
-    fn multi_street_depth_three_and_batched_flop_fault_precedence() {
+    fn a_flop_comes_back_in_batches_and_tells_the_first_fault() {
         let holds = Holds {
             traces: true,
             sizes: true,
         };
-        // Depth 3 (to_come == 3): must recurse and preserve every leaf decision
-        // 1 root + 2 s1 + 4 s2 + 8 s3 = 15 decisions
-        let d3 = MultiStreet::new(3, 2, 1);
-        let mut buf3 = Vec::new();
-        write(&d3, Algorithm::Dcfr, 5, true, &mut buf3).unwrap();
-        read(&d3, Algorithm::Dcfr, 5, holds, &mut &buf3[..]).unwrap();
-        assert_eq!(*d3.seen.lock().unwrap(), 15);
-
-        // Depth 2 with 2 turn jobs, each spawning 18 * 15 = 270 (> BATCH=256)
-        // river jobs: tests batched write streaming and pipelined read faults.
-        // Decisions: 1 root + 2*(18 turn + 270*2 river) = 1 + 2*(18 + 540) = 1117.
-        let d2 = MultiStreet::new(2, 18, 15);
-        let mut buf2 = Vec::new();
-        write(&d2, Algorithm::Dcfr, 5, true, &mut buf2).unwrap();
-        read(&d2, Algorithm::Dcfr, 5, holds, &mut &buf2[..]).unwrap();
-        assert_eq!(*d2.seen.lock().unwrap(), 1117);
-
-        // Parse block byte offsets so we can inject precise faults in `most`,
-        // `rest`, and the second turn job simultaneously with tail truncation.
-        let mut offsets = Vec::new();
-        let mut pos = 0;
-        while pos + 4 <= buf2.len() {
-            let len = u32::from_le_bytes(buf2[pos..pos + 4].try_into().unwrap());
-            if len == END {
-                break;
-            }
-            offsets.push((pos, len as usize));
-            pos += 8 + len as usize;
+        let flop = Flop::new();
+        let mut file = Vec::new();
+        write(&flop, Algorithm::Dcfr, 5, true, &mut file).unwrap();
+        let open = |file: &[u8]| read(&flop, Algorithm::Dcfr, 5, holds, &mut &file[..]);
+        open(&file).unwrap();
+        let rivers = Flop::TURNS as usize * Flop::RIVERS;
+        assert!(rivers > BATCH);
+        let decisions = 1 + 2 * (Flop::TURNS as usize + rivers);
+        assert_eq!(*flop.seen.lock().unwrap(), decisions);
+        // where each block begins
+        let (mut blocks, mut at) = (Vec::new(), 0);
+        while at + 4 < file.len() {
+            blocks.push(at);
+            let len = u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+            at += 8 + len as usize;
         }
-        // 1 root + 2*(1 turn + 270 rivers) = 543 blocks
-        assert_eq!(offsets.len(), 543);
-
-        // 1) Corrupt block in `most` (river #10 of turn 0) + truncate tail:
-        // must report "the save is damaged" (not SHORT).
-        let (p_most, l_most) = offsets[12];
-        assert!(l_most > 0);
-        let mut bad_most = buf2[..buf2.len() - 6].to_vec();
-        bad_most[p_most + 8] ^= 0x80;
-        assert_eq!(
-            read(&d2, Algorithm::Dcfr, 5, holds, &mut &bad_most[..]).unwrap_err(),
-            "the save is damaged"
-        );
-
-        // 2) Corrupt block in `rest` (river #260 of turn 0) + truncate tail:
-        // must report "the save is damaged" before next turn / truncation.
-        let (p_rest, l_rest) = offsets[262];
-        assert!(l_rest > 0);
-        let mut bad_rest = buf2[..buf2.len() - 6].to_vec();
-        bad_rest[p_rest + 8] ^= 0x40;
-        assert_eq!(
-            read(&d2, Algorithm::Dcfr, 5, holds, &mut &bad_rest[..]).unwrap_err(),
-            "the save is damaged"
-        );
-
-        // 3) Truncate inside second turn without any earlier corruption: SHORT.
-        let trunc = &buf2[..offsets[280].0 + 2];
-        assert_eq!(
-            read(&d2, Algorithm::Dcfr, 5, holds, &mut &trunc[..]).unwrap_err(),
-            SHORT
-        );
+        assert_eq!(blocks.len(), 1 + 2 * (1 + rivers));
+        // a damaged river of the first turn deal, in its first batch and in its
+        // last one, is told before that the file is cut behind it
+        for river in [10, 260] {
+            let mut bad = file[..file.len() - 6].to_vec();
+            bad[blocks[2 + river] + 8] ^= 0x40;
+            assert_eq!(open(&bad).unwrap_err(), "the save is damaged");
+        }
+        // cut inside the second turn deal
+        assert_eq!(open(&file[..blocks[280] + 2]).unwrap_err(), SHORT);
     }
 }
