@@ -41,7 +41,6 @@ fn pack(net: &PayoutNet) -> Result<(Vec<f32>, usize, usize), String> {
 }
 
 /// Layer sizes of the shipped net, for the check of AMD cards.
-#[cfg(feature = "rocm")]
 pub(super) const SHIPPED: (usize, usize) = (64, 24);
 
 /// The kernel's text for a net's layer sizes.

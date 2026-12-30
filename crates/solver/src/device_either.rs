@@ -59,14 +59,20 @@ pub mod nvrtc {
         Amd(amd::Ptx),
     }
 
-    either_error!(CompileError, nv::CompileError, amd::CompileError);
+    either_error!(
+        CompileError,
+        crate::gpu::programs::CompileError,
+        amd::CompileError
+    );
 
     pub fn compile_ptx_with_opts<S: AsRef<str>>(
         source: S,
         options: CompileOptions,
     ) -> Result<Ptx, CompileError> {
         Ok(if nvidia() {
-            Ptx::Nvidia(nv::compile_ptx_with_opts(source, options)?)
+            Ptx::Nvidia(crate::gpu::programs::compile_ptx_with_opts(
+                source, options,
+            )?)
         } else {
             Ptx::Amd(amd::compile_ptx_with_opts(source, Default::default())?)
         })

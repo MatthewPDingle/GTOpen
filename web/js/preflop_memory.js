@@ -26,7 +26,7 @@ const CARD_MARGIN_MB = 512;
 
 /** The card's side of a plan: 'fits' | 'too_big' (even for an empty card) |
  *  'busy' (too little free right now) | 'none' | 'no_library' (NVIDIA's NVRTC
- *  is not installed) | 'refused' (an AMD card that cannot be used) | 'off' |
+ *  is not installed) | 'refused' (a card that cannot be used) | 'off' |
  *  'unsupported'.
  *  A server from before `card` is read from the rest of its plan. */
 export function cardState(plan) {
