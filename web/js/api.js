@@ -176,6 +176,7 @@ export const api = {
    *  labels the other player's hands, with three players every player's. Not for four. */
   why: (path, target, groups) => req('POST', players === 3 ? '/api/mw/why' : '/api/why', { path, target, groups }),
   whyProgress: () => req('GET', players === 3 ? '/api/mw/why/progress' : '/api/why/progress'),
+  whyAgainst: (path, target, hands, groups) => req('POST', '/api/why/against', { path, target, hands, groups }),
   /** Solve on from a decision with other sizes, one solve per menu ("33 75"):
    *  { path, solve, menus, by_itself }. By itself only what takes a moment
    *  starts. The solve name identifies the two- or three-player session. */
