@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.7 - 2026-12-30
+
+- Browse, WHY view: the key under the hand grid is easier to read. Each colour has a line of its own, with its name and what it means lined up in columns, in place of a run of text that broke wherever the line ended. On a phone it is one column.
+- Refresh the page to get it.
+
 ## 1.124.6 - 2026-12-30
 
 - Three-player solves on the processor give the right numbers with player models on. On a computer without a graphics card Browse could show values up to a third of the pot off, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it, which takes twice what Setup shows and no more time.
