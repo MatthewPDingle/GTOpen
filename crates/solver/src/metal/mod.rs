@@ -55,9 +55,9 @@ const MAX_PENDING: usize = 16;
 /// take, as for the CPU's solves (`mem_cap_of` in the server).
 const SHARE: f64 = 0.8;
 
-/// The least `tree_work` that goes to the GPU. On a quiet M1 Max (2026-12-26) a
-/// river of 210,000 had nothing to gain (0.44 ms a round against 0.62, and 20 ms
-/// to start), a turn of 850,000 took less than half the time.
+/// The least `tree_work` that goes to the GPU. On an M1 Max (2026-12-30) a river
+/// of 210,000 had nothing to gain (0.44 ms a round against 0.59, and more than
+/// 20 ms to start), a turn of 850,000 took about half the time.
 /// `tools/metal_bench.sh` measures it.
 const WORTHWHILE: u64 = 500_000;
 

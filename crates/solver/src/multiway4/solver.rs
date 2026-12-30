@@ -24,6 +24,7 @@ use crate::{
     exit::Exit,
     scratch::Buf,
     store::{decode_i16, decode_u16, Storage, Store},
+    tree::Action,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -440,7 +441,6 @@ impl Mw4Solver {
                     Pass::Train(_) if free => self.current(block),
                     _ => self.average(idx, board),
                 };
-                let mut next = vec![0.; block.nh];
                 let updating = actor == p && free && matches!(pass, Pass::Train(_));
                 let mut values = Vec::with_capacity(if updating { block.len } else { 0 });
                 if actor == p && free {
@@ -455,21 +455,32 @@ impl Mw4Solver {
                     }
                     mass
                 });
-                for (&(_, child), sig) in node.actions.iter().zip(sigma.chunks_exact(block.nh)) {
-                    for ((x, w), s) in next.iter_mut().zip(reach[actor]).zip(sig) {
-                        *x = w * f64::from(*s);
-                    }
-                    // Even an unreachable opponent line must accumulate
-                    // our own average in training. In a BR its value is zero.
-                    if actor != p && n > nh && next.iter().all(|&x| x == 0.0) {
-                        continue;
+                let line = |((_, child), sig): (&(Action, usize), &[f32])| {
+                    let next = times(reach[actor], sig);
+                    if actor != p && next.iter().all(|&x| x == 0.0) {
+                        if let Pass::Train(disc) = pass {
+                            self.fade(*child, board, p, reach[p], disc, exit);
+                        }
+                        return vec![0.0; n];
                     }
                     let mut r = reach;
                     r[actor] = &next;
-                    let mut v = self.walk(child, board, p, r, pass, exit);
-                    if exit.left() {
-                        return out;
-                    }
+                    self.walk(*child, board, p, r, pass, exit)
+                };
+                // The cards still to come keep the threads busy on later
+                // streets. A river has none, and a turn has few to share.
+                let lines: Vec<_> = if node.street as usize + 3 == spot.board.len() {
+                    let sigma = sigma.par_chunks_exact(block.nh);
+                    node.actions.par_iter().zip(sigma).map(line).collect()
+                } else {
+                    let sigma = sigma.chunks_exact(block.nh);
+                    node.actions.iter().zip(sigma).map(line).collect()
+                };
+                if exit.left() {
+                    return out;
+                }
+                let sigmas = sigma.chunks_exact(block.nh);
+                for ((&(_, child), sig), mut v) in node.actions.iter().zip(sigmas).zip(lines) {
                     if actor != p {
                         for (dst, x) in out.iter_mut().zip(v) {
                             *dst += x;
@@ -487,13 +498,11 @@ impl Mw4Solver {
                     for i in 0..nh {
                         out[i] += sig[i] as f64 * v[i];
                     }
-                    if n > nh {
-                        for i in nh..n {
-                            if free {
-                                out[i] = out[i].max(v[i]);
-                            } else {
-                                out[i] += sig[i - nh] as f64 * v[i];
-                            }
+                    for i in nh..n {
+                        if free {
+                            out[i] = out[i].max(v[i]);
+                        } else {
+                            out[i] += sig[i - nh] as f64 * v[i];
                         }
                     }
                     if updating {
@@ -502,15 +511,8 @@ impl Mw4Solver {
                 }
                 if actor == p && free {
                     if let Pass::Train(disc) = pass {
-                        // The child reach buffer is dead after the last action.
-                        for (i, h) in spot.hands[p].iter().enumerate() {
-                            next[i] = if h.mask & b.mask == 0 {
-                                reach[p][i]
-                            } else {
-                                0.0
-                            };
-                        }
-                        self.update(block, disc, &sigma, &next, &values, &out);
+                        let own = self.unblocked(p, b, reach[p]);
+                        self.update(block, disc, &sigma, &own, &values, &out);
                     }
                 }
             }
@@ -526,6 +528,67 @@ impl Mw4Solver {
             }
         }
         out
+    }
+
+    /// `reach` without the hands that the board blocks.
+    fn unblocked(&self, p: usize, board: &Board, reach: &[f64]) -> Vec<f64> {
+        let hands = self.spot.hands[p].iter().zip(reach);
+        hands
+            .map(|(h, &w)| if h.mask & board.mask == 0 { w } else { 0.0 })
+            .collect()
+    }
+
+    /// `walk` in training where an opponent never comes. Every value there
+    /// is zero, but the old regrets still fade and our own average adds up.
+    fn fade(
+        &self,
+        idx: usize,
+        board: usize,
+        p: usize,
+        reach: &[f64],
+        disc: Discounts,
+        exit: &Exit<'_>,
+    ) {
+        let node = &self.spot.tree.nodes[idx];
+        if node.live & (1 << p) == 0 {
+            return;
+        }
+        match node.kind {
+            Kind::Fold | Kind::Showdown => {}
+            // After an all-in only cards are left, no decision.
+            Kind::Chance(child) if self.spot.tree.nodes[child].actions.is_empty() => {}
+            Kind::Chance(child) => {
+                let (deals, _) = self.spot.deals(board, false);
+                deals.par_iter().enumerate().for_each(|(i, d)| {
+                    if (!self.iso || d.rep == i) && !exit.now() {
+                        self.fade(child, d.board, p, reach, disc, exit);
+                    }
+                });
+            }
+            Kind::Action(actor) if actor != p || node.actions.len() == 1 => {
+                for &(_, child) in &node.actions {
+                    self.fade(child, board, p, reach, disc, exit);
+                }
+            }
+            Kind::Action(_) => {
+                let b = &self.spot.boards[board];
+                let block = self.block(node, b);
+                let free = !self.locks.contains_key(&block.id);
+                let sigma = if free {
+                    self.current(block)
+                } else {
+                    self.average(idx, board)
+                };
+                for (&(_, child), sig) in node.actions.iter().zip(sigma.chunks_exact(block.nh)) {
+                    self.fade(child, board, p, &times(reach, sig), disc, exit);
+                }
+                if free && !exit.left() {
+                    let zeros = vec![0.0; block.len];
+                    let own = self.unblocked(p, b, reach);
+                    self.update(block, disc, &sigma, &own, &zeros, &zeros);
+                }
+            }
+        }
     }
 
     pub(super) fn measure(
@@ -551,13 +614,11 @@ impl Mw4Solver {
     ) -> Option<([f64; NP], [f64; NP])> {
         let exit = Exit::when(quit);
         let spot = &self.spot;
-        let mut evs = [0.0; NP];
-        let mut gaps = [0.0; NP];
         let mut root = 0;
         while let [(_, child)] = spot.tree.nodes[root].actions.as_slice() {
             root = *child;
         }
-        for p in 0..NP {
+        let seat = |p: usize| {
             let w = &spot.weights[p];
             let dot = |row: &[f64]| {
                 row.iter().zip(w).map(|(v, &w)| v * w).sum::<f64>() / spot.root_mass()
@@ -567,22 +628,21 @@ impl Mw4Solver {
             if spot.tree.nodes[root].kind == Kind::Showdown {
                 let mut net = vec![0.; w.len()];
                 eval::terminal_cfv_unchecked(spot, root, 0, p, spot.reach(), &mut net);
-                evs[p] = dot(&net);
-                continue;
+                return (dot(&net), 0.0);
             }
             let v = self.walk(root, 0, p, spot.reach(), Pass::Measure, &exit);
-            if exit.left() {
-                return None;
-            }
             let ev = dot(&v[..w.len()]);
-            gaps[p] = (dot(&v[w.len()..]) - ev).max(0.0);
-            evs[p] = if spot.config.tree.icm.is_none() {
-                ev - spot.config.tree.root_put()
+            let gap = (dot(&v[w.len()..]) - ev).max(0.0);
+            if spot.config.tree.icm.is_none() {
+                (ev - spot.config.tree.root_put(), gap)
             } else {
-                ev
-            };
-        }
-        Some((evs, gaps))
+                (ev, gap)
+            }
+        };
+        let seats: Vec<_> = (0..NP).into_par_iter().map(seat).collect();
+        let evs = std::array::from_fn(|p| seats[p].0);
+        let gaps = std::array::from_fn(|p| seats[p].1);
+        (!exit.left()).then_some((evs, gaps))
     }
 
     pub fn progress(&self) -> Mw4Progress {
@@ -742,6 +802,11 @@ impl Mw4Solver {
         }
         self.dirty = false;
     }
+}
+
+fn times(reach: &[f64], sigma: &[f32]) -> Vec<f64> {
+    let each = reach.iter().zip(sigma);
+    each.map(|(w, &s)| w * f64::from(s)).collect()
 }
 
 pub(super) fn valid_strategy(sigma: &[f32], nh: usize) -> bool {

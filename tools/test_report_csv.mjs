@@ -146,6 +146,21 @@ const bytes = b => Uint8Array.from(b).buffer;
   }
 }
 
+// Sizes less than a hundredth apart read the same on the page: 33.31% and 33.32% of 10. Each keeps its own numbers.
+{
+  const near = { actor: 0, actions: ['Bet 3.33 (33%)', 'Bet 3.33 (33%)'], kinds: ['bet', 'bet'] };
+  const twins = rows.slice(0, 2).map(r => ({ ...r, weight: 1, rootW: 20, combos: 'x', strat: { ...near, freqs: [0.3, 0.7] },
+    players: r.players.map(p => ({ ...p, cats: hands({ set: { w: 1, ev: 1, eq: 0.9, freqs: [0.2, 0.8] } }) })) }));
+  const shown = (l, end) => ['Bet 3.33 (33%) #2', 'Bet 3.33 (33%)'].map(a => l[a + end]);
+  assert.deepEqual(['BB Bet 3.33 (33%) #2 freq %', 'BB Bet 3.33 (33%) freq %'].map(h => read(flopsCsv(twins, told))[1][h]), ['70', '30']);
+  t = read(classesCsv(twins, told));
+  assert.deepEqual(shown(line('Ac Kd 4h', 'BB', 'Set'), ' freq %'), ['80', '20']);
+  t = pioTable(pioCsv(twins, { name: 'SRP', history: [], line: '' }));
+  assert.deepEqual([t.head.slice(8), Object.values(t[0]).slice(8)], [['BET 3.33 #2 freq', 'BET 3.33 freq'], ['70', '30']]);
+  t = read(await (await combosCsv(twins.slice(1), told, async () => bytes(packed()))).text());
+  assert.deepEqual([shown(t[0], ' freq %'), shown(t[0], ' EV')], [['87.5', '12.5'], ['-1.25', '0']]);
+}
+
 assert.equal(csvName('BTN vs BB SRP', 'BB Check, BTN Bet 3.3 (33%)', 'flops'), 'BTN vs BB SRP - BB Check, BTN Bet 3.3 (33%) - flops.csv');
 assert.equal(csvName('a/b:c?', '', 'flops'), 'a b c - flops.csv');
 assert.equal(csvName('', '', 'hand classes'), 'report - hand classes.csv');

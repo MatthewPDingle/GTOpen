@@ -34,14 +34,22 @@ const pct = x => num(x, 2, 100);
 /** "Ks8h4d" as "Ks 8h 4d". */
 const flop = r => r.label ?? r.board.replace(/[\s,]/g, '').replace(/..(?=.)/g, '$& ');
 
+/** Two sizes less than a hundredth apart read the same. The larger gets a
+ *  number, so that each keeps its own column: "Bet 3.33 (33%) #2". */
+function apart(actions) {
+  return actions.map((a, i) => {
+    const before = actions.slice(0, i).filter(b => b === a).length;
+    return before ? `${a} #${before + 1}` : a;
+  });
+}
 /** Every action on these flops, the largest bet first as on the page. */
 function actionsOf(rows) {
-  return [...new Set(rows.flatMap(r => r.strat?.actions || []))].reverse();
+  return [...new Set(rows.flatMap(r => apart(r.strat?.actions || [])))].reverse();
 }
 /** How often each of `actions` is taken; nothing where the hand never gets to this point. */
 function shares(actions, strat, freqs = strat?.freqs) {
-  const played = freqs?.some(f => f > 0);
-  return actions.map(a => (played ? pct(freqs[strat.actions.indexOf(a)]) : null));
+  const played = freqs?.some(f => f > 0), own = apart(strat?.actions || []);
+  return actions.map(a => (played ? pct(freqs[own.indexOf(a)]) : null));
 }
 
 /**
@@ -102,7 +110,7 @@ function comboLines(buffer, rows, actions, { names, about }) {
     check(actor === r.strat.actor && n === r.strat.actions.length);
     const counts = [short(at + 6), short(at + 8)];
     at += 10;
-    const indices = actions.map(a => r.strat.actions.indexOf(a));
+    const own = apart(r.strat.actions), indices = actions.map(a => own.indexOf(a));
     const board = [flop(r), num(r.share, 4, 100), num(r.pot, 4)];
     for (const [p, count] of counts.entries()) {
       const width = 16 + (p === actor ? 6 * n : 0), end = at + count * width;
@@ -165,9 +173,9 @@ export function pioCsv(rows, { name, history, line }) {
     return pioAction(history[d], +step.slice(1));
   }) : [];
   const menu = all.strat;
-  const actions = menu.actions.slice().reverse();
+  const actions = actionsOf([all]);
   const head = ['Flop', 'Global %', 'OOP Equity', 'OOP EV', 'OOP EQR', 'IP Equity', 'IP EV', 'IP EQR',
-    ...actions.map((_, i) => pioAction(menu, actions.length - 1 - i) + ' freq')];
+    ...apart(menu.actions.map((_, i) => pioAction(menu, i))).reverse().map(a => a + ' freq')];
   const root = flops.reduce((sum, r) => sum + r.rootW * (r.weight || 1), 0);
   const row = r => {
     const first = r === all ? root : r.rootW;

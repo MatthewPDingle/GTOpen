@@ -43,6 +43,9 @@ lies over the free end of a line that was there: nothing below moves for it.
 - An EV that is not in chips is named in its heading (`evMode`), and EQR is left
   out then. The last columns say which report, which line and whose model.
 - What a report does not have is an empty field, not a 0.
+- Two sizes less than a hundredth apart have the same label. `apart` numbers
+  the larger one ("Bet 3.33 (33%) #2"), in all four files: never look an action
+  up by its bare label.
 - No button in Compare, which shows two reports, or where the hand is over,
   where a report keeps no numbers. Size comparisons and turn and river reports
   have views of their own, without one.
