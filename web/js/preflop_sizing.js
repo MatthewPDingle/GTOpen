@@ -95,7 +95,7 @@ export function createPositionSizing(els, positionsFor, changed) {
   callersLabel.append(callers, ' re-raises add the callers\u2019 money');
   els.opens.closest('label').after(limperLabel);
   els.mult.closest('label').after(multOopLabel, label, laterOopLabel, callersLabel);
-  const by = () => ({limps: !!els.limp?.checked, limperExtra: limper.value, callerMoney: callers.checked, multOop: multOop.value, laterOop: laterOop.value});
+  const by = limps => ({limps, limperExtra: limper.value, callerMoney: callers.checked, multOop: multOop.value, laterOop: laterOop.value});
   const details = document.createElement('details'); details.className = 'pfl-position-sizes';
   const summary = document.createElement('summary'); summary.textContent = 'Sizes by seat'; details.append(summary);
   const note = document.createElement('p');
@@ -131,7 +131,7 @@ export function createPositionSizing(els, positionsFor, changed) {
     multOop.placeholder = main.threeOop || 'same'; laterOop.placeholder = main.fourOop || 'same';
     limper.placeholder = '0';
     // no limps, no limpers: the box has nothing to change
-    limper.disabled = !els.limp?.checked;
+    limper.disabled = els.limps.value === 'none';
     limperLabel.classList.toggle('pfl-off', limper.disabled);
   }
   function render() {
@@ -151,7 +151,7 @@ export function createPositionSizing(els, positionsFor, changed) {
   callers.addEventListener('change',changed);
   els.players.addEventListener('change',render); render();
   for (const el of [els.opens, els.mult, later, multOop, laterOop]) el.addEventListener('input', placeholders);
-  for (const el of [els.limp, els.allin, els.maxRaises]) el?.addEventListener('change', placeholders);
+  for (const el of [els.limps, els.allin, els.maxRaises]) el?.addEventListener('change', placeholders);
   const setBy = value => {
     limper.value = value?.limperExtra ?? ''; callers.checked = !!value?.callerMoney;
     multOop.value = value?.multOop ?? ''; laterOop.value = value?.laterOop ?? '';
@@ -159,7 +159,8 @@ export function createPositionSizing(els, positionsFor, changed) {
   details.addEventListener('toggle', placeholders);
   return {
     // the form is read after every change, so the grey defaults follow a loaded scenario too
-    config: () => { placeholders(); return sizingConfig(positionsFor(+els.players.value), rows, later.value, els.mult.value, by()); },
+    // `limps`: whether anybody may limp in the game
+    config: limps => { placeholders(); return sizingConfig(positionsFor(+els.players.value), rows, later.value, els.mult.value, by(limps)); },
     scenario: () => ({positionSizes: JSON.parse(JSON.stringify(rows)), laterMult: later.value.trim(),
       limperExtra: limper.value.trim(), callerMoney: callers.checked, multOop: multOop.value.trim(), laterOop: laterOop.value.trim()}),
     // a scenario saved before these settings existed has none of them: all off

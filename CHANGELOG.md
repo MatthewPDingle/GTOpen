@@ -2,11 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.123.4 - 2026-12-30
+## 1.124.1 - 2026-12-30
 
 - A big three-player solve on the graphics card could take up to four times the memory that Setup shows, and on a computer without that much the whole app could close and lose the solve. It now takes at most twice as much, and only where there is room. Elsewhere it solves in smaller numbers and stays at about what Setup shows.
 - PCFR+ takes half as much memory again. With three players the app now says so when it does not fit, as it already does with two and four.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.124.0 - 2026-12-30
+
+- Preflop Lab: choose who may limp. **Limps** is now a list in place of the "allow limps" box: everyone, the small blind only, nobody, or the seats you pick. A seat that may not limp raises or folds when nobody has raised.
+- **Small blind only** is for tournaments, where often no other seat limps. The game is 3 to 5 times smaller than with limps for everyone, so it needs less memory and solves faster. A 6-max 30 bb game with a big blind ante took 48 seconds on a processor instead of 220, and the small blind played almost the same.
+- Your own scenarios and saved games keep limps on or off as they were. A GTOpen from before this version cannot open a saved game where only some seats may limp.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn for the idea (issue 567).
 
 ## 1.123.3 - 2026-12-30
 

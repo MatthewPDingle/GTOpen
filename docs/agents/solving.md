@@ -295,7 +295,7 @@ the open game stays until the new one is built.
   for them solves in 16 bits on the card too (`has_room` in `multiway_api.rs`, `full`
   in the reports and My Hands). A copy fills the arenas the solver already has
   (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
-  until 1.123.4 a solve took four times what Setup said that way, and Linux
+  until 1.124.1 a solve took four times what Setup said that way, and Linux
   ended the app. `to_cpu` is for a solver that has no copy yet.
 - Tests: `sysmem`, `tests/mac_memory.rs`, `memory_cap_tests` and `room_tests` in
   the server, `gpu_copies_into_the_arenas_there_are` on a card.
