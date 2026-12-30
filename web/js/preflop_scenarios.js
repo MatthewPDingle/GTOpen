@@ -6,6 +6,8 @@
 import { positionsFor } from './seat_names.js';
 import { blindPosts } from './preflop_blinds.js';
 import { straddleConfig } from './preflop_straddle.js';
+import { coldCallConfig } from './preflop_cold_calls.js';
+import { limpConfig } from './preflop_limps.js';
 import { stacksConfig } from './preflop_stacks.js';
 import { sizingConfig } from './preflop_sizing.js';
 import { STACK_OFF, icmConfig } from './preflop_icm.js';
@@ -22,6 +24,7 @@ const sizes = text => String(text ?? '').split(',').map(x => parseFloat(x)).filt
 export function scenarioConfig(s) {
   const positions = positionsFor(+s.players);
   const stack = +s.stack || 100;
+  const limps = limpConfig(positions, s);
   const icm = icmConfig(s.icm || {}, stack, positions, s.seatBounties);
   // a tournament has no rake, no splash pot and no side game
   const rakePct = icm ? 0 : +s.rakePct || 0;
@@ -32,10 +35,11 @@ export function scenarioConfig(s) {
     ...stacksConfig(positions, s.seatStacks || {}, stack),
     ...anteConfig(s.ante, s.anteBy),
     ...(icm ? { icm } : { ...splashConfig(s.splash), ...sideGameConfig(s.sideGame, positions) }),
-    limp: !!s.limp,
+    ...limps,
+    ...coldCallConfig(positions, s),
     open_raises: sizes(s.opens),
     raise_mults: sizes(s.mult),
-    ...sizingConfig(positions, s.positionSizes || {}, String(s.laterMult ?? ''), String(s.mult ?? ''), { ...s, limps: !!s.limp }),
+    ...sizingConfig(positions, s.positionSizes || {}, String(s.laterMult ?? ''), String(s.mult ?? ''), { ...s, limps: limps.limp }),
     max_raises: +s.maxRaises || 1,
     add_allin: !!s.allin,
     ...jamConfig(scenarioJamPct(s)),

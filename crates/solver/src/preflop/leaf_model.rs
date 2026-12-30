@@ -1422,9 +1422,10 @@ impl PreflopSolver {
     /// Only a plain solve of this game counts: the dataset holds ranges a
     /// GTOpen solve produced, so a game with a player model, a frozen seat,
     /// a lock (or one taken off and not solved without since) or a seat that
-    /// may not raise is refused (its ranges are partly somebody's own input),
-    /// and so are tournament payouts and side games (their flop values are not
-    /// chips alone) and a game solved for too few rounds to mean anything.
+    /// may not raise, cold call or limp where others may is refused (its
+    /// ranges are partly somebody's own input), and so are tournament payouts
+    /// and side games (their flop values are not chips alone) and a game
+    /// solved for too few rounds to mean anything.
     pub fn share_situation(&self, path: &[usize]) -> Result<crate::share::Situation, String> {
         use crate::share::{class_weights, Situation, Table, MIN_ROUNDS};
         if !self.is_plain_solve() {
@@ -1432,6 +1433,12 @@ impl PreflopSolver {
         }
         if !self.cfg.call_only_seats.is_empty() {
             return Err("a seat of the game may not raise".into());
+        }
+        if !self.cfg.no_cold_call_seats.is_empty() {
+            return Err("a seat of the game may not cold call".into());
+        }
+        if !self.cfg.no_limp_seats.is_empty() {
+            return Err("only some seats of the game may limp".into());
         }
         if self.cfg.icm.is_some() {
             return Err("the game pays tournament prizes".into());

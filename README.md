@@ -64,7 +64,7 @@ python -m pip install --target .cuda-nvrtc nvidia-cuda-nvrtc-cu12
 .\GTOpen.cmd
 ```
 
-An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT and an RX 6800 have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
+An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT, an RX 6800 and an RX 5700 XT have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
 
 #### Linux / WSL
 
@@ -128,7 +128,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 
 ![Preflop Lab: the big blind's defence against a button open in a 6-max cash game, with the mix of A5o in the tip](docs/screenshots/preflop.png)
 
-- **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps on or off, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
+- **Tree.** Several open sizes, 3-bet and 4-bet multipliers by seat, separate out-of-position sizes, limps and cold calls by seat, a raise cap and an optional all-in at every decision. Sizes can follow the action: more over limpers, the callers' money added to a squeeze.
 - **Game.** Equal or per-seat stacks with side pots, a per-seat or big blind ante, a straddle (UTG, double or triple, button, any seat), a splash pot, a side game (stand-up, squid, seven-deuce, or a prize for one seat), or a built-in scenario, with CoinPoker's six-max tables from NL2 to NL500 among them.
 - **Rake.** Percent and cap in bb, and a rake type: No Flop, No Drop, every pot raked, or GG Network's rule, where a pot that ends before the flop is raked once there has been a 3-bet.
 - **ICM.** Tick **tournament payouts (ICM)** and pick a stage, or enter your own payouts and the stacks at other tables. Knockout, progressive and mystery bounties count too, with each player's own bounty if you know it, before and after the flop.
@@ -159,7 +159,7 @@ Walk any line of the solved tree, including lines the solution does not take, an
 - **Filters.** Narrow the grid to made-hand and draw classes or one suit.
 - **Best size.** A search for the EV-maximising single bet size on the current board.
 - **Solve further.** See how far off the play is at any point of a two-player spot, and solve on from there to about 0.05% of the pot. Rare lines, which a solve hardly works on, come out as exact as the common ones.
-- **Other bet sizes.** With two or three players, try other sizes at one decision and see which earns more. SHOW opens a result on the same page, with its hands and the streets after it. The ranges stay as they arrived in the solve. Keep the bet leading to a manual lock in each menu. Heads-up, a player model answers each size.
+- **Other bet sizes.** With two or three players, try other sizes at one decision and see which earns more. SHOW opens a result on the same page, with its hands and the streets after it. The ranges stay as they arrived in the solve. Keep the bet leading to a manual lock in each menu. A player model answers each size at its price.
 - **Keys.** The keys of Practice walk the line: F folds, C checks or calls, R bets or raises (1, 2 and 3 where there are several sizes), A goes all-in, ← and → go along it. + and − put another turn or river card under the same line, so one press shows how the play changes with the card.
 - **Tips.** Point at a hand for its combos, each with how often it takes every action and the EV. Most numbers in the app carry a tip like it. On a phone, tap the hand or the number.
 

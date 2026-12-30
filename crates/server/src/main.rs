@@ -213,6 +213,10 @@ fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// worker yields to registered waiters between iterations.
 static PF_WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Those of them that wait for the EV chart. A chart being worked out gives
+/// way to every other handler, but not to a second chart (another window).
+static PF_ASIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn pf_solver_lock(
     m: &Mutex<solver::preflop::PreflopSolver>,
 ) -> std::sync::MutexGuard<'_, solver::preflop::PreflopSolver> {
@@ -559,7 +563,7 @@ enum PfCard {
     Missing,
     /// NVIDIA's driver is there, its runtime compiler (NVRTC) is not.
     NoLibrary,
-    /// An AMD card that cannot be used, and why.
+    /// A card that is there but cannot be used, and why.
     Refused(String),
     /// What a solve may use right now and the card's size (MB).
     Ready { budget_mb: u64, total_mb: u64 },
@@ -587,7 +591,13 @@ fn pf_card() -> PfCard {
                 budget_mb: gpu_budget().0,
                 total_mb,
             },
-            None if solver::gpu::only_nvrtc_missing() => PfCard::NoLibrary,
+            None if solver::gpu::only_nvrtc_missing() => {
+                if solver::files::installed() {
+                    PfCard::Refused(solver::gpu::INSTALL_AGAIN.into())
+                } else {
+                    PfCard::NoLibrary
+                }
+            }
             None => PfCard::Missing,
         }
     }
@@ -3090,7 +3100,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             // nodes and the GPU engine between per-player sweeps, so STOP lands
             // within a fraction of an iteration instead of after a whole one
             // (plus a full accuracy pass) on big games
-            lock_unpoisoned(&solver).set_stop_flag(Some(stop.clone()));
+            pf_solver_lock(&solver).set_stop_flag(Some(stop.clone()));
             // ...and cleared on every exit (normal, stopped, panic) so a later
             // browse/export/hero traversal never sees a stale "stop" and bails
             struct ClearStop(Arc<Mutex<solver::preflop::PreflopSolver>>);
@@ -3894,6 +3904,10 @@ struct PfActionEvsRequest {
     path: Vec<usize>,
     #[serde(default = "default_true")]
     hands: bool,
+    /// Break off when another request or a solve waits for the game: the reply
+    /// is then null, and the chart asks again later.
+    #[serde(default)]
+    give_way: bool,
 }
 
 // ---- player profiles ----
@@ -5861,6 +5875,23 @@ enum GpuRun {
     Failed(String),
 }
 
+// The two single-precision best responses can cancel just below zero.
+// Callers use negative percentages for STOP. Only absorb roundoff within
+// one millionth of the pot; reject larger errors before publishing a result.
+#[cfg(any(feature = "card", test))]
+fn card_accuracy_pct(pct: f64) -> Option<f64> {
+    (pct.is_finite() && pct >= -0.0001).then(|| pct.max(0.0))
+}
+
+#[test]
+fn card_accuracy_roundoff_is_not_stop() {
+    assert_eq!(card_accuracy_pct(-0.00001), Some(0.0));
+    assert_eq!(card_accuracy_pct(0.02), Some(0.02));
+    assert_eq!(card_accuracy_pct(-0.01), None);
+    assert_eq!(card_accuracy_pct(-1.0), None);
+    assert_eq!(card_accuracy_pct(f64::NAN), None);
+}
+
 /// Run an existing `GpuSolver` for up to `max_iterations` additional rounds or
 /// until exploitability reaches `target` (% pot), without syncing or dropping
 /// the device engine.
@@ -5894,7 +5925,10 @@ fn gpu_run_loop(
                     ))
                 }
             };
-            let pct = e / pot * 100.0;
+            let raw = e / pot * 100.0;
+            let Some(pct) = card_accuracy_pct(raw) else {
+                return GpuRun::Failed(format!("invalid card accuracy: {raw}% of the pot"));
+            };
             seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return GpuRun::Done(gpu.iteration, pct);
@@ -6059,6 +6093,8 @@ fn report_solve_cpu(
         let it = solver.iteration - base;
         if it.is_multiple_of(20) || it >= max_iterations {
             let pct = solver.exploitability() / pot * 100.0;
+            // Nothing left to gain can round to a hair under zero here too.
+            let pct = if pct < 0.0 { 0.0 } else { pct };
             seen(it, pct);
             if pct <= target || it >= max_iterations {
                 return (solver.iteration, pct, "cpu");
@@ -6874,8 +6910,10 @@ async fn pf_node(
 /// prices a played action with it (passing `"hands": false` to skip the
 /// per-hand array). `hand` (169, null when `"hands": false`) is what each class
 /// makes as the chart plays it, null where there is none: the EV view of the
-/// lab's grid. `note` says why when no class has one, `publication` which
-/// strategy it is about.
+/// lab's grid. `zero` (169) is what giving the hand up leaves each class, which
+/// the grid counts from. `note` says why when no class has an EV, `publication`
+/// which strategy it is about. With `"give_way": true` the reply is null when
+/// something else wanted the game meanwhile.
 async fn pf_action_evs(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PfActionEvsRequest>,
@@ -6883,7 +6921,9 @@ async fn pf_action_evs(
     let (solver, _, status) = pf_session(&state)?;
     tokio::task::spawn_blocking(move || {
         // the solver lock first, as every reader of a game that may be solving
+        PF_ASIDE.fetch_add(req.give_way as usize, Ordering::SeqCst);
         let mut s = pf_solver_lock(&solver);
+        PF_ASIDE.fetch_sub(req.give_way as usize, Ordering::SeqCst);
         // check idle and snapshot publication under one lock before computing:
         // a concurrent RE-SOLVE bumps status.locks.revision before waiting on `solver`
         let publication = {
@@ -6891,10 +6931,27 @@ async fn pf_action_evs(
             st.check_idle(None)?;
             st.publication()
         };
-        let evs = s
-            .measured_node_evs_for(&req.path, req.hands)
+        let evs = if req.give_way {
+            let Some(out) = s
+                .chart_evs(&req.path, req.hands, || {
+                    PF_WAITERS.load(Ordering::SeqCst) > PF_ASIDE.load(Ordering::SeqCst)
+                })
+                .map_err(bad_request)?
+            else {
+                return Ok(Json(serde_json::Value::Null));
+            };
+            out
+        } else {
+            s.measured_node_evs_for(&req.path, req.hands)
+                .map_err(bad_request)?
+        };
+        let zero = req
+            .hands
+            .then(|| s.give_up_values(&req.path, &evs.actions))
+            .transpose()
             .map_err(bad_request)?;
         Ok(Json(serde_json::json!({
+            "zero": zero,
             "evs": evs.actions,
             "hand": req.hands.then_some(evs.hands),
             "note": evs.note,
@@ -7949,8 +8006,30 @@ fn browser_addr(mut addr: SocketAddr) -> SocketAddr {
     addr
 }
 
+#[cfg(feature = "gpu")]
+fn write_card_programs() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--write-card-programs") {
+        return;
+    }
+    let folder = args.next().expect("the folder to write to");
+    let families: Vec<u32> = args
+        .map(|a| a.parse().expect("a card family, such as 75"))
+        .collect();
+    match solver::gpu::programs::write(folder.as_ref(), &families) {
+        Ok(n) => println!("{n} card programs in {folder}"),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    std::process::exit(0);
+}
+
 #[tokio::main]
 async fn main() {
+    #[cfg(feature = "gpu")]
+    write_card_programs();
     // (before all else: that other run is to do nothing more)
     #[cfg(feature = "rocm")]
     try_amd_card_apart();

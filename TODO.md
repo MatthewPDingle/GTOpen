@@ -435,9 +435,10 @@ method from the machine), and nothing ships that makes a solve slower.
 
 ### Hardware
 
-- **AMD cards.** All three card engines run on a Radeon RX 9070 XT, an RX 6800 XT and
-  an RX 6800 with Windows (feature `rocm`, `docs/amd-cards.md`). Not tried: any other card, above
-  all a slow one with little memory, and Linux with ROCm. The installed app has no AMD part yet
+- **AMD cards.** All three card engines run on a Radeon RX 9070 XT, an RX 6800 XT,
+  an RX 6800 and an RX 5700 XT (8 GB) with Windows (feature `rocm`,
+  `docs/amd-cards.md`). Not tried: any other card, above all a slower one, and
+  Linux with ROCm. The installed app has no AMD part yet
   (`docs/agents/releases.md`). Games of the Preflop Lab with prizes or the trust
   dial cannot be solved a part at a time, on no card.
 - **Graphics cards of other makes.** Apple silicon solves two-player turns
@@ -497,9 +498,8 @@ same exploitability, before keeping any of them.
   at the flop against the turn; and add a check that locks a solved
   preflop strategy into a larger game and reports what it gives up in
   bb/100.
-- **Other bet sizes with four players and three-player models.** Extend Browse's
-  two- and three-player comparison at a decision to four players and to
-  three-player solves with active player models (`solver/src/resize.rs`,
+- **Other bet sizes with four players.** Extend Browse's two- and three-player
+  comparison at a decision to four players (`solver/src/resize.rs`,
   `solver/src/multiway/resize.rs`, docs/agents/browse-and-page.md).
 - **Solve further from a node.** Done for heads-up play in Browse. Refine
   the line on screen to a tighter target with the earlier play held fixed.
@@ -520,8 +520,8 @@ same exploitability, before keeping any of them.
   per hand class. Open: per combo (a report keeps no combos), and the
   layout other tools already read.
 - **A text interface for scripts, the rest.** `solve-cli upi`
-  (`docs/upi.md`) covers two players. Open: three players, trees given
-  line by line (`add_line`), and the tool in the installers.
+  (`docs/upi.md`) covers two and three players. Open: trees given line by
+  line (`add_line`), and the tool in the installers.
 - **A same-machine benchmark against PioSOLVER**, speed and equilibrium
   EVs on a few standard trees, published in `docs/`. Professional players
   ask for exactly this before they trust a new solver. The EVs of nine

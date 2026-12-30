@@ -8,6 +8,7 @@ import test from 'node:test';
 import { reply, until, wait, words } from './mini_dom.mjs';
 import { scenarioConfig } from '../web/js/preflop_scenarios.js';
 import { SITE_SCENARIOS } from '../web/js/preflop_sites.js';
+import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
 const web = f => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
 const html = web('index.html').replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$|<script[\s\S]*?<\/script>/g, '');
@@ -44,7 +45,7 @@ const view = path => {
 const ok = data => reply(200, data);
 const refused = (status, why) => ({ ok: false, status, headers: { get: () => 'text/plain' }, text: async () => why });
 function answer(path, body, expected) {
-  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : 63 });
+  if (path === '/api/version') return ok({ version: '1', server_level: old ? 62 : NEEDS_SERVER_LEVEL });
   if (path === 'status') {
     return ok(open ? { ...stamp(), state: open.state, iteration: open.iteration, published_iteration: open.iteration, hero: null, ...says() } : { session_id: 'none', revision: 0 });
   }
@@ -379,10 +380,16 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   await keepScenario('a short button');
   await keepScenario('a copy of it');
   await set(els.opens, '2.50, 4');
-  await tick(els.limp, false); // the box for limpers keeps its 1
+  await set(els.limps, 'none'); // the box for limpers keeps its 1
   await set(els.sideGame, 'seven_deuce');
   await set(els.splash, '5');
+  await set(els.coldCalls, 'pick');
+  for (const b of els.coldCallSeats.querySelectorAll('button').slice(0, 2)) await b.click();
   await keepScenario('my table');
+  assert.deepEqual(sent.no_cold_call_seats, [1, 2]);
+  await set(els.limps, 'sb');
+  await keepScenario('only the small blind limps');
+  assert.deepEqual(sent.no_limp_seats, [0, 1, 2, 3]);
   await set(els.splash, '6');
   assert.match(await again(p), /^Current game/, 'another splash pot is another game');
 

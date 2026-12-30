@@ -724,11 +724,6 @@ trait OffloadDevice<S> {
     fn exploitability(&mut self, solver: &S) -> Result<f64, String>;
     fn synchronize(&self) -> Result<(), String>;
     fn sync_to_cpu(&mut self, solver: &mut S) -> Result<(), String>;
-    /// Whether the host has the memory for a copy now, mid-solve, and for the
-    /// one at the end.
-    fn room_for_checkpoint(&self, _solver: &S) -> bool {
-        true
-    }
 }
 
 #[cfg(feature = "card")]
@@ -769,29 +764,10 @@ impl OffloadDevice<MwSolver> for crate::multiway::gpu::MwGpuSolver {
     fn sync_to_cpu(&mut self, solver: &mut MwSolver) -> Result<(), String> {
         crate::multiway::gpu::MwGpuSolver::sync_to_cpu(self, solver)
     }
-    fn room_for_checkpoint(&self, solver: &MwSolver) -> bool {
-        // The arenas of a new tree take no memory until the first copy fills
-        // them, so the copy at the end needs as much once more.
-        let copies = if solver.iteration == 0 { 2.0 } else { 1.0 };
-        sysmem::avail_mem_mb().is_none_or(|free| free >= copies * copy_mb(solver))
-    }
-}
-
-/// Free memory (MB) for a copy of a three-player solve from the card, with room
-/// to spare: `MwGpuSolver::sync_to_cpu` fills new arenas before it drops the
-/// ones in use.
-#[cfg(feature = "card")]
-fn copy_mb(solver: &MwSolver) -> f64 {
-    let preds = match solver.preds {
-        Some(_) => 0, // counted by `arena_bytes`
-        None => mw_pred_bytes(&solver.spot, solver.storage, solver.algo),
-    };
-    (solver.arena_bytes() + preds) as f64 * 1.25 / 1e6
 }
 
 /// Drive an offloaded solve loop until `last`, `goal.percent`, `deadline` or
-/// `stop`, periodically copying a full coherent checkpoint back to `solver`
-/// while there is the memory for it.
+/// `stop`, periodically copying a full coherent checkpoint back to `solver`.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 fn run_offload<S: HostSolver>(
@@ -834,12 +810,10 @@ fn run_offload<S: HostSolver>(
             queued = 0;
         }
         if !at_last && last_sync.elapsed() >= CHECKPOINT_EVERY {
-            if device.room_for_checkpoint(solver) {
-                device.sync_to_cpu(solver)?;
-                synced_at = it;
-                queued = 0;
-            }
+            device.sync_to_cpu(solver)?;
+            synced_at = it;
             last_sync = Instant::now();
+            queued = 0;
         }
     }
     if device.iteration() > start_it {
@@ -1100,16 +1074,6 @@ fn try_gpu_mw(
         GpuMode::Off => return Offload::Fallback,
         GpuMode::Auto if !worth_gpu(solver, goal) => return Offload::Fallback,
         GpuMode::Auto | GpuMode::Force => {}
-    }
-    if let Some(avail_mb) = sysmem::avail_mem_mb() {
-        let need_mb = copy_mb(solver);
-        if avail_mb < need_mb {
-            eprintln!(
-                "  solving on the processor, not the graphics card: not enough free host \
-                 memory for GPU checkpoint copy ({avail_mb:.0} MB free, need {need_mb:.0} MB)"
-            );
-            return Offload::Fallback;
-        }
     }
     if crate::gpu::vram_info_mb().is_none() {
         return Offload::Fallback;

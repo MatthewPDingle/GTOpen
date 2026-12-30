@@ -155,8 +155,8 @@ pub struct MwStatus {
     pub solves: u32,
     /// True when locks changed since the last completed solve step.
     pub locks_moved: bool,
-    /// STOP left a round in the middle, and no check has measured since what
-    /// that part of it changed.
+    /// STOP left a round in the middle, or a copy from the card broke off, and no
+    /// check has measured since what that part of it changed.
     #[serde(skip)]
     part_of_round: bool,
     /// Counts the changes of the locks and player models of this spot, so what
@@ -513,6 +513,26 @@ fn ram_cap_mb() -> f64 {
         .unwrap_or(48_000.0)
 }
 
+/// Whether the memory cap has room for all of this solve in `storage`. In F32 it
+/// takes twice what `build` checked, and PCFR+ half as much again.
+fn has_room(s: &MwSolver, algo: Algorithm, storage: Storage) -> bool {
+    // before the first round the arenas are untouched and take no memory yet
+    let held = if s.iteration > 0 { s.arena_bytes() } else { 0 };
+    let cap_mb = ram_cap_mb() + crate::credit_mb(held as f64 / 1e6);
+    solve_mb(&s.spot, algo, storage) <= cap_mb
+}
+
+/// Memory (MB) of a solve of `spot`, its tree included.
+fn solve_mb(spot: &MwSpot, algo: Algorithm, storage: Storage) -> f64 {
+    let arenas = spot.arena_bytes(storage) as f64;
+    let arenas = if algo == Algorithm::PcfrPlus {
+        1.5 * arenas
+    } else {
+        arenas
+    };
+    (arenas + spot.tree.bytes() as f64) / 1e6
+}
+
 /// Solver memory (MB) of the loaded 3-way spot, credited back to the RAM
 /// cap while its replacement is checked (it is freed before the new arenas
 /// are allocated). See `credit_mb`.
@@ -825,8 +845,18 @@ async fn solve(
         if lock_unpoisoned(&MW.status).state == "running" {
             return Err((StatusCode::CONFLICT, "already running".into()));
         }
-        if let Some(a) = algo {
-            lock_unpoisoned(&sess.solver).algo = a;
+        {
+            let mut solver = lock_unpoisoned(&sess.solver);
+            let algo = algo.unwrap_or(solver.algo);
+            // `build` has not counted what PCFR+ takes on top
+            let more = algo == Algorithm::PcfrPlus && solver.preds.is_none();
+            if more && !has_room(&solver, algo, solver.storage) {
+                return Err(bad_request(
+                    "PCFR+ needs half as much memory again, more than this computer has free: \
+                     use DCFR, or fewer bet sizes",
+                ));
+            }
+            solver.algo = algo;
         }
         sess.stop.store(false, Ordering::Relaxed);
         app_start.resize.forget();
@@ -1076,6 +1106,22 @@ fn shown(status: &Mutex<MwStatus>, sess_gen: u64) {
     });
 }
 
+/// Copy the card's strategies into the solver that Browse and SAVE read, which
+/// wait for it.
+#[cfg(feature = "card")]
+fn copy_back(
+    g: &solver::multiway::gpu::MwGpuSolver,
+    solver: &Mutex<MwSolver>,
+    status: &Mutex<MwStatus>,
+    sess_gen: u64,
+) -> Result<(), String> {
+    let copied = g.sync_to_cpu(&mut lock_unpoisoned(solver));
+    if copied.is_err() {
+        with_status_gen(status, sess_gen, |st| st.part_of_round = true);
+    }
+    copied
+}
+
 /// Solve worker: GPU when allowed and it fits, else CPU. Returns the final
 /// state name.
 fn run(
@@ -1108,6 +1154,12 @@ fn run(
         // only a cap set by hand: without one the solver reads the card
         // itself, for the first pass and again for the solve after it
         let budget_bytes = crate::gpu_manual_mb().map(|mb| mb.saturating_mul(1_000_000));
+        // The answer comes back in the card's numbers: full ones only where this
+        // computer has room for them.
+        let storage = {
+            let s = lock_unpoisoned(&solver);
+            (!has_room(&s, s.algo, Storage::F32)).then_some(Storage::Compressed)
+        };
         // (an AMD card that is not used is asked first: nothing is planned for it)
         let cuda = solver::gpu::ensure_cuda()
             .and_then(|()| solver::device::refused_three().map_or(Ok(()), Err));
@@ -1137,6 +1189,7 @@ fn run(
         let gpu = cuda.and_then(|()| {
             // what does not fit otherwise is solved in smaller numbers
             let options = MwGpuOptions {
+                storage,
                 budget_bytes,
                 small: SmallNumbers::ToFit,
                 ..Default::default()
@@ -1195,8 +1248,7 @@ fn run(
                                 g.accept_locks();
                                 // Sync measured GPU state (e.g. if quantized
                                 // on upload) so Browse and Save match `pr`.
-                                let fresh = g.to_cpu()?;
-                                lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
+                                copy_back(&g, &solver, &status, sess_gen)?;
                                 record(&status, sess_gen, &pr, base, true);
                                 shown(&status, sess_gen);
                                 with_status_gen(&status, sess_gen, |st| st.locks_moved = false);
@@ -1209,8 +1261,7 @@ fn run(
                                 // `pr`, while keeping `locks_moved = true`.
                                 if stopped() || req.max_iterations == 0 {
                                     if !discard.load(Ordering::Relaxed) {
-                                        let fresh = g.to_cpu()?;
-                                        lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
+                                        copy_back(&g, &solver, &status, sess_gen)?;
                                         record(&status, sess_gen, &pr, base, true);
                                         shown(&status, sess_gen);
                                     }
@@ -1291,8 +1342,7 @@ fn run(
                         }
                     }
                     if done || k >= req.max_iterations || copies.due_to_read() {
-                        let fresh = copies.copied(|| g.to_cpu())?;
-                        lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
+                        copies.copied(|| copy_back(&g, &solver, &status, sess_gen))?;
                         shown(&status, sess_gen);
                         synced = true;
                     }
@@ -1310,8 +1360,7 @@ fn run(
                         }
                     }
                     if !synced {
-                        let fresh = g.to_cpu()?;
-                        lock_unpoisoned(&solver).adopt_from_gpu(fresh)?;
+                        copy_back(&g, &solver, &status, sess_gen)?;
                     }
                     shown(&status, sess_gen);
                 }
@@ -2968,6 +3017,40 @@ mod size_tests {
             ])
         );
         assert!(told.get("sizes").is_none());
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    /// What a solve is let into memory with is what its solver then holds.
+    #[test]
+    fn a_solve_is_counted_as_large_as_it_gets() {
+        let config = spot_config(
+            &serde_json::from_value(serde_json::json!({
+                "board": "Ks9d4c2h8d",
+                "ranges": ["AA,KQs", "QQ,JTs", "TT,AKs"],
+                "starting_pot": 20.0,
+                "stacks": [40.0, 40.0, 40.0],
+                "sizes": [{"bet": "50", "raise": ""}],
+            }))
+            .unwrap(),
+        );
+        let spot = Arc::new(MwSpot::new(config.unwrap()).unwrap());
+        for storage in [Storage::Compressed, Storage::F32] {
+            for algo in [Algorithm::Dcfr, Algorithm::PcfrPlus] {
+                let mut s = MwSolver::new(spot.clone(), storage);
+                s.algo = algo;
+                s.iterate();
+                let held = (s.arena_bytes() + spot.tree.bytes()) as f64 / 1e6;
+                let told = solve_mb(&spot, algo, storage);
+                assert!(
+                    (told / held - 1.0).abs() < 0.01,
+                    "{storage:?} {algo:?}: {told} {held}"
+                );
+            }
+        }
     }
 }
 

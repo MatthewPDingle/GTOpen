@@ -53,6 +53,8 @@ fn main() {
         rake_threebet: false,
         realization: "calibrated".into(),
         call_only_seats: vec![],
+        no_cold_call_seats: vec![],
+        no_limp_seats: vec![],
         open_raises_by_seat: None,
         fourbet_mults: None,
         fourbet_mults_by_seat: None,

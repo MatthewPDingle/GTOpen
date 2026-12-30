@@ -3,6 +3,7 @@
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 use crate::{
     cards::*,
@@ -35,13 +36,24 @@ pub struct RiverBoardEval {
     pub sorted: [Vec<(u32, u16)>; 2],
 }
 
+type BlockedHands = [[Vec<u16>; 52]; 2];
+
 pub struct RiverTable {
+    blocked: OnceLock<Box<BlockedHands>>,
     pub(crate) root_street: u8,
     /// root_street 0: indexed lo*52+hi (lo < hi); 1: indexed by river card; 2: index 0.
     pub(crate) entries: Vec<Option<Box<RiverBoardEval>>>,
 }
 
 impl RiverTable {
+    pub(crate) fn new(root_street: u8, entries: Vec<Option<Box<RiverBoardEval>>>) -> Self {
+        Self {
+            blocked: OnceLock::new(),
+            root_street,
+            entries,
+        }
+    }
+
     /// Linear key for a set of dealt cards (see `entries` indexing).
     pub(crate) fn key(&self, dealt: &Dealt) -> usize {
         match self.root_street {
@@ -112,6 +124,21 @@ pub struct Spot {
 }
 
 impl Spot {
+    // The same deal is visited at many chance nodes. List the hand
+    // indices it rules out once, on the first CPU traversal.
+    pub(crate) fn blocked_hands(&self) -> &BlockedHands {
+        self.river.blocked.get_or_init(|| {
+            Box::new(std::array::from_fn(|p| {
+                let mut blocked: [Vec<u16>; 52] = std::array::from_fn(|_| Vec::new());
+                for (i, h) in self.hands[p].iter().enumerate() {
+                    blocked[h.c1 as usize].push(i as u16);
+                    blocked[h.c2 as usize].push(i as u16);
+                }
+                blocked
+            }))
+        })
+    }
+
     pub fn new(config: SpotConfig) -> Result<Spot, String> {
         Spot::new_with_limit(config, None)
     }
@@ -697,10 +724,7 @@ fn build_river_table(board: &[Card], board_mask: u64, hands: &[Vec<HandInfo>; 2]
         }
     };
 
-    RiverTable {
-        root_street,
-        entries,
-    }
+    RiverTable::new(root_street, entries)
 }
 
 // ---------------------------------------------------------------------------
