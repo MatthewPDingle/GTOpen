@@ -26,6 +26,8 @@ function fit(el) {
   s.gap = px(1);
   s.borderWidth = px(1);
   s.width = px(13 * cellDev + 14); // border-box
+  // what stands above a grid can end where the grid does
+  el.closest('[data-grid-width]')?.style.setProperty('--grid-width', s.width);
 }
 
 function watch(el) {

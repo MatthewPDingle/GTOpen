@@ -39,13 +39,13 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ### Node locking
 
-Follow the strip to a decision and open **NODE LOCKING**, beside the chart in a wide window and above it in a narrower one. Type how often the player takes each action and press **LOCK RANGE**, then **RE-SOLVE**. Everyone else adjusts to the lock, and the strip shows each percentage before and after.
+Follow the strip to a decision and press **node locking** above the chart. The box opens beside the chart in a wide window and above it in a narrower one. Type how often the player takes each action and press **LOCK RANGE**, then **RE-SOLVE**. Everyone else adjusts to the lock, and the strip shows each percentage before and after.
 
 - **Whole range or single hands.** Click hands in the chart to lock only those. `Esc` drops the picks.
 - **Which hands move.** **Least EV loss** moves the hands that lose least by it. **Scale** changes every hand in proportion, and does little where most hands always play the same way.
 - **Freeze** keeps a decision exactly as it is played now.
 - The locks are listed above the chart: click one to go there, × to take it off. Undo, redo and clear all are there too, and a saved game keeps its locks.
-- **OLD SOLVE** means the numbers on screen are from before the last change. Press RE-SOLVE.
+- **OLD SOLVE** means the numbers on screen are from before the last change. Press RE-SOLVE beside it.
 
 A lock holds at that one decision, on that exact line. For a player who is off everywhere, use a player model.
 

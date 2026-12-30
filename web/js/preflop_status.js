@@ -1,7 +1,7 @@
 // Preflop Lab: the chips under the SOLVE button. Each fact shows once.
 // A running solve's iteration, time and gap are in the progress bar; a game's
 // size, memory and planned engine are in the size line above BUILD GAME; the
-// iteration on screen during a solve is in the preview banner. The chips add
+// iteration on screen during a solve is in the tip of the PREVIEW tag. The chips add
 // only what none of those say: how a finished solve ended and its gap, the
 // engine while a solve runs or when it is not the one the size line names, and
 // about how long a running solve still takes.

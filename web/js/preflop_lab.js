@@ -12,7 +12,7 @@ import { createSeatStacks } from './preflop_stacks.js';
 import { createIcmControls } from './preflop_icm.js';
 import { RARE_STEP, HOW_LABEL, frequencyText, frequencyDetail, lineStatus, lineNote, lineNoteText, segmentLevels } from './preflop_reach.js';
 import { studyTarget, studyGuide, studyEditorHint } from './preflop_study.js';
-import { publishedIteration, publicationKey, publicationLabel, showsPublicationBanner, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
+import { publishedIteration, publicationKey, isPreview, previewTip, supportsEarlyPreview, earlyPreviewRequest } from './preflop_preview.js';
 import { labSegments } from './lab_context.js';
 import { cellInfo } from './cards.js';
 import { initRangeCopy, classEntries } from './range_copy.js';
@@ -167,14 +167,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // Range source: this game's solve, or the pre-solved GTO charts walked
   // as a tree (no build or solve). Each source keeps its own line.
   const canon = { on: false, summary: null, tag: null, variant: null, depth: null, lines: {} };
-  const previewBanner = document.createElement('div');
-  previewBanner.id = 'pfl-publication';
-  previewBanner.className = 'pfl-preview-note hidden';
-  previewBanner.setAttribute('role', 'status');
-  // Publication owns a full row above the chart's own.
-  els.nodeTitle.parentElement.before(previewBanner);
   // Early strategy previews are always on (a learned strategy after 2
-  // iterations, then every 10): the banner above the grid marks a preview,
+  // iterations, then every 10): the PREVIEW tag above the grid marks them,
   // so there is no switch. An older server without them shows the first
   // strategy at its accuracy checkpoint.
   let earlyPreviews = false;
@@ -192,7 +186,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     '<path d="M8 1.8 14.8 13.8H1.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' +
     '<path d="M8 6.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
     '<circle cx="8" cy="11.7" r=".85" fill="currentColor"/></svg>';
-  els.nodeTitle.before(reachWarning);
   let refreshCopyMenu = () => {}; // an open "copy range" menu follows the chart
   // "How to study this line": a link beside that icon opens the
   // by-hand steps under it (web/js/preflop_study.js writes the words; the user does the steps).
@@ -202,7 +195,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   studyOpen.textContent = HOW_LABEL;
   studyOpen.setAttribute('aria-expanded', 'false');
   studyOpen.setAttribute('aria-controls', 'pfl-study');
-  els.nodeTitle.after(studyOpen);
+  els.nodeEvidence.before(reachWarning, studyOpen);
   const studyPanel = document.createElement('div');
   studyPanel.id = 'pfl-study';
   studyPanel.className = 'pfl-study hidden';
@@ -1704,7 +1697,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     ++refreshSeq;
     walk.forget();
     lockBox.hide();
-    previewBanner.classList.add('hidden');
+    els.preview.classList.add('hidden');
     reachWarning.className = 'pfl-reach-warning hidden';
     delete reachWarning.dataset.tip;
     delete reachWarning.dataset.tipHtml;
@@ -2048,7 +2041,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function renderNode() {
     const v = S.view;
     renderNoChart();
-    previewBanner.textContent = publicationLabel(v.publication);
     // a line the solution (almost) never plays is not solved: a warning icon above the chart says so, in words
     const lineWarning = canon.on || v.strategy_note ? null : lineNote(lineStatus(v));
     reachWarning.className = `pfl-reach-warning ${lineWarning ? lineWarning.level : 'hidden'}`;
@@ -2062,8 +2054,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       delete reachWarning.dataset.tipHtml;
     }
     for (const el of [els.grid, els.legend]) el.classList.toggle('pfl-unsolved', lineWarning?.level === 'unsolved');
-    previewBanner.classList.toggle('hidden', !showsPublicationBanner(v.publication)
-      || (v.publication?.locks_moved && !S.solveRunning && lockBox.enabled));
+    // (after a lock change OLD SOLVE or RE-SOLVING stands there instead)
+    const preview = isPreview(v.publication) && !(v.publication.locks_moved && lockBox.enabled);
+    els.preview.classList.toggle('hidden', !preview);
+    if (preview) els.preview.dataset.tip = previewTip(v.publication);
     renderEvidenceLink(els.nodeEvidence, v.model_evidence);
     renderStudy();
 
@@ -2276,10 +2270,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       if (switching || starting || lockBox.busy || !studyPanel.contains(go) || canon.on) return;
       S.cursor = S.cursor.slice(0, target.index);
       await refresh();
-      if (!els.lockPanel.classList.contains('hidden')) {
-        lockBox.unfold();
-        pointAt(els.lockPanel);
-      }
+      if (lockBox.unfold()) pointAt(els.lockPanel);
     });
     step.append(go);
     const more = make('details');
