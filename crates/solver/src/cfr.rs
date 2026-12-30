@@ -484,8 +484,8 @@ impl Solver {
     }
 
     /// Goes on from here with its numbers kept in `storage`, with all it has
-    /// learned (16 bits round it). One array after the other: only one is there
-    /// twice at a time.
+    /// learned (16 bits round it). For a moment both are held: the memory of the
+    /// old arrays goes back during the next round.
     pub fn keep_in(&mut self, storage: Storage) {
         if storage == self.storage {
             return;
