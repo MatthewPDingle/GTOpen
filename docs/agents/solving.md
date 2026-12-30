@@ -290,7 +290,15 @@ the open game stays until the new one is built.
   program has just written is among them), the purgeable ones on top of the
   inactive (they are among them), the resident size as what GTOpen holds (memory
   the allocator gave back stays in it).
-- Tests: `sysmem`, `tests/mac_memory.rs`, `memory_cap_tests` in the server.
+- THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved
+  in. Full ones take twice what the build checked, so a computer without the room
+  for them solves in 16 bits on the card too (`has_room` in `multiway_api.rs`, `full`
+  in the reports and My Hands). A copy fills the arenas the solver already has
+  (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
+  until 1.124.2 a solve took four times what Setup said that way, and Linux
+  ended the app. `to_cpu` is for a solver that has no copy yet.
+- Tests: `sysmem`, `tests/mac_memory.rs`, `memory_cap_tests` and `room_tests` in
+  the server, `gpu_copies_into_the_arenas_there_are` on a card.
 
 ## Decisions with one action
 

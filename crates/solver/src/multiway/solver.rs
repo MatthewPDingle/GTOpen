@@ -994,8 +994,6 @@ impl MwSolver {
         if !Arc::ptr_eq(&self.spot, &fresh.spot) {
             return Err("cannot adopt GPU solve from a different spot".into());
         }
-        let same_locks = self.locks == fresh.locks;
-        let same_iso = self.use_isomorphism == fresh.use_isomorphism;
         self.storage = fresh.storage;
         self.regrets = fresh.regrets;
         self.strat = fresh.strat;
@@ -1003,22 +1001,52 @@ impl MwSolver {
         self.iteration = fresh.iteration;
         self.regrets_ahead = fresh.regrets_ahead;
         self.algo = fresh.algo;
-        self.use_isomorphism = fresh.use_isomorphism;
         self.locks_moved = fresh.locks_moved;
-        if !same_locks {
-            self.locks = fresh.locks;
-            self.lock_labels = fresh.lock_labels;
-            self.models = fresh.models;
-            self.lock_history.clear();
-        } else if !same_iso {
-            // Undo/redo entries store canonical node indices for the previous
-            // symmetry mode and cannot safely replay under a different mode.
-            self.lock_history.clear();
-        }
+        self.adopt_locks(
+            &fresh.locks,
+            &fresh.lock_labels,
+            &fresh.models,
+            fresh.use_isomorphism,
+        );
         if fresh.sym_dirty || !self.locks.is_empty() {
             self.sym_dirty = true;
         }
         Ok(())
+    }
+
+    /// Take over the locks and the symmetry mode the card solved with. Labels,
+    /// player models and edit history stay where they still fit.
+    pub(super) fn adopt_locks(
+        &mut self,
+        locks: &std::collections::HashMap<u32, Vec<f32>>,
+        labels: &std::collections::HashMap<u32, String>,
+        models: &Models,
+        use_isomorphism: bool,
+    ) {
+        if self.locks != *locks {
+            self.locks = locks.clone();
+            self.lock_labels = labels.clone();
+            self.models = models.clone();
+            self.lock_history.clear();
+        } else if self.use_isomorphism != use_isomorphism {
+            // Undo/redo entries store canonical node indices for the previous
+            // symmetry mode and cannot safely replay under a different mode.
+            self.lock_history.clear();
+        }
+        self.use_isomorphism = use_isomorphism;
+    }
+
+    /// Empty arenas in `storage`, the ones there were given back first. Nothing
+    /// to do where they are kept in it already.
+    #[cfg(feature = "card")]
+    pub(super) fn store_in(&mut self, storage: Storage) {
+        if self.storage == storage {
+            return;
+        }
+        let none = || std::array::from_fn(|_| Store::f32(0));
+        (self.regrets, self.strat, self.preds) = (none(), none(), None);
+        let empty = MwSolver::new(self.spot.clone(), storage);
+        (self.regrets, self.strat, self.storage) = (empty.regrets, empty.strat, storage);
     }
 
     /// Clear learned arenas back to iteration 0 while preserving session locks
