@@ -17,7 +17,7 @@
 use std::{
     any::Any,
     cell::Cell,
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, Read, Seek, SeekFrom, Write},
     num::NonZero,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
@@ -36,15 +36,19 @@ use crate::{
     cfr::{Algorithm, Solver},
     check_plan::CheckPlan,
     game::{Dealt, HandInfo, Spot, SpotConfig},
+    multiway::{self, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
     query::{HandEdit, HandView, LockMode, PathStep},
     range::Range,
-    save::{is_small, known_magic},
+    save::{is_small, known_magic, replace_file},
     store::Storage,
     sysmem,
-    tree::{parse_sizes, BetSize, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL},
+    tree::{
+        parse_sizes, Action, BetSize, StreetSizing, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL,
+    },
 };
 
-const PLAYERS: [&str; 2] = ["OOP", "IP"];
+const PLAYERS_2: [&str; 2] = ["OOP", "IP"];
+const PLAYERS_3: [&str; 3] = ["OOP", "MID", "IP"];
 const STREETS: [&str; 3] = ["flop", "turn", "river"];
 
 const NO_TREE: &str = "there is no tree; call build_tree or load_tree first";
@@ -92,6 +96,7 @@ const COMMANDS: &[(&str, &str, bool, Handler)] = &[
     ("set_end_string", "<marker>", true, UpiSession::set_end_string),
     ("show_version", "", true, |_, _| Ok(vec![version()])),
     ("show_metadata", "", true, UpiSession::show_metadata),
+    ("set_players", "<2|3>", false, UpiSession::set_players),
     ("set_board", "<cards>", false, UpiSession::set_board),
     ("set_pot", "<pot> | <oop> <ip> <dead>", false, UpiSession::set_pot),
     ("set_eff_stack", "<chips>", false, UpiSession::set_eff_stack),
@@ -159,15 +164,50 @@ enum Accuracy {
     Chips(f64),
 }
 
+/// Effective stack(s) for the next tree.
+#[derive(Debug, Clone, Copy)]
+enum Stacks {
+    Uniform(f64),
+    Each([f64; multiway::NP]),
+}
+
+impl Stacks {
+    fn as_two(self) -> Result<f64, String> {
+        match self {
+            Stacks::Uniform(s) => Ok(s),
+            Stacks::Each([a, b, c]) if a == b && b == c => Ok(a),
+            Stacks::Each(_) => {
+                Err("two players take one effective stack; call set_eff_stack <chips>".into())
+            }
+        }
+    }
+
+    fn as_three(self) -> [f64; multiway::NP] {
+        match self {
+            Stacks::Uniform(s) => [s; multiway::NP],
+            Stacks::Each(s) => s,
+        }
+    }
+}
+
 /// What the next tree is built from and how it is solved.
+/// Role slots keep `0 = OOP`, `1 = MID`, `2 = IP` across `set_players` toggles
+/// so switching between two and three players never moves IP into MID.
 struct Settings {
+    players: usize,
     board: Option<Vec<Card>>,
     pot: Option<f64>,
-    stack: Option<f64>,
-    ranges: [Option<String>; 2],
-    /// Bet sizes, raises, all-in threshold and rake; `pot` and `stack` go in
-    /// at the build.
-    tree: TreeConfig,
+    stacks: Option<Stacks>,
+    ranges: [Option<String>; multiway::NP],
+    sizing: [[StreetSizing; 3]; multiway::NP],
+    max_raises: Option<u8>,
+    allin_threshold: f64,
+    rake_pct: f64,
+    rake_cap: f64,
+    add_allin: bool,
+    icm: Option<crate::icm::postflop::PostflopIcm>,
+    side_gains: Option<crate::side_game::Gains>,
+    seven_deuce: Option<crate::seven_deuce::SevenDeucePrize>,
     accuracy: Accuracy,
     storage: Storage,
     algo: Algorithm,
@@ -175,22 +215,58 @@ struct Settings {
 }
 
 impl Settings {
+    fn new(options: UpiOptions) -> Self {
+        let defaults = TreeConfig::default();
+        Settings {
+            players: 2,
+            board: None,
+            pot: None,
+            stacks: None,
+            ranges: [None, None, None],
+            sizing: std::array::from_fn(|_| std::array::from_fn(|_| StreetSizing::default())),
+            max_raises: None,
+            allin_threshold: defaults.allin_threshold,
+            rake_pct: defaults.rake_pct,
+            rake_cap: defaults.rake_cap,
+            add_allin: defaults.add_allin,
+            icm: None,
+            side_gains: None,
+            seven_deuce: None,
+            accuracy: Accuracy::Percent(0.3),
+            storage: options.storage,
+            algo: options.algo,
+            use_isomorphism: options.use_isomorphism,
+        }
+    }
+
+    fn effective_max_raises(&self) -> u8 {
+        self.max_raises.unwrap_or(match self.players {
+            3 => 2,
+            _ => TreeConfig::default().max_raises,
+        })
+    }
+
     fn spot(&self) -> Result<SpotConfig, String> {
-        let (Some(board), Some(starting_pot), Some(effective_stack), [Some(oop), Some(ip)]) =
-            (&self.board, self.pot, self.stack, &self.ranges)
-        else {
+        let (Some(board), Some(starting_pot), Some(stacks), Some(oop), Some(ip)) = (
+            &self.board,
+            self.pot,
+            self.stacks,
+            &self.ranges[0],
+            &self.ranges[2],
+        ) else {
             let missing: Vec<&str> = [
                 ("set_board", self.board.is_none()),
                 ("set_pot", self.pot.is_none()),
-                ("set_eff_stack", self.stack.is_none()),
+                ("set_eff_stack", self.stacks.is_none()),
                 ("set_range OOP", self.ranges[0].is_none()),
-                ("set_range IP", self.ranges[1].is_none()),
+                ("set_range IP", self.ranges[2].is_none()),
             ]
             .into_iter()
             .filter_map(|(command, missing)| missing.then_some(command))
             .collect();
             return Err(format!("not set yet: {}", missing.join(", ")));
         };
+        let effective_stack = stacks.as_two()?;
         Ok(SpotConfig {
             board: cards_to_string(board),
             range_oop: oop.clone(),
@@ -198,47 +274,164 @@ impl Settings {
             tree: TreeConfig {
                 starting_pot,
                 effective_stack,
-                ..self.tree.clone()
+                rake_pct: self.rake_pct,
+                rake_cap: self.rake_cap,
+                oop: self.sizing[0].clone(),
+                ip: self.sizing[2].clone(),
+                allin_threshold: self.allin_threshold,
+                add_allin: self.add_allin,
+                max_raises: self.effective_max_raises(),
+                icm: self.icm.clone(),
+                side_gains: self.side_gains.clone(),
+                seven_deuce: self.seven_deuce,
+                // the shape of trees from before September 2026, not for new ones
+                carry_aggressor_through_checks: None,
+                single_action_rows: None,
             },
         })
     }
 
-    /// Take over what a loaded solve was built from.
-    fn adopt(&mut self, solver: &Solver) {
+    fn mw_spot(&self) -> Result<MwSpotConfig, String> {
+        let (Some(board), Some(starting_pot), Some(stacks), [Some(oop), Some(mid), Some(ip)]) =
+            (&self.board, self.pot, self.stacks, &self.ranges)
+        else {
+            let missing: Vec<&str> = [
+                ("set_board", self.board.is_none()),
+                ("set_pot", self.pot.is_none()),
+                ("set_eff_stack", self.stacks.is_none()),
+                ("set_range OOP", self.ranges[0].is_none()),
+                ("set_range MID", self.ranges[1].is_none()),
+                ("set_range IP", self.ranges[2].is_none()),
+            ]
+            .into_iter()
+            .filter_map(|(command, missing)| missing.then_some(command))
+            .collect();
+            return Err(format!("not set yet: {}", missing.join(", ")));
+        };
+        let sizing = std::array::from_fn(|p| {
+            std::array::from_fn(|s| StreetSizing {
+                bet: self.sizing[p][s].bet.clone(),
+                raise: self.sizing[p][s].raise.clone(),
+                donk: Vec::new(),
+            })
+        });
+        Ok(MwSpotConfig {
+            board: cards_to_string(board),
+            ranges: [oop.clone(), mid.clone(), ip.clone()],
+            tree: MwTreeConfig {
+                starting_pot,
+                stacks: stacks.as_three(),
+                rake_pct: self.rake_pct,
+                rake_cap: self.rake_cap,
+                sizing,
+                allin_threshold: self.allin_threshold,
+                add_allin: self.add_allin,
+                max_raises: self.effective_max_raises(),
+                icm: self.icm.clone(),
+                side_gains: self.side_gains.clone(),
+                old_unequal_stacks: None,
+                old_chip_limit: None,
+            },
+            seats: None,
+        })
+    }
+
+    /// Take over what a loaded two-player solve was built from.
+    fn adopt_hu(&mut self, solver: &Solver) {
         let config = &solver.spot.config;
         // the app's text box may have put line breaks into a range
         let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.players = 2;
         self.board = Some(solver.spot.board.clone());
         self.pot = Some(config.tree.starting_pot);
-        self.stack = Some(config.tree.effective_stack);
-        self.ranges = [&config.range_oop, &config.range_ip].map(|r| Some(one_line(r)));
-        self.tree = config.tree.clone();
-        // the shape of trees from before September 2026, not for new ones
-        self.tree.carry_aggressor_through_checks = None;
-        self.tree.single_action_rows = None;
+        self.stacks = Some(Stacks::Uniform(config.tree.effective_stack));
+        self.ranges = [
+            Some(one_line(&config.range_oop)),
+            None,
+            Some(one_line(&config.range_ip)),
+        ];
+        self.sizing = [
+            config.tree.oop.clone(),
+            std::array::from_fn(|_| StreetSizing::default()),
+            config.tree.ip.clone(),
+        ];
+        self.max_raises = Some(config.tree.max_raises);
+        self.allin_threshold = config.tree.allin_threshold;
+        self.rake_pct = config.tree.rake_pct;
+        self.rake_cap = config.tree.rake_cap;
+        self.add_allin = config.tree.add_allin;
+        self.icm = config.tree.icm.clone();
+        self.side_gains = config.tree.side_gains.clone();
+        self.seven_deuce = config.tree.seven_deuce;
+        self.algo = solver.algo;
+    }
+
+    /// Take over what a loaded three-player solve was built from.
+    fn adopt_mw(&mut self, solver: &MwSolver) {
+        let config = &solver.spot.config;
+        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let s = config.tree.stacks;
+        self.players = 3;
+        self.board = Some(solver.spot.board.clone());
+        self.pot = Some(config.tree.starting_pot);
+        self.stacks = Some(if s[0] == s[1] && s[1] == s[2] {
+            Stacks::Uniform(s[0])
+        } else {
+            Stacks::Each(s)
+        });
+        self.ranges = std::array::from_fn(|p| Some(one_line(&config.ranges[p])));
+        self.sizing = config.tree.sizing.clone();
+        self.max_raises = Some(config.tree.max_raises);
+        self.allin_threshold = config.tree.allin_threshold;
+        self.rake_pct = config.tree.rake_pct;
+        self.rake_cap = config.tree.rake_cap;
+        self.add_allin = config.tree.add_allin;
+        self.icm = config.tree.icm.clone();
+        self.side_gains = config.tree.side_gains.clone();
+        self.seven_deuce = None;
         self.algo = solver.algo;
     }
 
     /// The settings as the commands that make them.
     fn commands(&self) -> Vec<String> {
-        let mut out = Vec::new();
+        // said for two players as well: the session it goes to may be set to three
+        let mut out = vec![format!("set_players {}", self.players)];
         if let Some(board) = &self.board {
             out.push(format!("set_board {}", cards_to_string(board)));
         }
         if let Some(pot) = self.pot {
             out.push(format!("set_pot {pot}"));
         }
-        if let Some(stack) = self.stack {
-            out.push(format!("set_eff_stack {stack}"));
-        }
-        for (who, range) in PLAYERS.iter().zip(&self.ranges) {
-            if let Some(range) = range {
-                out.push(format!("set_range {who} {range}"));
+        if let Some(stacks) = self.stacks {
+            match stacks {
+                Stacks::Uniform(stack) => out.push(format!("set_eff_stack {stack}")),
+                Stacks::Each([a, b, c]) if a == b && b == c => {
+                    out.push(format!("set_eff_stack {a}"));
+                }
+                Stacks::Each([a, b, c]) => {
+                    if self.players == 3 {
+                        out.push(format!("set_eff_stack {a} {b} {c}"));
+                    }
+                }
             }
         }
-        for (p, streets) in [&self.tree.oop, &self.tree.ip].into_iter().enumerate() {
+        let slots: &[usize] = match self.players {
+            3 => &[0, 1, 2],
+            _ => &[0, 2],
+        };
+        for &slot in slots {
+            if let Some(range) = &self.ranges[slot] {
+                out.push(format!("set_range {} {range}", PLAYERS_3[slot]));
+            }
+        }
+        for &slot in slots {
+            let streets = &self.sizing[slot];
             for (s, sizing) in streets.iter().enumerate() {
-                let donk: &[BetSize] = if can_donk(p, s) { &sizing.donk } else { &[] };
+                let donk: &[BetSize] = if self.players == 2 && can_donk(slot, s) {
+                    &sizing.donk
+                } else {
+                    &[]
+                };
                 for (kind, sizes) in [
                     ("bet", &sizing.bet[..]),
                     ("raise", &sizing.raise),
@@ -248,7 +441,7 @@ impl Settings {
                         let sizes: Vec<String> = sizes.iter().map(size_text).collect();
                         out.push(format!(
                             "set_bet_sizes {} {} {kind} {}",
-                            PLAYERS[p],
+                            PLAYERS_3[slot],
                             STREETS[s],
                             sizes.join(" ")
                         ));
@@ -256,12 +449,9 @@ impl Settings {
                 }
             }
         }
-        out.push(format!("set_max_raises {}", self.tree.max_raises));
-        out.push(format!("set_allin_threshold {}", self.tree.allin_threshold));
-        out.push(format!(
-            "set_rake {} {}",
-            self.tree.rake_pct, self.tree.rake_cap
-        ));
+        out.push(format!("set_max_raises {}", self.effective_max_raises()));
+        out.push(format!("set_allin_threshold {}", self.allin_threshold));
+        out.push(format!("set_rake {} {}", self.rake_pct, self.rake_cap));
         out.push(match self.accuracy {
             Accuracy::Percent(x) => format!("set_accuracy {x}%"),
             Accuracy::Chips(x) => format!("set_accuracy {x} chips"),
@@ -298,19 +488,6 @@ const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
 /// queued kernels do not run past the deadline.
 const TIGHT_DEADLINE: Duration = Duration::from_millis(250);
 
-/// Smallest walked strategy-entry count per iteration for auto GPU selection.
-/// Below ~500k walked entries (~2 MB compressed), cold CUDA setup and kernel
-/// launch overhead make the CPU finish sooner (measured on RTX 5060 vs CPU:
-/// river 4.8 ms CPU vs 25.6 ms warm / 216 ms cold GPU; ~800k-entry turn
-/// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
-#[cfg_attr(not(feature = "card"), allow(dead_code))]
-const GPU_MIN_ROUND_WORK: u64 = 500_000;
-
-/// Smallest expected total walked entries for a solve to pay GPU upload/sync
-/// setup cost in auto mode.
-#[cfg_attr(not(feature = "card"), allow(dead_code))]
-const GPU_MIN_TOTAL_WORK: u64 = 20_000_000;
-
 /// Shortest time limit worth initializing the GPU for in auto mode.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 const GPU_MIN_TIME: Duration = Duration::from_millis(250);
@@ -338,78 +515,92 @@ fn gpu_mode() -> GpuMode {
     gpu_mode_from(std::env::var("SOLVER_GPU").ok().as_deref())
 }
 
-/// Strategy entries visited in one iteration, discounting suit-twin runouts
-/// skipped by isomorphism.
+/// Strategy entries visited in one round: `total`, less the runouts that suit
+/// symmetry leaves out. `board` are the cards of the spot, `suit_perms` its
+/// symmetries.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
-fn work_per_round(solver: &Solver) -> u64 {
-    let spot = &solver.spot;
-    let total = spot.tree.data_size[0] + spot.tree.data_size[1];
-    if !solver.use_isomorphism || spot.suit_perms.len() < 2 || spot.tree.root_street >= 2 {
-        return total;
-    }
-    let board_mask = spot.board_mask;
+fn work_per_round(total: u64, board: &[Card], suit_perms: &[[u8; 4]]) -> u64 {
+    // a runout stands for its kind if no swap that keeps the cards before it
+    // makes it a lower card
+    let solved = |dealt: &[Card], card: Card| {
+        (suit_perms.iter())
+            .filter(|swap| dealt.iter().all(|&c| permute_card(c, swap) == c))
+            .all(|swap| permute_card(card, swap) >= card)
+    };
     let cards: Vec<Card> = (0..NUM_CARDS as Card)
-        .filter(|&c| board_mask & (1u64 << c) == 0)
+        .filter(|c| !board.contains(c))
         .collect();
-    let is_canon = |dealt: &Dealt, card: Card| {
-        spot.perms_fixing(dealt)
-            .into_iter()
-            .all(|k| permute_card(card, &spot.suit_perms[k]) >= card)
+    let next = |dealt: &[Card]| {
+        let left = cards.iter().filter(|&&c| !dealt.contains(&c));
+        left.filter(|&&c| solved(dealt, c)).count() as u64
     };
-    let root = Dealt::default();
-    let (walked, all) = match spot.tree.root_street {
-        1 => {
-            let walked = cards.iter().filter(|&&r| is_canon(&root, r)).count() as u64;
-            (walked, cards.len() as u64)
+    let n = cards.len() as u64;
+    let (walked, all) = match board.len() {
+        3 => {
+            let turns = cards.iter().filter(|&&t| solved(&[], t));
+            (turns.map(|&t| next(&[t])).sum(), n * (n - 1))
         }
-        _ => {
-            let mut walked = 0u64;
-            for &t in cards.iter().filter(|&&t| is_canon(&root, t)) {
-                let after = root.push(t);
-                walked += cards
-                    .iter()
-                    .filter(|&&r| r != t && is_canon(&after, r))
-                    .count() as u64;
-            }
-            (walked, (cards.len() * (cards.len() - 1)) as u64)
-        }
+        4 => (next(&[]), n),
+        _ => (1, 1),
     };
-    if all == 0 {
-        total
-    } else {
-        (total as u128 * walked as u128 / all as u128) as u64
-    }
+    (total as u128 * walked as u128 / all as u128) as u64
 }
+
+/// The least work that pays for the graphics card in auto mode, in strategy
+/// entries: a round and the whole solve.
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
+struct CardPays {
+    round: u64,
+    solve: u64,
+}
+
+/// Below ~500k walked entries (~2 MB compressed), cold CUDA setup and kernel
+/// launch overhead make the CPU finish sooner (measured on RTX 5060 vs CPU:
+/// river 4.8 ms CPU vs 25.6 ms warm / 216 ms cold GPU; ~800k-entry turn
+/// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
+const CARD_PAYS_2: CardPays = CardPays {
+    round: 500_000,
+    solve: 20_000_000,
+};
+
+/// Three players' showdowns take more work a hand, so the card pays off on
+/// smaller trees, and with few hands too: over a flop a Tesla T4 took 0.6 of the
+/// time of 8 threads with 20 hands each, 0.4 with 50 and 0.3 with 200.
+#[cfg_attr(not(feature = "card"), allow(dead_code))]
+const CARD_PAYS_3: CardPays = CardPays {
+    round: 100_000,
+    solve: 2_000_000,
+};
 
 /// Whether the graphics card is expected to beat the processor on this solve.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
-fn worth_gpu(solver: &Solver, goal: &Goal) -> bool {
-    if goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
+fn worth_gpu<S: HostSolver>(solver: &S, goal: &Goal) -> bool {
+    let least = S::CARD_PAYS;
+    // symmetry only takes work away: a small spot needs no counting of it
+    let small = solver.entries() < least.round;
+    if small || goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
         return false;
     }
-    // Isomorphism only reduces walked entries, so an O(1) total check skips
-    // small spots with zero allocations.
-    let total = solver.spot.tree.data_size[0] + solver.spot.tree.data_size[1];
-    if total < GPU_MIN_ROUND_WORK {
-        return false;
-    }
-    let work = work_per_round(solver);
-    if work < GPU_MIN_ROUND_WORK {
-        return false;
-    }
-    let expected_rounds = goal.rounds.map_or(100u64, u64::from);
-    work.saturating_mul(expected_rounds) >= GPU_MIN_TOTAL_WORK
+    let work = solver.work_per_round();
+    let rounds = goal.rounds.map_or(100, u64::from);
+    work >= least.round && work.saturating_mul(rounds) >= least.solve
 }
 
 #[cfg(feature = "card")]
-fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
-    let manual = std::env::var("SOLVER_GPU_BUDGET_MB")
+fn manual_gpu_budget_bytes() -> Option<u64> {
+    std::env::var("SOLVER_GPU_BUDGET_MB")
         .ok()
         .or_else(|| std::env::var("SOLVER_GPU_MEM_MB").ok())
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&mb| mb > 0)
-        .and_then(|mb| mb.checked_mul(1_000_000));
-    manual.unwrap_or_else(|| free_mb.saturating_sub(1024).min(total_mb * 88 / 100) * 1_000_000)
+        .and_then(|mb| mb.checked_mul(1_000_000))
+}
+
+#[cfg(feature = "card")]
+fn gpu_budget_bytes(free_mb: u64, total_mb: u64) -> u64 {
+    manual_gpu_budget_bytes()
+        .unwrap_or_else(|| free_mb.saturating_sub(1024).min(total_mb * 88 / 100) * 1_000_000)
 }
 
 /// Result of attempting to offload a solve to the graphics card.
@@ -423,19 +614,111 @@ enum Offload {
     Fallback,
 }
 
+/// What a solve needs of the solver, for two players or three.
+trait HostSolver: Sized {
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
+    const CARD_PAYS: CardPays;
+    fn iteration(&self) -> u32;
+    fn iterate(&mut self);
+    /// How much a player can win on average by playing perfectly, in chips.
+    fn gap(&self) -> f64;
+    /// After a change of locks the averages answer the game before it
+    /// (`warm.rs`): start them anew.
+    fn follow_locks(&mut self);
+    /// Strategy entries of the whole tree.
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
+    fn entries(&self) -> u64;
+    /// Those visited in one round.
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
+    fn work_per_round(&self) -> u64;
+    /// Solve on the graphics card.
+    #[cfg(feature = "card")]
+    #[allow(clippy::too_many_arguments)]
+    fn solve_on_card(
+        &mut self,
+        gap: &mut Option<f64>,
+        goal: &Goal,
+        pot: f64,
+        last: u32,
+        deadline: &Cell<Option<Instant>>,
+        checks: &mut CheckPlan,
+        asked: &impl Fn() -> bool,
+        stopped: &impl Fn() -> bool,
+    ) -> Offload;
+}
+
+/// The mean of what each player could win.
+fn mean_gap(gaps: [f64; multiway::NP]) -> f64 {
+    gaps.iter().sum::<f64>() / multiway::NP as f64
+}
+
+macro_rules! host_solver {
+    ($solver:ty, $pays:expr, $gap:expr, $card:path) => {
+        impl HostSolver for $solver {
+            const CARD_PAYS: CardPays = $pays;
+            fn iteration(&self) -> u32 {
+                self.iteration
+            }
+            fn iterate(&mut self) {
+                <$solver>::iterate(self);
+            }
+            fn gap(&self) -> f64 {
+                let gap: fn(&$solver) -> f64 = $gap;
+                gap(self)
+            }
+            fn follow_locks(&mut self) {
+                if self.locks_moved() {
+                    self.restart_after_locks(self.iteration);
+                }
+            }
+            fn entries(&self) -> u64 {
+                self.spot.tree.data_size.iter().sum()
+            }
+            fn work_per_round(&self) -> u64 {
+                let swaps: &[_] = match self.use_isomorphism {
+                    true => &self.spot.suit_perms,
+                    false => &[],
+                };
+                work_per_round(self.entries(), &self.spot.board, swaps)
+            }
+            #[cfg(feature = "card")]
+            fn solve_on_card(
+                &mut self,
+                gap: &mut Option<f64>,
+                goal: &Goal,
+                pot: f64,
+                last: u32,
+                deadline: &Cell<Option<Instant>>,
+                checks: &mut CheckPlan,
+                asked: &impl Fn() -> bool,
+                stopped: &impl Fn() -> bool,
+            ) -> Offload {
+                $card(self, gap, goal, pot, last, deadline, checks, asked, stopped)
+            }
+        }
+    };
+}
+host_solver!(Solver, CARD_PAYS_2, |s| s.exploitability(), try_gpu_hu);
+host_solver!(
+    MwSolver,
+    CARD_PAYS_3,
+    |s| mean_gap(s.exploitability().1),
+    try_gpu_mw
+);
+
 /// Minimal interface of a GPU solve loop, factored so failure recovery is
 /// testable without a card.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
-trait OffloadDevice {
+trait OffloadDevice<S> {
     fn iteration(&self) -> u32;
     fn iterate(&mut self) -> Result<(), String>;
-    fn exploitability(&mut self, solver: &Solver) -> Result<f64, String>;
+    fn exploitability(&mut self, solver: &S) -> Result<f64, String>;
     fn synchronize(&self) -> Result<(), String>;
-    fn sync_to_cpu(&mut self, solver: &mut Solver) -> Result<(), String>;
+    fn sync_to_cpu(&mut self, solver: &mut S) -> Result<(), String>;
 }
 
 #[cfg(feature = "card")]
-impl OffloadDevice for crate::gpu::GpuSolver {
+impl OffloadDevice<Solver> for crate::gpu::GpuSolver {
     fn iteration(&self) -> u32 {
         self.iteration
     }
@@ -453,13 +736,34 @@ impl OffloadDevice for crate::gpu::GpuSolver {
     }
 }
 
+#[cfg(feature = "card")]
+impl OffloadDevice<MwSolver> for crate::multiway::gpu::MwGpuSolver {
+    fn iteration(&self) -> u32 {
+        self.iteration
+    }
+    fn iterate(&mut self) -> Result<(), String> {
+        crate::multiway::gpu::MwGpuSolver::iterate(self)
+    }
+    fn exploitability(&mut self, _solver: &MwSolver) -> Result<f64, String> {
+        Ok(mean_gap(
+            crate::multiway::gpu::MwGpuSolver::exploitability(self)?.1,
+        ))
+    }
+    fn synchronize(&self) -> Result<(), String> {
+        crate::multiway::gpu::MwGpuSolver::synchronize(self)
+    }
+    fn sync_to_cpu(&mut self, solver: &mut MwSolver) -> Result<(), String> {
+        crate::multiway::gpu::MwGpuSolver::sync_to_cpu(self, solver)
+    }
+}
+
 /// Drive an offloaded solve loop until `last`, `goal.percent`, `deadline` or
 /// `stop`, periodically copying a full coherent checkpoint back to `solver`.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
-fn run_offload(
-    device: &mut impl OffloadDevice,
-    solver: &mut Solver,
+fn run_offload<S: HostSolver>(
+    device: &mut impl OffloadDevice<S>,
+    solver: &mut S,
     gap: &mut Option<f64>,
     pot: f64,
     goal: &Goal,
@@ -522,9 +826,9 @@ fn run_offload(
 /// is measured on what it holds.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
-fn run_offload_or_fallback(
-    device: &mut impl OffloadDevice,
-    solver: &mut Solver,
+fn run_offload_or_fallback<S: HostSolver>(
+    device: &mut impl OffloadDevice<S>,
+    solver: &mut S,
     gap: &mut Option<f64>,
     pot: f64,
     goal: &Goal,
@@ -541,142 +845,93 @@ fn run_offload_or_fallback(
     };
     eprintln!("  the graphics card failed, going on with the processor: {why}");
     *gap = None;
-    *checks = CheckPlan::postflop(solver.iteration, goal.percent);
+    *checks = CheckPlan::postflop(solver.iteration(), goal.percent);
     Offload::Fallback
+}
+
+/// Two- or three-player solver inside the session.
+enum Engine {
+    Hu(Solver),
+    Mw(MwSolver),
+}
+
+/// The same for a solver of two players and of three.
+macro_rules! either {
+    ($engine:expr, $solver:ident => $what:expr) => {
+        match $engine {
+            Engine::Hu($solver) => $what,
+            Engine::Mw($solver) => $what,
+        }
+    };
+}
+
+impl Engine {
+    fn num_players(&self) -> usize {
+        match self {
+            Engine::Hu(_) => 2,
+            Engine::Mw(_) => multiway::NP,
+        }
+    }
+
+    fn pot(&self) -> f64 {
+        either!(self, s => s.spot.tree.config.starting_pot)
+    }
+
+    fn iteration(&self) -> u32 {
+        either!(self, s => s.iteration)
+    }
+
+    fn arena_bytes(&self) -> u64 {
+        either!(self, s => s.arena_bytes())
+    }
+
+    fn nodes_len(&self) -> usize {
+        either!(self, s => s.spot.tree.nodes.len())
+    }
+
+    fn locks_len(&self) -> usize {
+        either!(self, s => s.locks.len())
+    }
+
+    fn board(&self) -> &[Card] {
+        either!(self, s => &s.spot.board)
+    }
+
+    fn use_isomorphism(&self) -> bool {
+        either!(self, s => s.use_isomorphism)
+    }
+
+    fn ensure_symmetric(&mut self) {
+        either!(self, s => s.ensure_symmetric())
+    }
+
+    fn exploitability(&self) -> f64 {
+        either!(self, s => s.gap())
+    }
 }
 
 /// The tree in hand.
 struct Game {
-    solver: Solver,
+    engine: Engine,
     /// Its exploitability in chips, if measured since the play last changed.
     gap: Option<f64>,
 }
 
 impl Game {
     fn pot(&self) -> f64 {
-        self.solver.spot.tree.config.starting_pot
+        self.engine.pot()
     }
 
     fn solve(&mut self, goal: &Goal, stop: &AtomicBool) {
         let pot = self.pot();
-        if self.solver.locks_moved() {
-            // the averages answer the game before the lock (`warm.rs`)
-            self.solver.restart_after_locks(self.solver.iteration);
-        }
-        let deadline = Cell::new(goal.time.and_then(|t| Instant::now().checked_add(t)));
-        let last = (goal.rounds).map_or(u32::MAX, |n| self.solver.iteration.saturating_add(n));
-        let mut checks = CheckPlan::postflop(self.solver.iteration, goal.percent);
-        let asked = || stop.load(Ordering::Relaxed);
-        let stopped = || asked() || deadline.get().is_some_and(|end| Instant::now() >= end);
-        if self.solver.iteration >= last || stopped() {
-            return;
-        }
-        #[cfg(feature = "card")]
-        if self.try_gpu(goal, pot, last, &deadline, &mut checks, &asked, &stopped) == Offload::Done
-        {
-            return;
-        }
-        self.solve_cpu(goal, pot, last, &mut checks, &stopped);
-    }
-
-    /// `asked`: `stop` was called; `stopped`: that, or the time is up.
-    #[cfg(feature = "card")]
-    #[allow(clippy::too_many_arguments)]
-    fn try_gpu(
-        &mut self,
-        goal: &Goal,
-        pot: f64,
-        last: u32,
-        deadline: &Cell<Option<Instant>>,
-        checks: &mut CheckPlan,
-        asked: &impl Fn() -> bool,
-        stopped: &impl Fn() -> bool,
-    ) -> Offload {
-        if self.solver.algo == Algorithm::PcfrPlus {
-            return Offload::Fallback;
-        }
-        match gpu_mode() {
-            GpuMode::Off => return Offload::Fallback,
-            GpuMode::Auto if !worth_gpu(&self.solver, goal) => return Offload::Fallback,
-            GpuMode::Auto | GpuMode::Force => {}
-        }
-        // Check for a usable card before waiting on another process's turn.
-        if crate::gpu::vram_info_mb().is_none() {
-            return Offload::Fallback;
-        }
-        // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
-        let waiting = Instant::now();
-        let Some(_turn) = crate::gpu_turn::take_until(asked) else {
-            return Offload::Done;
-        };
-        // (an AMD card shows first that it computes what the processor does)
-        let refused = crate::device::refused();
-        // a time limit is for solving: a solve that waited longer than that for
-        // the card would answer without a single round
-        deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
-        if let Some(why) = refused {
-            eprintln!("  solving on the processor, not the graphics card: {why}");
-            return Offload::Fallback;
-        }
-        if stopped() {
-            return Offload::Done;
-        }
-        let Some((free_mb, total_mb)) = crate::gpu::vram_info_mb() else {
-            return Offload::Fallback;
-        };
-        let budget = gpu_budget_bytes(free_mb, total_mb);
-        let mut gpu = match crate::gpu::GpuSolver::new_auto(&self.solver, budget) {
-            Ok(gpu) => gpu,
-            Err(why) => {
-                eprintln!("  solving on the processor, not the graphics card: {why}");
-                return Offload::Fallback;
-            }
-        };
-        if stopped() {
-            return Offload::Done;
-        }
-        run_offload_or_fallback(
-            &mut gpu,
-            &mut self.solver,
-            &mut self.gap,
-            pot,
-            goal,
-            last,
-            deadline.get(),
-            checks,
-            stopped,
-        )
-    }
-
-    fn solve_cpu(
-        &mut self,
-        goal: &Goal,
-        pot: f64,
-        last: u32,
-        checks: &mut CheckPlan,
-        stopped: &impl Fn() -> bool,
-    ) {
-        let solver = &mut self.solver;
-        while solver.iteration < last && !stopped() {
-            solver.iterate();
-            self.gap = None;
-            if goal.percent > 0.0 && checks.due(solver.iteration) {
-                let gap = solver.exploitability();
-                self.gap = Some(gap);
-                let percent = gap / pot * 100.0;
-                if percent <= goal.percent {
-                    break;
-                }
-                checks.measured(solver.iteration, percent);
-            }
-        }
+        either!(&mut self.engine, s => solve(s, &mut self.gap, goal, pot, stop))
     }
 
     /// How far the solve is.
     fn progress(&mut self) -> Vec<String> {
-        let gap = *(self.gap).get_or_insert_with(|| self.solver.exploitability());
+        let gap = *(self.gap).get_or_insert_with(|| self.engine.exploitability());
         vec![
-            format!("iteration: {}", self.solver.iteration),
+            format!("iteration: {}", self.engine.iteration()),
             format!("exploit_chips: {gap}"),
             format!("exploit_pct: {}", gap / self.pot() * 100.0),
         ]
@@ -684,9 +939,206 @@ impl Game {
 
     fn size(&self) -> Vec<String> {
         vec![
-            format!("nodes: {}", self.solver.spot.tree.nodes.len()),
-            format!("arena_mb: {:.3}", self.solver.arena_bytes() as f64 / 1e6),
+            format!("nodes: {}", self.engine.nodes_len()),
+            format!("arena_mb: {:.3}", self.engine.arena_bytes() as f64 / 1e6),
         ]
+    }
+}
+
+fn solve<S: HostSolver>(
+    solver: &mut S,
+    gap: &mut Option<f64>,
+    goal: &Goal,
+    pot: f64,
+    stop: &AtomicBool,
+) {
+    solver.follow_locks();
+    let deadline = Cell::new(goal.time.and_then(|t| Instant::now().checked_add(t)));
+    let last = (goal.rounds).map_or(u32::MAX, |n| solver.iteration().saturating_add(n));
+    let mut checks = CheckPlan::postflop(solver.iteration(), goal.percent);
+    let asked = || stop.load(Ordering::Relaxed);
+    let stopped = || asked() || deadline.get().is_some_and(|end| Instant::now() >= end);
+    if solver.iteration() >= last || stopped() {
+        return;
+    }
+    #[cfg(feature = "card")]
+    if solver.solve_on_card(
+        gap,
+        goal,
+        pot,
+        last,
+        &deadline,
+        &mut checks,
+        &asked,
+        &stopped,
+    ) == Offload::Done
+    {
+        return;
+    }
+    solve_cpu(solver, gap, goal, pot, last, &mut checks, &stopped);
+}
+
+/// `asked`: `stop` was called; `stopped`: that, or the time is up.
+#[cfg(feature = "card")]
+#[allow(clippy::too_many_arguments)]
+fn try_gpu_hu(
+    solver: &mut Solver,
+    gap: &mut Option<f64>,
+    goal: &Goal,
+    pot: f64,
+    last: u32,
+    deadline: &Cell<Option<Instant>>,
+    checks: &mut CheckPlan,
+    asked: &impl Fn() -> bool,
+    stopped: &impl Fn() -> bool,
+) -> Offload {
+    if solver.algo == Algorithm::PcfrPlus {
+        return Offload::Fallback;
+    }
+    match gpu_mode() {
+        GpuMode::Off => return Offload::Fallback,
+        GpuMode::Auto if !worth_gpu(solver, goal) => return Offload::Fallback,
+        GpuMode::Auto | GpuMode::Force => {}
+    }
+    // Check for a usable card before waiting on another process's turn.
+    if crate::gpu::vram_info_mb().is_none() {
+        return Offload::Fallback;
+    }
+    // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
+    let waiting = Instant::now();
+    let Some(_turn) = crate::gpu_turn::take_until(asked) else {
+        return Offload::Done;
+    };
+    // (an AMD card shows first that it computes what the processor does)
+    let refused = crate::device::refused();
+    // a time limit is for solving: a solve that waited longer than that for
+    // the card would answer without a single round
+    deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
+    if let Some(why) = refused {
+        eprintln!("  solving on the processor, not the graphics card: {why}");
+        return Offload::Fallback;
+    }
+    if stopped() {
+        return Offload::Done;
+    }
+    let Some((free_mb, total_mb)) = crate::gpu::vram_info_mb() else {
+        return Offload::Fallback;
+    };
+    let budget = gpu_budget_bytes(free_mb, total_mb);
+    let mut gpu = match crate::gpu::GpuSolver::new_auto(solver, budget) {
+        Ok(gpu) => gpu,
+        Err(why) => {
+            eprintln!("  solving on the processor, not the graphics card: {why}");
+            return Offload::Fallback;
+        }
+    };
+    if stopped() {
+        return Offload::Done;
+    }
+    run_offload_or_fallback(
+        &mut gpu,
+        solver,
+        gap,
+        pot,
+        goal,
+        last,
+        deadline.get(),
+        checks,
+        stopped,
+    )
+}
+
+#[cfg(feature = "card")]
+#[allow(clippy::too_many_arguments)]
+fn try_gpu_mw(
+    solver: &mut MwSolver,
+    gap: &mut Option<f64>,
+    goal: &Goal,
+    pot: f64,
+    last: u32,
+    deadline: &Cell<Option<Instant>>,
+    checks: &mut CheckPlan,
+    asked: &impl Fn() -> bool,
+    stopped: &impl Fn() -> bool,
+) -> Offload {
+    match gpu_mode() {
+        GpuMode::Off => return Offload::Fallback,
+        GpuMode::Auto if !worth_gpu(solver, goal) => return Offload::Fallback,
+        GpuMode::Auto | GpuMode::Force => {}
+    }
+    if crate::gpu::vram_info_mb().is_none() {
+        return Offload::Fallback;
+    }
+    let waiting = Instant::now();
+    let Some(_turn) = crate::gpu_turn::take_until(asked) else {
+        return Offload::Done;
+    };
+    // Verify the three-player AMD kernels before advancing the solve deadline,
+    // so first-run card verification never consumes a `go <n> seconds` budget.
+    let refused = crate::device::refused_three();
+    deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
+    if let Some(why) = refused {
+        eprintln!("  solving on the processor, not the graphics card: {why}");
+        return Offload::Fallback;
+    }
+    if stopped() {
+        return Offload::Done;
+    }
+    let opts = crate::multiway::gpu::MwGpuOptions {
+        storage: Some(solver.storage),
+        // Leave `budget_bytes: None` when no manual env override is set so
+        // `MwGpuSolver` preserves `left_by_others` headroom on Windows AMD.
+        budget_bytes: manual_gpu_budget_bytes(),
+        no_isomorphism: !solver.use_isomorphism,
+        // as in the app: a tree the card has no room for otherwise
+        small: crate::multiway::gpu::SmallNumbers::ToFit,
+        ..Default::default()
+    };
+    let mut gpu = match crate::multiway::gpu::MwGpuSolver::from_solver_with(solver, &opts) {
+        Ok(gpu) => gpu,
+        Err(why) => {
+            eprintln!("  solving on the processor, not the graphics card: {why}");
+            return Offload::Fallback;
+        }
+    };
+    if stopped() {
+        return Offload::Done;
+    }
+    run_offload_or_fallback(
+        &mut gpu,
+        solver,
+        gap,
+        pot,
+        goal,
+        last,
+        deadline.get(),
+        checks,
+        stopped,
+    )
+}
+
+fn solve_cpu<S: HostSolver>(
+    solver: &mut S,
+    gap: &mut Option<f64>,
+    goal: &Goal,
+    pot: f64,
+    last: u32,
+    checks: &mut CheckPlan,
+    stopped: &impl Fn() -> bool,
+) {
+    while solver.iteration() < last && !stopped() {
+        solver.iterate();
+        *gap = None;
+        let round = solver.iteration();
+        if goal.percent > 0.0 && checks.due(round) {
+            let e = solver.gap();
+            *gap = Some(e);
+            let percent = e / pot * 100.0;
+            if percent <= goal.percent {
+                break;
+            }
+            checks.measured(round, percent);
+        }
     }
 }
 
@@ -715,17 +1167,7 @@ pub struct UpiSession {
 impl UpiSession {
     pub fn new(options: UpiOptions) -> UpiSession {
         UpiSession {
-            settings: Settings {
-                board: None,
-                pot: None,
-                stack: None,
-                ranges: [None, None],
-                tree: TreeConfig::default(),
-                accuracy: Accuracy::Percent(0.3),
-                storage: options.storage,
-                algo: options.algo,
-                use_isomorphism: options.use_isomorphism,
-            },
+            settings: Settings::new(options),
             game: None,
             run: None,
             lost: None,
@@ -820,28 +1262,43 @@ impl UpiSession {
             (None, None) => format!("# {}", self.lost.as_deref().unwrap_or("no tree")),
             (None, Some(game)) => format!(
                 "# tree: {}, {}, iteration: {}, locks: {}",
-                cards_to_string(&game.solver.spot.board),
+                cards_to_string(game.engine.board()),
                 game.size().join(", "),
-                game.solver.iteration,
-                game.solver.locks.len()
+                game.engine.iteration(),
+                game.engine.locks_len()
             ),
         });
-        let tree = &self.settings.tree;
         for (there, what) in [
-            (tree.icm.is_some(), "tournament prizes"),
-            (tree.side_gains.is_some(), "a side game"),
-            (tree.seven_deuce.is_some(), "the seven-deuce prize"),
-            (tree.add_allin, "all-in beside every bet and raise"),
+            (self.settings.icm.is_some(), "tournament prizes"),
+            (self.settings.side_gains.is_some(), "a side game"),
+            (
+                self.settings.players == 2 && self.settings.seven_deuce.is_some(),
+                "the seven-deuce prize",
+            ),
+            (self.settings.add_allin, "all-in beside every bet and raise"),
         ] {
             if there {
                 out.push(format!("# from the loaded save: {what}"));
             }
         }
+        let old_tree = self.game.as_ref().is_some_and(|game| match &game.engine {
+            Engine::Hu(s) => {
+                let tree = &s.spot.config.tree;
+                [tree.carry_aggressor_through_checks, tree.single_action_rows].contains(&Some(true))
+            }
+            Engine::Mw(s) => {
+                let tree = &s.spot.config.tree;
+                [tree.old_unequal_stacks, tree.old_chip_limit].contains(&Some(true))
+            }
+        });
+        if old_tree {
+            out.push("# from an older version: build_tree may make another tree".to_string());
+        }
         let iso_off = !self.settings.use_isomorphism
             || self
                 .game
                 .as_ref()
-                .is_some_and(|g| !g.solver.use_isomorphism);
+                .is_some_and(|g| !g.engine.use_isomorphism());
         if iso_off {
             out.push("# suit isomorphism: off".to_string());
         }
@@ -860,6 +1317,23 @@ impl UpiSession {
 
     // -- the spot ----------------------------------------------------------
 
+    fn set_players(&mut self, args: &str) -> Reply {
+        let n = match args.trim() {
+            "2" => 2,
+            "3" => 3,
+            _ => return Err(Wrong::Usage),
+        };
+        if self.settings.players != n {
+            self.settings.players = n;
+            // Save-only rules (payouts, side games, 7-2) are shaped for one
+            // player count and do not transfer across 2 <-> 3 switches.
+            self.settings.icm = None;
+            self.settings.side_gains = None;
+            self.settings.seven_deuce = None;
+        }
+        Ok(vec![])
+    }
+
     fn set_board(&mut self, args: &str) -> Reply {
         let cards = parse_cards(unquoted(args))?;
         if !(3..=5).contains(&cards.len()) {
@@ -872,9 +1346,11 @@ impl UpiSession {
     /// A tree starts with nobody facing a bet: what the players have put in is
     /// pot like the dead money, also when one put in more. The reply says so.
     fn set_pot(&mut self, args: &str) -> Reply {
-        let pot = match chips(args)?[..] {
-            [pot] => pot,
-            [oop, ip, dead] => round(oop + ip + dead),
+        let pot = match (self.settings.players, &chips(args)?[..]) {
+            (_, [pot]) => *pot,
+            (2, [oop, ip, dead]) => round(oop + ip + dead),
+            (3, [oop, mid, ip, dead]) => round(oop + mid + ip + dead),
+            (3, _) => return Err("usage: set_pot <pot> | <oop> <mid> <ip> <dead>".into()),
             _ => return Err(Wrong::Usage),
         };
         self.settings.pot = Some(above_zero(pot, "the pot")?);
@@ -882,17 +1358,32 @@ impl UpiSession {
     }
 
     fn set_eff_stack(&mut self, args: &str) -> Reply {
-        let [stack] = chips(args)?[..] else {
-            return Err(Wrong::Usage);
+        let vals = chips(args)?;
+        let stacks = match (self.settings.players, &vals[..]) {
+            (_, [stack]) => Stacks::Uniform(above_zero(*stack, "the stack")?),
+            (3, [a, b, c]) => Stacks::Each([
+                above_zero(*a, "OOP's stack")?,
+                above_zero(*b, "MID's stack")?,
+                above_zero(*c, "IP's stack")?,
+            ]),
+            (2, [_, _, _]) => {
+                return Err("three stacks require three players; call set_players 3 first".into())
+            }
+            (3, _) => return Err("usage: set_eff_stack <chips> | <oop> <mid> <ip>".into()),
+            _ => return Err(Wrong::Usage),
         };
-        self.settings.stack = Some(above_zero(stack, "the stack")?);
+        self.settings.stacks = Some(stacks);
         Ok(vec![])
     }
 
     fn set_range(&mut self, args: &str) -> Reply {
         let (who, range) = cut(args);
-        let p = player(who)?;
-        self.settings.ranges[p] = Some(range_text(unquoted(range))?);
+        let slot = role_slot(
+            who,
+            self.settings.players,
+            "set_range <OOP|MID|IP> <range or 1326 weights>",
+        )?;
+        self.settings.ranges[slot] = Some(range_text(unquoted(range))?);
         Ok(vec![])
     }
 
@@ -901,16 +1392,30 @@ impl UpiSession {
             .filter(|w| !w.is_empty())
             .map(str::to_ascii_lowercase)
             .collect();
-        let [who, street, kind, sizes @ ..] = &words[..] else {
-            return Err(Wrong::Usage);
+        let usage3 =
+            "usage: set_bet_sizes <OOP|MID|IP> <flop|turn|river> <bet|raise> <sizes or none>";
+        let bad_usage = || -> Wrong {
+            if self.settings.players == 3 {
+                Wrong::Reason(usage3.to_string())
+            } else {
+                Wrong::Usage
+            }
         };
-        let p = player(who)?;
-        let s = (STREETS.iter().position(|name| name == street)).ok_or(Wrong::Usage)?;
+        let [who, street, kind, sizes @ ..] = &words[..] else {
+            return Err(bad_usage());
+        };
+        let slot = role_slot(who, self.settings.players, &usage3["usage: ".len()..])?;
+        let s = (STREETS.iter().position(|name| name == street)).ok_or_else(bad_usage)?;
         if sizes.is_empty() || !["bet", "raise", "donk"].contains(&kind.as_str()) {
-            return Err(Wrong::Usage);
+            return Err(bad_usage());
         }
-        if kind == "donk" && !can_donk(p, s) {
-            return Err("only OOP can donk, on the turn and the river".into());
+        if kind == "donk" {
+            if self.settings.players == 3 {
+                return Err("in three-player trees every player leads with bet, not donk".into());
+            }
+            if !can_donk(slot, s) {
+                return Err("only OOP can donk, on the turn and the river".into());
+            }
         }
         let sizes = match sizes {
             [none] if none == "none" => Vec::new(),
@@ -931,7 +1436,7 @@ impl UpiSession {
                 }
                 let parsed = parse_sizes(&cleaned.join(" "))?;
                 if parsed.is_empty() {
-                    return Err(Wrong::Usage);
+                    return Err(bad_usage());
                 }
                 if kind != "raise" && parsed.iter().any(|s| matches!(s, BetSize::PrevMult(_))) {
                     return Err("multiplier sizes (like 2x) are only for raises".into());
@@ -939,8 +1444,7 @@ impl UpiSession {
                 parsed
             }
         };
-        let tree = &mut self.settings.tree;
-        let sizing = &mut [&mut tree.oop, &mut tree.ip][p][s];
+        let sizing = &mut self.settings.sizing[slot][s];
         match kind.as_str() {
             "bet" => sizing.bet = sizes,
             "raise" => sizing.raise = sizes,
@@ -951,8 +1455,8 @@ impl UpiSession {
 
     fn set_max_raises(&mut self, args: &str) -> Reply {
         let raises = args.parse::<u8>();
-        self.settings.tree.max_raises =
-            raises.map_err(|_| format!("a street has 0 to 255 raises, not {args:?}"))?;
+        self.settings.max_raises =
+            Some(raises.map_err(|_| format!("a street has 0 to 255 raises, not {args:?}"))?);
         Ok(vec![])
     }
 
@@ -961,7 +1465,7 @@ impl UpiSession {
         if !(x > 0.0 && x <= 1.0) {
             return Err("the all-in threshold is above 0% and at most 100% of the stack".into());
         }
-        self.settings.tree.allin_threshold = x;
+        self.settings.allin_threshold = x;
         Ok(vec![format!("allin_threshold_pct: {}", round(x * 100.0))])
     }
 
@@ -974,8 +1478,8 @@ impl UpiSession {
         if !(0.0..1.0).contains(&rake) {
             return Err("the rake is 0% to below 100% of the pot; 1% needs its % sign".into());
         }
-        self.settings.tree.rake_pct = rake;
-        self.settings.tree.rake_cap = cap;
+        self.settings.rake_pct = rake;
+        self.settings.rake_cap = cap;
         let cap = (cap > 0.0).then(|| cap.to_string());
         Ok(vec![
             format!("rake_pct: {}", round(rake * 100.0)),
@@ -1035,22 +1539,48 @@ impl UpiSession {
     // -- the tree ----------------------------------------------------------
 
     fn build_tree(&mut self, _: &str) -> Reply {
-        let config = self.settings.spot()?;
         let (storage, algo) = (self.settings.storage, self.settings.algo);
         // checked before the old tree goes: a tree that is refused costs nothing
-        let old = self.game.as_ref().map_or(0, |g| g.solver.arena_bytes());
+        let old = self.game.as_ref().map_or(0, |g| g.engine.arena_bytes());
         let cap = memory_cap(old);
+        if self.settings.players == 3 {
+            let config = self.settings.mw_spot()?;
+            let spot = on(&self.pool, || {
+                let most = node_budget(cap, &config.ranges.each_ref(), storage);
+                let spot = MwSpot::new_with_limit(config, Some(most))?;
+                check_room(need_mw(&spot, storage, algo), cap)?;
+                Ok::<_, String>(spot)
+            })?;
+            self.free_tree("")?;
+            let mut solver = MwSolver::new(Arc::new(spot), storage);
+            solver.algo = algo;
+            solver.use_isomorphism = self.settings.use_isomorphism;
+            return Ok(self
+                .game
+                .insert(Game {
+                    engine: Engine::Mw(solver),
+                    gap: None,
+                })
+                .size());
+        }
+        let config = self.settings.spot()?;
         let spot = on(&self.pool, || {
-            let most = node_budget(cap, &config, storage);
+            let most = node_budget(cap, &[&config.range_oop, &config.range_ip], storage);
             let spot = Spot::new_with_limit(config, Some(most))?;
-            check_room(&spot, storage, algo, 0, cap)?;
+            check_room(need_hu(&spot, storage, algo), cap)?;
             Ok::<_, String>(spot)
         })?;
         self.free_tree("")?;
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
         solver.algo = algo;
         solver.use_isomorphism = self.settings.use_isomorphism;
-        Ok(self.game.insert(Game { solver, gap: None }).size())
+        Ok(self
+            .game
+            .insert(Game {
+                engine: Engine::Hu(solver),
+                gap: None,
+            })
+            .size())
     }
 
     fn free_tree(&mut self, _: &str) -> Reply {
@@ -1072,9 +1602,20 @@ impl UpiSession {
         };
         self.with_game(|game| {
             let percent = game.gap.map(|gap| gap / game.pot() * 100.0);
-            match full {
-                true => game.solver.save(path),
-                false => game.solver.save_small(path, percent),
+            match &mut game.engine {
+                Engine::Hu(solver) => match full {
+                    true => solver.save(path),
+                    false => solver.save_small(path, percent),
+                },
+                Engine::Mw(solver) => {
+                    if full {
+                        solver.ensure_symmetric();
+                    }
+                    replace_file(path, |w| match full {
+                        true => multiway::save::save(solver, percent, w),
+                        false => multiway::save::save_small(solver, percent, w),
+                    })
+                }
             }
             .map_err(|e| format!("cannot save {path}: {e}"))
         })?;
@@ -1088,16 +1629,19 @@ impl UpiSession {
         }
         let storage = self.settings.storage;
         // the tree in hand stays until the new one is there
-        let solver = on(&self.pool, || {
-            check_room_for_save(path, storage)?;
-            Solver::load_with_storage(path, storage)
-        })
-        .map_err(|e| format!("cannot load {path}: {e}"))?;
-        self.settings.adopt(&solver);
+        let loaded = on(&self.pool, || load_any_tree(path, storage))
+            .map_err(|e| format!("cannot load {path}: {e}"))?;
+        match &loaded {
+            Engine::Hu(solver) => self.settings.adopt_hu(solver),
+            Engine::Mw(solver) => self.settings.adopt_mw(solver),
+        }
         self.lost = None;
-        let game = self.game.insert(Game { solver, gap: None });
+        let game = self.game.insert(Game {
+            engine: loaded,
+            gap: None,
+        });
         let mut out = game.size();
-        out.push(format!("iteration: {}", game.solver.iteration));
+        out.push(format!("iteration: {}", game.engine.iteration()));
         Ok(out)
     }
 
@@ -1177,23 +1721,25 @@ impl UpiSession {
         self.with_game(|game| {
             // these come with the first round, so no build has counted them
             // if the algorithm was changed since
-            let solver = &mut game.solver;
-            let more = solver.spot.pred_bytes_for(solver.storage, algo) as f64;
-            let exceed = if solver.has_preds() {
-                false
-            } else if let Some(cap) = manual_memory_cap() {
-                (solver.arena_bytes() + solver.spot.tree_bytes()) as f64 + more > cap
-            } else {
-                more > memory_cap(0)
+            let (more, tree) = match &game.engine {
+                Engine::Hu(s) if s.has_preds() => (0, 0),
+                Engine::Mw(s) if s.preds.is_some() => (0, 0),
+                Engine::Hu(s) => (s.spot.pred_bytes_for(s.storage, algo), s.spot.tree_bytes()),
+                Engine::Mw(s) => (mw_pred_bytes(&s.spot, s.storage, algo), s.spot.tree.bytes()),
             };
+            let exceed = more > 0
+                && match manual_memory_cap() {
+                    Some(cap) => (game.engine.arena_bytes() + tree + more) as f64 > cap,
+                    None => more as f64 > memory_cap(0),
+                };
             if exceed {
                 return Err(format!(
                     "{} needs {:.1} MB more than there is",
                     algo.name(),
-                    more / 1e6
+                    more as f64 / 1e6
                 ));
             }
-            solver.algo = algo;
+            either!(&mut game.engine, s => s.algo = algo);
             Ok(())
         })?;
         let mut game = self.game.take().ok_or(NO_TREE)?;
@@ -1246,85 +1792,160 @@ impl UpiSession {
             return Err(Wrong::Usage);
         }
         Ok(self.with_game(|game| {
-            game.solver.ensure_symmetric();
-            let place = Place::find(&game.solver, id)?;
+            game.engine.ensure_symmetric();
+            let place = Place::find(&game.engine, id)?;
             work(game, &place)
         })?)
     }
 
     fn show_node(&mut self, args: &str) -> Reply {
-        self.at(args, |game, place| Ok(place.describe(&game.solver)))
+        self.at(args, |game, place| Ok(place.describe(&game.engine)))
     }
 
     fn show_children(&mut self, args: &str) -> Reply {
         self.at(args, |game, place| {
             let mut out = Vec::new();
-            for (i, way) in place.ways(&game.solver).into_iter().enumerate() {
+            for (i, way) in place.ways(&game.engine).into_iter().enumerate() {
                 out.push(format!("child {i}: {}", way.label));
-                out.extend(place.after(way).describe(&game.solver));
+                out.extend(place.after(way).describe(&game.engine));
             }
             Ok(out)
         })
     }
 
     fn show_strategy(&mut self, args: &str) -> Reply {
-        self.at(args, |game, place| {
-            let spot = &game.solver.spot;
-            let node = &spot.tree.nodes[place.node as usize];
-            if node.kind != KIND_ACTION {
-                return Err(format!("nobody acts at {}", place.id));
+        self.at(args, |game, place| match &game.engine {
+            Engine::Hu(solver) => {
+                let spot = &solver.spot;
+                let node = &spot.tree.nodes[place.node as usize];
+                if node.kind != KIND_ACTION {
+                    return Err(format!("nobody acts at {}", place.id));
+                }
+                let hands = &spot.hands[node.player as usize];
+                let play = solver.average_strategy(place.node, node);
+                Ok((play.chunks(hands.len()))
+                    .map(|action| place.row(hands, 0.0, |i| action[i]))
+                    .collect())
             }
-            let hands = &spot.hands[node.player as usize];
-            let play = game.solver.average_strategy(place.node, node);
-            Ok((play.chunks(hands.len()))
-                .map(|action| place.row(hands, 0.0, |i| action[i]))
-                .collect())
+            Engine::Mw(solver) => {
+                let spot = &solver.spot;
+                let node = &spot.tree.nodes[place.node as usize];
+                if node.kind != KIND_ACTION {
+                    return Err(format!("nobody acts at {}", place.id));
+                }
+                let hands = &spot.hands[node.player as usize];
+                let play = solver.average_strategy(place.node);
+                Ok((play.chunks(hands.len()))
+                    .map(|action| place.row(hands, 0.0, |i| action[i]))
+                    .collect())
+            }
         })
     }
 
     fn show_range(&mut self, args: &str) -> Reply {
         let (who, id) = cut(args);
-        let p = player(who)?;
-        self.at(id, |game, place| {
-            let reach = &game.solver.walk_path(&place.path)?.reach[p];
-            Ok(vec![
-                place.row(&game.solver.spot.hands[p], 0.0, |i| reach[i])
-            ])
+        let usage = self.game.as_ref().map_or(2, |g| g.engine.num_players());
+        if id.is_empty() || id.contains(char::is_whitespace) || !is_seat_token(who) {
+            return Err(if usage == 3 {
+                "usage: show_range <OOP|MID|IP> <node>".into()
+            } else {
+                Wrong::Usage
+            });
+        }
+        let Some(game) = &self.game else {
+            return Err(self.lost.as_deref().unwrap_or(NO_TREE).into());
+        };
+        let p = engine_seat(
+            who,
+            game.engine.num_players(),
+            "show_range <OOP|MID|IP> <node>",
+        )?;
+        self.at(id, |game, place| match &game.engine {
+            Engine::Hu(solver) => {
+                let reach = &solver.walk_path(&place.path)?.reach[p];
+                Ok(vec![place.row(&solver.spot.hands[p], 0.0, |i| reach[i])])
+            }
+            Engine::Mw(solver) => {
+                let (_, reach, _) = multiway::query::walk(solver, &place.path)?;
+                Ok(vec![place.row(&solver.spot.hands[p], 0.0, |i| reach[p][i])])
+            }
         })
     }
 
-    /// Three rows: EV, how much of the other range each hand meets, equity.
+    /// Three rows: EV, how much of the other range(s) each hand meets, equity.
     fn calc_ev(&mut self, args: &str) -> Reply {
         let (who, id) = cut(args);
-        let p = player(who)?;
-        self.at(id, |game, place| {
-            let view = &game.solver.node_view(&place.path)?.players[p].hands;
-            let row = |none: f32, value: fn(&HandView) -> f32| {
-                place.row(&game.solver.spot.hands[p], none, |i| value(&view[i]))
-            };
-            Ok(vec![
-                row(f32::NAN, |h| h.ev.unwrap_or(f32::NAN)),
-                row(0.0, |h| h.valid),
-                row(f32::NAN, |h| h.eq.unwrap_or(f32::NAN)),
-            ])
+        let usage = self.game.as_ref().map_or(2, |g| g.engine.num_players());
+        if id.is_empty() || id.contains(char::is_whitespace) || !is_seat_token(who) {
+            return Err(if usage == 3 {
+                "usage: calc_ev <OOP|MID|IP> <node>".into()
+            } else {
+                Wrong::Usage
+            });
+        }
+        let Some(game) = &self.game else {
+            return Err(self.lost.as_deref().unwrap_or(NO_TREE).into());
+        };
+        let p = engine_seat(
+            who,
+            game.engine.num_players(),
+            "calc_ev <OOP|MID|IP> <node>",
+        )?;
+        self.at(id, |game, place| match &game.engine {
+            Engine::Hu(solver) => {
+                let view = &solver.node_view(&place.path)?.players[p].hands;
+                let row = |none: f32, value: fn(&HandView) -> f32| {
+                    place.row(&solver.spot.hands[p], none, |i| value(&view[i]))
+                };
+                Ok(vec![
+                    row(f32::NAN, |h| h.ev.unwrap_or(f32::NAN)),
+                    row(0.0, |h| h.valid),
+                    row(f32::NAN, |h| h.eq.unwrap_or(f32::NAN)),
+                ])
+            }
+            Engine::Mw(solver) => {
+                let asked = multiway::query::Values::Only(p);
+                let view = &multiway::query::view(solver, &place.path, asked)?.players[p].hands;
+                let row = |none: f32, value: fn(&HandView) -> f32| {
+                    place.row(&solver.spot.hands[p], none, |i| value(&view[i]))
+                };
+                Ok(vec![
+                    row(f32::NAN, |h| h.ev.unwrap_or(f32::NAN)),
+                    row(0.0, |h| h.valid),
+                    row(f32::NAN, |h| h.eq.unwrap_or(f32::NAN)),
+                ])
+            }
         })
     }
 
     fn calc_results(&mut self, _: &str) -> Reply {
         self.at("r:0", |game, place| {
-            let view = game.solver.node_view(&place.path)?;
             let mut out = Vec::new();
-            for (who, side) in PLAYERS.iter().zip(&view.players) {
-                // by reach x valid, or the two do not add up to the pot
-                let (mut sum, mut mass) = (0f64, 0f64);
-                for hand in &side.hands {
-                    if let Some(ev) = hand.ev {
-                        let weight = hand.reach as f64 * hand.valid as f64;
-                        sum += ev as f64 * weight;
-                        mass += weight;
+            let push_evs =
+                |out: &mut Vec<String>, names: &[&str], players: &[crate::query::PlayerView]| {
+                    for (who, side) in names.iter().zip(players) {
+                        // by reach x valid, or the EVs do not add up to the pot
+                        let (mut sum, mut mass) = (0f64, 0f64);
+                        for hand in &side.hands {
+                            if let Some(ev) = hand.ev {
+                                let weight = hand.reach as f64 * hand.valid as f64;
+                                sum += ev as f64 * weight;
+                                mass += weight;
+                            }
+                        }
+                        out.push(format!("{who} EV: {}", sum / mass));
                     }
+                };
+            match &game.engine {
+                Engine::Hu(solver) => {
+                    let view = solver.node_view(&place.path)?;
+                    push_evs(&mut out, &PLAYERS_2, &view.players);
                 }
-                out.push(format!("{who} EV: {}", sum / mass));
+                Engine::Mw(solver) => {
+                    let all = multiway::query::Values::All;
+                    let view = multiway::query::view(solver, &place.path, all)?;
+                    push_evs(&mut out, &PLAYERS_3, &view.players);
+                }
             }
             out.extend(game.progress());
             Ok(out)
@@ -1339,7 +1960,7 @@ impl UpiSession {
         self.lock(id, |game, place| {
             Ok(if !freqs.is_empty() {
                 Some(LockMode::Range { freqs })
-            } else if place.is_locked(&game.solver) {
+            } else if place.is_locked(&game.engine) {
                 None // as it is: `set_strategy` before `lock_node` is an old habit
             } else {
                 Some(LockMode::Freeze)
@@ -1353,7 +1974,7 @@ impl UpiSession {
             return Err(Wrong::Usage);
         }
         self.lock(id, |game, place| {
-            let edits = place.read_play(&game.solver, play)?;
+            let edits = place.read_play(&game.engine, play)?;
             Ok(Some(LockMode::Hands { edits }))
         })
     }
@@ -1366,50 +1987,60 @@ impl UpiSession {
         mode: impl FnOnce(&Game, &Place) -> Result<Option<LockMode>, String> + Send,
     ) -> Reply {
         self.at(id, |game, place| {
-            if let Some(mode) = mode(game, place)? {
-                let label = game.solver.path_description(&place.path)?;
-                game.solver.lock_node(&place.path, mode, label)?;
-                game.solver.ensure_symmetric();
-                game.gap = None;
-            }
-            let (_, mut shares) = game.solver.action_shares(&place.path, &[])?;
-            if shares.is_empty() {
-                let node = &game.solver.spot.tree.nodes[place.node as usize];
-                if node.kind == KIND_ACTION {
-                    let (p, na) = (node.player as usize, node.num_children as usize);
-                    let hands = &game.solver.spot.hands[p];
-                    let nh = hands.len();
-                    let sigma = game.solver.average_strategy(place.node, node);
-                    let (mut sums, mut total) = (vec![0f64; na], 0f64);
-                    for (i, h) in hands.iter().enumerate() {
-                        if !place.can_hold(h) {
-                            continue;
-                        }
-                        let w = game.solver.spot.weights[p][i] as f64;
-                        if w <= 0.0 {
-                            continue;
-                        }
-                        total += w;
-                        for (a, sum) in sums.iter_mut().enumerate() {
-                            *sum += w * sigma[a * nh + i] as f64;
+            let chosen = mode(game, place)?;
+            let mut shares = match &mut game.engine {
+                Engine::Hu(solver) => {
+                    if let Some(mode) = chosen {
+                        let label = solver.path_description(&place.path)?;
+                        solver.lock_node(&place.path, mode, label)?;
+                        solver.ensure_symmetric();
+                        game.gap = None;
+                    }
+                    let (_, mut shares) = solver.action_shares(&place.path, &[])?;
+                    if shares.is_empty() {
+                        let node = &solver.spot.tree.nodes[place.node as usize];
+                        if node.kind == KIND_ACTION {
+                            let (p, na) = (node.player as usize, node.num_children as usize);
+                            let hands = &solver.spot.hands[p];
+                            let sigma = solver.average_strategy(place.node, node);
+                            shares =
+                                fallback_shares(place, hands, &solver.spot.weights[p], &sigma, na);
                         }
                     }
-                    if total > 1e-12 {
-                        for sum in &mut sums {
-                            *sum /= total;
+                    shares
+                }
+                Engine::Mw(solver) => {
+                    if let Some(mode) = chosen {
+                        let label = solver.path_description(&place.path)?;
+                        solver.lock_node(&place.path, mode, label)?;
+                        solver.ensure_symmetric();
+                        game.gap = None;
+                    }
+                    let (idx, reach, _) = multiway::query::walk(solver, &place.path)?;
+                    let node = &solver.spot.tree.nodes[idx as usize];
+                    if node.kind == KIND_ACTION {
+                        let (p, na) = (node.player as usize, node.num_children as usize);
+                        let hands = &solver.spot.hands[p];
+                        let sigma = solver.average_strategy(idx);
+                        let mut shares = fallback_shares(place, hands, &reach[p], &sigma, na);
+                        if shares.is_empty() {
+                            shares =
+                                fallback_shares(place, hands, &solver.spot.weights[p], &sigma, na);
                         }
-                        shares = sums;
+                        shares
+                    } else {
+                        Vec::new()
                     }
                 }
-            }
-            let shares: Vec<String> = shares.iter().map(|x| round(*x).to_string()).collect();
+            };
+            let shares: Vec<String> = shares.drain(..).map(|x| round(x).to_string()).collect();
             Ok(vec![format!("frequencies: {}", shares.join(" "))])
         })
     }
 
     fn unlock_node(&mut self, args: &str) -> Reply {
         self.at(args, |game, place| {
-            let removed = game.solver.unlock_node(&place.path)?;
+            let removed = either!(&mut game.engine, s => s.unlock_node(&place.path)?);
             game.gap = game.gap.filter(|_| !removed);
             Ok(vec![format!("removed: {}", removed as usize)])
         })
@@ -1417,11 +2048,42 @@ impl UpiSession {
 
     fn clear_locks(&mut self, _: &str) -> Reply {
         Ok(self.with_game(|game| {
-            let removed = game.solver.clear_all_locks();
+            let removed = either!(&mut game.engine, s => s.clear_all_locks());
             game.gap = game.gap.filter(|_| removed == 0);
             Ok(vec![format!("removed: {removed}")])
         })?)
     }
+}
+
+fn fallback_shares(
+    place: &Place,
+    hands: &[HandInfo],
+    weights: &[f32],
+    sigma: &[f32],
+    na: usize,
+) -> Vec<f64> {
+    let nh = hands.len();
+    let (mut sums, mut total) = (vec![0f64; na], 0f64);
+    for (i, h) in hands.iter().enumerate() {
+        if !place.can_hold(h) {
+            continue;
+        }
+        let w = weights[i] as f64;
+        if w <= 0.0 {
+            continue;
+        }
+        total += w;
+        for (a, sum) in sums.iter_mut().enumerate() {
+            *sum += w * sigma[a * nh + i] as f64;
+        }
+    }
+    if total <= 1e-12 {
+        return Vec::new();
+    }
+    for sum in &mut sums {
+        *sum /= total;
+    }
+    sums
 }
 
 impl Drop for UpiSession {
@@ -1431,12 +2093,15 @@ impl Drop for UpiSession {
 }
 
 /// A node, found by its id: `r:0`, then a step for each action and card on the
-/// way there.
+/// way there. Tracks exact `f64` chip contributions since the root so three-player
+/// displays and `b<amount>` ids avoid `f32` rounding drift from `MwNode.put`.
 struct Place {
     id: String,
     path: Vec<PathStep>,
     node: u32,
     dealt: Dealt,
+    put: [f64; multiway::NP],
+    street_bet: [f64; multiway::NP],
 }
 
 /// One way on from a node.
@@ -1447,10 +2112,12 @@ struct Way {
     /// The same for people: `Bet 50 (50%)`.
     label: String,
     node: u32,
+    /// Acting player and exact `f64` action for three-player chip tracking.
+    mw_step: Option<(usize, Action)>,
 }
 
 impl Place {
-    fn find(solver: &Solver, id: &str) -> Result<Place, String> {
+    fn find(engine: &Engine, id: &str) -> Result<Place, String> {
         let mut words = id.split(':').peekable();
         if words.next_if(|w| w.eq_ignore_ascii_case("r")).is_none() {
             return Err(format!("a node id starts with r:0, not with {id:?}"));
@@ -1461,9 +2128,11 @@ impl Place {
             path: Vec::new(),
             node: 0,
             dealt: Dealt::default(),
+            put: [0.0; multiway::NP],
+            street_bet: [0.0; multiway::NP],
         };
         for word in words {
-            let mut ways = place.ways(solver);
+            let mut ways = place.ways(engine);
             let Some(i) = pick(&ways, word) else {
                 let choices: Vec<String> = match ways.first().map(|w| &w.step) {
                     None => return Err(format!("the hand is over at {}", place.id)),
@@ -1480,51 +2149,114 @@ impl Place {
         Ok(place)
     }
 
-    fn ways(&self, solver: &Solver) -> Vec<Way> {
-        let tree = &solver.spot.tree;
-        let node = &tree.nodes[self.node as usize];
-        let child = |i: usize| tree.children[node.children_start as usize + i];
-        match node.kind {
-            KIND_ACTION => (solver.action_views(self.node).into_iter().enumerate())
-                .map(|(index, action)| {
-                    let next = child(index);
-                    let put = tree.nodes[next as usize].put[node.player as usize];
-                    Way {
-                        step: PathStep::Action { index },
-                        word: match action.kind.as_str() {
-                            "fold" => "f".to_string(),
-                            "check" | "call" => "c".to_string(),
-                            // all the player has put in since the root
-                            _ => format!("b{}", round(put - tree.config.starting_pot / 2.0)),
-                        },
-                        label: action.label,
-                        node: next,
+    fn ways(&self, engine: &Engine) -> Vec<Way> {
+        match engine {
+            Engine::Hu(solver) => {
+                let tree = &solver.spot.tree;
+                let node = &tree.nodes[self.node as usize];
+                let child = |i: usize| tree.children[node.children_start as usize + i];
+                match node.kind {
+                    KIND_ACTION => (solver.action_views(self.node).into_iter().enumerate())
+                        .map(|(index, action)| {
+                            let next = child(index);
+                            let put = tree.nodes[next as usize].put[node.player as usize];
+                            Way {
+                                step: PathStep::Action { index },
+                                word: match action.kind.as_str() {
+                                    "fold" => "f".to_string(),
+                                    "check" | "call" => "c".to_string(),
+                                    // all the player has put in since the root
+                                    _ => {
+                                        format!("b{}", round(put - tree.config.starting_pot / 2.0))
+                                    }
+                                },
+                                label: action.label,
+                                node: next,
+                                mw_step: None,
+                            }
+                        })
+                        .collect(),
+                    KIND_CHANCE => self.cards(child),
+                    _ => Vec::new(),
+                }
+            }
+            Engine::Mw(solver) => {
+                let tree = &solver.spot.tree;
+                let node = &tree.nodes[self.node as usize];
+                let child = |i: usize| tree.children[node.children_start as usize + i];
+                match node.kind {
+                    KIND_ACTION => {
+                        let me = node.player as usize;
+                        let actions = tree.node_actions(node);
+                        multiway::query::action_views(solver, self.node)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, view)| {
+                                let next = child(index);
+                                let raw = actions[index];
+                                let word = match raw {
+                                    Action::Fold => "f".to_string(),
+                                    Action::Check | Action::Call(_) => "c".to_string(),
+                                    Action::Bet(to) | Action::Raise(to) => {
+                                        let total = self.put[me] + (to - self.street_bet[me]);
+                                        format!("b{}", round(total))
+                                    }
+                                };
+                                Way {
+                                    step: PathStep::Action { index },
+                                    word,
+                                    label: view.label,
+                                    node: next,
+                                    mw_step: Some((me, raw)),
+                                }
+                            })
+                            .collect()
                     }
-                })
-                .collect(),
-            KIND_CHANCE => (0..NUM_CARDS as Card)
-                .filter(|&c| child(c as usize) != SENTINEL && !self.dealt.contains(c))
-                .map(|c| {
-                    let card = card_to_string(c);
-                    Way {
-                        step: PathStep::Card { card: card.clone() },
-                        word: card.clone(),
-                        label: card,
-                        node: child(c as usize),
-                    }
-                })
-                .collect(),
-            _ => Vec::new(),
+                    KIND_CHANCE => self.cards(child),
+                    _ => Vec::new(),
+                }
+            }
         }
+    }
+
+    /// The cards that can come here, each with its `child` in the tree.
+    fn cards(&self, child: impl Fn(usize) -> u32) -> Vec<Way> {
+        (0..NUM_CARDS as Card)
+            .filter(|&c| child(c as usize) != SENTINEL && !self.dealt.contains(c))
+            .map(|c| {
+                let card = card_to_string(c);
+                Way {
+                    step: PathStep::Card { card: card.clone() },
+                    word: card.clone(),
+                    label: card,
+                    node: child(c as usize),
+                    mw_step: None,
+                }
+            })
+            .collect()
     }
 
     fn after(&self, way: Way) -> Place {
         let mut path = self.path.clone();
+        let mut put = self.put;
+        let mut street_bet = self.street_bet;
         let dealt = match &way.step {
             PathStep::Card { card } => {
+                street_bet = [0.0; multiway::NP];
                 card_from_str(card).map_or(self.dealt, |c| self.dealt.push(c))
             }
-            PathStep::Action { .. } => self.dealt,
+            PathStep::Action { .. } => {
+                if let Some((me, action)) = way.mw_step {
+                    match action {
+                        Action::Call(to) | Action::Bet(to) | Action::Raise(to) => {
+                            put[me] += to - street_bet[me];
+                            street_bet[me] = to;
+                        }
+                        Action::Fold | Action::Check => {}
+                    }
+                }
+                self.dealt
+            }
         };
         path.push(way.step);
         Place {
@@ -1532,39 +2264,58 @@ impl Place {
             path,
             node: way.node,
             dealt,
+            put,
+            street_bet,
         }
     }
 
-    fn is_locked(&self, solver: &Solver) -> bool {
+    fn is_locked(&self, engine: &Engine) -> bool {
         // a lock lies on the one runout of its kind that is solved
-        let solved = solver.walk_path(&solver.canonical_path(&self.path));
-        solved.is_ok_and(|w| solver.locks.contains_key(&w.node_idx))
+        match engine {
+            Engine::Hu(solver) => {
+                let solved = solver.walk_path(&solver.canonical_path(&self.path));
+                solved.is_ok_and(|w| solver.locks.contains_key(&w.node_idx))
+            }
+            Engine::Mw(solver) => {
+                let solved = multiway::query::walk(solver, &solver.canonical_path(&self.path));
+                solved.is_ok_and(|(idx, _, _)| solver.locks.contains_key(&idx))
+            }
+        }
     }
 
-    /// Six lines: id, kind, board, chips of OOP and IP since the root with the
-    /// pot they started from, number of children, flags.
-    fn describe(&self, solver: &Solver) -> Vec<String> {
-        let spot = &solver.spot;
-        let node = &spot.tree.nodes[self.node as usize];
-        let kind = match (node.kind, node.player) {
-            (KIND_ACTION, 0) => "OOP_DEC",
-            (KIND_ACTION, _) => "IP_DEC",
-            (KIND_CHANCE, _) => "SPLIT_NODE",
-            _ => "END_NODE",
+    /// Six lines: id, kind, board, chips put in since the root with the pot
+    /// they started from, number of children, flags.
+    fn describe(&self, engine: &Engine) -> Vec<String> {
+        let (kind, player) = either!(engine, s => {
+            let node = &s.spot.tree.nodes[self.node as usize];
+            (node.kind, node.player as usize)
+        });
+        let (players, put): (&[&str], Vec<f64>) = match engine {
+            Engine::Hu(solver) => {
+                let node = &solver.spot.tree.nodes[self.node as usize];
+                let half = engine.pot() / 2.0;
+                (&PLAYERS_2, node.put.map(|put| put - half).to_vec())
+            }
+            Engine::Mw(_) => (&PLAYERS_3, self.put.to_vec()),
+        };
+        let kind = match kind {
+            KIND_ACTION => format!("{}_DEC", players[player]),
+            KIND_CHANCE => "SPLIT_NODE".to_string(),
+            _ => "END_NODE".to_string(),
         };
         let dealt = &self.dealt.cards[..self.dealt.len as usize];
-        let board: Vec<String> = (spot.board.iter().chain(dealt))
+        let board: Vec<String> = (engine.board().iter().chain(dealt))
             .map(|&c| card_to_string(c))
             .collect();
-        let pot = spot.tree.config.starting_pot;
-        let [oop, ip] = node.put.map(|put| round(put - pot / 2.0));
-        let locked = ["", " locked"][self.is_locked(solver) as usize];
+        let mut chips: Vec<String> = put.iter().map(|x| round(*x).to_string()).collect();
+        chips.push(engine.pot().to_string());
+        let locked = ["", " locked"][self.is_locked(engine) as usize];
         vec![
             self.id.clone(),
-            kind.to_string(),
+            kind,
             board.join(" "),
-            format!("{oop} {ip} {pot}"),
-            format!("{} children", self.ways(solver).len()),
+            chips.join(" "),
+            format!("{} children", self.ways(engine).len()),
             format!("flags:{locked}"),
         ]
     }
@@ -1593,14 +2344,32 @@ impl Place {
 
     /// What `set_strategy` was given for each hand: one frequency per action
     /// for all of them, a row of 1326 per action, or hands with their own.
-    fn read_play(&self, solver: &Solver, text: &str) -> Result<Vec<HandEdit>, String> {
-        let spot = &solver.spot;
-        let node = &spot.tree.nodes[self.node as usize];
-        if node.kind != KIND_ACTION {
-            return Err(format!("nobody acts at {}", self.id));
-        }
-        let (p, na) = (node.player as usize, node.num_children as usize);
-        let hands = &spot.hands[p];
+    fn read_play(&self, engine: &Engine, text: &str) -> Result<Vec<HandEdit>, String> {
+        let (hands, player_name, na, mirror_swaps) = match engine {
+            Engine::Hu(solver) => {
+                let spot = &solver.spot;
+                let node = &spot.tree.nodes[self.node as usize];
+                if node.kind != KIND_ACTION {
+                    return Err(format!("nobody acts at {}", self.id));
+                }
+                let (p, na) = (node.player as usize, node.num_children as usize);
+                let swaps = (solver.use_isomorphism && spot.suit_perms.len() > 1)
+                    .then(|| (spot.perms_fixing(&self.dealt), &spot.hand_perm[p][..]));
+                (&spot.hands[p], PLAYERS_2[p], na, swaps)
+            }
+            Engine::Mw(solver) => {
+                let spot = &solver.spot;
+                let node = &spot.tree.nodes[self.node as usize];
+                if node.kind != KIND_ACTION {
+                    return Err(format!("nobody acts at {}", self.id));
+                }
+                let (p, na) = (node.player as usize, node.num_children as usize);
+                let dealt = &self.dealt.cards[..self.dealt.len as usize];
+                let swaps = (solver.use_isomorphism && spot.suit_perms.len() > 1)
+                    .then(|| (spot.perms_fixing(dealt), &spot.hand_perm[p][..]));
+                (&spot.hands[p], PLAYERS_3[p], na, swaps)
+            }
+        };
         let words: Vec<&str> = text.split_whitespace().collect();
         let mut play: Vec<Option<Vec<f32>>> = vec![None; hands.len()];
         let mut is_rows = false;
@@ -1628,7 +2397,7 @@ impl Place {
                     }
                 }
                 if !found {
-                    return Err(format!("no {} in {}'s range here", group[0], PLAYERS[p]));
+                    return Err(format!("no {} in {}'s range here", group[0], player_name));
                 }
             }
         } else {
@@ -1661,8 +2430,10 @@ impl Place {
                 *x = (*x as f64 / sum) as f32;
             }
         }
-        if is_rows && solver.use_isomorphism && spot.suit_perms.len() > 1 {
-            self.even_out_mirrors(spot, p, &mut play);
+        if is_rows {
+            if let Some((swaps, hand_perm)) = mirror_swaps {
+                even_out_mirrors(&swaps, hand_perm, &mut play);
+            }
         }
         let mut edits = Vec::new();
         for (hand, play) in hands.iter().zip(play) {
@@ -1676,25 +2447,24 @@ impl Place {
         }
         Ok(edits)
     }
+}
 
-    /// Hands the board's suits make alike must be locked alike, but a solve
-    /// leaves them a little apart. Give such hands their common average, so
-    /// that rows from `show_strategy` can go back in. Hands further apart were
-    /// meant to differ, which `Solver::lock_node` refuses.
-    fn even_out_mirrors(&self, spot: &Spot, p: usize, play: &mut [Option<Vec<f32>>]) {
-        let swaps = spot.perms_fixing(&self.dealt);
-        let given = play.to_vec();
-        for (i, play) in play.iter_mut().enumerate() {
-            let Some(own) = play else { continue };
-            let alike: Vec<&Vec<f32>> = (swaps.iter())
-                .filter_map(|&k| given[spot.hand_perm[p][k][i] as usize].as_ref())
-                .collect();
-            for (a, x) in own.iter_mut().enumerate() {
-                let near = |other: &&Vec<f32>| (other[a] - *x).abs() <= MIRROR_SLACK;
-                if alike.iter().all(near) {
-                    let sum: f64 = alike.iter().map(|other| other[a] as f64).sum();
-                    *x = (sum / alike.len() as f64) as f32;
-                }
+/// Hands the board's suits make alike must be locked alike, but a solve
+/// leaves them a little apart. Give such hands their common average, so
+/// that rows from `show_strategy` can go back in. Hands further apart were
+/// meant to differ, which `lock_node` refuses.
+fn even_out_mirrors(swaps: &[usize], hand_perm: &[Vec<u16>], play: &mut [Option<Vec<f32>>]) {
+    let given = play.to_vec();
+    for (i, play) in play.iter_mut().enumerate() {
+        let Some(own) = play else { continue };
+        let alike: Vec<&Vec<f32>> = (swaps.iter())
+            .filter_map(|&k| given[hand_perm[k][i] as usize].as_ref())
+            .collect();
+        for (a, x) in own.iter_mut().enumerate() {
+            let near = |other: &&Vec<f32>| (other[a] - *x).abs() <= MIRROR_SLACK;
+            if alike.iter().all(near) {
+                let sum: f64 = alike.iter().map(|other| other[a] as f64).sum();
+                *x = (sum / alike.len() as f64) as f32;
             }
         }
     }
@@ -1752,9 +2522,8 @@ fn memory_cap(back: u64) -> f64 {
 /// Nodes after which a tree is given up while it is being built, because
 /// `check_room` would refuse it: about 100 bytes each, and arenas for the
 /// smaller range at a quarter of what they usually take.
-fn node_budget(cap: f64, config: &SpotConfig, storage: Storage) -> usize {
-    let hands = [&config.range_oop, &config.range_ip]
-        .into_iter()
+fn node_budget(cap: f64, ranges: &[&String], storage: Storage) -> usize {
+    let hands = (ranges.iter())
         .filter_map(|text| Range::parse(text).ok())
         .map(|range| range.weights.iter().filter(|w| **w > 0.0).count())
         .min();
@@ -1767,27 +2536,84 @@ fn node_budget(cap: f64, config: &SpotConfig, storage: Storage) -> usize {
     ((cap / arena.max(100.0)) as usize).max(1000)
 }
 
-fn check_room(
-    spot: &Spot,
-    storage: Storage,
-    algo: Algorithm,
-    more: u64,
-    cap: f64,
-) -> Result<(), String> {
-    let need = (spot.arena_bytes_for_algo(storage, algo) + spot.tree_bytes() + more) as f64;
-    if need > cap {
+fn check_room(need: u64, cap: f64) -> Result<(), String> {
+    if need as f64 > cap {
         return Err(format!(
             "the tree is too large: it needs {:.1} MB, there is room for {:.1} MB \
              (set SOLVER_MEM_MB to override)",
-            need / 1e6,
+            need as f64 / 1e6,
             cap / 1e6
         ));
     }
     Ok(())
 }
 
-/// Refuse a save there is no room for before its arenas are allocated. Whether
-/// the file is sound, the loader finds out.
+/// Bytes a tree of two players takes, and one of three.
+fn need_hu(spot: &Spot, storage: Storage, algo: Algorithm) -> u64 {
+    spot.arena_bytes_for_algo(storage, algo) + spot.tree_bytes()
+}
+
+fn need_mw(spot: &MwSpot, storage: Storage, algo: Algorithm) -> u64 {
+    spot.arena_bytes(storage) + mw_pred_bytes(spot, storage, algo) + spot.tree.bytes()
+}
+
+fn mw_pred_bytes(spot: &MwSpot, storage: Storage, algo: Algorithm) -> u64 {
+    if algo != Algorithm::PcfrPlus {
+        return 0;
+    }
+    let e: u64 = spot.tree.data_size.iter().sum();
+    match storage {
+        Storage::F32 => e * 4,
+        Storage::Compressed => e * 2 + spot.tree.nodes.len() as u64 * 4 * multiway::NP as u64,
+    }
+}
+
+/// Open either a two-player or three-player save, refusing any file there is
+/// no room for before its arenas are allocated.
+fn load_any_tree(path: &str, storage: Storage) -> Result<Engine, String> {
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut line = Vec::new();
+    {
+        let r = io::BufReader::new(&mut file);
+        let n = r
+            .take(64)
+            .read_until(b'\n', &mut line)
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("not a solver save file".to_string());
+        }
+    }
+    if line.len() == 10 && known_magic(&line) {
+        drop(file);
+        check_room_for_save(path, storage)?;
+        return Ok(Engine::Hu(Solver::load_with_storage(path, storage)?));
+    }
+    let first = String::from_utf8_lossy(&line);
+    if multiway::save::known_magic(&first) {
+        let cap = memory_cap(0);
+        let most = {
+            file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+            let hdr = multiway::save::peek(&mut file)?;
+            node_budget(cap, &hdr.config.ranges.each_ref(), storage)
+        };
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let (hdr, spot) = multiway::save::check(&mut file, Some(most))?;
+        let algo = match &hdr.algo {
+            Some(a) => Algorithm::parse(a)?,
+            None => Algorithm::Dcfr,
+        };
+        let locks = multiway::save::lock_bytes(&hdr, &spot);
+        check_room(need_mw(&spot, storage, algo) + locks, cap)?;
+        drop((hdr, spot));
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let (solver, _) = multiway::save::load_with_limit(&mut file, storage, Some(most))?;
+        return Ok(Engine::Mw(solver));
+    }
+    Err("not a solver save file".to_string())
+}
+
+/// Refuse a save of two players there is no room for before its arenas are
+/// allocated. Whether the file is sound, the loader finds out.
 fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
     /// The part of a save's header that says how large it gets.
     #[derive(Deserialize)]
@@ -1811,7 +2637,7 @@ fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
     (config.tree.carry_aggressor_through_checks).get_or_insert(true);
     (config.tree.single_action_rows).get_or_insert(true);
     let cap = memory_cap(0);
-    let most = node_budget(cap, &config, storage);
+    let most = node_budget(cap, &[&config.range_oop, &config.range_ip], storage);
     let spot = Spot::new_lenient_with_limit(config, Some(most))?;
     let entry_bytes: u64 = match storage {
         Storage::F32 => 8,
@@ -1826,7 +2652,8 @@ fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
         true => 0,
         false => spot.tree.data_size[0].max(spot.tree.data_size[1]) * 4,
     };
-    check_room(&spot, storage, Algorithm::Dcfr, copy + free_bytes, cap)
+    let need = need_hu(&spot, storage, Algorithm::Dcfr) + copy + free_bytes;
+    check_room(need, cap)
 }
 
 /// The app's version: the newest entry of the change log, which alone holds it.
@@ -1932,8 +2759,52 @@ fn cut(text: &str) -> (&str, &str) {
     (word, rest.trim_start())
 }
 
-fn player(word: &str) -> Result<usize, Wrong> {
-    (PLAYERS.iter().position(|p| p.eq_ignore_ascii_case(word))).ok_or(Wrong::Usage)
+/// Map a player name to its role slot in `Settings` (`0 = OOP`, `1 = MID`, `2 = IP`).
+fn role_slot(word: &str, players: usize, usage3: &str) -> Result<usize, Wrong> {
+    if word.eq_ignore_ascii_case("OOP") {
+        return Ok(0);
+    }
+    if word.eq_ignore_ascii_case("IP") {
+        return Ok(2);
+    }
+    if word.eq_ignore_ascii_case("MID") {
+        if players == 3 {
+            return Ok(1);
+        }
+        return Err("MID is only for three-player spots; call set_players 3 first".into());
+    }
+    if players == 3 {
+        Err(format!("usage: {usage3}").into())
+    } else {
+        Err(Wrong::Usage)
+    }
+}
+
+fn is_seat_token(word: &str) -> bool {
+    word.eq_ignore_ascii_case("OOP")
+        || word.eq_ignore_ascii_case("MID")
+        || word.eq_ignore_ascii_case("IP")
+}
+
+/// Map a player name to the active engine's seat index (`0..players`).
+fn engine_seat(word: &str, players: usize, usage3: &str) -> Result<usize, Wrong> {
+    if word.eq_ignore_ascii_case("OOP") {
+        return Ok(0);
+    }
+    if word.eq_ignore_ascii_case("IP") {
+        return Ok(players - 1);
+    }
+    if word.eq_ignore_ascii_case("MID") {
+        if players == 3 {
+            return Ok(1);
+        }
+        return Err("the current tree has two players, not MID".into());
+    }
+    if players == 3 {
+        Err(format!("usage: {usage3}").into())
+    } else {
+        Err(Wrong::Usage)
+    }
 }
 
 fn number(word: &str) -> Result<f64, String> {
@@ -2061,7 +2932,7 @@ mod tests {
             rounds: Some(200),
             time: None,
         };
-        assert!(work_per_round(&solver) < GPU_MIN_ROUND_WORK);
+        assert!(solver.work_per_round() < CARD_PAYS_2.round);
         assert!(!worth_gpu(&solver, &goal));
     }
 
@@ -2074,7 +2945,7 @@ mod tests {
             sync_after_fail: bool,
             failed: bool,
         }
-        impl OffloadDevice for FailingDevice {
+        impl OffloadDevice<Solver> for FailingDevice {
             fn iteration(&self) -> u32 {
                 self.inner.iteration
             }
@@ -2131,7 +3002,7 @@ mod tests {
         let ref_gap = reference.exploitability();
 
         let mut game = Game {
-            solver: Solver::with_storage(spot.clone(), Storage::F32),
+            engine: Engine::Hu(Solver::with_storage(spot.clone(), Storage::F32)),
             gap: None,
         };
         let mut dev = FailingDevice {
@@ -2145,8 +3016,11 @@ mod tests {
         for _ in 0..dev.checkpoint_at {
             dev.inner.iterate();
         }
-        dev.sync_to_cpu(&mut game.solver).unwrap();
-        assert_eq!(game.solver.iteration, 5);
+        let Engine::Hu(solver) = &mut game.engine else {
+            unreachable!()
+        };
+        dev.sync_to_cpu(solver).unwrap();
+        assert_eq!(solver.iteration, 5);
 
         let goal = Goal {
             percent: 0.0,
@@ -2157,7 +3031,7 @@ mod tests {
         let stopped = || false;
         let outcome = run_offload_or_fallback(
             &mut dev,
-            &mut game.solver,
+            solver,
             &mut game.gap,
             20.0,
             &goal,
@@ -2171,12 +3045,20 @@ mod tests {
             !dev.sync_after_fail,
             "fallback must not download torn device arenas after a mid-solve error"
         );
-        assert_eq!(game.solver.iteration, 5);
+        assert_eq!(solver.iteration, 5);
         assert!(game.gap.is_none());
 
-        game.solve_cpu(&goal, 20.0, 12, &mut checks, &stopped);
-        assert_eq!(game.solver.iteration, 12);
-        assert!((game.solver.exploitability() - ref_gap).abs() < 1e-9);
+        solve_cpu(
+            solver,
+            &mut game.gap,
+            &goal,
+            20.0,
+            12,
+            &mut checks,
+            &stopped,
+        );
+        assert_eq!(solver.iteration, 12);
+        assert!((solver.exploitability() - ref_gap).abs() < 1e-9);
     }
 
     /// A card that is lost while it copies its answer back leaves some of the
@@ -2190,7 +3072,7 @@ mod tests {
             inner: Solver,
             arrays: usize,
         }
-        impl OffloadDevice for Lost {
+        impl OffloadDevice<Solver> for Lost {
             fn iteration(&self) -> u32 {
                 self.inner.iteration
             }
@@ -2243,21 +3125,24 @@ mod tests {
         let rounds: Vec<u32> = (0..4)
             .map(|arrays| {
                 let mut game = Game {
-                    solver: fresh(),
+                    engine: Engine::Hu(fresh()),
                     gap: None,
+                };
+                let Engine::Hu(solver) = &mut game.engine else {
+                    unreachable!()
                 };
                 let mut lost = Lost {
                     inner: fresh(),
                     arrays,
                 };
                 for _ in 0..30 {
-                    game.solver.iterate();
+                    solver.iterate();
                     lost.inner.iterate();
                 }
                 let mut checks = CheckPlan::postflop(30, 0.0);
                 let outcome = run_offload_or_fallback(
                     &mut lost,
-                    &mut game.solver,
+                    solver,
                     &mut game.gap,
                     60.0,
                     &goal(0.0, Some(60)),
@@ -2267,15 +3152,139 @@ mod tests {
                     &|| false,
                 );
                 assert_eq!(outcome, Offload::Fallback);
-                assert_eq!((game.solver.iteration, game.gap), (30, None));
+                assert_eq!((solver.iteration, game.gap), (30, None));
                 let mut checks = CheckPlan::postflop(30, 0.3);
-                game.solve_cpu(&goal(0.3, None), 60.0, u32::MAX, &mut checks, &|| false);
+                solve_cpu(
+                    solver,
+                    &mut game.gap,
+                    &goal(0.3, None),
+                    60.0,
+                    u32::MAX,
+                    &mut checks,
+                    &|| false,
+                );
                 let told = game.gap.unwrap();
-                assert!((told - game.solver.exploitability()).abs() < 1e-9);
+                assert!((told - solver.exploitability()).abs() < 1e-9);
                 assert!(told / 60.0 * 100.0 <= 0.3);
-                game.solver.iteration
+                solver.iteration
             })
             .collect();
         assert!(rounds.iter().all(|r| *r <= rounds[0] + 20), "{rounds:?}");
+    }
+
+    #[test]
+    fn mid_solve_offload_failure_falls_back_cleanly_to_cpu_three_way() {
+        struct FailingMwDevice {
+            inner: MwSolver,
+            fail_at: u32,
+            sync_after_fail: bool,
+            failed: bool,
+        }
+        impl OffloadDevice<MwSolver> for FailingMwDevice {
+            fn iteration(&self) -> u32 {
+                self.inner.iteration
+            }
+            fn iterate(&mut self) -> Result<(), String> {
+                if self.inner.iteration >= self.fail_at {
+                    self.inner.iteration += 1;
+                    self.failed = true;
+                    return Err("simulated 3-way device loss".into());
+                }
+                self.inner.iterate();
+                Ok(())
+            }
+            fn exploitability(&mut self, _solver: &MwSolver) -> Result<f64, String> {
+                let (_, gaps) = self.inner.exploitability();
+                Ok(gaps.iter().sum::<f64>() / multiway::NP as f64)
+            }
+            fn synchronize(&self) -> Result<(), String> {
+                Ok(())
+            }
+            fn sync_to_cpu(&mut self, solver: &mut MwSolver) -> Result<(), String> {
+                if self.failed {
+                    self.sync_after_fail = true;
+                    return Err("must not sync torn device state".into());
+                }
+                for p in 0..multiway::NP {
+                    solver.regrets[p] = self.inner.regrets[p].duplicate();
+                    solver.strat[p] = self.inner.strat[p].duplicate();
+                }
+                solver.iteration = self.inner.iteration;
+                Ok(())
+            }
+        }
+
+        let cfg = MwSpotConfig {
+            board: "Ks9d4c2h8d".to_string(),
+            ranges: ["AA,KK".into(), "QQ,JJ".into(), "TT,AKs".into()],
+            tree: MwTreeConfig::uniform(20.0, 40.0, &parse_sizes("50").unwrap(), &[]),
+            seats: None,
+        };
+        let spot = Arc::new(MwSpot::new(cfg).unwrap());
+        let goal = Goal {
+            percent: 0.0,
+            rounds: Some(12),
+            time: None,
+        };
+        let small_check = MwSolver::new(spot.clone(), Storage::Compressed);
+        assert!(small_check.work_per_round() < CARD_PAYS_3.round);
+        assert!(!worth_gpu(&small_check, &goal));
+
+        let mut reference = MwSolver::new(spot.clone(), Storage::F32);
+        for _ in 0..12 {
+            reference.iterate();
+        }
+        let (_, ref_gaps) = reference.exploitability();
+        let ref_gap = ref_gaps.iter().sum::<f64>() / multiway::NP as f64;
+
+        let mut solver = MwSolver::new(spot.clone(), Storage::F32);
+        let mut gap = None;
+        let mut dev = FailingMwDevice {
+            inner: MwSolver::new(spot.clone(), Storage::F32),
+            fail_at: 8,
+            sync_after_fail: false,
+            failed: false,
+        };
+        for _ in 0..5 {
+            dev.inner.iterate();
+        }
+        dev.sync_to_cpu(&mut solver).unwrap();
+        assert_eq!(solver.iteration, 5);
+
+        let mut checks = CheckPlan::postflop(0, 0.0);
+        let stopped = || false;
+        let outcome = run_offload_or_fallback(
+            &mut dev,
+            &mut solver,
+            &mut gap,
+            20.0,
+            &goal,
+            12,
+            None,
+            &mut checks,
+            &stopped,
+        );
+        assert_eq!(outcome, Offload::Fallback);
+        assert!(!dev.sync_after_fail);
+        assert_eq!(solver.iteration, 5);
+        assert!(gap.is_none());
+
+        solve_cpu(
+            &mut solver,
+            &mut gap,
+            &goal,
+            20.0,
+            12,
+            &mut checks,
+            &stopped,
+        );
+        assert_eq!(solver.iteration, 12);
+        let (_, got_gaps) = solver.exploitability();
+        let got_gap = got_gaps.iter().sum::<f64>() / multiway::NP as f64;
+        assert!(
+            ref_gap > 0.0,
+            "expected positive exploitability at 12 rounds"
+        );
+        assert!((got_gap - ref_gap).abs() < 1e-9);
     }
 }

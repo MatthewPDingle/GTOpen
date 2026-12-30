@@ -8128,6 +8128,7 @@ async fn main() {
         .route("/api/exploit", post(exploit_view))
         .route("/api/why", post(why::why_view))
         .route("/api/why/progress", get(why::why_progress))
+        .route("/api/why/against", post(why::why_against))
         .merge(resize::routes())
         .route("/api/lock", post(lock_node))
         .route(

@@ -2,11 +2,11 @@
 
 `solve-cli upi` takes one command a line on stdin and answers on stdout, so any
 language that can start a program can build a tree, solve it and read it. The
-commands follow PioSOLVER's text interface (UPI). It solves spots for two
-players from the flop, turn or river on. In a build for a graphics card it uses
-the card by itself when there is one, the tree fits and the card is faster than
-the processor; small spots, `pcfr+` and trees that do not fit stay on the
-processor.
+commands follow PioSOLVER's text interface (UPI). It solves spots for two or
+three players from the flop, turn or river on. In a build for a graphics card
+it uses the card by itself when there is one, the tree fits and the card is
+faster than the processor; small spots, two-player `pcfr+` and trees that do
+not fit stay on the processor.
 
 ```bash
 cargo build --release -p solver                  # CPU only: target/release/solve-cli
@@ -92,12 +92,13 @@ its own.
 
 | Command | What it does |
 | --- | --- |
+| `set_players 2` or `set_players 3` | Number of players for the next `build_tree` (`2` by default). In three-player spots the seats in acting order are `OOP`, `MID` and `IP`. |
 | `set_board Ks 7s 2d` | 3 to 5 cards, with spaces or without. |
-| `set_pot 60` or `set_pot 20 20 20` | The pot, or what OOP and IP have put in and the dead money. The three are added up, and the reply says `pot: 60`. A tree starts with nobody facing a bet, also if one of them put in more. |
-| `set_eff_stack 200` | What each player still has behind. |
-| `set_range OOP AA,KK:0.5,AKs` | A range as the app writes it, or 1326 weights from 0 to 1 in the order of `show_hand_order`. |
-| `set_bet_sizes OOP flop bet 33% 75 a` | For `OOP` or `IP`, on the `flop`, `turn` or `river`, sizes to `bet`, `raise` or `donk`: percent of the pot (the sign may be left out: `0.5` is half a percent), `a` for all-in, `a300` for all-in up to 300% of the pot, `e` for the same share of the pot on every street that is left (`2e`: over two streets, `e150`: at most 150% of the pot), and `2.5x` for a raise to 2.5 times the bet. `none` takes them away. `donk` is OOP's bet into the player who bet or raised last on the street before; without it OOP only checks there. |
-| `set_max_raises 3` | Raises on one street, 10 if not set. |
+| `set_pot 60`, `set_pot 20 20 20` or `set_pot 15 15 15 15` | The pot, or what each player put in plus dead money (`<oop> <ip> <dead>` for two players, `<oop> <mid> <ip> <dead>` for three). The numbers are added up, and the reply says `pot: 60`. A tree starts with nobody facing a bet, also if one of them put in more. |
+| `set_eff_stack 200` or `set_eff_stack 40 80 120` | What each player still has behind. Three-player spots accept one equal stack or three individual stacks (`OOP`, `MID`, `IP`) for side pots. |
+| `set_range OOP AA,KK:0.5,AKs` | For `OOP` or `IP` (and `MID` with three players): a range as the app writes it, or 1326 weights from 0 to 1 in the order of `show_hand_order`. |
+| `set_bet_sizes OOP flop bet 33% 75 a` | For `OOP`, `IP` (and `MID` with three players), on the `flop`, `turn` or `river`, sizes to `bet`, `raise` or (two-player OOP turn/river only) `donk`: percent of the pot (the sign may be left out: `0.5` is half a percent), `a` for all-in, `a300` for all-in up to 300% of the pot, `e` for the same share of the pot on every street that is left (`2e`: over two streets, `e150`: at most 150% of the pot), and `2.5x` for a raise to 2.5 times the bet. `none` takes them away. In three-player trees every player leads with `bet`. |
+| `set_max_raises 3` | Raises on one street (10 for two players and 2 for three if not set). |
 | `set_allin_threshold 85%` | A bet or raise of this part of the player's remaining stack or more becomes all-in; 85% if not set. |
 | `set_rake 5% 3` | Rake in percent of the pot and its cap in chips, 0 for no cap. |
 | `set_storage i16` or `f32` | How the next tree is held: in 16 bits, or in full precision with up to twice the memory. |
@@ -141,16 +142,18 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 
 | Command | What it prints |
 | --- | --- |
-| `show_node r:0` | Six lines: the id; `OOP_DEC` or `IP_DEC` (that player acts), `SPLIT_NODE` (a card comes) or `END_NODE`; the board; the chips OOP and IP have put in since the root, and the pot at the root (the pot now is the sum of the three); the number of children; `flags:`, with `locked` at a locked node. |
+| `show_node r:0` | Six lines: the id; `OOP_DEC`, `MID_DEC` (three players) or `IP_DEC` (that player acts), `SPLIT_NODE` (a card comes) or `END_NODE`; the board; the chips each player has put in since the root (`<oop> <ip> <pot>` or `<oop> <mid> <ip> <pot>`, whose sum is the current pot); the number of children; `flags:`, with `locked` at a locked node. |
 | `show_children r:0` | For each child a line `child 0: Bet 30 (50%)`, or with the card, then the six lines of `show_node`. |
 | `show_hand_order` | The 1326 hands in the order of every row below: `2d2c 2h2c 2h2d 2s2c ... AsAh`. |
 | `show_strategy r:0` | One row for each action, in the order of the children: how often each hand takes it, from 0 to 1. |
-| `show_range OOP r:0:c` | One row: how much of each hand gets there. |
-| `calc_ev OOP r:0:c` | Three rows: the EV of each hand, how much of the other range it can meet there, and its equity. |
-| `calc_results` | `OOP EV:` and `IP EV:` of the whole ranges at the root, `iteration:`, `exploit_chips:` and `exploit_pct:`. |
+| `show_range OOP r:0:c` | One row: how much of each hand gets there (`OOP`, `IP`, or `MID` in three-player trees). |
+| `calc_ev OOP r:0:c` | Three rows: the EV of each hand, how much of the other range(s) it can meet there, and its equity. |
+| `calc_results` | `OOP EV:`, `MID EV:` (three players) and `IP EV:` of the whole ranges at the root, `iteration:`, `exploit_chips:` and `exploit_pct:`. |
 
 - EVs are in chips over giving up the pot, as in the app: a fold is 0 at every
-  node, and without rake the two EVs add up to the pot there.
+  node, and without rake the players' EVs add up to the pot there. In
+  three-player trees a player who has already folded has `nan` EV and equity on
+  later nodes.
 - So the EV of an action is the EV at its child less the chips it puts in: that
   of a bet of 30 at `r:0` is the EV at `r:0:b30` less 30.
 - In a save with tournament prizes the EVs are what the prizes are worth in
@@ -187,12 +190,12 @@ A node id is `r:0` and one step for each action and card on the way there, as in
 
 | Command | What it does |
 | --- | --- |
-| `dump_tree spot.gto` | Saves the solve as the app does (shares to about a tenth of a percent). `dump_tree spot.gto full` keeps every number and takes 20 times the space or more. A file of that name is replaced. A path with spaces needs quotes around it. |
-| `load_tree spot.gto` | Opens a save of this program or of the app, with its settings and locks. The old tree stays until the new one is there: call `free_tree` first if memory is short. |
+| `dump_tree spot.gto` | Saves the solve as the app does (shares to about a tenth of a percent; two-player or three-player). `dump_tree spot.gto full` keeps every number and takes 20 times the space or more. A file of that name is replaced. To open it in the app too, save two players as `saves/NAME.gto` and three as `saves/3way/NAME.gtomw` in GTOpen's folder. A path with spaces needs quotes around it. |
+| `load_tree spot.gto` | Opens a two-player or three-player save of this program or of the app, with its settings and locks. The old tree stays until the new one is there: call `free_tree` first if memory is short. |
 | `set_end_string DONE` | The line that ends each reply, this one included. |
 | `is_ready` | Answers `is_ready ok!`. |
 | `show_version` | The version of GTOpen, from the change log of the folder it was built in. |
-| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it, only a new session is without it. |
+| `show_metadata` | The settings, as commands that make them again, and the state of the tree as `#` lines. What a save of the app brought along and no command sets, such as tournament prizes, is a `#` line too: the next `build_tree` keeps it unless `set_players` switches between two and three players or a new session starts. A tree from an older version is marked as well, because `build_tree` may make another one. |
 | `exit` or `quit` | Stops a running solve and ends the program. |
 
 `SOLVER_STORAGE`, `SOLVER_ALGO`, `SOLVER_ISO` and `SOLVER_THREADS` set what a

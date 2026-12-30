@@ -643,7 +643,7 @@ fn milli_bb(x: f64) -> i64 {
 /// as it lies, and the share they are behind (the same hand, `SAME_HAND`, is
 /// neither: all of it comes first); a chart cell (`chart_cell`) with the
 /// share of the range it is. Shares in hundredths of a percent.
-fn opp_of(
+pub(crate) fn opp_of(
     solver: &Solver,
     who: usize,
     board: &[u8],
@@ -687,7 +687,7 @@ fn opp_of(
 /// a better hand's can be a draw or a block): it counts like a call, and
 /// `raises` says how much of the part's share is raises, so the page can say
 /// "call or raise".
-fn from_of(
+pub(crate) fn from_of(
     solver: &Solver,
     who: usize,
     board: &[u8],
