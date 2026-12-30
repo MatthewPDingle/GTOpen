@@ -2178,7 +2178,8 @@ fn gpu_solve_loop(
     if let Some(why) = solver::device::refused() {
         return Err(why);
     }
-    let budget = gpu_budget().0 * 1_000_000;
+    let (budget_mb, usable) = gpu_budget();
+    let budget = budget_mb * 1_000_000;
     let headstart = first_pass(solver, stop, app, req, budget, started);
     let started = headstart.as_ref().map(|_| started);
     if stop.load(Ordering::Relaxed) && app.discard_solve.load(Ordering::Relaxed) {
@@ -2197,10 +2198,14 @@ fn gpu_solve_loop(
         // CPU (GpuSolver::new_auto)
         let mut run_base = if had_headstart { s.iteration } else { *base };
         let mut built = GpuSolver::new_auto_from(&s, budget, headstart);
-        if needs_16_bits(&s, &built, budget) {
+        if usable && needs_16_bits(&s, &built, budget) {
             drop(built);
-            s.keep_in(Storage::Compressed);
+            let full = s.keep_in(Storage::Compressed);
             built = GpuSolver::new_auto(&s, budget);
+            if let (Err(_), Some(full)) = (&built, full) {
+                // the processor goes on, and needs nothing rounded
+                s.swap_arenas(full);
+            }
         }
         let mut gpu = match built {
             Ok(g) => g,
