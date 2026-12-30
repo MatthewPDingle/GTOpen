@@ -28,7 +28,7 @@ use rayon::prelude::*;
 use crate::{
     cards::suit,
     game::Dealt,
-    store::Store,
+    store::{decode_i16, encode_i16, Store},
     tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
 };
 
@@ -94,27 +94,29 @@ fn cards_left(board_mask: u64) -> Vec<u8> {
 
 /// Share of the opponent's range each of `mine` beats (a tie counts half).
 fn beats(mine: &[(u32, u16)], theirs: &[(u32, u16)], weights: &[f32]) -> Vec<f32> {
-    let weight = |i: usize| weights[theirs[i].1 as usize];
-    let total: f32 = (0..theirs.len()).map(weight).sum();
-    let share = if total > 0.0 { 1.0 / total } else { 0.0 };
-    let (mut weaker, mut as_strong) = (0, 0);
-    let (mut below, mut up_to) = (0.0f32, 0.0f32);
-    mine.iter()
-        .map(|&(strength, _)| {
-            while weaker < theirs.len() && theirs[weaker].0 < strength {
-                below += weight(weaker);
-                weaker += 1;
-            }
-            if as_strong < weaker {
-                (as_strong, up_to) = (weaker, below);
-            }
-            while as_strong < theirs.len() && theirs[as_strong].0 <= strength {
-                up_to += weight(as_strong);
-                as_strong += 1;
-            }
-            (0.5 * (below + up_to) * share).clamp(0.0, 1.0)
-        })
-        .collect()
+    let mut theirs = theirs.iter().peekable();
+    // the weight of all hands so far, weakest first
+    let mut sum = 0.0f32;
+    let mut shares = Vec::with_capacity(mine.len());
+    for tied in mine.chunk_by(|a, b| a.0 == b.0) {
+        let strength = tied[0].0;
+        while let Some(weaker) = theirs.next_if(|t| t.0 < strength) {
+            sum += weights[weaker.1 as usize];
+        }
+        let below = sum;
+        while let Some(as_strong) = theirs.next_if(|t| t.0 == strength) {
+            sum += weights[as_strong.1 as usize];
+        }
+        shares.resize(shares.len() + tied.len(), below + sum);
+    }
+    for stronger in theirs {
+        sum += weights[stronger.1 as usize];
+    }
+    let share = if sum > 0.0 { 1.0 / sum } else { 0.0 };
+    for both in &mut shares {
+        *both = (0.5 * *both * share).clamp(0.0, 1.0);
+    }
+    shares
 }
 
 /// How big a round of a flop solve is: strategy entries (a hand and an
@@ -150,9 +152,37 @@ fn cumulative(values: impl Iterator<Item = (f32, f32)>) -> [f32; BINS] {
     sums
 }
 
-/// Earth mover's distance between two distributions given as running sums.
-fn moved(a: &[f32; BINS], b: &[f32; BINS]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>() / BINS as f32
+/// Columns of a `Table`: enough for every card that can still come, and whole
+/// vector registers.
+const COLUMNS: usize = 56;
+
+/// What the hands of a player, or the steps of a distribution, have on several
+/// cards: a row for each hand or step and a column for each card. One card is
+/// taken from all the others in one walk down the rows, in vector code, and
+/// each column still adds up from the top as it would by itself.
+type Table = Vec<[f32; COLUMNS]>;
+
+/// The table of these cards; the columns to spare are below 0.
+fn side_by_side(cards: &[&[f32]]) -> Table {
+    let mut table = vec![[-1.0; COLUMNS]; cards[0].len()];
+    for (i, row) in table.iter_mut().enumerate() {
+        for (x, card) in row.iter_mut().zip(cards) {
+            *x = card[i];
+        }
+    }
+    table
+}
+
+/// Earth mover's distance of one distribution from each of a table's, all of
+/// them given as running sums.
+fn moved(from: &[f32; BINS], table: &Table) -> [f32; COLUMNS] {
+    let mut sums = [0.0f32; COLUMNS];
+    for (x, row) in from.iter().zip(table) {
+        for (sum, y) in sums.iter_mut().zip(row) {
+            *sum += (x - y).abs();
+        }
+    }
+    sums.map(|sum| sum / BINS as f32)
 }
 
 /// One river board as one player sees it.
@@ -248,7 +278,9 @@ struct Turn {
 impl Turn {
     fn new<S: Ranges>(spot: &S, rivers: &Rivers, turn: u8, p: usize) -> Turn {
         let weights = spot.weights(p);
-        let mut sums = vec![(0.0f32, 0.0f32, 0u32); weights.len()];
+        let mut sums = vec![0.0f32; weights.len()];
+        let mut squares = sums.clone();
+        let mut seen = vec![0u32; weights.len()];
         let mut spread = [0.0f32; BINS];
         let mut boards = 0.0f32;
         for river in cards_left(spot.board_mask() | 1 << turn) {
@@ -257,18 +289,21 @@ impl Turn {
             for (s, x) in spread.iter_mut().zip(view.spread) {
                 *s += x;
             }
-            for (s, &e) in sums.iter_mut().zip(&view.of_hand) {
-                if e >= 0.0 {
-                    *s = (s.0 + e, s.1 + e * e, s.2 + 1);
-                }
+            let hands = sums.iter_mut().zip(&mut squares).zip(&mut seen);
+            for (((sum, squares), seen), &e) in hands.zip(&view.of_hand) {
+                let (e, there) = if e >= 0.0 { (e, 1) } else { (0.0, 0) };
+                *sum += e;
+                *squares += e * e;
+                *seen += there;
             }
         }
         spread.iter_mut().for_each(|s| *s /= boards);
-        let mut hands: Vec<(f32, f32, u16)> = (sums.iter().enumerate())
-            .filter(|(_, s)| s.2 > 0)
-            .map(|(h, &(sum, squares, n))| {
-                let mean = sum / n as f32;
-                let swing = (squares / n as f32 - mean * mean).max(0.0).sqrt();
+        let mut hands: Vec<(f32, f32, u16)> = (0..weights.len())
+            .filter(|&h| seen[h] > 0)
+            .map(|h| {
+                let n = seen[h] as f32;
+                let mean = sums[h] / n;
+                let swing = (squares[h] / n - mean * mean).max(0.0).sqrt();
                 (mean, swing, h as u16)
             })
             .collect();
@@ -291,59 +326,110 @@ impl Turn {
     }
 }
 
-/// `count` x `count` distances, from the distance of each pair.
-fn distances(count: usize, far: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+/// `count` x `count` distances, from those of a card to the ones after it.
+fn distances(count: usize, far: impl Fn(usize) -> [f32; COLUMNS] + Sync + Send) -> Vec<f32> {
+    let rows: Vec<[f32; COLUMNS]> = (0..count).into_par_iter().map(far).collect();
     let mut all = vec![0.0; count * count];
-    for a in 0..count {
+    for (a, row) in rows.iter().enumerate() {
         for b in a + 1..count {
-            let d = far(a, b);
-            all[a * count + b] = d;
-            all[b * count + a] = d;
+            all[a * count + b] = row[b];
+            all[b * count + a] = row[b];
         }
     }
     all
 }
 
-/// How differently two rivers play: hand by hand, and range by range.
-fn river_distance<S: Ranges>(spot: &S, a: &[River], b: &[River]) -> f32 {
-    let mut far = 0.0;
-    for p in 0..spot.players() {
-        let (mut sum, mut total) = (0.0f32, 0.0f32);
-        let equities = a[p].of_hand.iter().zip(&b[p].of_hand);
-        for ((&x, &y), &w) in equities.zip(spot.weights(p)) {
-            if x >= 0.0 && y >= 0.0 {
-                sum += w * (x - y).abs();
-                total += w;
+/// How differently each two of these rivers play: hand by hand, and range by
+/// range.
+fn river_distances<S: Ranges>(spot: &S, cards: &[&[River]]) -> Vec<f32> {
+    let seat = |p: usize| {
+        let hands: Vec<&[f32]> = cards.iter().map(|c| &c[p].of_hand[..]).collect();
+        let spreads: Vec<&[f32]> = cards.iter().map(|c| &c[p].spread[..]).collect();
+        (side_by_side(&hands), side_by_side(&spreads))
+    };
+    let seats: Vec<(Table, Table)> = (0..spot.players()).map(seat).collect();
+    distances(cards.len(), |a| {
+        let mut far = [0.0; COLUMNS];
+        for (p, (hands, spreads)) in seats.iter().enumerate() {
+            let (mut sum, mut total) = ([0.0f32; COLUMNS], [0.0f32; COLUMNS]);
+            for (row, &w) in hands.iter().zip(spot.weights(p)) {
+                let x = row[a];
+                // (below 0: the hand is not there. No number: next to nothing
+                // weighs the range it is against)
+                if x >= 0.0 {
+                    for ((sum, total), &y) in sum.iter_mut().zip(&mut total).zip(row) {
+                        let there = y >= 0.0;
+                        *sum += if there { w * (x - y).abs() } else { 0.0 };
+                        *total += if there { w } else { 0.0 };
+                    }
+                }
+            }
+            let moved = moved(&cards[a][p].spread, spreads);
+            for (b, far) in far.iter_mut().enumerate() {
+                if total[b] > 0.0 {
+                    *far += 0.5 * sum[b] / total[b];
+                }
+                *far += 0.5 * moved[b];
             }
         }
-        if total > 0.0 {
-            far += 0.5 * sum / total;
-        }
-        far += 0.5 * moved(&a[p].spread, &b[p].spread);
-    }
-    far
+        far
+    })
 }
 
-/// The same for two turns, with the swing of the equity to come.
-fn turn_distance<S: Ranges>(spot: &S, a: &[Turn], b: &[Turn]) -> f32 {
-    let mut far = 0.0;
-    for p in 0..spot.players() {
-        let (mut equity, mut swing, mut total) = (0.0f32, 0.0f32, 0.0f32);
-        for &(mean, sd, h) in &a[p].hands {
-            let at = b[p].place[h as usize];
-            if at != usize::MAX {
-                let w = spot.weights(p)[h as usize];
-                equity += w * (mean - b[p].hands[at].0).abs();
-                swing += w * 2.0 * (sd - b[p].hands[at].1).abs();
-                total += w;
+/// The same for turns, with the swing of the equity to come.
+fn turn_distances<S: Ranges>(spot: &S, cards: &[Vec<Turn>]) -> Vec<f32> {
+    struct Seat {
+        means: Table,
+        swings: Table,
+        spread: Table,
+        swing: Table,
+    }
+    let seat = |p: usize| {
+        let mut means = vec![[-1.0; COLUMNS]; spot.weights(p).len()];
+        let mut swings = means.clone();
+        for (c, card) in cards.iter().enumerate() {
+            for &(mean, swing, h) in &card[p].hands {
+                means[h as usize][c] = mean;
+                swings[h as usize][c] = swing;
             }
         }
-        if total > 0.0 {
-            far += (0.35 * equity + 0.25 * swing) / total;
+        let spread: Vec<&[f32]> = cards.iter().map(|c| &c[p].spread[..]).collect();
+        let swing: Vec<&[f32]> = cards.iter().map(|c| &c[p].swing[..]).collect();
+        Seat {
+            means,
+            swings,
+            spread: side_by_side(&spread),
+            swing: side_by_side(&swing),
         }
-        far += 0.25 * moved(&a[p].spread, &b[p].spread) + 0.15 * moved(&a[p].swing, &b[p].swing);
-    }
-    far
+    };
+    let seats: Vec<Seat> = (0..spot.players()).map(seat).collect();
+    distances(cards.len(), |a| {
+        let mut far = [0.0; COLUMNS];
+        for (p, seat) in seats.iter().enumerate() {
+            let mut equity = [0.0f32; COLUMNS];
+            let (mut swing, mut total) = (equity, equity);
+            for &(mean, sd, h) in &cards[a][p].hands {
+                let w = spot.weights(p)[h as usize];
+                let there = seat.means[h as usize].iter().zip(&seat.swings[h as usize]);
+                let sums = equity.iter_mut().zip(&mut swing).zip(&mut total);
+                for (((equity, swing), total), (m, s)) in sums.zip(there) {
+                    let w = if *m >= 0.0 { w } else { 0.0 };
+                    *equity += w * (mean - m).abs();
+                    *swing += w * 2.0 * (sd - s).abs();
+                    *total += w;
+                }
+            }
+            let spread = moved(&cards[a][p].spread, &seat.spread);
+            let swings = moved(&cards[a][p].swing, &seat.swing);
+            for (b, far) in far.iter_mut().enumerate() {
+                if total[b] > 0.0 {
+                    *far += (0.35 * equity[b] + 0.25 * swing[b]) / total[b];
+                }
+                *far += 0.25 * spread[b] + 0.15 * swings[b];
+            }
+        }
+        far
+    })
 }
 
 /// Which card is solved for each card, by the cards dealt before.
@@ -365,9 +451,9 @@ impl CardGroups {
         let before = Dealt::default();
         let river_groups = |dealt: Dealt| {
             let cards = cards(&dealt);
-            let far = |a: usize, b: usize| {
-                let view = |i: usize| rivers.get(&dealt.push(cards[i].0));
-                river_distance(spot, view(a), view(b))
+            let far = || {
+                let view = |c: &(u8, u32)| rivers.get(&dealt.push(c.0));
+                river_distances(spot, &cards.iter().map(view).collect::<Vec<_>>())
             };
             (Self::key(&dealt), groups(&cards, size.rivers, far))
         };
@@ -385,9 +471,7 @@ impl CardGroups {
                     .collect()
             })
             .collect();
-        let of_turn = groups(&turns, size.turns, |a, b| {
-            turn_distance(spot, &views[a], &views[b])
-        });
+        let of_turn = groups(&turns, size.turns, || turn_distances(spot, &views));
         // rivers only behind the turns that are solved
         let mut all: HashMap<_, _> = (turns.par_iter())
             .filter(|(t, _)| of_turn[*t as usize] == *t)
@@ -416,14 +500,15 @@ impl CardGroups {
 /// groups and pick the card that is solved for each: join the two groups that
 /// lose least by it until few enough are left, then move cards to the nearest
 /// middle card a few times. Among middle cards that are as good as each other
-/// the suits are kept in balance. Returns card -> the card solved for it.
-fn groups(cards: &[(u8, u32)], most: usize, far: impl Fn(usize, usize) -> f32) -> [u8; 52] {
+/// the suits are kept in balance. `far` gives the distance of each card from
+/// each. Returns card -> the card solved for it.
+fn groups(cards: &[(u8, u32)], most: usize, far: impl FnOnce() -> Vec<f32>) -> [u8; 52] {
     let mut solved: [u8; 52] = std::array::from_fn(|c| c as u8);
     let m = cards.len();
     if most == 0 || m <= most {
         return solved;
     }
-    let dist = distances(m, far);
+    let dist = far();
     let weight = |x: usize| cards[x].1 as f32;
     let cost = |middle: usize, group: &[usize]| -> f32 {
         let row = &dist[middle * m..(middle + 1) * m];
@@ -434,31 +519,49 @@ fn groups(cards: &[(u8, u32)], most: usize, far: impl Fn(usize, usize) -> f32) -
         costs.min_by(|a, b| a.1.total_cmp(&b.1)).expect("a card")
     };
 
+    // A group keeps its number; `left` has the numbers of those there still are.
     let mut all: Vec<Vec<usize>> = (0..m).map(|i| vec![i]).collect();
+    let mut left: Vec<usize> = (0..m).collect();
     let mut costs = vec![0.0f32; m];
     let mut joined = Vec::with_capacity(m);
-    while all.len() > most {
-        let mut best = (0, 1, f32::INFINITY, 0.0);
-        for i in 0..all.len() {
-            for j in i + 1..all.len() {
-                joined.clear();
-                joined.extend_from_slice(&all[i]);
-                joined.extend_from_slice(&all[j]);
-                let together = middle(&joined).1;
-                // the last part keeps groups of equal cards even in size
-                let size: f32 = joined.iter().map(|&x| weight(x)).sum();
-                let loss = together - costs[i] - costs[j] + 1e-4 * size;
+    // What is lost by joining two groups, and what they cost together. It stays
+    // the same until one of the two is joined.
+    let mut join = |all: &[Vec<usize>], costs: &[f32], i: usize, j: usize| -> (f32, f32) {
+        joined.clear();
+        joined.extend_from_slice(&all[i]);
+        joined.extend_from_slice(&all[j]);
+        let together = middle(&joined).1;
+        // the last part keeps groups of equal cards even in size
+        let size: f32 = joined.iter().map(|&x| weight(x)).sum();
+        (together - costs[i] - costs[j] + 1e-4 * size, together)
+    };
+    let mut losses = vec![(0.0f32, 0.0f32); m * m];
+    for i in 0..m {
+        for j in i + 1..m {
+            losses[i * m + j] = join(&all, &costs, i, j);
+        }
+    }
+    while left.len() > most {
+        let mut best = (left[0], left[1], f32::INFINITY, 0.0);
+        for (at, &i) in left.iter().enumerate() {
+            for &j in &left[at + 1..] {
+                let (loss, together) = losses[i * m + j];
                 if loss < best.2 {
                     best = (i, j, loss, together);
                 }
             }
         }
         let (i, j, _, together) = best;
-        let other = all.remove(j);
-        costs.remove(j);
+        let other = std::mem::take(&mut all[j]);
+        left.retain(|&k| k != j);
         all[i].extend(other);
         costs[i] = together;
+        for &k in left.iter().filter(|&&k| k != i) {
+            let (a, b) = (i.min(k), i.max(k));
+            losses[a * m + b] = join(&all, &costs, a, b);
+        }
     }
+    all.retain(|g| !g.is_empty());
 
     let mut middles: Vec<usize> = all.iter().map(|g| middle(g).0).collect();
     for _ in 0..4 {
@@ -501,38 +604,86 @@ fn groups(cards: &[(u8, u32)], most: usize, far: impl Fn(usize, usize) -> f32) -
     solved
 }
 
-/// Whose regrets each hand of one player starts from: the mean of these hands
-/// on the other board (none: the hand holds a board card).
+/// Whose regrets each hand of one player starts from on another board. Most
+/// hands take their own: only the others are listed.
 #[derive(Default)]
 struct HandMap {
-    /// Where each hand's list ends in `from`.
-    ends: Vec<u32>,
+    /// How many hands there are.
+    hands: usize,
+    /// Hands that hold a board card start from nothing.
+    blocked: Vec<u16>,
+    /// Hands that take those of another one, after a suit swap: (hand, other).
+    twins: Vec<(u16, u16)>,
+    /// Hands that take the mean of several. Each entry is where a list of them
+    /// ends in `from`, and in `to` the hands that take it: hands that are as
+    /// strong as each other share one.
+    lists: Vec<(u32, u32)>,
     from: Vec<u16>,
+    to: Vec<u16>,
 }
 
 impl HandMap {
-    fn new(lists: Vec<Vec<u16>>) -> HandMap {
-        let mut map = HandMap::default();
-        for list in lists {
-            map.from.extend(list);
-            map.ends.push(map.from.len() as u32);
+    /// Every hand `there` starts from its own regrets, the others from nothing.
+    fn own(hands: usize, there: impl Fn(usize) -> bool) -> HandMap {
+        let blocked = (0..hands).filter(|&h| !there(h)).map(|h| h as u16);
+        HandMap {
+            hands,
+            blocked: blocked.collect(),
+            ..Default::default()
         }
-        map
+    }
+
+    /// Hands added from now on start from the mean of these.
+    fn list(&mut self, from: impl Iterator<Item = u16>) {
+        self.from.extend(from);
+        let ends = (self.from.len() as u32, self.to.len() as u32);
+        self.lists.push(ends);
+    }
+
+    fn add(&mut self, hand: u16) {
+        self.to.push(hand);
+        self.lists.last_mut().expect("a list").1 += 1;
+    }
+
+    /// The same map from the board that a suit swap makes of the other one;
+    /// `swapped` is what it makes of each hand.
+    fn swap(&mut self, swapped: &[u16]) {
+        let mut own = vec![true; self.hands];
+        for &h in self.blocked.iter().chain(&self.to) {
+            own[h as usize] = false;
+        }
+        let twin = |h: usize| (h as u16, swapped[h]);
+        let own = (0..self.hands).filter(|&h| own[h]).map(twin);
+        self.twins = own.filter(|(h, twin)| h != twin).collect();
+        self.from.iter_mut().for_each(|h| *h = swapped[*h as usize]);
     }
 
     /// Fill `out` (actions x hands) from `held`, the other board's.
     fn apply(&self, held: &[f32], out: &mut [f32]) {
-        let nh = self.ends.len();
-        for (held, out) in held.chunks_exact(nh).zip(out.chunks_exact_mut(nh)) {
-            let mut start = 0;
-            for (o, &end) in out.iter_mut().zip(&self.ends) {
-                let list = &self.from[start..end as usize];
-                start = end as usize;
-                *o = match list {
-                    [] => 0.0,
-                    [one] => held[*one as usize],
-                    _ => list.iter().map(|&h| held[h as usize]).sum::<f32>() / list.len() as f32,
+        if self.hands == 0 {
+            return;
+        }
+        out.copy_from_slice(held);
+        let rows = held.chunks_exact(self.hands);
+        for (held, out) in rows.zip(out.chunks_exact_mut(self.hands)) {
+            for &h in &self.blocked {
+                out[h as usize] = 0.0;
+            }
+            for &(h, twin) in &self.twins {
+                out[h as usize] = held[twin as usize];
+            }
+            let (mut from, mut to) = (0, 0);
+            for &(from_end, to_end) in &self.lists {
+                let list = &self.from[from..from_end as usize];
+                let mean = if list.len() == 1 {
+                    held[list[0] as usize]
+                } else {
+                    list.iter().map(|&h| held[h as usize]).sum::<f32>() / list.len() as f32
                 };
+                for &h in &self.to[to..to_end as usize] {
+                    out[h as usize] = mean;
+                }
+                (from, to) = (from_end as usize, to_end as usize);
             }
         }
     }
@@ -555,73 +706,109 @@ fn river_map<S: Ranges>(spot: &S, rivers: &Rivers, from: &Dealt, to: &Dealt, p: 
     /// The kind of hand (pair, flush, ...) is in the top bits of a strength.
     const KIND: u32 = 20;
     let (theirs, mine) = (spot.strengths(from, p), spot.strengths(to, p));
-    let (equity, wanted) = (&rivers.get(from)[p].equity, &rivers.get(to)[p].equity);
-    let mut lists = vec![Vec::new(); spot.weights(p).len()];
+    let (there, here) = (&rivers.get(from)[p], &rivers.get(to)[p]);
+    let equity = &there.equity;
+    let mut map = HandMap::own(here.of_hand.len(), |h| {
+        !(here.of_hand[h] < 0.0) && !theirs.is_empty()
+    });
     if theirs.is_empty() {
-        return HandMap::new(lists);
+        return map;
     }
     let kind = |i: usize| theirs[i].0 >> KIND;
-    let mut place = vec![usize::MAX; lists.len()];
+    let mut place = vec![usize::MAX; map.hands];
     for (i, &(_, h)) in theirs.iter().enumerate() {
         place[h as usize] = i;
     }
-    for (&(strength, h), &e) in mine.iter().zip(wanted) {
+    // Hands come weakest first, so what one of them starts from is mostly
+    // what the last one did: hands of one strength have one equity.
+    let (mut last, mut around) = (None, 0..0);
+    for (&(strength, h), &e) in mine.iter().zip(&here.equity) {
         let same_kind = strength >> KIND;
         let own = place[h as usize];
         if own != usize::MAX && kind(own) == same_kind && (equity[own] - e).abs() <= 0.03 {
-            lists[h as usize] = vec![h];
             continue;
         }
-        // hands of the same kind if one is close, else any of that equity
-        let lo = theirs.partition_point(|t| t.0 >> KIND < same_kind);
-        let hi = theirs.partition_point(|t| t.0 >> KIND <= same_kind);
-        let of_kind = (lo < hi).then(|| nearest(equity, lo..hi, e));
-        let at = of_kind
-            .filter(|&i| (equity[i] - e).abs() <= 0.10)
-            .unwrap_or_else(|| nearest(equity, 0..theirs.len(), e));
-        let close = |i: &usize| kind(*i) == kind(at) && (equity[*i] - e).abs() <= 0.04;
-        let below = (at.saturating_sub(4)..at).rev().take_while(close).count();
-        let above = (at + 1..theirs.len().min(at + 5)).take_while(close).count();
-        let around = &theirs[at - below..=at + above];
-        lists[h as usize] = around.iter().map(|t| t.1).collect();
+        if last != Some(strength) {
+            last = Some(strength);
+            // hands of the same kind if one is close, else any of that equity
+            let lo = theirs.partition_point(|t| t.0 >> KIND < same_kind);
+            let hi = theirs.partition_point(|t| t.0 >> KIND <= same_kind);
+            let of_kind = (lo < hi).then(|| nearest(equity, lo..hi, e));
+            let at = of_kind
+                .filter(|&i| (equity[i] - e).abs() <= 0.10)
+                .unwrap_or_else(|| nearest(equity, 0..theirs.len(), e));
+            let close = |i: &usize| kind(*i) == kind(at) && (equity[*i] - e).abs() <= 0.04;
+            let below = (at.saturating_sub(4)..at).rev().take_while(close).count();
+            let above = (at + 1..theirs.len().min(at + 5)).take_while(close).count();
+            let now = at - below..at + above + 1;
+            if now != around {
+                map.list(theirs[now.clone()].iter().map(|t| t.1));
+                around = now;
+            }
+        }
+        map.add(h);
     }
-    HandMap::new(lists)
+    map
 }
 
 /// The same between two turns: the hand itself if its equity and its swing
 /// are about the same there, else up to four hands that come closest.
 fn turn_map(from: &Turn, to: &Turn) -> HandMap {
-    let mut lists = vec![Vec::new(); to.place.len()];
+    let mut map = HandMap::own(to.place.len(), |h| {
+        to.place[h] != usize::MAX && !from.hands.is_empty()
+    });
+    if from.hands.is_empty() {
+        return map;
+    }
     for &(mean, swing, h) in &to.hands {
         let own = from.place[h as usize];
         if own != usize::MAX {
             let (m, s, _) = from.hands[own];
             if (m - mean).abs() <= 0.03 && (s - swing).abs() <= 0.04 {
-                lists[h as usize] = vec![h];
                 continue;
             }
         }
-        let mut near: [(f32, u16); 4] = [(f32::INFINITY, 0); 4];
-        for &(m, s, other) in &from.hands {
-            let far = (m - mean).abs() + 1.5 * (s - swing).abs();
-            let at = near.partition_point(|n| n.0 <= far);
+        // The hands are in order of equity: look both ways from here until the
+        // equity alone is further off than the fourth. Of two that are as
+        // close, the first in that order counts.
+        let mut near = [(f32::INFINITY, usize::MAX); 4];
+        let mut look = |i: usize| {
+            let (m, s, _) = from.hands[i];
+            let off = (m - mean).abs();
+            let far = (off + 1.5 * (s - swing).abs(), i);
+            let at = near.partition_point(|n| *n < far);
             if at < near.len() {
                 near[at..].rotate_right(1);
-                near[at] = (far, other);
+                near[at] = far;
+            }
+            off <= near[3].0
+        };
+        let start = from.hands.partition_point(|x| x.0 < mean);
+        for i in start..from.hands.len() {
+            if !look(i) {
+                break;
+            }
+        }
+        for i in (0..start).rev() {
+            if !look(i) {
+                break;
             }
         }
         let reach = (near[0].0 + 0.03).min(0.08).max(near[0].0);
         let close = near.iter().take_while(|n| n.0 <= reach && n.0.is_finite());
-        lists[h as usize] = close.map(|n| n.1).collect();
+        map.list(close.map(|n| from.hands[n.1].2));
+        map.add(h);
     }
-    HandMap::new(lists)
+    map
 }
 
-/// Room for one decision, reused from node to node.
+/// Room for one decision, reused from node to node, and the pairs of nodes
+/// still to visit.
 #[derive(Default)]
 struct Room {
     held: Vec<f32>,
     out: Vec<f32>,
+    todo: Vec<(u32, u32)>,
 }
 
 /// Hand the regrets of every decision of one street down from `from` to `to`
@@ -633,25 +820,43 @@ fn hand_street<L: Learner>(
     room: &mut Room,
     mut next: impl FnMut(&mut Room, NodeRef, NodeRef),
 ) {
-    let mut todo = vec![(from, to)];
-    while let Some((from, to)) = todo.pop() {
+    // (`next` hands down whole streets of its own on top of what is left here)
+    let bottom = room.todo.len();
+    room.todo.push((from, to));
+    while room.todo.len() > bottom {
+        let (from, to) = room.todo.pop().expect("a pair of nodes");
         let (a, b) = (solve.node(from), solve.node(to));
         debug_assert_eq!(a.kind, b.kind);
         match a.kind {
             KIND_ACTION => {
                 if a.offset != crate::tree::NO_DATA && b.offset != crate::tree::NO_DATA {
                     let map = &maps[a.player];
-                    let n = a.children.len() * map.ends.len();
-                    room.held.resize(n, 0.0);
-                    room.out.resize(n, 0.0);
-                    let store = solve.regrets(a.player);
+                    let n = a.children.len() * map.hands;
                     // SAFETY: a branch is written by the one task that has it as
                     // its `to`, and the branches read here are written by none
-                    unsafe { store.read_f32(from, a.offset, n, &mut room.held) };
-                    map.apply(&room.held, &mut room.out);
-                    unsafe { store.write_f32(to, b.offset, n, &room.out) };
+                    // (read through shared `read_slice` so concurrent medoid reads
+                    // never create overlapping `&mut` references).
+                    unsafe {
+                        match solve.regrets(a.player) {
+                            Store::F32(r) => {
+                                map.apply(r.read_slice(a.offset, n), r.slice(b.offset, n));
+                            }
+                            Store::I16 { q, scale } => {
+                                room.held.resize(n, 0.0);
+                                room.out.resize(n, 0.0);
+                                let from_scale = scale.read_at(from as usize);
+                                decode_i16(q.read_slice(a.offset, n), from_scale, &mut room.held);
+                                map.apply(&room.held, &mut room.out);
+                                let to_scale = encode_i16(&room.out, q.slice(b.offset, n));
+                                scale.write_at(to as usize, to_scale);
+                            }
+                            Store::U16 { .. } => unreachable!("regrets have a sign"),
+                        }
+                    }
                 }
-                todo.extend(a.children.iter().copied().zip(b.children.iter().copied()));
+                // (the first child is next: they lie in this order in memory)
+                let children = a.children.iter().zip(b.children).rev();
+                room.todo.extend(children.map(|(&a, &b)| (a, b)));
             }
             KIND_CHANCE => next(room, a, b),
             _ => {}
@@ -681,12 +886,11 @@ pub(crate) fn hand_over<L: Learner>(
         }
     };
     let seats = || 0..spot.players();
-    type Pair = ((u8, [u8; 2]), (u8, [u8; 2]));
+    // (in one list, all branches have the same number of cards dealt)
+    type Pair = u32;
     let pair = |b: &Branch| -> Pair {
-        (
-            (b.from_dealt.len, b.from_dealt.cards),
-            (b.to_dealt.len, b.to_dealt.cards),
-        )
+        let ([a, b], [c, d]) = (b.from_dealt.cards, b.to_dealt.cards);
+        u32::from_le_bytes([a, b, c, d])
     };
     // many branches of the tree share two boards: one map for all of them
     let firsts = |branches: &[Branch]| -> Vec<Branch> {
@@ -727,9 +931,10 @@ pub(crate) fn hand_over<L: Learner>(
             let (from, to) = (b.from_dealt.cards[0], b.to_dealt.cards[0]);
             let (from_v, to_v) = (&turn_views[&from], &turn_views[&to]);
             let hands = seats().map(|p| turn_map(&from_v[p], &to_v[p]));
+            let there = After::new(spot, boards, from);
             let river = |card: u8| {
                 let dealt = b.to_dealt.push(card);
-                let like = most_like(spot, boards, from, &dealt);
+                let like = there.most_like(boards, &dealt);
                 let from_dealt = b.from_dealt.push(like);
                 let mut maps: Vec<HandMap> = seats()
                     .map(|p| river_map(spot, boards, &from_dealt, &dealt, p))
@@ -738,8 +943,7 @@ pub(crate) fn hand_over<L: Learner>(
                 let (walked, swap) = solve.walked(&b.from_dealt, like);
                 if let Some(k) = swap {
                     for (p, map) in maps.iter_mut().enumerate() {
-                        let table = solve.swapped(k, p);
-                        map.from.iter_mut().for_each(|h| *h = table[*h as usize]);
+                        map.swap(solve.swapped(k, p));
                     }
                 }
                 (walked, maps)
@@ -767,23 +971,48 @@ pub(crate) fn hand_over<L: Learner>(
     });
 }
 
-/// The river after the turn `turn` on which the ranges stand most like they
-/// do on `dealt`; the same card wins when it is about as good.
-fn most_like<S: Ranges>(spot: &S, rivers: &Rivers, turn: u8, dealt: &Dealt) -> u8 {
-    let [to_turn, river] = dealt.cards;
-    let same = if river == turn { to_turn } else { river };
-    let wanted = rivers.get(dealt);
-    let far = |card: u8| {
-        let there = rivers.get(&Dealt::default().push(turn).push(card));
-        let apart = wanted.iter().zip(there);
-        let sum: f32 = apart.map(|(a, b)| moved(&a.spread, &b.spread)).sum();
-        let bonus = if card == same { 0.015 } else { 0.0 };
-        sum / spot.players() as f32 - bonus
-    };
-    let left = cards_left(spot.board_mask() | 1 << turn);
-    let scored = left.into_iter().map(|c| (c, far(c)));
-    let best = scored.min_by(|a, b| a.1.total_cmp(&b.1));
-    best.expect("a river to come").0
+/// The rivers after one turn card.
+struct After {
+    turn: u8,
+    rivers: Vec<u8>,
+    /// By player: how the ranges stand on each of them.
+    spreads: Vec<Table>,
+}
+
+impl After {
+    fn new<S: Ranges>(spot: &S, boards: &Rivers, turn: u8) -> After {
+        let rivers = cards_left(spot.board_mask() | 1 << turn);
+        let view = |&c: &u8| boards.get(&Dealt::default().push(turn).push(c));
+        let views: Vec<&[River]> = rivers.iter().map(view).collect();
+        let spreads = |p: usize| {
+            let spreads: Vec<&[f32]> = views.iter().map(|v| &v[p].spread[..]).collect();
+            side_by_side(&spreads)
+        };
+        After {
+            turn,
+            spreads: (0..spot.players()).map(spreads).collect(),
+            rivers,
+        }
+    }
+
+    /// The river on which the ranges stand most like they do on `dealt`; the
+    /// same card wins when it is about as good.
+    fn most_like(&self, boards: &Rivers, dealt: &Dealt) -> u8 {
+        let [to_turn, river] = dealt.cards;
+        let same = if river == self.turn { to_turn } else { river };
+        let mut far = [0.0f32; COLUMNS];
+        for (wanted, there) in boards.get(dealt).iter().zip(&self.spreads) {
+            for (far, moved) in far.iter_mut().zip(moved(&wanted.spread, there)) {
+                *far += moved;
+            }
+        }
+        let scored = self.rivers.iter().zip(far).map(|(&card, sum)| {
+            let bonus = if card == same { 0.015 } else { 0.0 };
+            (card, sum / self.spreads.len() as f32 - bonus)
+        });
+        let best = scored.min_by(|a, b| a.1.total_cmp(&b.1));
+        best.expect("a river to come").0
+    }
 }
 
 impl Ranges for crate::game::Spot {
@@ -905,7 +1134,9 @@ mod tests {
     use crate::{
         cfr::Solver,
         game::{Spot, SpotConfig},
-        tree::{parse_sizes, StreetSizing, TreeConfig},
+        multiway::{MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
+        store::Storage,
+        tree::{parse_sizes, StreetSizing, TreeConfig, NO_DATA},
         warm::WARM_CLOCK,
     };
 
@@ -917,7 +1148,8 @@ mod tests {
     /// Cards on a line: the distance is that between their places.
     fn on_a_line(places: &[f32], counts: &[u32], most: usize) -> Vec<u8> {
         let cards: Vec<(u8, u32)> = (0..).zip(counts.iter().copied()).collect();
-        let solved = groups(&cards, most, |a, b| (places[a] - places[b]).abs());
+        let from = |&a: &f32| places.iter().map(move |b| (a - b).abs());
+        let solved = groups(&cards, most, || places.iter().flat_map(from).collect());
         solved[..places.len()].to_vec()
     }
 
@@ -946,6 +1178,17 @@ mod tests {
     }
 
     fn spot(board: &str) -> Arc<Spot> {
+        spot_of_two(board, usual)
+    }
+
+    /// Makes the second player's range out of a usual one.
+    type Second = fn(&str) -> String;
+
+    fn usual(range: &str) -> String {
+        range.into()
+    }
+
+    fn spot_of_two(board: &str, second: Second) -> Arc<Spot> {
         let street = || StreetSizing {
             bet: parse_sizes("60").unwrap(),
             raise: vec![],
@@ -955,7 +1198,7 @@ mod tests {
         let spot = Spot::new(SpotConfig {
             board: board.into(),
             range_oop: "AA,KK,TT,99,AKs,AQs,JTs,87s,76s".into(),
-            range_ip: "AA,QQ,TT,77,AQs,KQs,QJs,98s,65s".into(),
+            range_ip: second("AA,QQ,TT,77,AQs,KQs,QJs,98s,65s"),
             tree: TreeConfig {
                 starting_pot: 10.0,
                 effective_stack: 40.0,
@@ -979,19 +1222,17 @@ mod tests {
         );
         for p in 0..2 {
             let map = river_map(&*spot, &rivers, &from, &to, p);
-            let there = &rivers.get(&from)[p].of_hand;
-            let wanted = &rivers.get(&to)[p].of_hand;
-            let mut start = 0;
-            for (h, &end) in map.ends.iter().enumerate() {
-                let list = &map.from[start..end as usize];
-                start = end as usize;
-                assert_eq!(list.is_empty(), wanted[h] < 0.0, "hand {h}");
-                assert!(list.iter().all(|&o| there[o as usize] >= 0.0));
-                let mean = list.iter().map(|&o| there[o as usize]).sum::<f32>();
-                if !list.is_empty() {
-                    let off = (mean / list.len() as f32 - wanted[h]).abs();
-                    assert!(off < 0.2, "hand {h} is {off} off");
-                }
+            // equity in place of regrets: 1 to 2, and no number for a hand that
+            // is not there and has nothing to give
+            let there = rivers.get(&from)[p].of_hand.iter();
+            let held: Vec<f32> = there
+                .map(|&e| if e < 0.0 { f32::NAN } else { 1.0 + e })
+                .collect();
+            let mut got = vec![0.0; held.len()];
+            map.apply(&held, &mut got);
+            for (h, (got, &e)) in got.iter().zip(&rivers.get(&to)[p].of_hand).enumerate() {
+                let wanted = if e < 0.0 { 0.0 } else { 1.0 + e };
+                assert!((got - wanted).abs() < 0.2, "hand {h}: {got} for {wanted}");
             }
         }
     }
@@ -1044,6 +1285,156 @@ mod tests {
             let (with, without) = (start(true), start(false));
             println!("{board}: {with:.3} handed over, {without:.3} not");
             assert!(with < 0.6 * without, "{board}: {with} against {without}");
+        }
+    }
+
+    /// The regrets of every decision of a solve: the store, the node, where in the
+    /// store they begin and how many there are.
+    fn decisions<L: Learner>(solve: &L, mut visit: impl FnMut(&Store, u32, u64, usize)) {
+        let mut todo = vec![0u32];
+        while let Some(n) = todo.pop() {
+            let node = solve.node(n);
+            if node.kind == KIND_ACTION && node.offset != NO_DATA {
+                let entries = node.children.len() * solve.spot().weights(node.player).len();
+                visit(solve.regrets(node.player), n, node.offset, entries);
+            }
+            todo.extend(node.children.iter().filter(|&&child| child != SENTINEL));
+        }
+    }
+
+    /// The card that is put into groups for this one: itself with three players,
+    /// the suit twin that stands for it with two.
+    fn in_groups<L: Learner>(solve: &L, dealt: &Dealt, card: u8) -> u8 {
+        match solve.spot().players() {
+            2 => solve.walked(dealt, card).0,
+            _ => card,
+        }
+    }
+
+    /// The groups a first pass solves the cards in.
+    fn card_groups<L: Learner>(solve: &L, size: Clusters) -> CardGroups {
+        let board = solve.spot().board_mask();
+        CardGroups::new(solve.spot(), board.count_ones() == 3, size, |dealt| {
+            let mut count = [0u32; 52];
+            for card in cards_left(board) {
+                if !dealt.contains(card) {
+                    count[in_groups(solve, dealt, card) as usize] += 1;
+                }
+            }
+            (0..52u8).zip(count).filter(|c| c.1 > 0).collect()
+        })
+    }
+
+    /// The branches such a pass leaves out: whole turns, and rivers behind the
+    /// turns that are solved.
+    fn left_out<L: Learner>(solve: &L, groups: &CardGroups) -> (Vec<Branch>, Vec<Branch>) {
+        let flop = solve.spot().board_mask().count_ones() == 3;
+        let (mut turns, mut rivers) = (Vec::new(), Vec::new());
+        let mut todo = vec![(0u32, Dealt::default())];
+        while let Some((n, dealt)) = todo.pop() {
+            let node = solve.node(n);
+            if node.kind != KIND_CHANCE {
+                todo.extend(node.children.iter().map(|&child| (child, dealt)));
+                continue;
+            }
+            for (card, &to) in (0u8..).zip(node.children) {
+                if to == SENTINEL || dealt.contains(card) {
+                    continue;
+                }
+                let like = groups.after(&dealt)[in_groups(solve, &dealt, card) as usize];
+                if like == card {
+                    todo.push((to, dealt.push(card)));
+                } else if solve.walked(&dealt, card).0 == card {
+                    let whole_turn = flop && dealt.len == 0;
+                    (if whole_turn { &mut turns } else { &mut rivers }).push(Branch {
+                        from: node.children[like as usize],
+                        to,
+                        from_dealt: dealt.push(like),
+                        to_dealt: dealt.push(card),
+                    });
+                }
+            }
+        }
+        (turns, rivers)
+    }
+
+    /// Fill a solve with made-up regrets, always the same ones, let the solved
+    /// cards hand over theirs, and make one number of all there are then.
+    fn handed_over<L: Learner>(solve: &L, size: Clusters) -> u64 {
+        let mut seed = 1u64;
+        decisions(solve, |store, n, offset, entries| {
+            let numbers = std::iter::repeat_with(|| {
+                seed = (seed.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407);
+                ((seed >> 40) as f32 - 1e7) / 1e4
+            });
+            let numbers: Vec<f32> = numbers.take(entries).collect();
+            unsafe { store.write_f32(n, offset, entries, &numbers) };
+        });
+        let groups = card_groups(solve, size);
+        let (turns, rivers) = left_out(solve, &groups);
+        hand_over(solve, &rivers, &turns, Some(&groups.into_rivers()));
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        decisions(solve, |store, n, offset, entries| {
+            let mut numbers = vec![0.0; entries];
+            unsafe { store.read_f32(n, offset, entries, &mut numbers) };
+            for x in numbers {
+                assert!(x.is_finite(), "non-finite regret after hand_over: {x}");
+                hash = (hash ^ u64::from(x.to_bits())).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        });
+        hash
+    }
+
+    fn spot_of_three(board: &str, second: Second) -> Arc<MwSpot> {
+        let spot = MwSpot::new(MwSpotConfig {
+            board: board.into(),
+            ranges: [
+                "AA,KK,TT,AKs,JTs,87s".into(),
+                second("QQ,TT,77,AQs,QJs,98s"),
+                "AA,99,KQs,AJs,65s".into(),
+            ],
+            tree: MwTreeConfig::uniform(30.0, 20.0, &parse_sizes("60").unwrap(), &[]),
+            seats: None,
+        });
+        Arc::new(spot.unwrap())
+    }
+
+    /// The same hands with weights that add up to next to nothing: 1 divided by
+    /// that is no number any more, nor is the equity of a hand that beats none.
+    fn light(range: &str) -> String {
+        let hands = range.split(',').map(|hand| format!("{hand}:{:.42}", 1e-42));
+        hands.collect::<Vec<_>>().join(",")
+    }
+
+    /// Grouping and hand-over stay finite and bit-identical across 1, 4 and 8
+    /// threads, for two and three players, in F32 and Q16, and with tiny weights.
+    #[test]
+    fn hand_over_is_deterministic_across_threads_and_tiny_weights() {
+        use Storage::{Compressed as Q16, F32};
+        let cases: [(&str, Second, Storage); 5] = [
+            ("Js8s3s", usual, F32),
+            ("8s8h3d", usual, Q16),
+            ("8s8h3d", light, F32),
+            ("Ks8s3d2c", usual, F32),
+            ("Ks8s3d2c", usual, Q16),
+        ];
+        for (board, second, storage) in cases {
+            let two = Solver::with_storage(spot_of_two(board, second), storage);
+            let three = MwSolver::new(spot_of_three(board, second), storage);
+            let run = |threads: usize| {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+                pool.build()
+                    .unwrap()
+                    .install(|| [handed_over(&two, SIZE), handed_over(&three, SIZE)])
+            };
+            let single = run(1);
+            for threads in [4, 8] {
+                assert_eq!(
+                    run(threads),
+                    single,
+                    "{board}, {storage:?}, {threads} threads"
+                );
+            }
         }
     }
 }
