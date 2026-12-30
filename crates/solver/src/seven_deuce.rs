@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     cards::rank,
-    game::{fold_cfv, showdown_cfv, Dealt, HandInfo, RiverBoardEval, Spot},
+    game::{fold_cfv, Dealt, HandInfo, RiverBoardEval, Spot},
     tree::{Node, SENTINEL},
 };
 
@@ -185,18 +185,7 @@ impl Spot {
     ) {
         let eval = self.river.get(dealt);
         let (win, lose, tie) = self.showdown_payoffs(node_idx, node, p);
-        showdown_cfv(
-            eval,
-            p,
-            &self.hands[p],
-            &self.hands[1 - p],
-            reach_o,
-            &self.same_combo[p],
-            win,
-            lose,
-            tie,
-            out,
-        );
+        self.price_showdown(dealt, eval, p, reach_o, [win, lose, tie], out);
         if let Some(prize) = &self.prize {
             self.prize_at_showdown(prize, eval, p, reach_o, out);
         }
