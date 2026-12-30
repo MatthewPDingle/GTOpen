@@ -894,9 +894,14 @@ fn a_solve_goes_on_in_other_numbers() {
         (Storage::F32, entries * 3 * 4)
     );
     assert!(saved == save(&mut s));
-    s.keep_in(Storage::Compressed);
+    let exact = s.exploitability();
+    let full = s.keep_in(Storage::Compressed).unwrap();
     assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
     assert!(saved == save(&mut s));
+    // and what it had, nothing rounded
+    s.swap_arenas(full);
+    assert_eq!((s.storage, s.exploitability()), (Storage::F32, exact));
+    s.keep_in(Storage::Compressed);
     // others in their place, and back
     let mine = s.swap_arenas(Arenas::ready(&spot, Storage::F32));
     assert_eq!(s.arena_bytes(), entries * 3 * 4);
