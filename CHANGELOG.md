@@ -2,10 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.126.13 - 2026-12-30
+## 1.126.14 - 2026-12-30
 
 - Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 611).
+
+## 1.126.13 - 2026-12-30
+
+- Tournament solves in the Preflop Lab are faster when players have different stacks, with the same answers: about a fifth less time on a graphics card, and a quarter to almost half less without one. Squid games gain too. Cash games take as long as before, and so do tables where everyone has the same stack and the same bounty.
+- A big bubble game with different stacks opens about three times as fast.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who wrote it (PR 616).
 
 ## 1.126.12 - 2026-12-30
 
