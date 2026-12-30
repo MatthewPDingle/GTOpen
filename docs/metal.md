@@ -19,7 +19,8 @@ a few people to run it on their own Macs.
   `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges).
 - Needs an M1 or newer and macOS 13. On any other Mac the build solves on the
   CPU and says nothing of it. Tested on an M1 Max with 64 GB, and on the virtual
-  M1 with 7 GB that GitHub lends (2026-12-29).
+  M1 with 7 GB that GitHub lends (2026-12-29). Reports from other Macs are
+  collected in [issue 648](https://github.com/MatthewPDingle/GTOpen/issues/648).
 
 ## How it works
 
@@ -54,27 +55,34 @@ kernels now have it off.
 
 ## Speed
 
-M1 Max (8 fast and 2 slow cores, 32 GPU cores), 2026-12-26, macOS 27, nothing
-else running, `tools/metal_bench.sh 4`: four pairs in alternating order, every
-CPU core, milliseconds a round, the least and the most of the four.
+M1 Max (8 fast and 2 slow cores, 32 GPU cores, 64 GB), 2026-12-30, macOS 27.0.1,
+GTOpen 1.126.12, measured by gag0712
+([pull request 507](https://github.com/MatthewPDingle/GTOpen/pull/507#issuecomment-8219257936)).
+The spots and the order are those of `tools/metal_bench.sh 4`: four pairs in
+alternating order, every CPU core, milliseconds a round, the least and the most
+of the four. The Mac was in use in between, so each run waited until the
+processor was at least 92% idle.
 
 | Spot | Nodes | Work | CPU, 16-bit | CPU, f32 | Metal | Metal against the faster CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| river | 33 | 17,688 | 0.06 to 0.07 | 0.05 | 0.34 | 0.15 times |
-| river, all hands | 33 | 71,346 | 0.31 | 0.28 to 0.29 | 0.76 to 0.84 | 0.34 to 0.38 |
-| river, many sizes | 393 | 210,648 | 0.71 | 0.62 | 0.43 to 0.44 | 1.4 |
-| small turn, few hands | 1,551 | 136,488 | 0.47 to 0.48 | 0.46 to 0.48 | 0.45 to 0.46 | 1.0 to 1.1 |
-| small turn | 1,551 | 848,397 | 1.5 to 1.7 | 1.4 to 1.5 | 0.64 | 2.3 |
-| turn | 5,889 | 3,221,283 | 3.4 | 3.2 | 1.2 | 2.7 |
-| flop, 150 chips | 291,234 | 167,750,784 | 133 to 138 | 127 to 128 | 25 | 5.1 |
-| bench flop | 1,346,813 | 775,764,288 | 434 to 465 | 410 to 435 | 112 to 113 | 3.6 to 3.9 |
+| river | 33 | 17,688 | 0.06 | 0.05 | 0.34 to 0.35 | 0.15 times |
+| river, all hands | 33 | 71,346 | 0.30 | 0.28 | 0.83 to 0.84 | 0.33 |
+| river, many sizes | 393 | 210,648 | 0.68 to 0.69 | 0.59 | 0.44 to 0.45 | 1.3 |
+| small turn, few hands | 1,551 | 136,488 | 0.35 to 0.40 | 0.35 to 0.39 | 0.45 to 0.46 | 0.76 to 0.78 |
+| small turn | 1,551 | 848,397 | 1.18 to 1.19 | 1.14 to 1.18 | 0.57 to 0.64 | 1.8 to 2.1 |
+| turn | 5,889 | 3,221,283 | 2.71 to 2.77 | 2.55 to 2.61 | 1.13 to 1.16 | 2.2 to 2.3 |
+| flop, 150 chips | 291,234 | 167,750,784 | 83.9 to 85.3 | 77.3 to 78.4 | 23.5 | 3.3 |
+| bench flop | 1,346,813 | 775,764,288 | 345 to 364 | 335 to 351 | 102 to 103 | 3.2 to 3.4 |
 
-A solve on the GPU takes 0.02 s more to start on a turn, 0.2 s on the flop of
-150 chips and 0.7 s on the bench flop, which holds 5.9 GB of GPU buffers beside
-the CPU solver's copy. The CPU's rounds are those of 1.83.2, but without the
-tenth that 1.73.11 gained (a twentieth with rake), which the build that was
-measured did not have yet. Since 1.86.1 both engines need fewer rounds for the
-same accuracy; that does not change the time of a round.
+A solve on the GPU takes 0.02 to 0.04 s more to start on a river or a turn,
+0.2 s on the flop of 150 chips and 0.7 s on the bench flop, which holds 5.9 GB of
+GPU buffers beside the CPU solver's copy. After the same rounds the GPU was as
+close to equilibrium as the CPU, or a little closer, in all eight spots.
+
+On 2026-12-26 the same Mac gained more, up to 5.1 times on the flop of 150
+chips. Since then the GPU's rounds became 3 to 9% shorter from the small turn up,
+the CPU's about 20% on the turns and the bench flop and 39% on the flop of 150
+chips.
 
 An M1 with 8 GPU cores has a quarter of these and a little more than half of
 the processor, so it should still gain on turns and flops, but less. That has

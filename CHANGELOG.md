@@ -2,12 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.130.6 - 2026-12-31
+## 1.130.7 - 2026-12-31
 
 - Two players: solves after the flop are faster on the processor. On a PC with 16 cores a turn takes a quarter to a half less time and a flop 10 to 20% less. On a computer with four threads, turns take a third to a half less, flops up to a fifth less, and rivers gain too.
 - This helps computers without a supported graphics card, and the solves GTOpen always does on the processor. Solves on a graphics card run at the same speed as before.
 - The answers are the same, to the last digit, and your saves open and continue as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 637).
+
+## 1.130.6 - 2026-12-31
+
+- Solves with four players after the flop are faster on the processor, cash and tournaments, because all its cores now share the bets of the street you start on. Until now a river used only one core. The accuracy checks are faster for the same reason. The answers are the same, to the last digit.
+- Together with 1.130.3, on a processor with 16 cores: a cash river with wide ranges runs about 9 times as fast as before, turns about 2 to 3 times, and a flop with a few hands per player about twice.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 638 led to it and whose test came with it.
 
 ## 1.130.5 - 2026-12-31
 
