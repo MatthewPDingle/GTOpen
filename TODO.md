@@ -436,8 +436,9 @@ method from the machine), and nothing ships that makes a solve slower.
 ### Hardware
 
 - **AMD cards.** All three card engines run on a Radeon RX 9070 XT, an RX 6800 XT,
-  an RX 6800 and an RX 5700 XT (8 GB) with Windows and on an RX 9070 with Linux
-  (feature `rocm`, `docs/amd-cards.md`). Not tried: any other card, above all a
+  an RX 6800 and an RX 5700 XT (8 GB) with Windows, and on an RX 9070 and an
+  RX 6800S (8 GB, a laptop) with Linux (feature `rocm`,
+  `docs/amd-cards.md`). Not tried: any other card, above all a
   slower one, and Linux with ROCm 10. The installed app has no AMD part yet
   (`docs/agents/releases.md`). Games of the Preflop Lab with prizes or the trust
   dial cannot be solved a part at a time, on no card.

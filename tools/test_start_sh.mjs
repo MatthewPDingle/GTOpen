@@ -58,6 +58,13 @@ try {
     assert.equal(start('Linux', 'x86_64', {}, named), card.replace('gpu', 'rocm'), JSON.stringify(named));
     assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': listed }, named), card);
   }
+  // the libraries beside it are found only where the loader is told to look
+  program('target/release/gto-server', 'echo "$LD_LIBRARY_PATH"');
+  for (const named of [{ HIP_PATH: rocm }, { ROCM_PATH: rocm }, { LD_LIBRARY_PATH: lib }]) {
+    const told = start('Linux', 'x86_64', {}, named).trim().split('\n').at(-1).split(':');
+    assert.ok(told.includes(lib), JSON.stringify(named));
+  }
+  program('target/release/gto-server', 'echo "server: $1"');
   if (!existsSync('/usr/lib/wsl/lib/libcuda.so.1')) assert.match(start('Linux', 'x86_64', {}, { HIP_PATH: home, LD_LIBRARY_PATH: ':' }), plain);
   console.log('start.sh tests passed');
 } finally {

@@ -1265,6 +1265,51 @@ fn browse_icm_without_a_fold_averages_the_two_other_winners() {
     }
 }
 
+/// EXPLOIT reads the best response and the solved play off one walk: the same
+/// numbers, to the last digit, as a walk for each.
+#[test]
+fn one_walk_gives_the_best_response_and_the_solved_play() {
+    use super::query::walk;
+    use crate::query::{LockMode, PathStep};
+    let act = |index| PathStep::Action { index };
+    let mut c = cfg(
+        "AhKhQh2c",
+        ["JJ,AKs", "JJ,AKs,TT", "AA,JJ"],
+        30.0,
+        [60.0; 3],
+        "50 a",
+        "a",
+    );
+    for prizes in [false, true] {
+        c.tree.icm = prizes.then(|| icm_cfg(&[50.0, 30.0], &[45.0]));
+        let mut s = MwSolver::new(Arc::new(MwSpot::new(c.clone()).unwrap()), Storage::F32);
+        let freqs = vec![0.2, 0.5, 0.3];
+        s.lock_node(&[act(0)], LockMode::Range { freqs }, "lock".into())
+            .unwrap();
+        (0..5).for_each(|_| s.iterate());
+        s.ensure_symmetric();
+        let river = PathStep::Card { card: "7d".into() };
+        for path in [
+            vec![],
+            vec![act(0)],
+            vec![act(1), act(0)],
+            vec![act(1), act(0), act(1), river],
+        ] {
+            let (idx, reach, dealt) = walk(&s, &path).unwrap();
+            let reach = reach.each_ref().map(|r| &r[..]);
+            for p in 0..NP {
+                let one = s.best_and_solved_values(idx, p, reach, dealt);
+                let each = [true, false].map(|best| s.node_values(idx, p, reach, dealt, best));
+                assert!(each[0].iter().any(|&v| v != 0.0), "{path:?} {p}");
+                let bits = |rows: [Vec<f32>; 2]| {
+                    rows.map(|r| r.into_iter().map(f32::to_bits).collect::<Vec<_>>())
+                };
+                assert_eq!(bits(one), bits(each), "{path:?} {p}");
+            }
+        }
+    }
+}
+
 #[test]
 fn browse_winner_take_all_matches_chip_ev_at_the_same_solved_strategy() {
     use super::query::{exploit_view, node_view};

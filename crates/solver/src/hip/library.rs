@@ -406,7 +406,7 @@ fn load_runtime(
     let wanted = |&&(major, _): &&(u32, [usize; 2])| only.is_none_or(|only: u32| only == major);
     let mut all: Vec<_> = MAJORS.iter().filter(wanted).flat_map(named).collect();
     all.sort_by_key(|&(in_sdk, ..)| in_sdk);
-    let mut without_card = None;
+    let (mut without_card, mut broken) = (None, None);
     for (_, path, compilers) in all {
         let loaded = load(&path).and_then(|library| {
             let runtime = Runtime::of(&library)?;
@@ -423,15 +423,29 @@ fn load_runtime(
                 tried.push(format!("{}: loaded, shows no card", path.display()));
                 without_card.get_or_insert((runtime, pages, compilers));
             }
-            Err(e) => tried.push(format!("{}: {e}", path.display())),
+            Err(e) => {
+                let what = format!("{}: {e}", path.display());
+                if is_there(&path, &e) {
+                    broken.get_or_insert_with(|| what.clone());
+                }
+                tried.push(what);
+            }
         }
     }
-    without_card.ok_or_else(|| {
-        format!(
+    without_card.ok_or_else(|| match broken {
+        Some(what) => format!("AMD's HIP runtime is here but cannot be loaded: {what}"),
+        None => format!(
             "AMD's HIP runtime ({}) was not found: it comes with the AMD graphics driver",
             runtime_name(MAJORS[0].0)
-        )
+        ),
     })
+}
+
+/// Whether the library that could not be loaded is there: then it is another one
+/// it needs that is missing, or it is no library. For a bare name the loader of
+/// Linux knows the folder, and its error names the file it did not find.
+fn is_there(library: &Path, error: &str) -> bool {
+    library.is_file() || library.is_relative() && !error.contains(&*library.to_string_lossy())
 }
 
 /// Where the compiler can be, the driver's own first. In an SDK for Windows it
@@ -524,5 +538,26 @@ mod tests {
             "rocm",
         ];
         assert_eq!(found, wanted.map(|sdk| home.join(sdk)));
+    }
+
+    #[test]
+    fn a_runtime_that_is_there_and_cannot_be_loaded_is_not_called_missing() {
+        let why = |sdk: &[PathBuf]| load_runtime(sdk, &mut Vec::new()).err();
+        let Some(none) = why(&[]) else {
+            return println!("SKIPPED: this computer has AMD's runtime");
+        };
+        assert!(none.contains("was not found"), "{none}");
+        let sdk = std::env::temp_dir().join(format!("gtopen-hip-{}", std::process::id()));
+        std::fs::create_dir_all(&sdk).unwrap();
+        let library = sdk.join(runtime_name(MAJORS[0].0));
+        std::fs::write(&library, "no library").unwrap();
+        let broken = why(std::slice::from_ref(&sdk)).unwrap();
+        std::fs::remove_dir_all(&sdk).unwrap();
+        let start = format!("cannot be loaded: {}: ", library.display());
+        assert!(broken.contains(&start), "{broken}");
+        // one that lacks another library, found by the loader itself
+        let name = Path::new("libamdhip64.so.7");
+        assert!(is_there(name, "libhsa-runtime64.so.1: cannot open"));
+        assert!(!is_there(name, "libamdhip64.so.7: cannot open"));
     }
 }
