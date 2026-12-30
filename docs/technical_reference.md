@@ -12,7 +12,7 @@ Optional environment:
 | `PORT` | 3737 | HTTP port |
 | `GTOPEN_HOST` | `127.0.0.1` | HTTP bind address: an IPv4/IPv6 literal, not a hostname. A non-loopback value exposes the unauthenticated API (solves, locks, saves, the served `docs/`/`research/` files) to the network. The Windows launcher probes and opens the selected address. Wildcards use a loopback URL in the same family: `0.0.0.0` opens `127.0.0.1`, and `::` opens `[::1]`. `::1` remains IPv6-local-only; `0.0.0.0` and `::` expose the listener to the network |
 | `SOLVER_THREADS` | physical cores | rayon worker threads (SMT hurts this workload; 12–16 is the sweet spot on a 5950X) |
-| `SOLVER_COMPRESS` | `1` (interactive), auto (reports / My Hands) | `0` = full-precision f32 arenas; `1` = 16-bit compressed; unset keeps reports, size comparisons and My Hands in full precision when the flop is solved on the GPU and RAM allows, 16-bit compressed otherwise (on the CPU f32 is slightly slower) |
+| `SOLVER_COMPRESS` | auto | `0` = full-precision f32 arenas; `1` = 16-bit compressed; unset solves two players in full precision when RAM allows and the GPU, if there is one, takes the solve whole, 16-bit compressed otherwise |
 | `SOLVER_GPU` | 1 (if built with `gpu` or `rocm`) | `0` forces the CPU engine even when there is a card |
 | `SOLVER_GPU_MEM_MB` | live free VRAM − 512 MB | manual VRAM cap for the GPU engine; spots over budget are solved in smaller numbers or a part at a time, and on the CPU when even that does not fit |
 | `SOLVER_MEM_MB` | 80% of free RAM (≤48 GB) | solver-arena + tree RAM budget; bigger builds are refused |
@@ -81,11 +81,12 @@ less than the player's own stack.
   Predictive CFR+ (PCFR+) are selectable per solve (`POST /api/solve {"algorithm": "pcfr+"}` or `SOLVER_ALGO` in the CLI).
 - **Compressed arenas (16-bit)**: regrets stored as i16 and strategy
   sums as u16, quantized per node against the node's max magnitude — half the
-  memory of f32, and faster on big trees because CFR is memory-bandwidth
-  bound. Accuracy regressions compare it with f32; this is not a universal
-  error bound for every game. CPU updates use reproducible stochastic rounding
-  to retain small changes. A full save is full-precision f32 whatever the mode,
-  and saves of both kinds load into either.
+  memory of f32. The server uses them where f32 does not fit (`SOLVER_COMPRESS`):
+  f32 is no slower on the CPU, and player models need it. Accuracy regressions
+  compare the two; this is not a universal error bound for every game. CPU
+  updates use reproducible stochastic rounding to retain small changes. A full
+  save is full-precision f32 whatever the mode, and saves of both kinds load
+  into either.
   [CPU convergence details](postflop_convergence.md).
 - **Zero-allocation traversal**: all per-node-visit scratch vectors come from
   a thread-local buffer pool instead of malloc.

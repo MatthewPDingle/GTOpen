@@ -159,6 +159,29 @@ async fn a_lock_in_the_last_round_counts() {
     assert_shown_is_real(&solver, &st);
 }
 
+/// A solve comes back from the card in full numbers. Where the card has less room
+/// the next time, it needs them in 16 bits again: only those can go there in
+/// smaller numbers.
+#[cfg(feature = "card")]
+#[tokio::test]
+async fn a_solve_comes_back_in_full_numbers() {
+    let state = Arc::new(AppState::default());
+    let solver = build(&state, "KsQs2d").await;
+    start(&state, 0.0, WARM_CLOCK + 10).await;
+    let st = end(&state).await;
+    assert!(st.gpu, "{}", st.gpu_note);
+    assert_shown_is_real(&solver, &st);
+    let mut s = lock_unpoisoned(&solver);
+    assert_eq!(s.storage, Storage::F32);
+    s.lock_profile(1, &station(), Some(1)).unwrap();
+    let whole = s.spot.vram_estimate_bytes();
+    let small = solver::gpu::estimate_locked_bytes(&s.spot, true, Storage::Compressed, None);
+    for (budget, needed) in [(2 * whole, false), (small + 50_000_000, true), (1, false)] {
+        let built = solver::gpu::GpuSolver::new_auto(&s, budget);
+        assert_eq!(needs_16_bits(&s, &built, budget), needed, "{budget}");
+    }
+}
+
 fn station() -> solver::query::PostflopStats {
     solver::query::PostflopStats {
         contextual_betting: None,
