@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 fn spot() -> Value {
     let row = |bet: &str| json!({"bet": bet, "raise": ""});
     json!({
-        "board": "AhKhQh", "ranges": ["JJ,AKs", "JJ,TT,AKs", "AA,JJ"],
+        "board": "AhKhQh",
+        "ranges": ["JJ-77,AKs,QJs,AJo", "JJ,TT,99,AKs,AQs,KQo", "AA,JJ,88,KTs,QJo"],
         "starting_pot": 30, "stacks": [60, 60, 60],
         "sizes": [row("75"), row("75"), row("")], "seats": ["SB", "BB", "BTN"],
     })
@@ -54,7 +55,10 @@ fn mean(node: &Value, p: usize, of: impl Fn(usize, &Value) -> f64) -> f64 {
 
 #[test]
 fn a_flop_report_of_three_players() {
-    let s = Server::start("mw-reports");
+    // A report solves in 16-bit numbers and Browse in full ones where they fit,
+    // and after a few rounds the two are not the same solve. This is room for
+    // the former only (34 to 37 MB a flop, and 43 to 50 in full).
+    let s = Server::start_with("mw-reports", &[("SOLVER_MEM_MB", "40")]);
     let boards = ["AhKhQh", "9s5s2s"];
     // nothing to go by yet, and what is for two players only is refused
     let first = s.post("/api/reports/estimate", request("", &boards, 8));
