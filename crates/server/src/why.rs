@@ -1,7 +1,7 @@
 //! Browse's WHY view: what a bet gains over a check for every hand, split by
 //! what the other player holds and how they answer (`solver::reasons`).
 //!
-//! The split walks the tree for a few of the acting player's hands at a time
+//! The split walks the tree for some of the acting player's hands at a time
 //! (`Solver::reasons_step`): a second or so on a wide flop, far less on later
 //! streets. The work is done in turns with the solver unlocked in between, so
 //! Browse keeps answering while it runs, and `GET /api/why/progress` says how
@@ -286,7 +286,7 @@ fn run(
         total,
         ..Default::default()
     });
-    // One turn is two walks per solver thread, then other requests get in.
+    // One turn is one walk with some of the hands, then other requests get in.
     let turn = work.turn();
     let mut done = 0;
     let mut result = loop {

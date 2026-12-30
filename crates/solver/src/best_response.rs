@@ -30,6 +30,11 @@ impl ReplyPolicy {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    /// The action every hand takes at `node`, if it is in here.
+    pub(crate) fn at(&self, node: u32) -> Option<&[u8]> {
+        self.nodes.get(&node).map(|picked| &picked[..])
+    }
 }
 
 /// A hand of the player on its way down `traverse_reply_against`.
