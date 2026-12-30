@@ -49,6 +49,7 @@ mod preflop_saved;
 use preflop_saved::PfSave;
 mod rangelab;
 mod report_card;
+mod report_combos;
 mod report_queue;
 mod resize;
 mod river_sizes;
@@ -5554,17 +5555,6 @@ fn board_read(
             },
         );
     }
-    let (players, root_strat) = report_node_stats(&view, chip_ev);
-    // IP's response after a root check, when the root has one
-    let mut vs_check = serde_json::Value::Null;
-    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
-        if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
-            let (_, st2) = report_node_stats(&v2, chip_ev);
-            if let Some(st2) = st2 {
-                vs_check = st2;
-            }
-        }
-    }
     let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
     if let Some(dir) = job.lines_dir {
         // every recorded node of this board, for any-node aggregation
@@ -5600,6 +5590,23 @@ fn board_read(
             why_secs = wt0.elapsed().as_secs_f64();
         }
         write_lines(dir, board, &lines)?;
+    }
+    // Keep the two hand tables we already read, once STOP during WHY can
+    // no longer discard this flop. Browsing loads only the line summaries.
+    let combo_dir = job.lines_dir.filter(|_| view.board.len() == 3);
+    let stats = |v: &solver::NodeView| {
+        let (players, mut strat) = report_node_stats(v, chip_ev);
+        if let (Some(dir), Some(s)) = (combo_dir, &mut strat) {
+            s["combos"] = report_combos::save(dir, v)?.into();
+        }
+        Ok::<_, BoardErr>((players, strat))
+    };
+    let (players, root_strat) = stats(&view)?;
+    let mut vs_check = serde_json::Value::Null;
+    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
+        if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
+            vs_check = stats(&v2)?.1.unwrap_or_default();
+        }
     }
     let seconds = seconds + t0.elapsed().as_secs_f64();
     if let (Some(c), None) = (carry, villain) {
@@ -5893,9 +5900,16 @@ async fn report_lines(
         .iter()
         .filter_map(|f| {
             f.lines.get(&key).map(|s| {
-                serde_json::json!({
+                let mut row = serde_json::json!({
                     "board": f.board, "weight": f.weight, "exploit_pct": f.exploit_pct, "s": s,
-                })
+                });
+                // The denominator of Global % in a Pio-style flop export.
+                if rep.players == 2 && s.street == 0 && s.actor.is_some() {
+                    if let Some(p) = f.lines.get("").and_then(|root| root.players.first()) {
+                        row["root_w"] = p.w.into();
+                    }
+                }
+                row
             })
         })
         .collect();
@@ -8206,6 +8220,7 @@ async fn main() {
         .route("/api/reports", get(report_list))
         .route("/api/reports/get", post(report_get))
         .route("/api/reports/lines", post(report_lines))
+        .route("/api/reports/combos", post(report_combos::get))
         .route("/api/reports/delete", post(report_delete))
         .route("/api/unlock", post(unlock_node))
         .route("/api/fit", post(start_fit))

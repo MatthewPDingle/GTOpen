@@ -2,11 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.128.0 - 2026-12-30
+## 1.129.0 - 2026-12-30
 
 - Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
 - Refresh the page to get this. Thanks to AV3RG, who wrote it (PR 615).
+
+## 1.128.0 - 2026-12-30
+
+- Postflop Reports: the small arrow beside FLOPS AS CSV has two more files for a spreadsheet, for two players.
+- COMBOS AS CSV has a line for every exact hand of both players on each flop: how often it gets there, its EV and equity, and how often it takes each action and what each is worth. It is there at the start of the flop and after the first check. A report made before this version has to be run again for it.
+- PIO-STYLE CSV has a line per flop in the column order of PioViewer's report, for sheets and scripts made for that. It works at every decision on the flop, on older reports too.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 628).
 
 ## 1.127.2 - 2026-12-30
 
