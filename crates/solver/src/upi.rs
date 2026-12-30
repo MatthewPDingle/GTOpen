@@ -1649,6 +1649,7 @@ impl UpiSession {
             check_room(need_hu(&spot, storage, algo), cap)?;
             Ok::<_, String>(spot)
         })?;
+        note_idle_removals(&spot.tree.idle_removals);
         self.free_tree("")?;
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
         solver.algo = algo;
@@ -2574,6 +2575,21 @@ fn pick(ways: &[Way], word: &str) -> Option<usize> {
         .filter(|(_, off)| *off <= BET_SLACK)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
+}
+
+/// A removal with a wrong amount would go unnoticed otherwise. One line for
+/// all: a script that does not read stderr must not get stuck on it.
+fn note_idle_removals(idle: &[Vec<f64>]) {
+    let Some(first) = idle.first() else { return };
+    let chips: Vec<_> = first.iter().map(f64::to_string).collect();
+    let more = match idle.len() - 1 {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    eprintln!(
+        "  no such bet to take away: remove_line {}{more}",
+        chips.join(" ")
+    );
 }
 
 /// Do heavy work on the threads the script asked for.

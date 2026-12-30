@@ -149,8 +149,8 @@ Two checks or a call end the street. The line holds on every card.
   apart, use a larger unit for the chips.
 - `remove_line 30 90` takes away the raise to 90, whether it came from a line
   or a size menu. The bet of 30 stays. A removal must end in a bet or raise.
-  A missing bet is left out without error. Removals apply last, whichever
-  command came first.
+  If there is no such bet, `build_tree` goes on and says so on stderr.
+  Removals apply last, whichever command came first.
 - The board, stack and raise limit are checked again at `build_tree`. A line
   takes 1 to 64 numbers. A tree takes up to 65,536 lines counting both kinds,
   with up to 250 actions at a decision, checks, calls and folds included.
