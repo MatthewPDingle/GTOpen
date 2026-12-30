@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.127.1 - 2026-12-30
+## 1.127.2 - 2026-12-30
 
 - Preflop Lab: who may limp and who may cold call is now set by clicking the seats, which are always in view. A lit seat may. The tick box in front is everyone or nobody, so limps from the small blind only are one or two clicks. A dash marks a seat that has no such choice, and its tip says why.
 - The two lines sit right under the raise settings. They replace the two lists at the bottom of the form.
 - Your scenarios and saved games open as before. Refresh the page to get it.
+
+## 1.127.1 - 2026-12-30
+
+- Preflop Lab: one tidy row between the action strip and the hand grid, exactly as wide as the grid. On the left: Strategy or EV, and how far to trust the numbers. On the right: **node locking** and **copy range**.
+- The yellow bar "Preview · iteration 1841 · gap …" is now a small PREVIEW tag, and the "old solve" bar is an OLD SOLVE tag with RE-SOLVE beside it. Point at a tag, or tap it, for the rest. The grid no longer moves down for them.
+- NODE LOCKING is a button now, not a bar over the grid. It says when this decision is locked and which hands you picked. The box it opens is a third lower when it stands above the grid.
+- Your locks have a line of their own, which is only there when you have locks or can undo one.
+- Nothing else changed. A refresh of the page is enough.
 
 ## 1.127.0 - 2026-12-30
 

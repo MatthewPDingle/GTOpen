@@ -295,11 +295,24 @@ and `node tools/test_model_editor.mjs`.
 
 ### The row above the chart
 
-One row holds what the grid shows, the "not solved" warning with its steps, the
-locks, Evidence and copy range. It says nothing about who acts or what they
-face: the ribbon does (the user's wish, 2026-12-29, when "UTG to act" and a box
-per seat went). `#pfl-nodetitle` has words only for what the ribbon cannot say:
-a flop's players, pots and SPR, who wins when everyone folds, an error.
+One row, as wide as the grid (the user's wish, 2026-12-30, about the bars that
+stood there: "the stuff in between looks sloppily arranged"). `pixel_grid.js`
+writes the grid's width into `--grid-width` on the panel (`data-grid-width`), and
+the row, the locks, the study steps and the lock box above the grid end there.
+
+- Left, what the grid shows and how far to trust it: Strategy or EV, a state tag,
+  the "not solved" warning with its steps, Evidence. Right, what can be done with
+  it: node locking, copy range. A new control goes into one of the two groups.
+- A state is one word (`.pfl-state`), its tip the rest: PREVIEW (`previewTip`), or
+  after a lock change OLD SOLVE with RE-SOLVE beside it and RE-SOLVING while that
+  runs (`#pfl-stale`). One of them at a time, and no bar over the grid: it would
+  move the grid each time a solve starts or ends. The tag must not become `inert`
+  or be made anew at every poll, or its tip closes under the mouse.
+- The locks have a line of their own, only while there are locks or an undo.
+- The row says nothing about who acts or what they face: the ribbon does (the
+  user's wish, 2026-12-29, when "UTG to act" and a box per seat went).
+  `#pfl-nodetitle` has words only for what the ribbon cannot say: a flop's
+  players, pots and SPR, who wins when everyone folds, an error.
 
 ### EV view of the grid
 
@@ -364,10 +377,11 @@ games run a separate `avg` pass when `hands` are needed, and My Hands passes
 The box sits beside the chart only where a full-size chart leaves room (the
 chart area is at least `BESIDE_WIDTH` in web/js/preflop_locks.js, 1200 px, the
 same number as the container rule in app.css). Narrower, it goes above the
-chart, so the chart never shrinks for it. Until the player folds or opens it,
-it is open beside the chart and folded above it. Their choice is kept in
-localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart, so the chart never shrinks for it. The button `#pfl-lock-open` in the row
+above the chart opens and closes it. Until the player presses that, it is open
+beside the chart and closed above it. Their choice is kept in localStorage
+(`gtopen.pflLockOpen`). A pick in the chart never opens a closed box; the button
+names the pick. A finger that picks a hand gets no tip over the
 chart but its numbers in the line under it
 ([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
