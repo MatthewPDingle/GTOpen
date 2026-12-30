@@ -47,6 +47,8 @@ GTO_PLACE(gridDim, __ockl_get_num_groups)
 GTO_HERE float expf(float x) { return __builtin_expf(x); }
 GTO_HERE float logf(float x) { return __builtin_logf(x); }
 GTO_HERE float sqrtf(float x) { return __builtin_sqrtf(x); }
+GTO_HERE float __fsqrt_rn(float x) { return __builtin_sqrtf(x); }
+GTO_HERE float fmaf(float x, float y, float z) { return __builtin_fmaf(x, y, z); }
 GTO_HERE float fabsf(float x) { return __builtin_fabsf(x); }
 GTO_HERE float floorf(float x) { return __builtin_floorf(x); }
 GTO_HERE float roundf(float x) { return __builtin_roundf(x); }
@@ -133,4 +135,5 @@ __device__ inline T gto_of(int lane, __attribute__((maybe_undef)) T x)
 #define __shfl_up_sync(mask, x, by) gto_of(__lane_id() < (by) ? __lane_id() : __lane_id() - (by), (x))
 #define __shfl_down_sync(mask, x, by) gto_of(__lane_id() + (by) > 31 ? __lane_id() : __lane_id() + (by), (x))
 #define __shfl_xor_sync(mask, x, lanes) gto_of(__lane_id() ^ (lanes), (x))
+#define __ballot_sync(mask, x) __builtin_amdgcn_ballot_w32((x) != 0)
 #define __all_sync(mask, x) __ockl_wfall_i32(x)

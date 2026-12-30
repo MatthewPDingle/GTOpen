@@ -387,8 +387,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   not to cudarc. With feature `gpu` alone that IS cudarc; `rocm` puts AMD's HIP
   behind the same names (`hip/`); with both, the card that is there decides at
   run time (`device_either.rs`). What the two share is behind feature `card`.
-  The kernels are one text for both, with `hip/prelude.h` in front on AMD and,
-  for three players, two kernels more behind (`hip/three.cu`, below).
+  The kernels are one text for both, with `hip/prelude.h` in front on AMD.
 - Four cards passed `hip-check` on Windows, as their owners report (issue 483,
   December 2026): an RX 6800 XT (switz, the first commit of PR 498), an RX 6800
   (FakeGodMTT, v1.121.0), an RX 5700 XT with 8 GB (sietseromijn, v1.121.1, and
@@ -412,15 +411,16 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 - The kernels need waves of 32 threads. A card or a build with 64 is refused in
   words, for every engine.
 - An AMD card gives a block 64 KB of shared memory, NVIDIA's newer ones more.
-  Three players with very wide ranges run in the slower "lean" showdown layout,
-  and with tournament prizes on top such a spot can need more than there is:
-  the CPU solves it and the note says why. A 20-series card does the same. The
-  Preflop Lab needs at most 10 KB.
-- Three players have kernels of their own on AMD, `hip/three.cu`. They come
-  after `multiway/kernels.cu` in the text the compiler gets (`program_text` in
-  `hip/nvrtc.rs`), take the same arguments and give the same numbers, which
-  `gpu_kernels_that_stand_in_agree` compares. A round takes a third to a quarter
-  of the time with them. What made the others slow on the RX 9070 XT:
+  Three players with very wide ranges run in the slower "lean" showdown layout
+  (`mw_up_show`), and with tournament prizes on top such a spot can need more
+  than there is: the CPU solves it and the note says why. A 20-series card does
+  the same. The Preflop Lab needs at most 10 KB.
+- The ends of a three-player hand have quick kernels, `multiway/ends.cu`, first
+  written for AMD and since version 1.124.4 used on every card. They come after
+  `multiway/kernels.cu` in the text the compiler gets, take the same arguments as
+  `mw_up_fold` and `mw_up_show` and give the same numbers, which
+  `gpu_kernels_that_stand_in_agree` compares. On the RX 9070 XT a round takes a
+  third to a quarter of the time with them. What made the others slow there:
   - Reads of an address that can lie in shared memory or not. `mw_up_show` chose
     its layout while it ran, so nearly all of its reads were of that kind.
   - Searches, where every number is waited for before the next one is asked for.

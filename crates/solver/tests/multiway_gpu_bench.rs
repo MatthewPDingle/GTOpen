@@ -42,10 +42,15 @@ struct Measured {
 fn measure(spot: &Arc<MwSpot>, no_isomorphism: bool, rounds: u32) -> Result<Measured, String> {
     // The generator's share of the card: a plan that fills it further may
     // spill into system memory, and the larger tree would look slower still.
-    let (free, total) = solver::gpu::vram_info_mb().ok_or("no graphics card answers")?;
+    let budget_bytes = if std::env::var_os("SOLVER_GPU_MEM_GB").is_some() {
+        None
+    } else {
+        let (free, total) = solver::gpu::vram_info_mb().ok_or("no graphics card answers")?;
+        Some(datagen3::plan_budget(free, total, 0.0))
+    };
     let opts = MwGpuOptions {
         no_isomorphism,
-        budget_bytes: Some(datagen3::plan_budget(free, total, 0.0)),
+        budget_bytes,
         ..Default::default()
     };
     let mut g = MwGpuSolver::with_options(spot.clone(), Algorithm::Dcfr, &opts)?;
@@ -135,4 +140,54 @@ fn bench_suit_isomorphism() {
         after += iso.ms;
     }
     println!("all spots: {:.2} times faster", before / after);
+}
+
+#[test]
+#[ignore = "profile: needs a CUDA device to itself"]
+fn bench_mw_profile() {
+    let board = std::env::var("MW_BENCH_BOARD").unwrap_or_else(|_| "7c7d7h".into());
+    let config = MwSpotConfig {
+        board: board.clone(),
+        ranges: [R0, R1, R2].map(String::from),
+        tree: datagen3::menu_tree3(9.0, 97.0, 0.05, 3.0),
+        seats: None,
+    };
+    let spot = Arc::new(MwSpot::new(config).unwrap());
+    let _turn = solver::gpu_turn::take();
+    let mut g = MwGpuSolver::with_options(spot, Algorithm::Dcfr, &MwGpuOptions::default())
+        .expect("build multiway GPU solver");
+    println!("{board}: {}", g.describe());
+
+    // 2 warm/capture rounds + 5 async CUDA-graph rounds for true ms/round.
+    for _ in 0..2 {
+        g.iterate().unwrap();
+        g.synchronize().unwrap();
+    }
+    let t = Instant::now();
+    for _ in 0..5 {
+        g.iterate().unwrap();
+    }
+    g.synchronize().unwrap();
+    println!(
+        "async CUDA-graph: {:.1} ms/round",
+        t.elapsed().as_secs_f64() * 1e3 / 5.0
+    );
+
+    // 3 sync-per-launch profiled rounds for kernel proportions.
+    g.set_profiling(true);
+    for _ in 0..3 {
+        g.iterate().unwrap();
+    }
+    g.synchronize().unwrap();
+    let prof = g.profile();
+    let total: f64 = prof.iter().map(|x| x.1).sum();
+    println!("--- kernel profile (3 rounds, sync-per-launch) ---");
+    for (name, secs, launches) in prof {
+        println!(
+            "{name:>14}: {:7.1} ms ({:4.1}%)  {:5} launches",
+            secs * 1e3,
+            secs / total * 100.0,
+            launches
+        );
+    }
 }
