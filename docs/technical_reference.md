@@ -83,9 +83,10 @@ less than the player's own stack.
   sums as u16, quantized per node against the node's max magnitude — half the
   memory of f32. The server uses them where f32 does not fit (`SOLVER_COMPRESS`):
   f32 is no slower on the CPU, and player models need it. Accuracy regressions
-  compare the two; this is not a universal error bound for every game. CPU updates use reproducible stochastic rounding
-  to retain small changes. A full save is full-precision f32 whatever the mode,
-  and saves of both kinds load into either.
+  compare the two; this is not a universal error bound for every game. CPU
+  updates use reproducible stochastic rounding to retain small changes. A full
+  save is full-precision f32 whatever the mode, and saves of both kinds load
+  into either.
   [CPU convergence details](postflop_convergence.md).
 - **Zero-allocation traversal**: all per-node-visit scratch vectors come from
   a thread-local buffer pool instead of malloc.
