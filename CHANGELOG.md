@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.0 - 2026-12-30
+
+- For people who write scripts: the text commands of the command-line tool now solve three players too. `set_players 3` switches, the seats are OOP, MID and IP, and each can have its own stack, bet sizes and locks. Saves go both ways between a script and the app.
+- It uses your graphics card by itself where that is faster. The manual is docs/upi.md. The tool is not in the installers: build it as the manual says.
+- Nothing in the app itself changes, so there is nothing to refresh or restart. Thanks to Atatapupu, who built it (pull request 568).
+
 ## 1.125.0 - 2026-12-30
 
 - Browse, WHY view: the popup of a hand now has a small chart of the other player's range under its lines. It shows which hands each line is about, in the line's color: for a value bet, the hands that call it in red and the ones that fold but would have paid after a check in blue. Beside it is how much of the other player's range each line is. For spots with two players, on a computer or tablet (a phone's screen is too small for it).
