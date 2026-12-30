@@ -31,6 +31,7 @@
 //! already by `tools/datagen/tidy_leafnet.py`.
 use std::cmp::Ordering;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use super::{equity::NUM_CLASSES, leaf_total::TotalRule};
 
@@ -52,6 +53,8 @@ pub(super) struct Layer {
     /// Row-major, input-major: `w[i * cols + j]` links input i to output j.
     pub(super) w: Vec<f32>,
     pub(super) b: Vec<f32>,
+    /// `w` in the order the processor reads it, made when it is first needed.
+    strips: OnceLock<Vec<Strip>>,
 }
 
 /// Read-only view of one tidied MLP layer (for GPU upload).
@@ -137,7 +140,11 @@ impl LeafNet {
             let known = sizes
                 .first()
                 .is_some_and(|&n| n == INPUTS || n == INPUTS_NEAR_ZERO);
-            if sizes.len() < 2 || !known || *sizes.last().unwrap() != 2 * NUM_CLASSES {
+            if sizes.len() < 2
+                || !known
+                || *sizes.last().unwrap() != 2 * NUM_CLASSES
+                || sizes.contains(&0)
+            {
                 return Err(format!(
                     "leaf net sizes {sizes:?} do not match the feature layout"
                 ));
@@ -180,12 +187,7 @@ impl LeafNet {
             let mut layers = Vec::new();
             for win in sizes.windows(2) {
                 let (rows, cols) = (win[0], win[1]);
-                layers.push(Layer {
-                    rows,
-                    cols,
-                    w: take(rows * cols)?,
-                    b: take(cols)?,
-                });
+                layers.push(Layer::new(rows, take(rows * cols)?, take(cols)?));
             }
             if sd
                 .iter()
@@ -326,15 +328,36 @@ impl LeafNet {
 
     /// Raw net output for one input vector: solved minus balanced, oop then ip.
     pub fn residual(&self, x: &[f32]) -> Vec<f32> {
-        mean_of(self.members.iter().map(|m| m.residual(x)))
+        assert_eq!(x.len(), INPUTS);
+        self.residual_batch(x)
     }
 
     /// `residual` for many inputs at once (`xs` holds them back to back).
-    /// Each weight row is read once per batch instead of once per input,
-    /// which is several times faster for the thousands of leaves of a big
-    /// preflop tree. Same numbers as calling `residual` on each input.
+    /// The weights are read once per batch instead of once per input, which
+    /// is several times faster for the thousands of leaves of a big preflop
+    /// tree. Same numbers as calling `residual` on each input.
     pub fn residual_batch(&self, xs: &[f32]) -> Vec<f32> {
-        mean_of(self.members.iter().map(|m| m.residual_batch(xs)))
+        assert!(
+            xs.len().is_multiple_of(INPUTS),
+            "leaf net batch length {} is not a multiple of {INPUTS}",
+            xs.len()
+        );
+        if xs.is_empty() {
+            return Vec::new();
+        }
+        let of = |xs: &[f32], each| mean_of(self.members.iter().map(|m| m.outputs(xs, each)));
+        if self.members.iter().all(|m| m.mu.len() == INPUTS) {
+            return of(xs, INPUTS);
+        }
+        // the "near zero" inputs of each sample after its others; a net trained without
+        // them does not read so far
+        let mut all = Vec::with_capacity(xs.len() / INPUTS * INPUTS_NEAR_ZERO);
+        for x in xs.as_chunks::<INPUTS>().0 {
+            all.extend_from_slice(x);
+            let weights = x[..INPUTS_NEAR_ZERO - INPUTS].iter();
+            all.extend(weights.map(|w| (-w.clamp(0.0, 1.0) / NEAR_ZERO_TAU).exp()));
+        }
+        of(&all, INPUTS_NEAR_ZERO)
     }
 
     /// Predicted per-class values (fraction of the pot), out of position first.
@@ -352,7 +375,7 @@ impl LeafNet {
 
 /// Element-wise mean of equally long vectors (a single vector is returned
 /// as it is, so a one-member net gives exactly its own output).
-fn mean_of(mut outs: impl Iterator<Item = Vec<f32>>) -> Vec<f32> {
+pub(super) fn mean_of(mut outs: impl Iterator<Item = Vec<f32>>) -> Vec<f32> {
     let mut sum = outs.next().expect("a leaf net has at least one member");
     let mut n = 1usize;
     for out in outs {
@@ -477,84 +500,177 @@ impl Member {
         }
     }
 
-    /// One normalized input vector. Some heads-up nets also take a
-    /// "near zero" input for each hand, after the ordinary features.
-    fn normalized<'a>(&'a self, x: &'a [f32]) -> impl Iterator<Item = f32> + 'a {
-        let extra = if self.mu.len() == INPUTS_NEAR_ZERO {
-            2 * NUM_CLASSES
-        } else {
-            0
-        };
-        debug_assert_eq!(x.len() + extra, self.mu.len());
-        let near_zero = x[..extra]
-            .iter()
-            .map(|w| (-w.clamp(0.0, 1.0) / NEAR_ZERO_TAU).exp());
-        x.iter()
-            .cloned()
-            .chain(near_zero)
-            .zip(&self.mu)
-            .zip(&self.sd)
-            .map(|((v, m), s)| (v - m) / s)
-    }
-
-    pub(super) fn residual(&self, x: &[f32]) -> Vec<f32> {
-        let mut h: Vec<f32> = self.normalized(x).collect();
-        for (k, layer) in self.layers.iter().enumerate() {
-            let mut out = layer.b.clone();
-            for i in 0..layer.rows {
-                let xi = h[i];
-                if xi == 0.0 {
-                    continue;
-                }
-                let row = &layer.w[i * layer.cols..(i + 1) * layer.cols];
-                for (o, w) in out.iter_mut().zip(row) {
-                    *o += xi * w;
-                }
-            }
-            if k + 1 < self.layers.len() {
-                for o in &mut out {
-                    *o = o.max(0.0);
-                }
-            }
-            h = out;
+    /// The outputs for many inputs at once. `xs` holds `each` numbers per
+    /// sample, of which the net reads the first `mu.len()`.
+    pub(super) fn outputs(&self, xs: &[f32], each: usize) -> Vec<f32> {
+        assert!(
+            self.mu.len() <= each && xs.len().is_multiple_of(each),
+            "leaf net batch length {} does not match input stride {each}",
+            xs.len()
+        );
+        if xs.is_empty() {
+            return Vec::new();
         }
-        h
-    }
-
-    fn residual_batch(&self, xs: &[f32]) -> Vec<f32> {
-        let n = xs.len() / INPUTS;
+        let scale = self.mu.iter().zip(&self.sd);
         let mut h: Vec<f32> = xs
-            .as_chunks::<INPUTS>()
-            .0
-            .iter()
-            .flat_map(|x| self.normalized(x))
+            .chunks_exact(each)
+            .flat_map(|x| x.iter().zip(scale.clone()).map(|(v, (m, s))| (v - m) / s))
             .collect();
         for (k, layer) in self.layers.iter().enumerate() {
-            let mut out: Vec<f32> = (0..n).flat_map(|_| layer.b.iter().cloned()).collect();
-            for i in 0..layer.rows {
-                let row = &layer.w[i * layer.cols..(i + 1) * layer.cols];
-                for s in 0..n {
-                    let xi = h[s * layer.rows + i];
-                    if xi == 0.0 {
-                        continue;
-                    }
-                    for (o, w) in out[s * layer.cols..(s + 1) * layer.cols]
-                        .iter_mut()
-                        .zip(row)
-                    {
-                        *o += xi * w;
-                    }
-                }
-            }
+            let mut out = layer.run(&h);
             if k + 1 < self.layers.len() {
-                for o in &mut out {
-                    *o = o.max(0.0);
-                }
+                relu(&mut out);
             }
             h = out;
         }
         h
     }
+}
+
+pub(super) fn relu(v: &mut [f32]) {
+    v.iter_mut().for_each(|x| *x = x.max(0.0));
+}
+
+/// Outputs of a layer worked out together: their sums fill eight registers of AVX2.
+const WIDE: usize = 64;
+/// Inputs taken at a time: their weights for one strip of outputs (16 KB) stay
+/// in the first cache while the samples of a batch go by.
+const DEEP: usize = 64;
+
+/// One input's weights for [`WIDE`] outputs.
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+struct Strip([[f32; 8]; WIDE / 8]);
+
+/// Running a layer on the processor.
+///
+/// Each output adds the products of the plain loops over inputs and outputs in
+/// the same order (inputs that are 0 are left out), with no fused multiply-add:
+/// the bits depend neither on the processor nor on how many samples run at
+/// once. The plain loops read and write every sum again for each input. Here a
+/// strip of outputs stays in registers while the inputs go by.
+impl Layer {
+    pub(super) fn new(rows: usize, w: Vec<f32>, b: Vec<f32>) -> Self {
+        assert_eq!(w.len(), rows * b.len());
+        Layer {
+            rows,
+            cols: b.len(),
+            w,
+            b,
+            strips: OnceLock::new(),
+        }
+    }
+
+    /// The outputs of many samples, back to back like their inputs.
+    pub(super) fn run(&self, xs: &[f32]) -> Vec<f32> {
+        assert!(
+            xs.len().is_multiple_of(self.rows),
+            "layer input length {} is not a multiple of {}",
+            xs.len(),
+            self.rows
+        );
+        if xs.is_empty() {
+            return Vec::new();
+        }
+        let mut sums = self.b.repeat(xs.len() / self.rows);
+        self.add(0, self.rows, xs, &mut sums);
+        sums
+    }
+
+    /// Add what `n` of the inputs, from input `from` on, put into the outputs
+    /// of many samples: `sums[s][j] += xs[s][i] * w[from + i][j]`.
+    pub(super) fn add(&self, from: usize, n: usize, xs: &[f32], sums: &mut [f32]) {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has AVX2
+            unsafe { self.add_avx2(from, n, xs, sums) };
+            return;
+        }
+        self.add_portable(from, n, xs, sums);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn add_avx2(&self, from: usize, n: usize, xs: &[f32], sums: &mut [f32]) {
+        self.add_portable(from, n, xs, sums);
+    }
+
+    #[inline(always)]
+    fn add_portable(&self, from: usize, n: usize, xs: &[f32], sums: &mut [f32]) {
+        assert!(
+            n > 0
+                && from + n <= self.rows
+                && xs.len().is_multiple_of(n)
+                && xs.len() / n * self.cols == sums.len()
+        );
+        if xs.is_empty() {
+            return;
+        }
+        let strips = self.strips.get_or_init(|| self.lay());
+        for at in (0..n).step_by(DEEP) {
+            // for every sample, these inputs and a bit for each that is not 0
+            let mut part = vec![([0f32; DEEP], 0u64); xs.len() / n];
+            for ((near, live), x) in part.iter_mut().zip(xs.chunks_exact(n)) {
+                near.iter_mut().zip(&x[at..]).for_each(|(n, x)| *n = *x);
+                let mut bits = 0;
+                for (i, x) in near.iter().enumerate() {
+                    bits |= u64::from(*x != 0.0) << i;
+                }
+                *live = bits;
+            }
+            for (k, w) in strips.chunks_exact(self.rows).enumerate() {
+                let w = &w[from + at..(from + n).min(from + at + DEEP)];
+                for ((x, live), sums) in part.iter().zip(sums.chunks_exact_mut(self.cols)) {
+                    let sums = &mut sums[k * WIDE..];
+                    if let Some(sums) = sums.first_chunk_mut::<WIDE>() {
+                        sweep::<{ WIDE / 8 }>(x, *live, w, sums);
+                    } else {
+                        match sums.len() {
+                            0..=8 => sweep::<1>(x, *live, w, sums),
+                            9..=32 => sweep::<4>(x, *live, w, sums),
+                            _ => sweep::<{ WIDE / 8 }>(x, *live, w, sums),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The weights of all inputs for the first [`WIDE`] outputs, then those
+    /// for the next, filled up with zeros.
+    fn lay(&self) -> Vec<Strip> {
+        let mut strips = Vec::with_capacity(self.rows * self.cols.div_ceil(WIDE));
+        for at in (0..self.cols).step_by(WIDE) {
+            for row in self.w.chunks_exact(self.cols) {
+                let mut strip = Strip(Default::default());
+                for (s, w) in strip.0.as_flattened_mut().iter_mut().zip(&row[at..]) {
+                    *s = *w;
+                }
+                strips.push(strip);
+            }
+        }
+        strips
+    }
+}
+
+/// The inputs whose bit is set in `live`, in order, into a strip of up to
+/// `8 * V` sums.
+#[inline(always)]
+fn sweep<const V: usize>(x: &[f32; DEEP], mut live: u64, w: &[Strip], sums: &mut [f32]) {
+    let mut whole = [[0f32; 8]; V];
+    whole.as_flattened_mut()[..sums.len()].copy_from_slice(sums);
+    let mut sum = whole; // a copy that no slice looks into stays in registers
+    while live != 0 {
+        let i = live.trailing_zeros() as usize;
+        live &= live - 1;
+        for (sum, w) in sum.iter_mut().zip(&w[i].0) {
+            for k in 0..8 {
+                sum[k] += x[i] * w[k];
+            }
+        }
+    }
+    whole = sum;
+    sums.copy_from_slice(&whole.as_flattened()[..sums.len()]);
 }
 
 /// A net whose output ignores its input: `bias[k]` for output k (oop 169
@@ -570,26 +686,98 @@ pub(crate) fn constant_net(bias: &[f32]) -> LeafNet {
             mu: vec![0.0; inputs],
             sd: vec![1.0; inputs],
             layers: vec![
-                Layer {
-                    rows: inputs,
-                    cols: 1,
-                    w: vec![0.0; inputs],
-                    b: vec![0.0],
-                },
-                Layer {
-                    rows: 1,
-                    cols: 2 * NUM_CLASSES,
-                    w: vec![0.0; 2 * NUM_CLASSES],
-                    b: bias.to_vec(),
-                },
+                Layer::new(inputs, vec![0.0; inputs], vec![0.0]),
+                Layer::new(1, vec![0.0; 2 * NUM_CLASSES], bias.to_vec()),
             ],
         }],
+    }
+}
+
+/// The loops [`Layer::add`] stands for, to test against.
+#[cfg(test)]
+impl Layer {
+    pub(super) fn add_plainly(&self, from: usize, n: usize, xs: &[f32], sums: &mut [f32]) {
+        for (x, sums) in xs.chunks(n).zip(sums.chunks_mut(self.cols)) {
+            for (i, x) in x.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                let row = &self.w[(from + i) * self.cols..];
+                sums.iter_mut().zip(row).for_each(|(s, w)| *s += x * w);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layer_adds_what_plain_loops_add_to_the_bit() {
+        let mut k = 5u32;
+        let mut next = || {
+            k = k.wrapping_mul(1664525).wrapping_add(1013904223);
+            (k >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        let mut some = |n: usize, second: f32, last: f32| -> Vec<f32> {
+            let number = |i: usize| next() * [1.0, second, 1.0, 1.0, last][i % 5];
+            (0..n).map(number).collect()
+        };
+        // outputs that fill strips, and strips with room for 8, 32 and 64 of them
+        for (rows, cols) in [(9, 1), (70, 8), (131, 64), (64, 65), (200, 97), (129, 170)] {
+            let w = some(rows * cols, 0.0, 1e-37);
+            let layer = Layer::new(rows, w, some(cols, 1.0, 1.0));
+            for (from, n) in [(0, rows), (0, 8), (8, rows - 8), (rows - 1, 1)] {
+                for samples in [0, 1, 3] {
+                    let xs = some(samples * n, 0.0, 1.0);
+                    let mut want = layer.b.repeat(samples);
+                    let mut got = [want.clone(), want.clone()];
+                    layer.add_plainly(from, n, &xs, &mut want);
+                    layer.add(from, n, &xs, &mut got[0]);
+                    layer.add_portable(from, n, &xs, &mut got[1]);
+                    for got in got {
+                        let same = got
+                            .iter()
+                            .zip(&want)
+                            .all(|(a, b)| a.to_bits() == b.to_bits());
+                        assert!(same, "{rows} x {cols}, {n} from {from}, {samples} samples");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tiny_weights_after_cancellation_signed_zero_and_empty_batches_match_plain_loops() {
+        // Exact cancellation of a positive bias leaves a 2^-110 term that a second layer
+        // amplifies by 2^110; every weight bit must survive packing intact.
+        let tiny = 2f32.powi(-110);
+        let big = 2f32.powi(110);
+        let l1 = Layer::new(2, vec![-1.0, tiny], vec![1.0]);
+        let l2 = Layer::new(1, vec![big], vec![1.0]);
+        // Empty batches return immediately without initializing packed strips.
+        assert!(l1.run(&[]).is_empty());
+        assert!(l1.strips.get().is_none());
+        let mut h = l1.run(&[1.0, 1.0]);
+        relu(&mut h);
+        let out = l2.run(&h);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].to_bits(), 2.0f32.to_bits());
+        let mut plain_h = l1.b.clone();
+        l1.add_plainly(0, 2, &[1.0, 1.0], &mut plain_h);
+        relu(&mut plain_h);
+        let mut plain_out = l2.b.clone();
+        l2.add_plainly(0, 1, &plain_h, &mut plain_out);
+        assert_eq!(out[0].to_bits(), plain_out[0].to_bits());
+
+        // Zero bias with tiny weight and signed-zero preservation in Layer::run.
+        let zero_bias = Layer::new(1, vec![tiny], vec![0.0]);
+        let got = zero_bias.run(&[1.0]);
+        assert_eq!(got[0].to_bits(), tiny.to_bits());
+        let neg_zero = Layer::new(1, vec![1.0], vec![-0.0]);
+        let mut neg_plain = neg_zero.b.clone();
+        neg_zero.add_plainly(0, 1, &[0.0], &mut neg_plain);
+        assert_eq!(neg_zero.run(&[0.0])[0].to_bits(), neg_plain[0].to_bits());
+        assert_eq!(neg_zero.run(&[0.0])[0].to_bits(), (-0.0f32).to_bits());
+    }
 
     fn tiny_net(seed: u32) -> Vec<u8> {
         tiny_net_of(seed, INPUTS)
@@ -741,12 +929,11 @@ mod tests {
             members: vec![Member {
                 mu: vec![0.0; INPUTS_NEAR_ZERO],
                 sd: vec![1.0; INPUTS_NEAR_ZERO],
-                layers: vec![Layer {
-                    rows: INPUTS_NEAR_ZERO,
-                    cols: 2 * NUM_CLASSES,
-                    w: first,
-                    b: vec![0.0; 2 * NUM_CLASSES],
-                }],
+                layers: vec![Layer::new(
+                    INPUTS_NEAR_ZERO,
+                    first,
+                    vec![0.0; 2 * NUM_CLASSES],
+                )],
             }],
         };
         let net = LeafNet::from_bytes(&net.to_bytes()).unwrap();

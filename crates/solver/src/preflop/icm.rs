@@ -1186,13 +1186,30 @@ impl<'a> LazyRanges<'a> {
     /// `showdown_shares` against these seats, which all have a hand, in a pot that
     /// `deck` prices.
     fn deck_shares(&mut self, deck: &CoupledDeck, seats: &[usize]) -> [f64; NUM_CLASSES] {
+        const CAP: usize = super::pairwise::pots::OPPONENTS;
+        assert!(
+            seats.len() <= CAP,
+            "too many opponents ({}) for deck_shares",
+            seats.len()
+        );
+        let mut dists: [&[f32]; CAP] = [&[]; CAP];
+        for (to, &q) in dists.iter_mut().zip(seats) {
+            *to = &self.last.dists[q];
+        }
+        if let Some(shares) = super::pairwise::pots::at_hand(deck, &dists[..seats.len()]) {
+            #[cfg(test)]
+            super::look_ahead_tests::ICM_HITS.set(super::look_ahead_tests::ICM_HITS.get() + 1);
+            return shares;
+        }
+        #[cfg(test)]
+        super::look_ahead_tests::ALONE.set(super::look_ahead_tests::ALONE.get() + 1);
         for &q in seats {
             if self.last.sums_known & (1 << q) == 0 {
                 deck.add_up(&self.last.dists[q], &mut self.last.sums[q]);
                 self.last.sums_known |= 1 << q;
             }
         }
-        let mut sums: [&[f32]; 8] = [&[]; 8];
+        let mut sums: [&[f32]; CAP] = [&[]; CAP];
         for (to, &q) in sums.iter_mut().zip(seats) {
             *to = &self.last.sums[q];
         }

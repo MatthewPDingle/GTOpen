@@ -220,12 +220,7 @@ impl LeafNet3 {
             for win in sizes.windows(2) {
                 let w = take(win[0] * win[1])?;
                 let b = take(win[1])?;
-                layers.push(Layer {
-                    rows: win[0],
-                    cols: win[1],
-                    w,
-                    b,
-                });
+                layers.push(Layer::new(win[0], w, b));
             }
             members.push(Member { mu, sd, layers });
         }
@@ -283,9 +278,27 @@ impl LeafNet3 {
     /// first seat to act, then the second, then the last.
     pub fn correction(&self, x: &[f32]) -> Vec<f32> {
         assert_eq!(x.len(), INPUTS3);
-        let mut sum = vec![0f32; OUTPUTS3];
+        self.correction_batch(x)
+    }
+
+    /// `correction` for many inputs at once, back to back like the outputs.
+    /// Same numbers, but the weights are read once per batch.
+    pub fn correction_batch(&self, xs: &[f32]) -> Vec<f32> {
+        assert!(
+            xs.len().is_multiple_of(INPUTS3),
+            "three-player leaf net batch length {} is not a multiple of {INPUTS3}",
+            xs.len()
+        );
+        if xs.is_empty() {
+            return Vec::new();
+        }
+        // Preserve exact pre-batching accumulation from `+0.0` before ensemble
+        // scaling so both `-0.0` normalization (`+0.0 + (-0.0) == +0.0`) and
+        // negative subnormal underflow (`-min_subnormal * 0.5 == -0.0`) match
+        // bit-for-bit for every member count.
+        let mut sum = vec![0f32; xs.len() / INPUTS3 * OUTPUTS3];
         for m in &self.members {
-            let h = m.residual(x);
+            let h = m.outputs(xs, INPUTS3);
             for (s, v) in sum.iter_mut().zip(&h) {
                 *s += v;
             }
@@ -307,18 +320,8 @@ pub(crate) fn constant_net3(bias: &[f32]) -> LeafNet3 {
             mu: vec![0.0; INPUTS3],
             sd: vec![1.0; INPUTS3],
             layers: vec![
-                Layer {
-                    rows: INPUTS3,
-                    cols: 1,
-                    w: vec![0.0; INPUTS3],
-                    b: vec![0.0],
-                },
-                Layer {
-                    rows: 1,
-                    cols: OUTPUTS3,
-                    w: vec![0.0; OUTPUTS3],
-                    b: bias.to_vec(),
-                },
+                Layer::new(INPUTS3, vec![0.0; INPUTS3], vec![0.0]),
+                Layer::new(1, vec![0.0; OUTPUTS3], bias.to_vec()),
             ],
         }],
     }
@@ -570,60 +573,82 @@ impl PreflopSolver {
     fn refresh_leaf3_from(&mut self, reach: &[f32]) -> Option<Leaf3Refresh> {
         let mut st = self.leaf3.take()?;
         let per = SEATS * NUM_CLASSES;
-        assert_eq!(reach.len(), st.nodes.len() * per, "three-player reaches");
-        let mut corr = vec![0f32; st.nodes.len() * per];
-        // (priced, sum of joint reach, joint-weighted sum |c|, max |c|, joint-weighted share cut)
-        let sums = corr
-            .par_chunks_mut(per)
-            .zip(reach.par_chunks(per))
+        let terminals = st.nodes.len();
+        assert_eq!(reach.len(), terminals * per, "three-player reaches");
+        let mut corr = vec![0f32; terminals * per];
+        // Scale batch size with thread count (matching `leaf_model.rs`) so small
+        // three-player trees still fan out across cores while large trees amortize
+        // weight reads up to 32 terminals per batch.
+        let batch_size = terminals
+            .div_ceil(rayon::current_num_threads())
+            .clamp(4, 32);
+        // Per-terminal (joint reach, joint * abs, max |c|, joint * cut) filled in parallel,
+        // then reduced strictly in terminal order `0..terminals` so reported aggregates are
+        // deterministic and independent of thread count or batch size.
+        let mut term_stats: Vec<Option<(f64, f64, f64, f64)>> = vec![None; terminals];
+        corr.par_chunks_mut(batch_size * per)
+            .zip(reach.par_chunks(batch_size * per))
+            .zip(term_stats.par_chunks_mut(batch_size))
             .enumerate()
-            .map(|(k, (out, trio))| {
-                let trio: [&[f32]; SEATS] =
-                    std::array::from_fn(|side| &trio[side * NUM_CLASSES..(side + 1) * NUM_CLASSES]);
-                let mass: Vec<f32> = trio.iter().map(|r| r.iter().sum::<f32>()).collect();
-                if mass
-                    .iter()
-                    .any(|m| m.partial_cmp(&1e-12) != Some(Ordering::Greater))
-                {
-                    return (0, 0.0, 0.0, 0.0, 0.0);
+            .for_each(|(batch, ((out, reach), stats_out))| {
+                // the terminals that all three players reach, and the net's inputs there
+                let (mut live, mut xs) = (Vec::new(), Vec::new());
+                for (k, trio) in reach.chunks_exact(per).enumerate() {
+                    let trio: [&[f32]; SEATS] = std::array::from_fn(|side| {
+                        &trio[side * NUM_CLASSES..(side + 1) * NUM_CLASSES]
+                    });
+                    let mass = trio.map(|r| r.iter().sum::<f32>());
+                    if mass
+                        .iter()
+                        .any(|m| m.partial_cmp(&1e-12) != Some(Ordering::Greater))
+                    {
+                        continue;
+                    }
+                    let at = batch * batch_size + k;
+                    let nd = &self.nodes[st.nodes[at] as usize];
+                    let range = trio.map(|r| -> [f32; NUM_CLASSES] {
+                        std::array::from_fn(|h| r[h] / class_prob(h))
+                    });
+                    xs.extend(LeafNet3::features(
+                        [&range[0], &range[1], &range[2]],
+                        self.felt_pot(nd),
+                        self.leaf3_stack(st.nodes[at] as usize, &st.seats[at]),
+                        self.cfg.rake_pct / 100.0,
+                        self.cfg.rake_cap,
+                        pot_type_for_raises(nd.raises),
+                    ));
+                    live.push((k, trio, mass));
                 }
-                let nd = &self.nodes[st.nodes[k] as usize];
-                let range: Vec<Vec<f32>> = trio
-                    .iter()
-                    .map(|r| (0..NUM_CLASSES).map(|h| r[h] / class_prob(h)).collect())
-                    .collect();
-                let x = LeafNet3::features(
-                    [&range[0], &range[1], &range[2]],
-                    self.felt_pot(nd),
-                    self.leaf3_stack(st.nodes[k] as usize, &st.seats[k]),
-                    self.cfg.rake_pct / 100.0,
-                    self.cfg.rake_cap,
-                    pot_type_for_raises(nd.raises),
-                );
-                let y = st.net.correction(&x);
-                let joint: f64 = mass.iter().map(|&m| m as f64).product();
-                let (mut abs, mut max, mut cut) = (0f64, 0f64, 0f64);
-                for side in 0..SEATS {
-                    for h in 0..NUM_CLASSES {
-                        let raw = y[side * NUM_CLASSES + h];
-                        let c = raw.clamp(-MAX_CORRECTION, MAX_CORRECTION);
-                        out[side * NUM_CLASSES + h] = c;
-                        let w = (trio[side][h] / mass[side]) as f64;
-                        abs += w * c.abs() as f64 / SEATS as f64;
-                        if raw.abs() > MAX_CORRECTION {
-                            cut += w / SEATS as f64;
-                        }
-                        if w > 0.0 {
-                            max = max.max(c.abs() as f64);
+                if live.is_empty() {
+                    return;
+                }
+                let ys = st.net.correction_batch(&xs);
+                for ((k, trio, mass), y) in live.into_iter().zip(ys.chunks_exact(per)) {
+                    let out = &mut out[k * per..(k + 1) * per];
+                    let joint: f64 = mass.iter().map(|&m| m as f64).product();
+                    let (mut abs, mut max, mut cut) = (0f64, 0f64, 0f64);
+                    for side in 0..SEATS {
+                        for h in 0..NUM_CLASSES {
+                            let raw = y[side * NUM_CLASSES + h];
+                            let c = raw.clamp(-MAX_CORRECTION, MAX_CORRECTION);
+                            out[side * NUM_CLASSES + h] = c;
+                            let w = (trio[side][h] / mass[side]) as f64;
+                            abs += w * c.abs() as f64 / SEATS as f64;
+                            if raw.abs() > MAX_CORRECTION {
+                                cut += w / SEATS as f64;
+                            }
+                            if w > 0.0 {
+                                max = max.max(c.abs() as f64);
+                            }
                         }
                     }
+                    stats_out[k] = Some((joint, joint * abs, max, joint * cut));
                 }
-                (1, joint, joint * abs, max, joint * cut)
-            })
-            .reduce(
-                || (0, 0.0, 0.0, 0.0, 0.0),
-                |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3.max(b.3), a.4 + b.4),
-            );
+            });
+        let sums = term_stats.into_iter().flatten().fold(
+            (0usize, 0f64, 0f64, 0f64, 0f64),
+            |a, (joint, abs, max, cut)| (a.0 + 1, a.1 + joint, a.2 + abs, a.3.max(max), a.4 + cut),
+        );
         st.corr = corr;
         st.refreshes += 1;
         st.fresh_at = Some(self.iteration);
@@ -682,9 +707,13 @@ mod tests {
     }
 
     fn game() -> PreflopSolver {
+        game_with(&[2.5])
+    }
+
+    fn game_with(open_raises: &[f64]) -> PreflopSolver {
         let cfg: PreflopConfig = serde_json::from_value(serde_json::json!({
             "positions": ["BTN", "SB", "BB"], "stack": 40.0, "posts": [0.0, 0.5, 1.0], "limp": true,
-            "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3, "add_allin": true,
+            "open_raises": open_raises, "raise_mults": [3.0], "max_raises": 3, "add_allin": true,
             "rake_pct": 5.0, "rake_cap": 2.0, "realization": "leafnet",
         }))
         .unwrap();
@@ -1005,6 +1034,180 @@ mod tests {
         assert!((stats.cut - 1.0 / 3.0).abs() < 1e-6, "{}", stats.cut);
         let st = s.leaf3.as_ref().unwrap();
         assert!(st.corr.iter().all(|c| c.abs() <= MAX_CORRECTION));
+    }
+
+    /// More terminals than the net runs on at a time, each with ranges of its
+    /// own, and some that nobody reaches. Checks per-terminal bitwise parity
+    /// and all reported `Leaf3Refresh` aggregates (including clamping).
+    #[test]
+    fn a_refresh_gives_each_terminal_what_the_net_gives_it_alone() {
+        let mut s = game_with(&[2.5, 3.5, 4.5]);
+        let weight = |k: usize| ((k * 7919) % 101) as f32 / 50.0 - 0.85;
+        let net = LeafNet3::from_bytes(&file(&[INPUTS3, 4, OUTPUTS3], 1, weight)).unwrap();
+        s.install_leaf3_net(Arc::new(net)).unwrap();
+        let per = SEATS * NUM_CLASSES;
+        let terminals = s.leaf3.as_ref().unwrap().nodes.len();
+        assert!(terminals > 32, "{terminals} terminals");
+        let nobody = |k: usize| k % 5 == 3;
+        let range = |i: usize| match nobody(i / per) {
+            true => 0.0,
+            false => ((i % per * 31 + i / per * 17) % 23) as f32 / 22.0,
+        };
+        let dealt = |i: usize| range(i) * class_prob(i % NUM_CLASSES);
+        let reach: Vec<f32> = (0..terminals * per).map(dealt).collect();
+        // Verify cross-thread-count determinism across distinct batch sizes (1 thread vs 8 threads).
+        let pool1 = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let pool8 = rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .build()
+            .unwrap();
+        let stats = pool1.install(|| s.refresh_leaf3_from(&reach).unwrap());
+        let corr1 = s.leaf3.as_ref().unwrap().corr.clone();
+        let stats_again = pool8.install(|| s.refresh_leaf3_from(&reach).unwrap());
+        let corr8 = s.leaf3.as_ref().unwrap().corr.clone();
+        assert_eq!(stats.priced, stats_again.priced);
+        assert_eq!(stats.terminals, stats_again.terminals);
+        assert_eq!(stats.mean_abs.to_bits(), stats_again.mean_abs.to_bits());
+        assert_eq!(stats.max_abs.to_bits(), stats_again.max_abs.to_bits());
+        assert_eq!(stats.cut.to_bits(), stats_again.cut.to_bits());
+        assert!(corr1
+            .iter()
+            .zip(&corr8)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert_eq!(stats.priced, (0..terminals).filter(|&k| !nobody(k)).count());
+        assert_eq!(stats.terminals, terminals);
+        let st = s.leaf3.as_ref().unwrap();
+        let (mut want_priced, mut want_joint, mut want_abs, mut want_max, mut want_cut) =
+            (0usize, 0f64, 0f64, 0f64, 0f64);
+        for (k, (corr, reach)) in st.corr.chunks(per).zip(reach.chunks(per)).enumerate() {
+            let nd = &s.nodes[st.nodes[k] as usize];
+            let mut played = reach.to_vec();
+            for (i, r) in played.iter_mut().enumerate() {
+                *r /= class_prob(i % NUM_CLASSES);
+            }
+            let x = LeafNet3::features(
+                std::array::from_fn(|side| &played[side * NUM_CLASSES..][..NUM_CLASSES]),
+                s.felt_pot(nd),
+                s.leaf3_stack(st.nodes[k] as usize, &st.seats[k]),
+                0.05,
+                2.0,
+                pot_type_for_raises(nd.raises),
+            );
+            let want = match nobody(k) {
+                true => vec![0.0; per],
+                false => {
+                    let raw = st.net.correction(&x);
+                    let trio: [&[f32]; SEATS] = std::array::from_fn(|side| {
+                        &reach[side * NUM_CLASSES..(side + 1) * NUM_CLASSES]
+                    });
+                    let mass = trio.map(|r| r.iter().sum::<f32>());
+                    let joint: f64 = mass.iter().map(|&m| m as f64).product();
+                    let (mut abs, mut max, mut cut) = (0f64, 0f64, 0f64);
+                    let clamped: Vec<f32> = raw
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, &r)| {
+                            let side = idx / NUM_CLASSES;
+                            let h = idx % NUM_CLASSES;
+                            let c = r.clamp(-MAX_CORRECTION, MAX_CORRECTION);
+                            let w = (trio[side][h] / mass[side]) as f64;
+                            abs += w * c.abs() as f64 / SEATS as f64;
+                            if r.abs() > MAX_CORRECTION {
+                                cut += w / SEATS as f64;
+                            }
+                            if w > 0.0 {
+                                max = max.max(c.abs() as f64);
+                            }
+                            c
+                        })
+                        .collect();
+                    want_priced += 1;
+                    want_joint += joint;
+                    want_abs += joint * abs;
+                    want_max = want_max.max(max);
+                    want_cut += joint * cut;
+                    clamped
+                }
+            };
+            for (a, b) in corr.iter().zip(want) {
+                assert_eq!(a.to_bits(), b.to_bits(), "terminal {k}");
+            }
+        }
+        assert_eq!(stats.priced, want_priced);
+        assert_eq!(stats.max_abs.to_bits(), want_max.to_bits());
+        assert!(
+            want_cut > 0.0,
+            "fixture should exercise correction clamping"
+        );
+        assert_eq!(stats.mean_abs.to_bits(), (want_abs / want_joint).to_bits());
+        assert_eq!(stats.cut.to_bits(), (want_cut / want_joint).to_bits());
+
+        // Single-member and multi-member `-0.0` normalize to `+0.0`, matching
+        // pre-batching accumulation from `+0.0`.
+        let neg_zero = constant_net3(&vec![-0.0; OUTPUTS3]);
+        assert_eq!(
+            neg_zero.correction(&vec![0.0; INPUTS3])[0].to_bits(),
+            0.0f32.to_bits()
+        );
+        assert!(neg_zero.correction_batch(&[]).is_empty());
+        let two_member = LeafNet3 {
+            header: serde_json::json!({"players": 3, "sizes": [INPUTS3, 1, OUTPUTS3]}),
+            members: vec![
+                Member {
+                    mu: vec![0.0; INPUTS3],
+                    sd: vec![1.0; INPUTS3],
+                    layers: vec![
+                        Layer::new(INPUTS3, vec![0.0; INPUTS3], vec![0.0]),
+                        Layer::new(1, vec![0.0; OUTPUTS3], vec![-0.0; OUTPUTS3]),
+                    ],
+                },
+                Member {
+                    mu: vec![0.0; INPUTS3],
+                    sd: vec![1.0; INPUTS3],
+                    layers: vec![
+                        Layer::new(INPUTS3, vec![0.0; INPUTS3], vec![0.0]),
+                        Layer::new(1, vec![0.0; OUTPUTS3], vec![-0.0; OUTPUTS3]),
+                    ],
+                },
+            ],
+        };
+        assert_eq!(
+            two_member.correction(&vec![0.0; INPUTS3])[0].to_bits(),
+            0.0f32.to_bits()
+        );
+        // Legitimate negative subnormal underflow during averaging preserves `-0.0`.
+        let underflow = LeafNet3 {
+            header: serde_json::json!({"players": 3, "sizes": [INPUTS3, 1, OUTPUTS3]}),
+            members: vec![
+                Member {
+                    mu: vec![0.0; INPUTS3],
+                    sd: vec![1.0; INPUTS3],
+                    layers: vec![
+                        Layer::new(INPUTS3, vec![0.0; INPUTS3], vec![0.0]),
+                        Layer::new(
+                            1,
+                            vec![0.0; OUTPUTS3],
+                            vec![f32::from_bits(0x8000_0001); OUTPUTS3],
+                        ),
+                    ],
+                },
+                Member {
+                    mu: vec![0.0; INPUTS3],
+                    sd: vec![1.0; INPUTS3],
+                    layers: vec![
+                        Layer::new(INPUTS3, vec![0.0; INPUTS3], vec![0.0]),
+                        Layer::new(1, vec![0.0; OUTPUTS3], vec![0.0; OUTPUTS3]),
+                    ],
+                },
+            ],
+        };
+        assert_eq!(
+            underflow.correction(&vec![0.0; INPUTS3])[0].to_bits(),
+            (-0.0f32).to_bits()
+        );
     }
 
     #[test]

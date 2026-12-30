@@ -76,6 +76,7 @@ use std::{
 #[cfg(feature = "preflop-research")]
 pub use convergence_fixed_units::FixedUnitResearchState;
 use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
+use pairwise::pots::{self, Pots};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -1110,24 +1111,40 @@ fn bucket_of(st: &BuildState) -> u8 {
 /// node belongs to exactly one subtree of the parallel fan-out, so its
 /// regret/strategy block is touched by exactly one thread, and reads never
 /// cross into a sibling's subtree during the parallel section.
-pub(crate) struct Arena(UnsafeCell<Vec<f32>>);
+pub(crate) struct Arena(Box<[UnsafeCell<f32>]>);
 unsafe impl Sync for Arena {}
 impl Arena {
     fn new(n: usize) -> Self {
-        Arena(UnsafeCell::new(vec![0.0; n]))
+        let zeros = Box::into_raw(vec![0f32; n].into_boxed_slice());
+        // SAFETY: a cell is laid out as the number in it
+        Arena(unsafe { Box::from_raw(zeros as *mut [UnsafeCell<f32>]) })
+    }
+    /// `len` numbers from `at` on. During a parallel section a thread takes
+    /// its own block this way: a reference to the whole would claim what the
+    /// other threads write.
+    #[inline]
+    unsafe fn part(&self, at: usize, len: usize) -> &[f32] {
+        let cells = &self.0[at..][..len];
+        std::slice::from_raw_parts(UnsafeCell::raw_get(cells.as_ptr()), len)
+    }
+    #[allow(clippy::mut_from_ref)]
+    #[inline]
+    unsafe fn part_mut(&self, at: usize, len: usize) -> &mut [f32] {
+        let cells = &self.0[at..][..len];
+        std::slice::from_raw_parts_mut(UnsafeCell::raw_get(cells.as_ptr()), len)
     }
     #[inline]
     unsafe fn slice(&self) -> &[f32] {
-        &*self.0.get()
+        self.part(0, self.0.len())
     }
     #[allow(clippy::mut_from_ref)]
     #[inline]
     unsafe fn slice_mut(&self) -> &mut [f32] {
-        &mut *self.0.get()
+        self.part_mut(0, self.0.len())
     }
     #[inline]
     unsafe fn add(&self, i: usize, v: f32) {
-        (&mut *self.0.get())[i] += v;
+        *self.0[i].get() += v;
     }
 }
 
@@ -1142,6 +1159,76 @@ const STOPPED: &str = "stopped before the values were worked out";
 /// beta=0 decays their negative regrets toward zero in the meantime).
 const PRUNE_REFRESH: u32 = 8;
 const PRUNE_WARMUP: u32 = 32;
+/// A subtree of fewer nodes is not worth another thread's time.
+const TASK_NODES: usize = 50;
+/// The least and the most nodes of a subtree whose pots are worked out
+/// together (`look_ahead`). In a small one more of the rows of eight stay half
+/// empty, a large one keeps the other threads waiting and takes 2 KB a pot.
+const LOOK_AHEAD: std::ops::RangeInclusive<usize> = 512..=4096;
+
+/// One seat's way through the tree.
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    /// The traverser.
+    p: usize,
+    /// See `traverse`.
+    mode: u8,
+    /// The nodes of a subtree to look ahead in at once.
+    ahead: usize,
+    /// The pots below that are worked out already.
+    pots: Option<&'a Arc<Pots>>,
+}
+
+impl Pass<'_> {
+    /// Whether the traverser takes its best action, where it is `free` to.
+    fn best(&self, free: bool) -> bool {
+        self.mode == 2 || (self.mode == 3 && free)
+    }
+}
+
+/// What a traversal needs at one node, kept for the next one.
+#[derive(Default)]
+struct Buffers {
+    /// The strategy (`actions x 169`) and the actions left out.
+    sigma: Vec<f32>,
+    skipped: Vec<bool>,
+    /// The actions' values.
+    vals: Vec<f32>,
+    /// The actor's reach on arrival.
+    saved: Vec<f32>,
+}
+
+/// The actor's reach after action `a`.
+fn scale(reach: &mut [f32], before: &[f32], sigma: &[f32], a: usize) {
+    let sigma = &sigma[a * NUM_CLASSES..][..NUM_CLASSES];
+    for ((r, before), s) in reach.iter_mut().zip(before).zip(sigma) {
+        *r = before * s;
+    }
+}
+
+/// The ranges of `seats`, each divided by its weight, one after the other.
+/// Empty ones are left out.
+fn normalized<'a>(
+    reaches: &[Vec<f32>],
+    seats: u32,
+    dists: &'a mut [[f32; NUM_CLASSES]; MAX_SEATS],
+) -> &'a [[f32; NUM_CLASSES]] {
+    let mut many = 0;
+    for (_, reach) in reaches
+        .iter()
+        .enumerate()
+        .filter(|(q, _)| seats & (1 << q) != 0)
+    {
+        let s = reach_mass(reach);
+        if s > 0.0 {
+            for (d, &x) in dists[many].iter_mut().zip(reach) {
+                *d = x / s;
+            }
+            many += 1;
+        }
+    }
+    &dists[..many]
+}
 
 /// The hero's pre-hero arena blocks (regrets + strategy sums) and the table's
 /// iteration count, taken on hero entry so that leaving hero mode — or
@@ -1565,7 +1652,11 @@ impl PreflopSolver {
     ) -> [f64; NUM_CLASSES] {
         match (&self.three_way, opponents) {
             (Some(table), [a, b]) => table.shares(a.as_ref(), b.as_ref()),
-            _ => model.equities_ref(opponents),
+            _ => pots::at_hand(model, opponents).unwrap_or_else(|| {
+                #[cfg(test)]
+                look_ahead_tests::ALONE.set(look_ahead_tests::ALONE.get() + 1);
+                model.equities_ref(opponents)
+            }),
         }
     }
 
@@ -1791,7 +1882,7 @@ impl PreflopSolver {
     fn current_strategy(&self, node: usize, sigma: &mut [f32]) {
         let nd = &self.nodes[node];
         // SAFETY: read-only view; concurrent writers only touch other subtrees
-        let regrets = unsafe { &self.regrets.slice()[nd.data_off..][..sigma.len()] };
+        let regrets = unsafe { self.regrets.part(nd.data_off, sigma.len()) };
         for (s, r) in sigma.iter_mut().zip(regrets) {
             *s = r.max(0.0);
         }
@@ -2870,12 +2961,17 @@ impl PreflopSolver {
         if let Some(f) = self.forced_sigma(node) {
             return f;
         }
-        let nd = &self.nodes[node];
-        // SAFETY: read-only view; concurrent writers only touch other subtrees
-        let strat_sum = unsafe { &self.strat_sum.slice()[nd.data_off..] };
-        let mut out = strat_sum[..nd.actions.len() * NUM_CLASSES].to_vec();
-        normalize_actions(&mut out);
+        let mut out = vec![0f32; self.nodes[node].actions.len() * NUM_CLASSES];
+        self.average_strategy_into(node, &mut out);
         out
+    }
+
+    /// `average_strategy` where nothing forces the strategy.
+    fn average_strategy_into(&self, node: usize, sigma: &mut [f32]) {
+        let at = self.nodes[node].data_off;
+        // SAFETY: read-only view; concurrent writers only touch other subtrees
+        sigma.copy_from_slice(unsafe { self.strat_sum.part(at, sigma.len()) });
+        normalize_actions(sigma);
     }
 
     // ----- traversal -----
@@ -3012,18 +3108,10 @@ impl PreflopSolver {
                     self.side_pot_value(nd, p, reaches, prob, out);
                     return;
                 }
-                // normalized opponent class distributions
-                let mut dists: Vec<Vec<f32>> = Vec::new();
-                for (q, reach_q) in reaches.iter().enumerate() {
-                    if q != p && nd.live & (1 << q) != 0 {
-                        let s = reach_mass(reach_q);
-                        if s > 0.0 {
-                            dists.push(reach_q.iter().map(|&x| x / s).collect());
-                        }
-                    }
-                }
+                let mut dists = [[0f32; NUM_CLASSES]; MAX_SEATS];
+                let dists = normalized(reaches, nd.live & !(1 << p), &mut dists);
                 if let (Some(model), true) = (&self.multiway, nd.live.count_ones() >= 3) {
-                    let equities = self.multiway_shares(model, &dists);
+                    let equities = self.multiway_shares(model, dists);
                     // a flop three players see: the three-player net's correction, when it is on
                     let corr = self.leaf3_correction(node, p);
                     for h in 0..NUM_CLASSES {
@@ -3050,14 +3138,15 @@ impl PreflopSolver {
                     }
                     return;
                 }
-                let equities: Vec<[f32; NUM_CLASSES]> = dists
-                    .iter()
-                    .map(|dist| {
-                        let mut values = [0.0; NUM_CLASSES];
-                        self.eq.eqs_vs_dist(dist, &mut values);
-                        values
-                    })
-                    .collect();
+                // the chance to beat every opponent, one by one
+                let mut eqp = [1f64; NUM_CLASSES];
+                for dist in dists {
+                    let mut values = [0.0; NUM_CLASSES];
+                    self.eq.eqs_vs_dist(dist, &mut values);
+                    for (eqp, &v) in eqp.iter_mut().zip(&values) {
+                        *eqp *= v as f64;
+                    }
+                }
                 // spr at this terminal (0 = everyone effectively all-in:
                 // no postflop play; no realization adjustment)
                 let mut min_left = f64::MAX;
@@ -3081,23 +3170,15 @@ impl PreflopSolver {
                 {
                     let posw = nd.r[p] as f64; // static positional weight
                     for h in 0..NUM_CLASSES {
-                        let mut eqp = 1f64;
-                        for values in &equities {
-                            eqp *= values[h] as f64;
-                        }
                         let r = fit.class_r(h, posw);
-                        let share = nd.pot * eqp * r;
+                        let share = nd.pot * eqp[h] * r;
                         out[h] = (prob * (share - inv_p)) as f32;
                     }
                     return;
                 }
                 let rp = nd.r[p] as f64;
                 for h in 0..NUM_CLASSES {
-                    let mut eqp = 1f64;
-                    for values in &equities {
-                        eqp *= values[h] as f64;
-                    }
-                    let share = (pot_eff * eqp * rp).min(pot_eff);
+                    let share = (pot_eff * eqp[h] * rp).min(pot_eff);
                     out[h] = (prob * (share - inv_p)) as f32;
                 }
             }
@@ -3129,14 +3210,9 @@ impl PreflopSolver {
             if mask & (1 << p) == 0 {
                 continue;
             }
-            let opponents: Vec<Vec<f32>> = (0..self.n)
-                .filter(|&q| q != p && mask & (1 << q) != 0)
-                .map(|q| {
-                    let s = reach_mass(&reaches[q]);
-                    reaches[q].iter().map(|&x| x / s).collect()
-                })
-                .collect();
-            let shares = self.showdown_shares(&opponents);
+            let mut dists = [[0f32; NUM_CLASSES]; MAX_SEATS];
+            let opponents = normalized(reaches, mask & !(1 << p), &mut dists);
+            let shares = self.showdown_shares(opponents);
             for h in 0..NUM_CLASSES {
                 won[h] += amount * scale * shares[h];
             }
@@ -3160,15 +3236,9 @@ impl PreflopSolver {
             }
         }
         if let [dist] = opponents {
-            let dist = dist.as_ref();
             // Symmetrized so a two-way pot pays out exactly what is in it
             // despite sampling noise in the equity table.
-            for (h, slot) in out.iter_mut().enumerate() {
-                *slot = (0..NUM_CLASSES)
-                    .map(|j| dist[j] as f64 * self.balanced_raw_equity(h, j) as f64)
-                    .sum();
-            }
-            return out;
+            return pairwise::share_f64(dist.as_ref(), &self.balanced_tables().raw_t);
         }
         let mut values = [0.0f32; NUM_CLASSES];
         for dist in opponents {
@@ -3197,154 +3267,315 @@ impl PreflopSolver {
         mode: u8,
         depth: u32,
     ) -> Vec<f32> {
-        if self.nodes[node].kind != KIND_ACTION || self.settled(&self.nodes[node], p) {
-            let mut out = vec![0f32; NUM_CLASSES];
-            self.terminal_value(node, p, reaches, &mut out);
-            return out;
+        let mut out = vec![0f32; NUM_CLASSES];
+        let pass = self.pass(p, mode);
+        self.visit(pass, node, reaches, depth, &mut Vec::new(), &mut out);
+        out
+    }
+
+    fn pass(&self, p: usize, mode: u8) -> Pass<'static> {
+        // some parts for every thread
+        let part = 6 * self.nodes.len() / rayon::current_num_threads();
+        Pass {
+            p,
+            mode,
+            ahead: part.clamp(*LOOK_AHEAD.start(), *LOOK_AHEAD.end()),
+            pots: None,
         }
-        // Stop check at the fan-out depths only (an atomic load per task,
-        // never per node). Returning zeros here is harmless because every
-        // ancestor re-checks the flag before writing its regrets, so a pass
-        // that observed a stop writes nothing above the abort point.
+    }
+
+    /// `traverse` from `node` on, its values into `out`. `spare` holds the
+    /// buffers of nodes this thread is done with. Returns `false` if a stop
+    /// was requested; on `false`, `out` is zeroed, `reaches` and `spare` are
+    /// restored, and no ancestor updates its regrets or strategy sums.
+    fn visit(
+        &self,
+        pass: Pass<'_>,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        depth: u32,
+        spare: &mut Vec<Buffers>,
+        out: &mut [f32],
+    ) -> bool {
+        let (nd, p) = (&self.nodes[node], pass.p);
+        if nd.kind != KIND_ACTION || self.settled(nd, p) {
+            self.price(pass, node, reaches, out);
+            return true;
+        }
+        // Stop check at the fan-out depths (an atomic load per task, never per
+        // node). Returning `false` propagates cancellation up through every
+        // ancestor regardless of depth so partial values never contaminate
+        // regrets or strategy sums.
         if depth < PAR_DEPTH && self.stop_requested() {
-            return vec![0f32; NUM_CLASSES];
+            out.fill(0.0);
+            return false;
         }
-        let (actor, na, data_off, child_start) = {
-            let nd = &self.nodes[node];
-            (
-                nd.actor as usize,
-                nd.actions.len(),
-                nd.data_off,
-                nd.child_start as usize,
-            )
+        let Ok(found) = self.look_ahead(pass, node, reaches, depth, spare) else {
+            out.fill(0.0);
+            return false;
         };
-        let forced = self.forced_sigma(node);
-        let frozen = self.seat_frozen[actor];
-        let mut sigma = vec![0f32; na * NUM_CLASSES];
-        match &forced {
-            Some(f) => sigma.copy_from_slice(f),
-            None if mode == 0 && !frozen => self.current_strategy(node, &mut sigma),
-            _ => sigma.copy_from_slice(&self.average_strategy(node)),
-        }
+        let pass = Pass {
+            pots: pass.pots.or(found.as_ref()),
+            ..pass
+        };
+        let actor = nd.actor as usize;
+        let mut buffers = spare.pop().unwrap_or_default();
+        let free = self.play(pass, node, &mut buffers);
+        let Buffers {
+            sigma,
+            skipped,
+            vals,
+            saved,
+        } = &mut buffers;
+        let na = nd.actions.len();
+        vals.clear();
+        vals.resize(na * NUM_CLASSES, 0.0); // what a skipped action stays at
+        let child = |a: usize| self.children[nd.child_start as usize + a] as usize;
 
-        // Regret-based pruning: an action with zero CURRENT mass for every
-        // class contributes exactly zero here (every terminal below sees
-        // zero reach from this actor, and the traverser's regret deltas
-        // inside are zero), so the subtree can be skipped — EXCEPT where
-        // the traversal needs it anyway: the traverser's own regret
-        // refresh (periodic, so pruned actions can revive) and mode 2,
-        // where best response deviates INTO zero-mass actions by design.
-        // Strategy sums inside a pruned subtree go stale; those nodes are
-        // unreachable under the current strategies (off-path).
-        let updates_here = mode == 0 && forced.is_none() && !frozen;
-        let skipped: Vec<bool> = if self.prune && na > 1 {
-            (0..na)
-                .map(|a| {
-                    if actor == p {
-                        if mode == 2 || (mode == 3 && forced.is_none() && !frozen) {
-                            return false;
-                        }
-                        if updates_here
-                            && (self.iteration < PRUNE_WARMUP
-                                || self.iteration.is_multiple_of(PRUNE_REFRESH))
-                        {
-                            return false;
-                        }
-                    }
-                    sigma[a * NUM_CLASSES..(a + 1) * NUM_CLASSES]
-                        .iter()
-                        .all(|&x| x == 0.0)
-                })
-                .collect()
+        // the actor's reach scales into the children (at p's own nodes for
+        // the strat-sum weighting)
+        let plays = vals.as_chunks_mut::<NUM_CLASSES>().0.iter_mut();
+        // (one pot of three takes milliseconds with the exact table)
+        let worth_a_task = || self.three_way.is_some() || self.subtree_len(node) >= TASK_NODES;
+        let ok = if depth < PAR_DEPTH && na > 1 && worth_a_task() {
+            let (base, sigma, skipped) = (&*reaches, &*sigma, &*skipped);
+            let stopped = AtomicBool::new(false);
+            let plays = vals.par_chunks_exact_mut(NUM_CLASSES).enumerate();
+            plays.filter(|&(a, _)| !skipped[a]).for_each(|(a, out)| {
+                let mut r = base.to_vec();
+                scale(&mut r[actor], &base[actor], sigma, a);
+                if !self.visit(pass, child(a), &mut r, depth + 1, &mut Vec::new(), out) {
+                    stopped.store(true, Ordering::Relaxed);
+                }
+            });
+            !stopped.load(Ordering::Relaxed)
         } else {
-            vec![false; na]
+            let mut completed = true;
+            saved.clear();
+            saved.extend_from_slice(&reaches[actor]);
+            for (a, out) in plays.enumerate().filter(|&(a, _)| !skipped[a]) {
+                scale(&mut reaches[actor], saved, sigma, a);
+                if !self.visit(pass, child(a), reaches, depth + 1, spare, out) {
+                    completed = false;
+                    break;
+                }
+            }
+            reaches[actor].copy_from_slice(saved);
+            completed
         };
 
-        // whose reach scales into the children (p at own nodes for the
-        // strat-sum weighting; the actor's otherwise)
-        let scaled = if actor == p { p } else { actor };
-        let vals: Vec<Vec<f32>> = if depth < PAR_DEPTH && na > 1 {
-            let base: &[Vec<f32>] = reaches;
-            (0..na)
-                .into_par_iter()
-                .map(|a| {
-                    if skipped[a] {
-                        return vec![0f32; NUM_CLASSES];
-                    }
-                    let mut r: Vec<Vec<f32>> = base.to_vec();
+        #[cfg(test)]
+        if depth == 0 {
+            look_ahead_tests::maybe_trip_late_stop();
+        }
+        if !ok || (depth < PAR_DEPTH && self.stop_requested()) {
+            out.fill(0.0);
+            spare.push(buffers);
+            return false;
+        }
+
+        let vals = vals.as_chunks::<NUM_CLASSES>().0;
+        let sigma = sigma.as_chunks::<NUM_CLASSES>().0;
+        if actor != p {
+            out.fill(0.0);
+            for v in vals {
+                for (out, v) in out.iter_mut().zip(v) {
+                    *out += v;
+                }
+            }
+        } else if pass.best(free) {
+            out.fill(f32::NEG_INFINITY);
+            for v in vals {
+                for (out, v) in out.iter_mut().zip(v) {
+                    *out = out.max(*v);
+                }
+            }
+        } else {
+            out.fill(0.0);
+            for (sigma, v) in sigma.iter().zip(vals) {
+                for ((out, s), v) in out.iter_mut().zip(sigma).zip(v) {
+                    *out += s * v;
+                }
+            }
+            if pass.mode == 0 && free {
+                // (a pruned action has no counterfactual values this pass)
+                for a in (0..na).filter(|&a| !skipped[a]) {
+                    let at = nd.data_off + a * NUM_CLASSES;
+                    // SAFETY: this node belongs to exactly one subtree of any
+                    // enclosing parallel fan-out (see Arena)
+                    let (regrets, sums) = unsafe {
+                        (
+                            self.regrets.part_mut(at, NUM_CLASSES),
+                            self.strat_sum.part_mut(at, NUM_CLASSES),
+                        )
+                    };
                     for h in 0..NUM_CLASSES {
-                        r[scaled][h] = base[scaled][h] * sigma[a * NUM_CLASSES + h];
+                        regrets[h] += vals[a][h] - out[h];
+                        sums[h] += reaches[p][h] * sigma[a][h];
                     }
-                    let child = self.children[child_start + a] as usize;
-                    self.traverse(child, p, &mut r, mode, depth + 1)
-                })
-                .collect()
+                }
+            }
+        }
+        spare.push(buffers);
+        true
+    }
+
+    /// What the seat to act at `node` plays in this pass, and which actions
+    /// the pass leaves out. False if the seat has no say in it: a lock or its
+    /// profile plays, or it is frozen.
+    ///
+    /// Regret-based pruning: an action with zero CURRENT mass for every
+    /// class contributes exactly zero here (every terminal below sees
+    /// zero reach from this actor, and the traverser's regret deltas
+    /// inside are zero), so the subtree can be skipped — EXCEPT where
+    /// the traversal needs it anyway: the traverser's own regret
+    /// refresh (periodic, so pruned actions can revive) and mode 2,
+    /// where best response deviates INTO zero-mass actions by design.
+    /// Strategy sums inside a pruned subtree go stale; those nodes are
+    /// unreachable under the current strategies (off-path).
+    fn play(&self, pass: Pass<'_>, node: usize, buffers: &mut Buffers) -> bool {
+        let nd = &self.nodes[node];
+        let (actor, na) = (nd.actor as usize, nd.actions.len());
+        let Buffers { sigma, skipped, .. } = buffers;
+        let forced = self.forced_sigma(node);
+        let free = forced.is_none() && !self.seat_frozen[actor];
+        if let Some(forced) = forced {
+            assert_eq!(forced.len(), na * NUM_CLASSES);
+            *sigma = forced;
         } else {
-            let saved = reaches[scaled].clone();
-            let mut vals = Vec::with_capacity(na);
-            for a in 0..na {
-                if skipped[a] {
-                    vals.push(vec![0f32; NUM_CLASSES]);
+            sigma.resize(na * NUM_CLASSES, 0.0);
+            if pass.mode == 0 && free {
+                self.current_strategy(node, sigma);
+            } else {
+                self.average_strategy_into(node, sigma);
+            }
+        }
+        let refresh = pass.mode == 0
+            && free
+            && (self.iteration < PRUNE_WARMUP || self.iteration.is_multiple_of(PRUNE_REFRESH));
+        let needed = actor == pass.p && (pass.best(free) || refresh);
+        let prune = self.prune && na > 1 && !needed;
+        let played = sigma.as_chunks::<NUM_CLASSES>().0.iter();
+        skipped.clear();
+        skipped.extend(played.map(|s| prune && s.iter().all(|&x| x == 0.0)));
+        free
+    }
+
+    /// `terminal_value`, with the pots known in advance at hand.
+    fn price(&self, pass: Pass<'_>, node: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
+        pots::with(pass.pots, node, || {
+            self.terminal_value(node, pass.p, reaches, out);
+        });
+    }
+
+    /// The pots of three and more that this pass prices below `node`, worked
+    /// out eight at a time, which takes a third of the time (pairwise.rs,
+    /// `pots`). `Ok(None)` where they are known already, the game has no such
+    /// pots, or the subtree is too large: then its parts look for themselves.
+    /// `Err(())` if a stop was requested during collection or pot calculation.
+    fn look_ahead(
+        &self,
+        pass: Pass<'_>,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        depth: u32,
+        spare: &mut Vec<Buffers>,
+    ) -> Result<Option<Arc<Pots>>, ()> {
+        if pass.pots.is_some()
+            || self.multiway.is_none()
+            || self.n < 3
+            || (self.n == 3 && self.three_way.is_some())
+        {
+            return Ok(None);
+        }
+        if self.subtree_len(node) > pass.ahead {
+            return Ok(None);
+        }
+        if self.stop_requested() {
+            return Err(());
+        }
+        let mut pots = Pots::new();
+        let mut names = [0; MAX_SEATS];
+        names[..self.n].fill_with(|| pots.meet());
+        if !self.ask(pass, node, reaches, &mut names, spare, &mut pots) {
+            return Err(());
+        }
+        #[cfg(test)]
+        look_ahead_tests::maybe_trip_stop();
+        if !pots.work_out(depth < PAR_DEPTH, node == 0, &|| self.stop_requested()) {
+            return Err(());
+        }
+        Ok(Some(Arc::new(pots)))
+    }
+
+    /// Nodes from `node` down to its last terminal: `build` numbers them in
+    /// the order of a depth-first walk.
+    fn subtree_len(&self, node: usize) -> usize {
+        let mut last = node;
+        while self.nodes[last].kind == KIND_ACTION {
+            last = self.child(last, self.nodes[last].actions.len() - 1);
+        }
+        last + 1 - node
+    }
+
+    /// Goes where `visit` will go and asks for the pots on the way. `names`
+    /// are those of the seats' ranges (`Pots::meet`). Returns `false` if a
+    /// stop was requested mid-walk.
+    fn ask(
+        &self,
+        pass: Pass<'_>,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        names: &mut [usize; MAX_SEATS],
+        spare: &mut Vec<Buffers>,
+        pots: &mut Pots,
+    ) -> bool {
+        let (nd, me) = (&self.nodes[node], 1u32 << pass.p);
+        if nd.live & me == 0 || nd.live.count_ones() < 3 {
+            return true;
+        }
+        if nd.kind == KIND_ACTION {
+            if self.stop_requested() {
+                return false;
+            }
+            let actor = nd.actor as usize;
+            let mut buffers = spare.pop().unwrap_or_default();
+            self.play(pass, node, &mut buffers);
+            buffers.saved.clear();
+            buffers.saved.extend_from_slice(&reaches[actor]);
+            let name = names[actor];
+            let mut ok = true;
+            for a in (0..nd.actions.len()).filter(|&a| !buffers.skipped[a]) {
+                scale(&mut reaches[actor], &buffers.saved, &buffers.sigma, a);
+                // where another seat never goes, every terminal is worth 0
+                if actor != pass.p && reaches[actor].iter().all(|&x| x == 0.0) {
                     continue;
                 }
-                for h in 0..NUM_CLASSES {
-                    reaches[scaled][h] = saved[h] * sigma[a * NUM_CLASSES + h];
-                }
-                let child = self.children[child_start + a] as usize;
-                vals.push(self.traverse(child, p, reaches, mode, depth + 1));
-            }
-            reaches[scaled].copy_from_slice(&saved);
-            vals
-        };
-
-        if actor == p {
-            let mut out = vec![0f32; NUM_CLASSES];
-            if mode == 2 || (mode == 3 && forced.is_none() && !frozen) {
-                for h in 0..NUM_CLASSES {
-                    let mut best = f32::NEG_INFINITY;
-                    for v in &vals {
-                        best = best.max(v[h]);
-                    }
-                    out[h] = best;
-                }
-                return out;
-            }
-            for h in 0..NUM_CLASSES {
-                let mut v = 0f32;
-                for (a, va) in vals.iter().enumerate() {
-                    v += sigma[a * NUM_CLASSES + h] * va[h];
-                }
-                out[h] = v;
-            }
-            if updates_here && !(depth < PAR_DEPTH && self.stop_requested()) {
-                // SAFETY: this node belongs to exactly one subtree of any
-                // enclosing parallel fan-out (see Arena)
-                unsafe {
-                    for (a, va) in vals.iter().enumerate() {
-                        if skipped[a] {
-                            continue; // pruned: no counterfactual values this pass
-                        }
-                        for h in 0..NUM_CLASSES {
-                            self.regrets
-                                .add(data_off + a * NUM_CLASSES + h, va[h] - out[h]);
-                            self.strat_sum.add(
-                                data_off + a * NUM_CLASSES + h,
-                                reaches[p][h] * sigma[a * NUM_CLASSES + h],
-                            );
-                        }
-                    }
+                names[actor] = pots.meet();
+                if !self.ask(pass, self.child(node, a), reaches, names, spare, pots) {
+                    ok = false;
+                    break;
                 }
             }
-            out
-        } else {
-            let mut out = vec![0f32; NUM_CLASSES];
-            for v in &vals {
-                for h in 0..NUM_CLASSES {
-                    out[h] += v[h];
-                }
-            }
-            out
+            names[actor] = name;
+            reaches[actor].copy_from_slice(&buffers.saved);
+            spare.push(buffers);
+            return ok;
         }
+        // as `plain_terminal_value` and `side_pot_value` ask
+        let mut pot = |mask: u32| {
+            let others = mask & !me;
+            let deck = others.count_ones() > if self.three_way.is_some() { 2 } else { 1 };
+            if mask & me != 0 && deck {
+                let seats = (0..self.n).filter(|q| others & (1 << q) != 0);
+                pots.ask(node, seats.map(|q| (names[q], &reaches[q][..])));
+            }
+        };
+        if nd.side_pots.is_empty() {
+            pot(nd.live);
+        }
+        nd.side_pots.iter().for_each(|&(_, mask)| pot(mask));
+        true
     }
 
     fn root_reaches(&self) -> Vec<Vec<f32>> {
@@ -3385,14 +3616,56 @@ impl PreflopSolver {
     /// seats already swept keep their (complete) updates, the rest just
     /// missed one pass, which CFR absorbs.
     pub fn try_iterate(&mut self) -> bool {
-        let done = self.try_iterate_inner();
-        if done && self.leaf_refresh_due(self.iteration) {
-            self.refresh_leaf_values();
-        }
-        if done && self.leaf3_refresh_due(self.iteration) {
-            self.refresh_leaf3_values();
+        let done = if self.n > 2 {
+            match self.few_threads() {
+                Some(pool) => pool.install(|| self.try_iterate_inner()),
+                None => self.try_iterate_inner(),
+            }
+        } else {
+            self.try_iterate_inner()
+        };
+        let net = done && self.leaf_refresh_due(self.iteration);
+        let net3 = done && self.leaf3_refresh_due(self.iteration);
+        if net || net3 {
+            let few = self.few_threads();
+            let mut refresh = || {
+                if net {
+                    self.refresh_leaf_values();
+                }
+                if net3 {
+                    self.refresh_leaf3_values();
+                }
+            };
+            match few {
+                Some(pool) => pool.install(refresh),
+                None => refresh(),
+            }
         }
         done
+    }
+
+    /// Six threads for a small game: a round of it is a few milliseconds of
+    /// work, and a processor full of threads, which fall asleep and have to be
+    /// woken in between, takes longer over it than six do. None for other
+    /// games, where the pots are not worked out together (a pot of three is a
+    /// long piece of work then), where there are no more than six threads, and
+    /// inside a pool.
+    fn few_threads(&self) -> Option<&'static rayon::ThreadPool> {
+        const FEW: usize = 6;
+        static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+        let small = self.n <= 4 && self.nodes.len() < 600;
+        let together = self.three_way.is_none() && self.rnr_active().is_none();
+        let inside = rayon::current_thread_index().is_some();
+        if !small || !together || inside || rayon::current_num_threads() <= FEW {
+            return None;
+        }
+        let few = || {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(FEW)
+                .build()
+                .ok()
+        };
+        POOL.get_or_init(few).as_ref()
     }
 
     /// Where a learning pass starts counting its depth. A small heads-up game
@@ -6328,6 +6601,19 @@ impl PreflopSolver {
         needs: CheckpointNeeds,
         depth: u32,
     ) -> Option<CheckpointValues> {
+        // the averages alone skip what only a best reply goes into
+        let pass = self.pass(p, if needs.br { br_mode } else { 1 });
+        self.visit_checkpoint(pass, node, reaches, needs, depth)
+    }
+
+    fn visit_checkpoint(
+        &self,
+        pass: Pass<'_>,
+        node: usize,
+        reaches: &mut [Vec<f32>],
+        needs: CheckpointNeeds,
+        depth: u32,
+    ) -> Option<CheckpointValues> {
         if !needs.br && !needs.avg {
             return Some(CheckpointValues::default());
         }
@@ -6336,10 +6622,10 @@ impl PreflopSolver {
         if depth < PAR_DEPTH && self.stop_requested() {
             return None;
         }
-        let nd = &self.nodes[node];
+        let (nd, p) = (&self.nodes[node], pass.p);
         if nd.kind != KIND_ACTION || self.settled(nd, p) {
             let mut values = vec![0f32; NUM_CLASSES];
-            self.terminal_value(node, p, reaches, &mut values);
+            self.price(pass, node, reaches, &mut values);
             return Some(match (needs.br, needs.avg) {
                 (true, true) => CheckpointValues {
                     br: Some(values.clone()),
@@ -6356,15 +6642,21 @@ impl PreflopSolver {
                 _ => unreachable!(),
             });
         }
+        let Ok(found) = self.look_ahead(pass, node, reaches, depth, &mut Vec::new()) else {
+            return None;
+        };
+        let pass = Pass {
+            pots: pass.pots.or(found.as_ref()),
+            ..pass
+        };
         let actor = nd.actor as usize;
         let na = nd.actions.len();
         let child_start = nd.child_start as usize;
         let forced = self.forced_sigma(node);
-        let has_forced = forced.is_some();
-        let frozen = self.seat_frozen[actor];
+        let free = forced.is_none() && !self.seat_frozen[actor];
         let sigma = forced.unwrap_or_else(|| self.average_strategy(node));
         assert_eq!(sigma.len(), na * NUM_CLASSES);
-        let maximize = actor == p && (br_mode == 2 || (br_mode == 3 && !has_forced && !frozen));
+        let maximize = actor == p && pass.best(free);
         let child_needs: Vec<CheckpointNeeds> = (0..na)
             .map(|a| {
                 let zero = self.prune
@@ -6392,11 +6684,10 @@ impl PreflopSolver {
                     for h in 0..NUM_CLASSES {
                         r[actor][h] = base[actor][h] * sigma[a * NUM_CLASSES + h];
                     }
-                    self.traverse_checkpoint(
+                    self.visit_checkpoint(
+                        pass,
                         self.children[child_start + a] as usize,
-                        p,
                         &mut r,
-                        br_mode,
                         want,
                         depth + 1,
                     )
@@ -6414,11 +6705,10 @@ impl PreflopSolver {
                 for h in 0..NUM_CLASSES {
                     reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
                 }
-                match self.traverse_checkpoint(
+                match self.visit_checkpoint(
+                    pass,
                     self.children[child_start + a] as usize,
-                    p,
                     reaches,
-                    br_mode,
                     want,
                     depth + 1,
                 ) {
@@ -6481,34 +6771,42 @@ impl PreflopSolver {
         if self.rnr_active().is_some() && self.pf_free.is_some() {
             return self.rnr_gaps_and_evs();
         }
-        let pairs: Vec<(f64, f64)> = (0..self.n)
-            .into_par_iter()
-            .map(|p| {
-                let mut reaches = self.root_reaches();
-                let values = self.traverse_checkpoint(
-                    0,
-                    p,
-                    &mut reaches,
-                    if self.constrained_br(p) { 3 } else { 2 },
-                    CheckpointNeeds {
-                        br: true,
-                        avg: true,
-                    },
-                    0,
-                )?;
-                let br = values.br.expect("requested BR root");
-                let avg = values.avg.expect("requested average root");
-                let (mut gap, mut ev) = (0f64, 0f64);
-                for h in 0..NUM_CLASSES {
-                    let weight = class_prob(h) as f64;
-                    // Preserve subtraction in f32 before promotion, as in the
-                    // original CPU checkpoint; separate f64 dots are not equivalent.
-                    gap += weight * (br[h] - avg[h]) as f64;
-                    ev += weight * avg[h] as f64;
-                }
-                Some((gap, ev))
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let seat = |p| {
+            let mut reaches = self.root_reaches();
+            let values = self.traverse_checkpoint(
+                0,
+                p,
+                &mut reaches,
+                if self.constrained_br(p) { 3 } else { 2 },
+                CheckpointNeeds {
+                    br: true,
+                    avg: true,
+                },
+                0,
+            )?;
+            let br = values.br.expect("requested BR root");
+            let avg = values.avg.expect("requested average root");
+            let (mut gap, mut ev) = (0f64, 0f64);
+            for h in 0..NUM_CLASSES {
+                let weight = class_prob(h) as f64;
+                // Preserve subtraction in f32 before promotion, as in the
+                // original CPU checkpoint; separate f64 dots are not equivalent.
+                gap += weight * (br[h] - avg[h]) as f64;
+                ev += weight * avg[h] as f64;
+            }
+            Some((gap, ev))
+        };
+        // on the threads that take its rounds: any others are asleep
+        let seats = || (0..self.n).into_par_iter().map(seat).collect();
+        let pairs: Option<Vec<(f64, f64)>> = if self.n > 2 {
+            match self.few_threads() {
+                Some(few) => few.install(seats),
+                None => seats(),
+            }
+        } else {
+            seats()
+        };
+        let pairs = pairs?;
         if self.stop_requested() {
             return None;
         }
@@ -6621,6 +6919,251 @@ impl PreflopSolver {
             }
         }
         Ok(out)
+    }
+}
+
+/// Pots worked out ahead (`look_ahead`) against each priced where it is met.
+#[cfg(test)]
+mod look_ahead_tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+
+    thread_local! {
+        /// Pots of three and more that this thread worked out alone.
+        pub(super) static ALONE: Cell<usize> = const { Cell::new(0) };
+        /// Cache hits served from `icm::LazyRanges::deck_shares -> pots::at_hand`.
+        pub(super) static ICM_HITS: Cell<usize> = const { Cell::new(0) };
+        /// Optional test trigger that flips a stop flag on the Nth `look_ahead` call.
+        static TRIP_STOP: RefCell<Option<(usize, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+        /// Optional test trigger that flips a stop flag after children complete at `depth == 0`.
+        static TRIP_LATE_STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn maybe_trip_stop() {
+        TRIP_STOP.with_borrow_mut(|slot| {
+            if let Some((rem, flag)) = slot.as_mut() {
+                if *rem <= 1 {
+                    flag.store(true, Ordering::Relaxed);
+                    *slot = None;
+                } else {
+                    *rem -= 1;
+                }
+            }
+        });
+    }
+
+    pub(super) fn maybe_trip_late_stop() {
+        TRIP_LATE_STOP.with_borrow_mut(|slot| {
+            if let Some(flag) = slot.take() {
+                flag.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+
+    fn game(more: serde_json::Value) -> PreflopSolver {
+        static TABLE: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
+        let table = TABLE.get_or_init(|| Arc::new(EquityTable::build(100)));
+        let mut cfg = serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 6.0,
+            "limp": true, "open_raises": [2.0], "raise_mults": [3.0], "max_raises": 1,
+            "add_allin": false, "rake_pct": 5.0, "rake_cap": 0.3, "realization": "balanced",
+            "card_removal": true,
+        });
+        let more = more.as_object().unwrap().clone();
+        cfg.as_object_mut().unwrap().extend(more);
+        PreflopSolver::new(serde_json::from_value(cfg).unwrap(), table.clone()).unwrap()
+    }
+
+    /// Two learning passes a seat, then its values against the averages,
+    /// unconstrained best response, and constrained best response (`mode 3`),
+    /// all on this thread; and the pots worked out alone.
+    fn play(s: &mut PreflopSolver, ahead: usize) -> (Vec<u32>, usize) {
+        let (mut bits, before) = (Vec::new(), ALONE.get());
+        for mode in [0, 0, 1, 2, 3] {
+            for p in (0..s.n).filter(|&p| mode > 0 || !s.seat_static(p)) {
+                let (mut reaches, mut out) = (s.root_reaches(), [0f32; NUM_CLASSES]);
+                let pass = Pass {
+                    ahead,
+                    ..s.pass(p, mode)
+                };
+                assert!(s.visit(pass, 0, &mut reaches, PAR_DEPTH, &mut Vec::new(), &mut out));
+                bits.extend(out.map(f32::to_bits));
+            }
+            s.iteration += 1;
+        }
+        let (regrets, sums) = s.arena_snapshot();
+        bits.extend(regrets.iter().chain(&sums).map(|x| x.to_bits()));
+        (bits, ALONE.get() - before)
+    }
+
+    /// The same numbers from two solvers alike, and how many pots each worked
+    /// out alone: without looking ahead and with it.
+    fn compare(name: &str, make: impl Fn() -> PreflopSolver) -> [usize; 2] {
+        let ((alone, many), (ahead, few)) = (play(&mut make(), 0), play(&mut make(), 4096));
+        assert!(alone == ahead, "{name}: looking ahead changes the numbers");
+        [many, few]
+    }
+
+    #[test]
+    fn pots_worked_out_ahead_change_no_bit_and_none_is_worked_out_twice() {
+        let chips = serde_json::json!({"stacks": [6.0, 3.0, 4.5], "add_allin": true});
+        let nodes = game(chips.clone()).nodes;
+        assert!(nodes.iter().any(|nd| nd.side_pots.len() > 1));
+        let stacks = compare("side pots", || game(chips.clone()));
+        let locked = compare("a lock, a frozen seat, pruning", || {
+            let mut s = game(serde_json::json!({"card_removal": false}));
+            s.iterate();
+            s.set_table(vec![false, true, false], vec![None; 3])
+                .unwrap();
+            let na = s.nodes[0].actions.len();
+            // the first seat never takes its last action: nothing below is visited
+            let first = |i: usize| (i < NUM_CLASSES) as u32 as f32;
+            let limp = (0..na * NUM_CLASSES).map(|i| first(i.wrapping_sub(NUM_CLASSES)));
+            s.lock_point_strategy(&[], limp.collect()).unwrap();
+            (s.prune, s.iteration) = (true, PRUNE_WARMUP + 1);
+            s
+        });
+        for (name, [alone, ahead]) in [("side pots", stacks), ("locked", locked)] {
+            assert!(
+                alone > 0 && ahead == 0,
+                "{name}: {alone} pots, {ahead} of them alone"
+            );
+        }
+        // with prize money the others' pots still count once a seat has folded, and
+        // those are worked out where they are met
+        let prizes = serde_json::json!({
+            "rake_pct": 0.0, "icm": {"payouts": [50.0, 30.0, 20.0], "field": [4.0, 9.0]},
+        });
+        let [alone, ahead] = compare("prize money", || game(prizes.clone()));
+        assert!(
+            alone > ahead,
+            "prize money: {alone} pots, {ahead} of them alone"
+        );
+        // Four-seat ICM exercises `icm::LazyRanges::deck_shares -> pots::at_hand`.
+        let prizes4 = serde_json::json!({
+            "positions": ["CO", "BTN", "SB", "BB"],
+            "posts": [0.0, 0.0, 0.5, 1.0],
+            "limp": false,
+            "rake_pct": 0.0,
+            "icm": {"payouts": [50.0, 30.0, 20.0], "field": [4.0, 9.0]},
+        });
+        let hits_before = ICM_HITS.get();
+        let [alone4, ahead4] = compare("four-seat prize money", || game(prizes4.clone()));
+        assert!(
+            alone4 > ahead4,
+            "four-seat prize money: {alone4} pots, {ahead4} of them alone"
+        );
+        assert!(
+            ICM_HITS.get() > hits_before,
+            "four-seat ICM must hit pots::at_hand inside LazyRanges::deck_shares"
+        );
+        let seven_deuce = serde_json::json!({"side_game": {"kind": "seven_deuce", "amount": 1.0}});
+        compare("a side game", || game(seven_deuce.clone()));
+    }
+
+    #[test]
+    fn deep_look_ahead_cancellation_leaves_ancestor_arena_unchanged() {
+        let mut s = game(serde_json::json!({"limp": true, "add_allin": true}));
+        let p = s.nodes[0].actor as usize;
+        let root_len = s.subtree_len(0);
+        let na = s.nodes[0].actions.len();
+        assert!(na >= 2);
+        let max_child = (0..na).map(|a| s.subtree_len(s.child(0, a))).max().unwrap();
+        assert!(max_child < root_len, "root must exceed its largest child");
+        // Choose `ahead` so the root (`depth = PAR_DEPTH`, where `depth < PAR_DEPTH` is false)
+        // skips look-ahead, while every child enters look-ahead at `depth = PAR_DEPTH + 1`.
+        let ahead = max_child;
+        let flag = Arc::new(AtomicBool::new(false));
+        s.set_stop_flag(Some(Arc::clone(&flag)));
+        let (regrets_before, sums_before) = s.arena_snapshot();
+        let root_off = s.nodes[0].data_off;
+        let root_span = na * NUM_CLASSES;
+        let reaches_before = s.root_reaches();
+        let mut reaches = reaches_before.clone();
+        let mut out = [1.0f32; NUM_CLASSES];
+        // Let the first child finish look-ahead and update normally, then abort the second
+        // child inside `look_ahead` before `pots.work_out`.
+        TRIP_STOP.set(Some((2, Arc::clone(&flag))));
+        let pass = Pass {
+            ahead,
+            ..s.pass(p, 0)
+        };
+        let completed = s.visit(pass, 0, &mut reaches, PAR_DEPTH, &mut Vec::new(), &mut out);
+        TRIP_STOP.set(None);
+        assert!(!completed, "aborted deep look-ahead must propagate false");
+        assert!(flag.load(Ordering::Relaxed), "stop trigger must have fired");
+        assert_eq!(out, [0.0f32; NUM_CLASSES]);
+        assert_eq!(reaches, reaches_before, "reaches must be restored on abort");
+        let (regrets_after, sums_after) = s.arena_snapshot();
+        assert_eq!(
+            regrets_after[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            regrets_before[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            "ancestor at depth >= PAR_DEPTH must not write regrets when a child aborts"
+        );
+        assert_eq!(
+            sums_after[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            sums_before[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            "ancestor at depth >= PAR_DEPTH must not write strategy sums when a child aborts"
+        );
+    }
+
+    #[test]
+    fn late_stop_after_children_returns_false_zeros_out_and_skips_write() {
+        let mut s = game(serde_json::json!({"limp": true, "add_allin": false}));
+        let p = s.nodes[0].actor as usize;
+        let na = s.nodes[0].actions.len();
+        let root_off = s.nodes[0].data_off;
+        let root_span = na * NUM_CLASSES;
+        let flag = Arc::new(AtomicBool::new(false));
+        s.set_stop_flag(Some(Arc::clone(&flag)));
+        let (regrets_before, sums_before) = s.arena_snapshot();
+        let reaches_before = s.root_reaches();
+        let mut reaches = reaches_before.clone();
+        let mut out = [1.0f32; NUM_CLASSES];
+        TRIP_LATE_STOP.set(Some(Arc::clone(&flag)));
+        let completed = s.visit(s.pass(p, 0), 0, &mut reaches, 0, &mut Vec::new(), &mut out);
+        TRIP_LATE_STOP.set(None);
+        assert!(
+            !completed,
+            "late stop before write guard must return false, not true"
+        );
+        assert!(flag.load(Ordering::Relaxed));
+        assert_eq!(out, [0.0f32; NUM_CLASSES]);
+        assert_eq!(reaches, reaches_before);
+        let (regrets_after, sums_after) = s.arena_snapshot();
+        assert_eq!(
+            regrets_after[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            regrets_before[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            sums_after[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            sums_before[root_off..root_off + root_span]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+        );
     }
 }
 

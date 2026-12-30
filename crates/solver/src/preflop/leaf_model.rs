@@ -1020,10 +1020,11 @@ impl PreflopSolver {
             })
             .collect();
         seconds.inputs = lap();
-        // the net, in batches (each weight row is read once per batch)
-        const BATCH: usize = 32;
+        // the net, in batches (the weights are read once per batch), of which a
+        // small game has one for every thread rather than one for all
+        let batch = leaves.len().div_ceil(rayon::current_num_threads());
         let corrs: Vec<Vec<f32>> = leaves
-            .par_chunks(BATCH)
+            .par_chunks(batch.clamp(4, 32))
             .flat_map_iter(|chunk| {
                 let xs: Vec<f32> = chunk.iter().flat_map(|l| l.x.iter().cloned()).collect();
                 let out = st.net.residual_batch(&xs);
@@ -1916,6 +1917,23 @@ mod tests {
             s.leaf.as_ref().unwrap().corr
         );
         assert_eq!(loaded.gaps_and_evs(), (gaps, evs));
+    }
+
+    /// A round stopped part-way does not count, so the net that ran after the
+    /// last whole one does not run again.
+    #[test]
+    fn a_stopped_round_runs_no_net() {
+        for n in [2, 3] {
+            let mut s = game("leafnet", n);
+            s.set_leaf_schedule(1, None);
+            assert!(s.try_iterate());
+            s.set_stop_flag(Some(Arc::new(true.into())));
+            assert!(!s.try_iterate());
+            assert_eq!((s.iteration, s.leaf_refreshes()), (1, 1));
+            s.set_stop_flag(None);
+            assert!(s.try_iterate());
+            assert_eq!((s.iteration, s.leaf_refreshes()), (2, 2));
+        }
     }
 
     #[test]
