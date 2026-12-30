@@ -523,7 +523,7 @@ stay as painted. Tests: `--test preflop_price`.
 The Preflop Lab's "Ranges from" choice can walk ready-made charts instead of
 solving. The app calls them "Pre-solved GTO charts" everywhere a user reads
 (never "Range Lab", which nobody outside the project knows, and no longer
-"Canonical GTO charts"); the other choice reads "GTOpen's solver (Leafnet
+"Canonical GTO charts"); the solver choice reads "GTOpen's solver (Leafnet
 model)". The charts come from
 Pan's Range Lab trainer and code names keep `rangelab`
 (`web/js/rangelab_ref.js`, `crates/server/src/rangelab.rs`). The data
@@ -546,6 +546,26 @@ players, line:["F","R",…], stack, open_to?}` (same kind-only action history,
 then nearest open size and depth). Charts are
 8-max cash (10% live rake; straddle game), 9-max chip-EV and 8-max ICM
 tournaments, so they are a shape reference, not the same game as a GTOpen solve.
+
+## PioSOLVER range folders
+
+The third "Ranges from" choice opens one folder in the tab. Players [name
+their own folders](https://piosolver.com/docs/). See the examples in
+[Using GTOpen](../using_gtopen.md#open-a-piosolver-range-folder).
+`web/js/pio_folder.js` previews a pick or drop. `pio_ranges.js` reads the
+line from each path, keeps games apart by parent folder and sends only the
+range text to Setup's `/api/range/parse`. Limit the selection to 1,000 files,
+128 KiB each and 8 MiB of ranges in all.
+
+A [PioSOLVER range](https://piosolver.com/docs/faq/gto_concept/) already
+includes the earlier actions of that seat. Check duplicates and overlapping
+weights on the 1,326 combos before averaging suits. The grid uses the Lab's
+usual reach and action-major strategy in 169 classes. Copy range uses the
+combos. Copying a complete decision into a player uses the model editor's
+existing paste, undo and save. Keep the solve, the ready-made charts and the
+folder on their own lines. A folder supplies no stacks, pot, EVs or locks.
+Tests run with `node tools/test_pio_ranges.mjs` and
+`cargo test --locked -p solver --lib range::`.
 
 ## The standard study recipe (used for everything in gtopen-studies)
 
