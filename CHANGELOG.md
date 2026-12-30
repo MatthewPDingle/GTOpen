@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.5 - 2026-12-31
+
+- Postflop Reports: the files for a spreadsheet keep two bet or raise sizes apart when they are almost the same, such as 33.3% and 33.33% of the pot. Both read "Bet 3.33 (33%)", and until now the files left one of them out or gave both the same numbers. The larger one now reads "Bet 3.33 (33%) #2".
+- The numbers on the page were right, and files with other sizes are the same as before. Refresh the page to get this.
+
 ## 1.130.4 - 2026-12-31
 
 - Preflop Lab, PioSOLVER folder: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
