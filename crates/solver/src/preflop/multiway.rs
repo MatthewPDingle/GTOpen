@@ -31,17 +31,17 @@ pub const QUAD_W: [f64; 5] = [
 // retained as f64 here; zero or one opponent needs only the midpoint rule.
 const QUAD_T1: [f64; 1] = [0.5];
 const QUAD_W1: [f64; 1] = [1.0];
-const QUAD_T2: [f64; 2] = [0.211324865405187, 0.788675134594813];
-const QUAD_W2: [f64; 2] = [0.5, 0.5];
-const QUAD_T3: [f64; 3] = [0.112701665379258, 0.5, 0.887298334620742];
-const QUAD_W3: [f64; 3] = [0.277777777777778, 0.444444444444444, 0.277777777777778];
-const QUAD_T4: [f64; 4] = [
+pub(super) const QUAD_T2: [f64; 2] = [0.211324865405187, 0.788675134594813];
+pub(super) const QUAD_W2: [f64; 2] = [0.5, 0.5];
+pub(super) const QUAD_T3: [f64; 3] = [0.112701665379258, 0.5, 0.887298334620742];
+pub(super) const QUAD_W3: [f64; 3] = [0.277777777777778, 0.444444444444444, 0.277777777777778];
+pub(super) const QUAD_T4: [f64; 4] = [
     0.069431844202974,
     0.330009478207572,
     0.669990521792428,
     0.930568155797026,
 ];
-const QUAD_W4: [f64; 4] = [
+pub(super) const QUAD_W4: [f64; 4] = [
     0.173927422568727,
     0.326072577431273,
     0.326072577431273,
