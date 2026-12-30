@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.2 - 2026-12-30
+
+- Two-player solves give the right numbers with player models on. Browse could be off by up to a tenth of the pot, and by more or less depending on how closely the spot had been solved, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it. That takes twice what Setup shows before the solve, and no more time: on the processor solves are even a little faster for it.
+- Reports, size comparisons and My Hands do the same on a computer without a graphics card. With a card that takes the whole flop they already did.
+- Where memory is short a solve is kept as before, and its values with models on stay rough. Fewer bet sizes or a later street help.
+- A spot that you put a model on before this version: build and solve it again, then put the model on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.126.1 - 2026-12-30
 
 - Reports: the keys of the WHY colours look like the one under Browse's hand grid now. In a flop report's WHY view and in the "kind of bet" grids of a turn or river report, each colour has a line of its own, with its name and what it means lined up in columns.

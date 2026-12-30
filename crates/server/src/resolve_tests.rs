@@ -77,7 +77,7 @@ async fn solve(state: &Arc<AppState>, target: f64) -> (StatusInfo, u32) {
 /// and still ends at the same round with the same gap.
 #[tokio::test]
 async fn a_solve_ends_where_checks_every_10_rounds_would_end_it() {
-    for target in [1.0, 0.1] {
+    for target in [1.0, 0.05] {
         let mut ends = vec![];
         for check_every in [Some(10), None] {
             let state = Arc::new(AppState::default());

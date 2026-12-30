@@ -228,6 +228,24 @@ impl Store {
         }
     }
 
+    /// The numbers of `from` at `blocks` (node, offset, length), in this new
+    /// store: the two may keep them differently.
+    pub fn take_over(&self, from: &Store, blocks: impl ParallelIterator<Item = (u32, u64, usize)>) {
+        blocks.for_each_init(Vec::new, |numbers, (node, offset, len)| {
+            // SAFETY: no two decisions share numbers.
+            unsafe {
+                if let Store::I16 { scale, .. } | Store::U16 { scale, .. } = from {
+                    if scale.read_at(node as usize) == 0.0 {
+                        return; // nothing learned here: a new store says the same
+                    }
+                }
+                numbers.resize(len, 0.0);
+                from.read_f32(node, offset, len, numbers);
+                self.write_f32(node, offset, len, numbers);
+            }
+        });
+    }
+
     /// Encode `src` into `len` entries at `offset`, refreshing the node scale.
     ///
     /// # Safety
