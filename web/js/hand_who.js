@@ -94,7 +94,7 @@ export function cellLabel(i, j) {
   return i === j ? a + b : i < j ? `${a}${b}s` : `${b}${a}o`;
 }
 /** How many combos a cell is: 6 for a pair, 4 suited, 12 offsuit. */
-const cellCombos = (i, j) => (i === j ? 6 : i < j ? 4 : 12);
+export const cellCombos = (i, j) => (i === j ? 6 : i < j ? 4 : 12);
 
 /** A decision after the flop whose WHY was kept without the hands behind
  *  its lines (checked before WHO_LEVEL): the hand's flop has to be solved

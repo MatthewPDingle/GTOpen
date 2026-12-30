@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.125.0 - 2026-12-30
+
+- Browse, WHY view: the popup of a hand now has a small chart of the other player's range under its lines. It shows which hands each line is about, in the line's color: for a value bet, the hands that call it in red and the ones that fold but would have paid after a check in blue. Beside it is how much of the other player's range each line is. For spots with two players, on a computer or tablet (a phone's screen is too small for it).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.124.5 - 2026-12-30
 
 - Two-player solves on a graphics card are faster, with the same answers to the last digit. On the older NVIDIA card we tested, turns take about a quarter less time (with very wide ranges about half), rivers about 15% less and most flops 5 to 20% less.
