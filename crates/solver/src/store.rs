@@ -29,6 +29,17 @@ impl<T: Copy + Default> ArenaBuf<T> {
         ArenaBuf { buf, ptr }
     }
 
+    /// Shared read-only view of `len` entries at `offset`.
+    ///
+    /// # Safety
+    /// No thread may concurrently write to `offset..offset + len` while the
+    /// returned slice is live. Concurrent reads from multiple threads are sound.
+    #[inline(always)]
+    pub unsafe fn read_slice(&self, offset: u64, len: usize) -> &[T] {
+        debug_assert!(offset as usize + len <= self.buf.len());
+        std::slice::from_raw_parts(self.ptr.add(offset as usize), len)
+    }
+
     /// Mutable view of `len` entries at `offset`.
     ///
     /// # Safety
@@ -198,17 +209,22 @@ impl Store {
     /// Decode `len` entries at `offset` into `out` (f32 stores copy directly).
     ///
     /// # Safety
-    /// Same disjointness contract as [`ArenaBuf::slice`].
+    /// No thread may concurrently write to `offset..offset + len` or `node_idx`'s
+    /// scale while this call is running. Concurrent reads are sound.
     #[inline]
     pub unsafe fn read_f32(&self, node_idx: u32, offset: u64, len: usize, out: &mut [f32]) {
         match self {
-            Store::F32(b) => out.copy_from_slice(b.slice(offset, len)),
-            Store::I16 { q, scale } => {
-                decode_i16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
-            }
-            Store::U16 { q, scale } => {
-                decode_u16(q.slice(offset, len), scale.read_at(node_idx as usize), out)
-            }
+            Store::F32(b) => out.copy_from_slice(b.read_slice(offset, len)),
+            Store::I16 { q, scale } => decode_i16(
+                q.read_slice(offset, len),
+                scale.read_at(node_idx as usize),
+                out,
+            ),
+            Store::U16 { q, scale } => decode_u16(
+                q.read_slice(offset, len),
+                scale.read_at(node_idx as usize),
+                out,
+            ),
         }
     }
 
@@ -335,11 +351,24 @@ pub fn quantize_u16_unbiased(src: &[f32], max: f32, dst: &mut [u16], seed: u64) 
 /// Quantize `src` into i16, returning the scale (block max |v|).
 #[inline]
 pub fn encode_i16(src: &[f32], dst: &mut [i16]) -> f32 {
-    let mut m = 0f32;
-    for &v in src {
-        m = m.max(v.abs());
+    /// 1.5 x 2^23: has no fractional bits left, so adding it rounds ties to
+    /// even and puts the signed integer directly in the low bits.
+    const WHOLE: f32 = 12_582_912.0;
+    // (without a sign, bits are in the order of the numbers)
+    let max = src.iter().fold(0, |m: u32, v| m.max(v.abs().to_bits()));
+    let max = f32::from_bits(max);
+    let k = 32767.0 / max;
+    if !(max.is_finite() && k.is_finite()) {
+        let mut m = 0f32;
+        for &v in src {
+            m = m.max(v.abs());
+        }
+        return quantize_i16(src, m, dst);
     }
-    quantize_i16(src, m, dst)
+    for (d, v) in dst.iter_mut().zip(src) {
+        *d = (v * k + WHOLE).to_bits() as i16;
+    }
+    max
 }
 
 /// Quantize non-negative `src` into u16, returning the scale (block max).
@@ -355,6 +384,40 @@ pub fn encode_u16(src: &[f32], dst: &mut [u16]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encode_i16_matches_scalar_quantize_i16_to_the_bit() {
+        let mut seed = 1u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed >> 32
+        };
+        let odd = [
+            0.0,
+            -0.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::MAX,
+            f32::MIN_POSITIVE,
+        ];
+        for round in 0..20_000 {
+            let size = f32::from_bits(random() as u32 % f32::INFINITY.to_bits());
+            let mut block: Vec<f32> = (0..random() % 40)
+                .map(|_| size * (random() as f32 / 2f32.powi(31) - 1.0))
+                .collect();
+            if let (0, Some(x)) = (round % 4, block.last_mut()) {
+                *x = odd[random() as usize % odd.len()];
+            }
+            let (mut got, mut wanted) = (vec![1; block.len()], vec![2; block.len()]);
+            let s_got = encode_i16(&block, &mut got);
+            let m = block.iter().fold(0f32, |m, &v| m.max(v.abs()));
+            let s_want = quantize_i16(&block, m, &mut wanted);
+            assert_eq!(s_got.to_bits(), s_want.to_bits(), "{block:?}");
+            assert_eq!(got, wanted, "{block:?}");
+        }
+    }
 
     #[test]
     fn traversal_rounding_preserves_small_updates_in_expectation() {
