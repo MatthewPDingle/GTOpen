@@ -76,6 +76,17 @@ fn encode_writer(maps: &mut Maps, deck: &CoupledDeck, batch: usize) {
     }
 }
 
+/// The same encoded rows for a solve in parts. Its CDF allocation is
+/// already packed, so it never needs the ordinary engine's promotion.
+pub(in super::super) fn side_pot_tables(
+    deck: &CoupledDeck,
+    batch: usize,
+) -> (Vec<u32>, Vec<u32>, Vec<u32>, u32) {
+    let mut maps = Maps::with_batch(deck, batch);
+    encode_writer(&mut maps, deck, batch);
+    (maps.prefix, maps.hand, maps.offsets, maps.stride)
+}
+
 #[test]
 fn encoded_writer_covers_each_rank_boundary_in_every_batch() {
     let deck = CoupledDeck::shared();
