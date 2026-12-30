@@ -763,18 +763,18 @@ textarea {
 /* words, not numbers: in the narrower font they fit a laptop's cells too */
 .matrix.why .cell .sub { justify-content: flex-start; padding: 2px 2px 2px 4px; font: 400 10px var(--font-body); }
 @media (max-width: 1400px) { .matrix.why .cell .sub { font-size: 9.5px; letter-spacing: -.015em; } }
-.legend .why-key { color: var(--ink-dim); }
-.legend .why-key b { color: var(--ink); font-weight: 400; }
-/* Browse's key of the colours: a line per reason, with the colour, its name
-   and what it means each in a column, so every name and every meaning starts
-   where the one above does. The meanings are words: in the narrower font two
-   halves fit side by side under a grid of 640 px or more, and where a meaning
-   is still too long for its half it goes on under its own first word. */
-#matrix-legend { container-type: inline-size; }
-.why-keys { flex: 1 1 100%; min-width: 0; display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 5px 8px; }
-.why-keys .why-key { display: grid; grid-template-columns: subgrid; grid-column: span 3; align-items: baseline; line-height: 1.35; }
-.why-keys .why-key i { align-self: start; margin-top: 1px; }
-.why-keys .why-key b { white-space: nowrap; padding-right: 6px; }
+/* The key of the WHY colours, the same in Browse and in the reports
+   (keyHtml in why.js): a line per reason, with the colour, its name and what
+   it means each in a column, so every name and every meaning starts where the
+   one above does. The meanings are words: in the narrower font two halves fit
+   side by side in 640 px or more, and where a meaning is still too long for
+   its half it goes on under its own first word. */
+.why-keybox { container-type: inline-size; flex: 1 1 100%; min-width: 0; }
+.why-keys { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 5px 6px; font: 400 11px/1.35 var(--font-data); color: var(--ink-dim); }
+.why-keys .why-key { display: grid; grid-template-columns: subgrid; grid-column: span 3; align-items: baseline; }
+.why-keys .why-key i { display: block; width: 12px; height: 12px; margin: 1px 0 0; border-radius: 2px; align-self: start; }
+.why-keys .why-key i.rest { box-sizing: border-box; border: 1px solid #3e3e3e; }
+.why-keys .why-key b { color: var(--ink); font-weight: 400; white-space: nowrap; padding-right: 6px; }
 .why-keys .why-key > span:not(.why-rest) { font: 400 11.5px/1.3 var(--font-body); }
 .why-keys .why-rest { grid-column: span 2; }
 @container (min-width: 640px) {
@@ -1236,7 +1236,6 @@ textarea {
 .rep-turn-note { font-size: 10px; margin-left: 4px; }
 #rep-viewer .combo-row.rep-turn-all { background: var(--panel2); }
 .rep-why-key { margin: 2px 0 10px; }
-.rep-why-key i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
 #rep-viewer .combo-row .cbar.rep-why-bar { flex: 0 0 190px; }
 #rep-viewer .combo-row.head .cbar.rep-why-bar { background: none; height: auto; }
 #rep-viewer .combo-row.head .cbar { background: none; height: auto; }

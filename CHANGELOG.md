@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.1 - 2026-12-30
+
+- Reports: the keys of the WHY colours look like the one under Browse's hand grid now. In a flop report's WHY view and in the "kind of bet" grids of a turn or river report, each colour has a line of its own, with its name and what it means lined up in columns.
+- Refresh the page to get it.
+
 ## 1.126.0 - 2026-12-30
 
 - For people who write scripts: the text commands of the command-line tool now solve three players too. `set_players 3` switches, the seats are OOP, MID and IP, and each can have its own stack, bet sizes and locks. Saves go both ways between a script and the app.

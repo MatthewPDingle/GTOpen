@@ -9,7 +9,7 @@ import { canResize } from './resize.js';
 import { cleanName, cleanPositions, positionLabel, samePositions } from './positions.js';
 import { fitTiles, placeGridTip } from './tip_place.js';
 import { paintGridText, remeasureGridText, textOn, BLACK } from './cell_text.js';
-import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey, keyPlaces,
+import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey, keyHtml,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
          popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
          betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, signed, MIXES, weighing } from './why.js';
@@ -2891,12 +2891,7 @@ export class Browser {
     // the river has no card to come: nothing to draw to, no free card to deny
     const { told, river } = this.why;
     const key = this.threeWay ? waysKey(this.why) : gainsKey({ told, river, base: this.why.verbs.base });
-    // a line per colour, with the names and what they mean each in a column
-    const place = keyPlaces(key.length + 1);
-    const line = (k, body) => `<span class="key why-key${place[k].second ? ' why-key2' : ''}" style="--line:${place[k].line}">${body}</span>`;
-    el.innerHTML = '<div class="why-keys">' + key.map((k, at) => line(at,
-      `<i style="background:${WHY_FILL[k.part]}"></i><b>${esc(k.label)}</b><span>${esc(k.note)}</span>`)).join('') +
-      line(key.length, `<i style="background:${WHY_REST};border:1px solid #3e3e3e"></i><span class="why-rest">${esc(rest)}</span>`) + '</div>';
+    el.innerHTML = keyHtml(key, { colors: WHY_FILL, rest });
   }
 
   /** The WHY tab: where the gain of all the bets comes from, then one line

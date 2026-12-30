@@ -266,15 +266,18 @@ what the bet moved in three spots), and no rule can share that out.
   `cargo test --release -p server --test three_player_why`,
   `node tools/test_why_three.mjs`.
 
-## The key under the grid
+## The key of the colours
 
-Browse's key of the WHY colours (`renderWhyLegend` in `browse.js`, `.why-keys`
-in `app.css`) is a small table: a line per colour, with the colour, its name
-and what it means each in a column (a subgrid, so every half is as wide as its
-longest name). Under a grid of 640 px or more it stands in two halves side by
-side and reads down the first, then down the second (`keyPlaces` in `why.js`,
-`node tools/test_why.mjs`); narrower, and on a phone, it is one column. The
-meanings are in the body font, as the words in the cells are: in the number
-font two halves did not fit beside a laptop's grid. A meaning too long for its
-half goes on under its own first word. The reports' keys of the same colours
-are still plain lines of text.
+Every WHY view shows the key of its colours the same way (`keyHtml` in
+`why.js`, `.why-keys` in `app.css`): Browse under the hand grid
+(`renderWhyLegend`), a flop report's WHY view (`reports.js`) and the "kind of
+bet" grids of a turn or river report (`street_report_view.js`). It is a small
+table: a line per colour, with the colour, its name and what it means each in a
+column (a subgrid, so every half is as wide as its longest name). In 640 px or
+more it stands in two halves side by side and reads down the first, then down
+the second (`keyPlaces`); narrower, and on a phone, it is one column. The box
+around it (`.why-keybox`) is what the width is measured on. The meanings are in
+the body font, as the words in the cells are: in the number font two halves did
+not fit beside a laptop's grid. A meaning too long for its half goes on under
+its own first word. A new place that shows the WHY colours calls `keyHtml`, and
+does not write the lines out itself. Run `node tools/test_why.mjs`.
