@@ -563,7 +563,7 @@ enum PfCard {
     Missing,
     /// NVIDIA's driver is there, its runtime compiler (NVRTC) is not.
     NoLibrary,
-    /// An AMD card that cannot be used, and why.
+    /// A card that is there but cannot be used, and why.
     Refused(String),
     /// What a solve may use right now and the card's size (MB).
     Ready { budget_mb: u64, total_mb: u64 },
@@ -591,7 +591,13 @@ fn pf_card() -> PfCard {
                 budget_mb: gpu_budget().0,
                 total_mb,
             },
-            None if solver::gpu::only_nvrtc_missing() => PfCard::NoLibrary,
+            None if solver::gpu::only_nvrtc_missing() => {
+                if solver::files::installed() {
+                    PfCard::Refused(solver::gpu::INSTALL_AGAIN.into())
+                } else {
+                    PfCard::NoLibrary
+                }
+            }
             None => PfCard::Missing,
         }
     }
@@ -8000,8 +8006,30 @@ fn browser_addr(mut addr: SocketAddr) -> SocketAddr {
     addr
 }
 
+#[cfg(feature = "gpu")]
+fn write_card_programs() {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--write-card-programs") {
+        return;
+    }
+    let folder = args.next().expect("the folder to write to");
+    let families: Vec<u32> = args
+        .map(|a| a.parse().expect("a card family, such as 75"))
+        .collect();
+    match solver::gpu::programs::write(folder.as_ref(), &families) {
+        Ok(n) => println!("{n} card programs in {folder}"),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    std::process::exit(0);
+}
+
 #[tokio::main]
 async fn main() {
+    #[cfg(feature = "gpu")]
+    write_card_programs();
     // (before all else: that other run is to do nothing more)
     #[cfg(feature = "rocm")]
     try_amd_card_apart();

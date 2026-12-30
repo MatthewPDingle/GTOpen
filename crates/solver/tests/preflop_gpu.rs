@@ -315,14 +315,15 @@ fn gpu_matches_cpu_splash_pot() {
     gs.prune = false;
     run_equivalence(cpu, gs);
 }
-/// Seats that may not cold call have raise-or-fold decisions among ones with
-/// a call: only the tree changes, so the kernels must follow it.
+/// Seats that may not limp or cold call have raise-or-fold decisions among
+/// ones with a call: only the tree changes, so the kernels must follow it.
 #[test]
-fn gpu_matches_cpu_without_cold_calls() {
+fn gpu_matches_cpu_with_calls_off_by_seat() {
     let mut cfg = hu25();
     cfg.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     cfg.posts = vec![0.0, 0.5, 1.0];
     cfg.open_raises = vec![2.5];
+    cfg.no_limp_seats = vec![0];
     cfg.no_cold_call_seats = vec![1];
     let mut cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
     let mut gs = PreflopSolver::new(cfg, table()).unwrap();
@@ -364,6 +365,7 @@ fn hu25() -> PreflopConfig {
         realization: "static".into(),
         call_only_seats: vec![],
         no_cold_call_seats: vec![],
+        no_limp_seats: vec![],
         open_raises_by_seat: None,
         fourbet_mults: None,
         fourbet_mults_by_seat: None,
@@ -713,6 +715,7 @@ fn gpu_push_fold_anchors() {
         realization: "raw".into(),
         call_only_seats: vec![],
         no_cold_call_seats: vec![],
+        no_limp_seats: vec![],
         open_raises_by_seat: None,
         fourbet_mults: None,
         fourbet_mults_by_seat: None,

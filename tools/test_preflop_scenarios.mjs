@@ -58,6 +58,16 @@ same({}, { rakeType: 'noflop' });
 differ({}, { rakeType: 'full' });
 same({ rakePct: 0, rakeType: 'full' }, { rakePct: 0, rakeCap: 0 }); // no rake, no rule
 
+// ----- limps: a scenario from before the list says yes or no -----
+const { limp } = table, notLimp = { limp: true, limpSeats: 'pick', noLimp: ['UTG', 'HJ', 'CO', 'BTN'] };
+same({ limp }, { limp, limpSeats: '', noLimp: [] });
+differ({ limp: true }, { limp: false });
+same({ limp: true, limpSeats: 'sb' }, notLimp);
+differ({ limp: true, limpSeats: 'sb' }, { limp: true });
+differ({ limp: true, limpSeats: 'sb' }, { limp: false });
+same({ limp: true, limpSeats: 'pick', noLimp: ['UTG', 'HJ', 'CO', 'BTN', 'SB'] }, { limp: false });
+same({ limp: true, limpSeats: 'pick', noLimp: ['BB'] }, { limp: true }); // it checks
+
 // ----- cold calls: the seats that may not, however they were picked -----
 const notCold = { coldCalls: 'pick', noColdCall: ['HJ', 'CO', 'BTN', 'SB'] };
 same({}, { coldCalls: '', noColdCall: [] });

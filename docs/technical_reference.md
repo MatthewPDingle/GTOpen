@@ -295,7 +295,7 @@ None of them changes how a total is split between the two players, and none has 
 
 The API identifies the active model as `multiway_equity_model` in build/load responses and session/status readbacks. Existing saves without this field load as `legacy_product`, preserving their payoffs, regrets, and strategy sums. **RE-SOLVE does not migrate a saved game**: save it first, then build and solve a fresh game to use the new model. New coupled-deck files use `GTOPREFLOP2`, so older binaries reject them instead of silently using the wrong payoff model; legacy games continue to save as `GTOPREFLOP1`.
 
-Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, a game with the 3-bet rake rule `GTOPREFLOPB`, and a game that names a three-player leaf net (`leaf_net_3p`) `GTOPREFLOPC`, each superseding the earlier formats, as does a game with a [side game](#side-games), `GTOPREFLOPF`, and one where some seats [may not cold call](#cold-calls-by-seat), `GTOPREFLOPH`. Older binaries refuse unsupported versions.
+Games with `balanced` or `leafnet` realization or separate 4-bet+ menus use `GTOPREFLOP4`, retaining both continuation models and all sizing overrides. UTG-straddle games without those features use `GTOPREFLOP3`. A game with a `straddle` set-up (several straddles, the button or another seat: [straddles.md](straddles.md)) uses `GTOPREFLOP9`, a game with a splash pot `GTOPREFLOPA`, a game with the 3-bet rake rule `GTOPREFLOPB`, and a game that names a three-player leaf net (`leaf_net_3p`) `GTOPREFLOPC`, each superseding the earlier formats, as does a game with a [side game](#side-games), `GTOPREFLOPF`, and one where some seats [may not cold call](#cold-calls-by-seat), `GTOPREFLOPH`, or [may not limp](#limps-by-seat), `GTOPREFLOPI`. Older binaries refuse unsupported versions.
 
 ## Per-seat stacks and side pots
 
@@ -400,6 +400,18 @@ Measured on an 8-max 150 bb game with max raises 3 (learned flop values, blocker
 
 So the cap belongs one raise above the last raise a study cares about. The form's jam rule ("Jam if a raise commits over N % of stack", `allin_threshold`, 30 for new games) keeps that extra level cheap: a raise that deep is one all-in action with only folds and calls behind it, in place of a sized raise and everything under it. What the extra level costs depends on how many raises of the level below stay sized. In the built-in 8-max 150 bb $2/5 scenario with the rule at 30, most 4-bets are already all-in: max raises 3 is 3.82M nodes and max raises 4 is 4.05M (at 85, max raises 3 is over 5.5M). In the measured game above, where the 4-bet to 36 bb stays a raise, the rule at 30 gives 0.61M nodes at max raises 3 and 3.09M at max raises 4 (at 85: 0.81M and 8.25M).
 
+## Limps by seat
+
+`PreflopConfig.limp` allows limps: calls of the biggest blind or straddle with no raise in. `no_limp_seats` (seat indices, empty by default) lists the seats that may not in such a game; they raise or fold there. The Preflop Lab's "Limps" list sets both (`web/js/preflop_limps.js`; a scenario keeps `limp`, `limpSeats` and, for picked seats, their names in `noLimp`).
+
+- **What stays.** A call of any raise, the all-in call of a stack no bigger than the blind, and the check of a seat that owes nothing.
+- **The tree.** With limps from the small blind only it is 3 to 5 times smaller than with limps for everyone (6 to 9 players, 15 to 100 bb, big blind ante), and fewer than 20 nodes bigger than without limps.
+- **What it does to play.** 6-max, 30 bb, big blind ante, no rake, solved to a gap of 0.02 bb: the small blind limps 65% of hands, against 67% with limps for everyone. UTG to the button limped 6 to 9% where they could, and lost nothing measurable without.
+- **Player models.** A model that would limp folds those hands, as in a game without limps.
+- **Saves.** `GTOPREFLOPI` (version 18), so older programs refuse the game rather than rebuild the whole tree. An empty list changes neither the config nor the save. The page asks for server level 80 before it builds such a game, and it is not offered to the community pool.
+
+Tests: `crates/solver/src/preflop/limp_tests.rs`, `gpu_matches_cpu_with_calls_off_by_seat` (needs a card), `node tools/test_preflop_limps.mjs`.
+
 ## Cold calls by seat
 
 `PreflopConfig.no_cold_call_seats` (seat indices, empty by default) lists the seats that may not cold call: facing a raise before they have acted, they raise or fold. The Preflop Lab's "Cold calls" list sets it (`web/js/preflop_cold_calls.js`; a scenario keeps `coldCalls` and, for picked seats, their names in `noColdCall`).
@@ -410,7 +422,7 @@ So the cap belongs one raise above the last raise a study cares about. The form'
 - **Player models.** A model that would call there folds those hands, as it does with its limps in a game without them.
 - **Saves.** `GTOPREFLOPH` (version 17), so older programs refuse the game rather than rebuild the whole tree. An empty list changes neither the config nor the save. The page asks for server level 79 before it builds such a game, and it is not offered to the community pool.
 
-Tests: `crates/solver/src/preflop/cold_call_tests.rs`, `gpu_matches_cpu_without_cold_calls` (needs a card), `node tools/test_preflop_cold_calls.mjs`.
+Tests: `crates/solver/src/preflop/cold_call_tests.rs`, `gpu_matches_cpu_with_calls_off_by_seat` (needs a card), `node tools/test_preflop_cold_calls.mjs`.
 
 ## ICM payoffs (tournaments)
 

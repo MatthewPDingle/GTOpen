@@ -64,7 +64,8 @@ game). Config shape (see `PreflopConfig` in
   of the splash v10), which older binaries refuse; the page asks for a restart
   before building one (`unsupportedPreflopFeatures` in `web/js/version.js`:
   GG Network rake alone needs server level 21, the new raise sizes and a big
-  blind ante need 8, a splash pot 12, a side game 42, seven-deuce 45 and cold calls 79), never sends `rake_threebet` with
+  blind ante need 8, a splash pot 12, a side game 42, seven-deuce 45, cold calls 79 and limps by
+  seat 80), never sends `rake_threebet` with
   `no_flop_no_drop: false`, and with rake 0 (including ICM's forced zero)
   sends the plain No Flop, No Drop game, which needs neither the restart nor
   the `GTOPREFLOPB` format.
@@ -93,6 +94,16 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
+- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps list) takes
+  them from the listed seats, which then raise or fold with no raise in. A
+  stack no bigger than the blind keeps its all-in call. The page lists only
+  seats that owe something, sends `limp: false` when all of those are off, and
+  finds the small blind by its seat name (heads-up it is the button). Saves as
+  `GTOPREFLOPI` (v18), never offered to the pool. See "Limps by seat" in
+  `docs/technical_reference.md`; tests in
+  `crates/solver/src/preflop/limp_tests.rs` and
+  `node tools/test_preflop_limps.mjs`. Limps and cold calls share the list
+  (`web/js/preflop_seat_list.js`): keep the two alike.
 - Cold calls: `no_cold_call_seats` (the form's Cold calls list) takes the call
   from the listed seats where they face a raise before they have acted, the
   blinds included. The rule is one line at the end of `legal_actions_of`

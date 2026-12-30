@@ -34,6 +34,10 @@ CloseApplications=no
 Source: "{#Files}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [InstallDelete]
+Type: filesandordirs; Name: "{app}\cache\card-programs"
+Type: files; Name: "{app}\nvrtc64_120_0.dll"
+Type: files; Name: "{app}\nvrtc-builtins64_128.dll"
+Type: files; Name: "{app}\NVIDIA-license.txt"
 ; page files that this version no longer has
 Type: filesandordirs; Name: "{app}\web"
 

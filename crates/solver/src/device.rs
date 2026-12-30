@@ -16,7 +16,12 @@ mod either;
 #[cfg(all(feature = "rocm", not(feature = "gpu")))]
 pub use crate::hip::{driver, nvrtc};
 #[cfg(all(feature = "gpu", not(feature = "rocm")))]
-pub use cudarc::{driver, nvrtc};
+pub use cudarc::driver;
+#[cfg(all(feature = "gpu", not(feature = "rocm")))]
+pub mod nvrtc {
+    pub(crate) use crate::gpu::programs::compile_ptx_with_opts;
+    pub use cudarc::nvrtc::{CompileOptions, Ptx};
+}
 #[cfg(all(feature = "gpu", feature = "rocm"))]
 pub use either::{driver, nvrtc};
 

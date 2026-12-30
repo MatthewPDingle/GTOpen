@@ -109,7 +109,6 @@ fn kernels(packed_sides: bool) -> &'static str {
 
 /// Every kernel text the app's engine has compiled, by name, for the check of
 /// AMD cards (hip/check.rs): some are put together here from several files.
-#[cfg(feature = "rocm")]
 pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
     let narrow = |wide: &str| narrow_offsets::source(wide, true);
     let (shared, cohorts) = (
