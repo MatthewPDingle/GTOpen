@@ -521,12 +521,17 @@ fn a_solve_goes_on_in_full_numbers() {
             }
             all
         };
-        let before = held(&s);
-        s.keep_in_full();
+        let (before, small) = (held(&s), s.arena_bytes());
+        s.keep_in(Storage::F32);
         assert!(before == held(&s), "{algo:?}");
         let arenas = if s.preds.is_some() { 3 } else { 2 };
         let full = s.spot.arena_bytes(Storage::F32) / 2 * arenas;
         assert_eq!((s.storage, s.arena_bytes()), (Storage::F32, full));
+        // and back, as for a card with less room than the last time
+        s.keep_in(Storage::Compressed);
+        assert!(before == held(&s), "{algo:?}");
+        assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
+        s.keep_in(Storage::F32);
 
         play(&mut s, 580);
         let out = s.lock_profile(2, &nit(), Some(1)).unwrap();

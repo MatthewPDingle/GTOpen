@@ -129,21 +129,22 @@ pub struct MwSolver {
     sym_dirty: bool,
 }
 
+/// A new array of player `p`: regrets or predictions (`signed`), or sums.
+fn new_store(spot: &MwSpot, storage: Storage, p: usize, signed: bool) -> Store {
+    let len = spot.tree.data_size[p];
+    match storage {
+        Storage::F32 => Store::f32(len),
+        Storage::Compressed if signed => Store::i16(len, spot.tree.nodes.len()),
+        Storage::Compressed => Store::u16(len, spot.tree.nodes.len()),
+    }
+}
+
 impl MwSolver {
     pub fn new(spot: Arc<MwSpot>, storage: Storage) -> MwSolver {
-        let nn = spot.tree.nodes.len();
-        let ds = spot.tree.data_size;
-        let signed = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, nn),
-        };
-        let unsigned = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::u16(len, nn),
-        };
+        let new = |signed| std::array::from_fn(|p| new_store(&spot, storage, p, signed));
         MwSolver {
-            regrets: std::array::from_fn(|p| signed(ds[p])),
-            strat: std::array::from_fn(|p| unsigned(ds[p])),
+            regrets: new(true),
+            strat: new(false),
             preds: None,
             spot,
             storage,
@@ -177,13 +178,8 @@ impl MwSolver {
         if self.preds.is_some() {
             return;
         }
-        let nn = self.spot.tree.nodes.len();
-        let ds = self.spot.tree.data_size;
-        let mk = |len: u64| match self.storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, nn),
-        };
-        self.preds = Some(Box::new(std::array::from_fn(|p| mk(ds[p]))));
+        let new = |p| new_store(&self.spot, self.storage, p, true);
+        self.preds = Some(Box::new(std::array::from_fn(new)));
     }
 
     #[inline]
@@ -1036,45 +1032,34 @@ impl MwSolver {
         self.use_isomorphism = use_isomorphism;
     }
 
-    /// Empty arenas in `storage`, the ones there were given back first. Nothing
-    /// to do where they are kept in it already.
-    #[cfg(feature = "card")]
-    pub(super) fn store_in(&mut self, storage: Storage) {
-        if self.storage == storage {
+    /// Goes on from here with its numbers kept in `storage`, with all it has
+    /// learned (16 bits round it). One array after the other: only one is there
+    /// twice at a time.
+    pub fn keep_in(&mut self, storage: Storage) {
+        if storage == self.storage {
             return;
         }
-        let none = || std::array::from_fn(|_| Store::f32(0));
-        (self.regrets, self.strat, self.preds) = (none(), none(), None);
-        let empty = MwSolver::new(self.spot.clone(), storage);
-        (self.regrets, self.strat, self.storage) = (empty.regrets, empty.strat, storage);
-    }
-
-    /// Goes on in full numbers (`Storage::F32`) from here, with all it has
-    /// learned. One array after the other: only one is there twice at a time.
-    pub fn keep_in_full(&mut self) {
         let spot = self.spot.clone();
-        let preds = self.preds.iter_mut().map(|p| &mut **p);
-        for arenas in [&mut self.regrets, &mut self.strat]
-            .into_iter()
-            .chain(preds)
-        {
-            for (p, store) in arenas.iter_mut().enumerate() {
-                if let Store::F32(_) = store {
-                    continue;
-                }
-                let full = Store::f32(spot.tree.data_size[p]);
-                let decisions = spot.tree.nodes.par_iter().enumerate();
-                let blocks = decisions
+        let change = |stores: &mut [Store; NP], signed: bool| {
+            for (p, store) in stores.iter_mut().enumerate() {
+                let new = new_store(&spot, storage, p, signed);
+                let nodes = spot.tree.nodes.par_iter().enumerate();
+                let blocks = nodes
                     .filter(|(_, n)| n.kind == KIND_ACTION && n.player as usize == p)
                     .map(|(i, n)| {
                         let len = n.num_children as usize * spot.hands[p].len();
                         (i as u32, n.data_offset, len)
                     });
-                full.take_over(store, blocks);
-                *store = full;
+                new.take_over(store, blocks);
+                *store = new;
             }
+        };
+        change(&mut self.regrets, true);
+        change(&mut self.strat, false);
+        if let Some(preds) = &mut self.preds {
+            change(preds, true);
         }
-        self.storage = Storage::F32;
+        self.storage = storage;
     }
 
     /// Clear learned arenas back to iteration 0 while preserving session locks
