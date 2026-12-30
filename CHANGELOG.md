@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.4 - 2026-12-31
+
+- A three-player flop over GTOpen's size limit is now refused at once. Before, BUILD could work for 15 seconds and take 13 GB of memory before it said no.
+- Three-player flops build faster and in less memory. One with a bet and a raise size on every street took 0.2 seconds instead of 1.4 on a computer with four threads, and its betting takes about 1 GB less. The largest flop we tried needed 5.9 GB while it was built, instead of 13.2.
+- The solve itself takes as long as before, and the answers are the same. Saves from older versions open as usual.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 640).
+
 ## 1.130.3 - 2026-12-31
 
 - Cash solves with four players after the flop are 1.2 to 1.5 times faster on the processor. After a fold to a bet GTOpen worked out the same pot twice, and now it does so once. The answers are the same. Tournament solves and very small ranges take as long as before.
