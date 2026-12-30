@@ -23,6 +23,9 @@
 
 pub mod eval;
 pub mod game;
+#[cfg(feature = "gpu")]
+pub mod gpu;
+mod layout;
 mod ordered;
 mod pairs;
 mod payoff;
@@ -34,6 +37,7 @@ mod tests;
 pub mod tree;
 
 pub use game::{Mw4Spot, Mw4SpotConfig};
+pub use layout::{gpu_bytes, solver_gpu_bytes};
 pub use query::Mw4NodeView;
 pub use solver::{Mw4Progress, Mw4Solver};
 pub use tree::{Mw4TreeConfig, NP};
