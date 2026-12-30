@@ -259,7 +259,11 @@ cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
 Each with the check at its end. `/usr/bin/time -l` counts cycles, which hold on
 a busy machine where seconds do not.
 
-On an NVIDIA card the same work is in `multiway/kernels.cu`. Time a change to it
+On an NVIDIA card the same work is in `multiway/kernels.cu`. A check is one walk per
+player there too (`up_both` in `multiway/gpu.rs`): the values of his average lie in his
+own reach buffer meanwhile, which nothing reads while he is priced, and his reaches are
+worked out again after it. `gpu_one_walk_checks_like_two` compares it with a walk for
+each. Time a change to it
 on wide ranges too, a turn and a flop: a look-up (`card_sums`) that looked fine
 on narrow ranges made wide turns 15 to 20% slower, until it skipped the sums
 nobody asks for.
