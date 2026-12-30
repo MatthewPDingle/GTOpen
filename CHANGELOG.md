@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.3 - 2026-12-31
+
+- Three players: solves after the flop are faster without a graphics card, because the processor now shares out the betting among its cores and not only the cards still to come. Until now a river used one core. On a 16-core PC rivers were about 3 times as fast, turns 1.5 times and flops 1.1 times.
+- Browse is a little quicker on a three-player turn, also when the solve ran on a graphics card.
+- The answers are the same, to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 639).
+
 ## 1.130.2 - 2026-12-31
 
 - Preflop Lab: solves on the graphics card are a little faster, 3 to 10% in nearly every game we timed on our older test card (Tesla T4): cash, tournaments, bounties and side games, also when a big game goes through the card in parts.
