@@ -6635,6 +6635,8 @@ mod equity_invariant_tests;
 #[cfg(test)]
 mod limp_tests;
 #[cfg(test)]
+mod no_blinds_tests;
+#[cfg(test)]
 mod rake_tests;
 #[cfg(test)]
 mod removal_tests;

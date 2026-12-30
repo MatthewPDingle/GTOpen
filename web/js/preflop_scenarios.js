@@ -4,7 +4,7 @@
 // 3-bet's, 2.5 for "2.50". So the games are compared that two scenarios
 // build, not what is in their boxes.
 import { positionsFor } from './seat_names.js';
-import { blindPosts } from './preflop_blinds.js';
+import { blindPosts, noBlinds } from './preflop_blinds.js';
 import { straddleConfig } from './preflop_straddle.js';
 import { coldCallConfig } from './preflop_cold_calls.js';
 import { limpConfig } from './preflop_limps.js';
@@ -22,7 +22,7 @@ const sizes = text => String(text ?? '').split(',').map(x => parseFloat(x)).filt
 /** The engine's settings for a scenario, all but how hands are valued, which
  *  no scenario says. The same as the form builds (`config` in preflop_lab.js). */
 export function scenarioConfig(s) {
-  const positions = positionsFor(+s.players);
+  const positions = positionsFor(+s.players, !noBlinds(s));
   const stack = +s.stack || 100;
   const limps = limpConfig(positions, s);
   const icm = icmConfig(s.icm || {}, stack, positions, s.seatBounties);

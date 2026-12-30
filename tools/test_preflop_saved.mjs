@@ -404,3 +404,60 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   assert.match(await again(p), /^Current game/, 'the same table for chips');
   assert.deepEqual(errors, []);
 });
+
+test('a game without blinds: both boxes at 0, its scenario, and back', async () => {
+  fresh();
+  const p = await page(), { els } = p;
+  const set = async (e, value) => { e.value = value; await e.fire('input'); await e.fire('change'); };
+  const tick = async (e, on) => { e.checked = on; await e.fire('change'); };
+  const seat = (box, name) => box.querySelectorAll('button').find(b => b.textContent === name);
+  const lit = box => box.querySelectorAll('button').filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.textContent).join(' ');
+  const lines = () => [els.anteBy.value, els.straddleType.value, lit(els.limpSeats), lit(els.coldCallSeats)];
+  await p.pick('6-max 100bb low-stakes: limps + 5% rake');
+  await set(els.ante, '1');
+  await set(els.anteBy, 'bb');
+  await tick(els.limps, false);
+  await seat(els.limpSeats, 'SB').click();
+  await tick(els.coldCalls, false);
+  await seat(els.coldCallSeats, 'BB').click();
+  // one blind at 0 changes nothing yet, and BUILD says what is missing
+  await set(els.smallBlind, '0');
+  assert.deepEqual(lines(), ['bb', 'none', 'SB', 'BB']);
+  await els.build.click();
+  assert.match(errors.pop(), /set both blinds to 0/);
+  await set(els.bigBlind, '0');
+  // everyone pays the ante, no seat has anything to limp for, and there is no big blind to call
+  assert.deepEqual(lines(), ['each', 'none', '', '']);
+  assert.ok([els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && !els.coldCalls.disabled);
+  assert.equal(els.limpSeats.querySelectorAll('span').length, 6);
+  // the small blind first and then the big one: all is as it was, and the box is 1 whatever is typed
+  await set(els.smallBlind, '0.5');
+  await set(els.bigBlind, '2');
+  assert.deepEqual([els.bigBlind.value, ...lines()].map(String), ['1', 'bb', 'none', 'SB', 'BB']);
+  assert.ok(![els.anteBy, els.limps, els.straddleType].some(e => e.disabled));
+
+  await set(els.smallBlind, '0');
+  await set(els.bigBlind, '0');
+  await tick(els.coldCalls, true);
+  yes = true;
+  name = 'boot game';
+  await els.build.click(); // some game is open: from now on the list goes by the form
+  await els.scnSave.click();
+  await until('boot game', () => p.scenario() === 'boot game');
+  assert.equal(await again(p), 'boot game');
+  assert.deepEqual([sent.positions, sent.posts, sent.ante], [['UTG', 'UTG1', 'LJ', 'HJ', 'CO', 'BTN'], [0, 0, 0, 0, 0, 0], 1]);
+  assert.deepEqual([sent.limp, sent.bb_ante, sent.limper_extra, sent.utg_straddle, sent.no_cold_call_seats], [false, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(settings(sent), settings(scenarioConfig(scenarios[0])));
+
+  // another scenario has its blinds, and this one has none again
+  await p.pick(HU);
+  assert.deepEqual([els.smallBlind.value, els.bigBlind.value].map(Number), [0.5, 1]);
+  assert.ok(!els.limps.disabled);
+  await p.pick('boot game');
+  assert.deepEqual([els.smallBlind.value, els.bigBlind.value].map(Number), [0, 0]);
+  assert.deepEqual(errors, []);
+  // two players always have blinds
+  await set(els.players, '2');
+  await els.build.click();
+  assert.match(errors.pop(), /3 or more players/);
+});
