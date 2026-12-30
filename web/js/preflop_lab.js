@@ -127,21 +127,29 @@ const PRESETS = [
 ];
 
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
+  // The big blind is 1 bb, or 0 at a table where nobody posts a blind.
+  const blinds = () => ({ smallBlind: +els.smallBlind.value, bigBlind: +els.bigBlind.value > 0 ? 1 : 0 });
+  const seatsFor = n => positionsFor(n, !noBlinds(blinds()));
   // Without blinds the table has other seats, and what is about a blind (a
   // straddle, a limp, the big blind's ante) has nobody to be about. This comes
   // before the controls below: they read it when the players change.
-  const seatsFor = n => positionsFor(n, !noBlinds({ blinds: els.blinds.value }));
+  let bare = false;
+  const wasBigBlind = new Set(); // lists that said "big blind", for when there is one again
   function syncBlinds() {
-    const [both, none] = els.blinds.options;
-    none.disabled = +els.players.value < 3;
-    if (none.disabled) els.blinds.value = both.value;
-    const off = noBlinds({ blinds: els.blinds.value });
-    for (const el of [els.smallBlind, els.anteBy, els.limps]) el.disabled = off;
-    for (const el of [els.smallBlind, els.bigBlind, els.limps]) el.closest('label').classList.toggle('pfl-off', off);
-    if (off) els.anteBy.value = 'each';
-    // nobody is the big blind: "big blind only" is nobody
-    [...els.coldCalls.options].find(o => o.value === 'bb').disabled = off;
-    if (off && els.coldCalls.value === 'bb') els.coldCalls.value = 'none';
+    bare = noBlinds(blinds());
+    for (const el of [els.anteBy, els.limps]) el.disabled = bare;
+    els.limps.closest('label').classList.toggle('pfl-off', bare);
+    for (const [el, instead] of [[els.anteBy, 'each'], [els.coldCalls, 'none']]) {
+      [...el.options].find(o => o.value === 'bb').disabled = bare;
+      if (bare && el.value === 'bb') { el.value = instead; wasBigBlind.add(el); }
+      else if (!bare && wasBigBlind.delete(el) && el.value === instead) el.value = 'bb';
+    }
+  }
+  function setBlinds(smallBlind, bigBlind) {
+    els.smallBlind.value = smallBlind;
+    els.bigBlind.value = bigBlind;
+    wasBigBlind.clear();
+    syncBlinds();
   }
   els.players.addEventListener('change', syncBlinds);
   const positionSizing = createPositionSizing(els, seatsFor, () => estSoon());
@@ -149,17 +157,17 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const straddle = createStraddle(els, seatsFor, () => { limps.render(); coldCalls.render(); estSoon(); });
   // who may limp and who may cold call: the blinds and the straddle decide who can
   const table = () => ({ positions: seatsFor(+els.players.value),
-    scenario: { blinds: els.blinds.value, smallBlind: +els.smallBlind.value, bigBlind: 1, ...straddle.scenario() } });
+    scenario: { ...blinds(), ...straddle.scenario() } });
   const limps = createLimps({ select: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
   const coldCalls = createColdCalls({ select: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
   els.smallBlind.addEventListener('input', limps.render);
-  els.blinds.addEventListener('change', () => {
-    // somebody has to put money in: start with an ante of 1
-    if (noBlinds({ blinds: els.blinds.value }) && !(+els.ante.value > 0)) els.ante.value = 1;
+  for (const el of [els.smallBlind, els.bigBlind]) el.addEventListener('input', () => {
+    if (noBlinds(blinds()) === bare) return;
     // the table has other seats now, as when the number of players changes
     els.players.dispatchEvent(new Event('change'));
     syncAnteBy();
   });
+  els.bigBlind.addEventListener('change', () => { els.bigBlind.value = blinds().bigBlind; });
   localStorage.removeItem(OLD_LEARNED_STORE);
   // The splash box and the side game give way to tournament payouts: a tournament has neither.
   const splashBox = createSplashBox(els.splash);
@@ -747,11 +755,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // (saves/scenarios/). A saved scenario with a built-in's name replaces it.
   let SCENARIOS = [];   // [{...preset, mine: bool}]
   const applyPreset = (p) => {
-    els.smallBlind.value = smallBlindBb(p);
-    els.bigBlind.value = 1;
+    setBlinds(smallBlindBb(p), noBlinds(p) ? 0 : 1);
     els.players.value = p.players;
-    els.blinds.value = noBlinds(p) ? 'none' : '';
-    syncBlinds();
     straddle.restore(p);
     els.stack.value = p.stack;
     els.opens.value = p.opens;
@@ -784,8 +789,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   };
   const currentScenario = () => ({
     players: +els.players.value, stack: +els.stack.value,
-    ...(els.blinds.value ? { blinds: els.blinds.value } : {}),
-    smallBlind: +els.smallBlind.value, bigBlind: 1,
+    ...blinds(),
     ...straddle.scenario(),
     opens: els.opens.value.trim(), mult: els.mult.value.trim(),
     ...positionSizing.scenario(),
@@ -1406,10 +1410,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const cfg = out.config;
     els.players.value = cfg.positions.length;
     els.stack.value = cfg.stack;
-    els.blinds.value = gameWithoutBlinds(cfg) ? 'none' : '';
-    syncBlinds();
-    els.smallBlind.value = (gameWithoutBlinds(cfg) ? null : cfg.posts[cfg.positions.indexOf('SB')]) ?? 0.5;
-    els.bigBlind.value = 1;
+    if (gameWithoutBlinds(cfg)) setBlinds(0, 0);
+    else setBlinds(cfg.posts[cfg.positions.indexOf('SB')] ?? 0.5, 1);
     straddle.load(cfg);
     els.opens.value = (cfg.open_raises || []).join(',');
     els.mult.value = (cfg.raise_mults || []).join(',');

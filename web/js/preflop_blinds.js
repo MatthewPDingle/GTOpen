@@ -2,13 +2,12 @@
 // $2/$5); the form shows and saves every amount in bb (small blind 0.4, big
 // blind 1). The engine always uses bb.
 //
-// A table where nobody posts a blind and everyone antes has `blinds: 'none'`
-// in its scenario; a scenario without the field has both blinds. Its game is
-// the ordinary one with every post 0, so the engine needs nothing new.
+// A table where nobody posts a blind and everyone antes has both at 0. Its
+// game is the ordinary one with every post 0, so the engine needs nothing new.
 import { preflopOrder, straddlePosts } from './preflop_straddle.js';
 
 /** True for a scenario without blinds. */
-export const noBlinds = scenario => scenario?.blinds === 'none';
+export const noBlinds = scenario => Number(scenario?.smallBlind) === 0 && Number(scenario?.bigBlind) === 0;
 
 /** True for a built or loaded game without blinds. Two players always have
  *  them here: without posts the engine seats the first to act before the flop
@@ -21,6 +20,7 @@ export function blindSizes(scenario = {}) {
 
 /** The small blind in bb, as the form shows it. */
 export function smallBlindBb(scenario = {}) {
+  if (noBlinds(scenario)) return 0;
   const { smallBlind, bigBlind } = blindSizes(scenario);
   return Math.round(smallBlind / bigBlind * 1e6) / 1e6;
 }
@@ -31,6 +31,7 @@ export function blindPosts(positions, scenario) {
     return positions.map(() => 0);
   }
   const { smallBlind, bigBlind } = blindSizes(scenario);
+  if ((smallBlind === 0) !== (bigBlind === 0)) throw new Error('Only one blind is 0. For a game without blinds set both blinds to 0.');
   if (!Number.isFinite(smallBlind) || !Number.isFinite(bigBlind) ||
       smallBlind <= 0 || bigBlind <= 0 || smallBlind > bigBlind) {
     throw new Error('Blinds must be positive, with the small blind no larger than the big blind.');

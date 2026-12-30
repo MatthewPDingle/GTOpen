@@ -406,19 +406,31 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   assert.deepEqual(errors, []);
 });
 
-test('a game without blinds: the form, its scenario, and back', async () => {
+test('a game without blinds: both boxes at 0, its scenario, and back', async () => {
   fresh();
   const p = await page(), { els } = p;
   const set = async (e, value) => { e.value = value; await e.fire('input'); await e.fire('change'); };
+  const lists = () => [els.anteBy, els.straddleType, els.coldCalls].map(e => e.value);
   await p.pick('6-max 100bb low-stakes: limps + 5% rake');
-  await set(els.straddleType, 'utg');
+  await set(els.ante, '1');
   await set(els.anteBy, 'bb');
   await set(els.coldCalls, 'bb');
   await set(els.limps, 'pick');
-  await set(els.blinds, 'none');
-  // an ante to play for, from everyone, and nothing that is about a blind
-  assert.deepEqual([els.ante.value, els.anteBy.value, els.straddleType.value, els.coldCalls.value].map(String), ['1', 'each', 'none', 'none']);
-  assert.ok([els.smallBlind, els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && els.limpSeats.hidden);
+  // one blind at 0 changes nothing yet, and BUILD says what is missing
+  await set(els.smallBlind, '0');
+  assert.ok(!els.limps.disabled && !els.limpSeats.hidden);
+  await els.build.click();
+  assert.match(errors.pop(), /set both blinds to 0/);
+  await set(els.bigBlind, '0');
+  // everyone pays the ante, and nothing is left that is about a blind
+  assert.deepEqual(lists(), ['each', 'none', 'none']);
+  assert.ok([els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && els.limpSeats.hidden);
+  // with a big blind again the lists say what they said, and the box is 1 whatever is typed
+  await set(els.bigBlind, '2');
+  assert.deepEqual([els.bigBlind.value, ...lists()].map(String), ['1', 'bb', 'none', 'bb']);
+  assert.ok(!els.limps.disabled && !els.limpSeats.hidden);
+
+  await set(els.bigBlind, '0');
   await set(els.coldCalls, '');
   yes = true;
   name = 'boot game';
@@ -432,14 +444,13 @@ test('a game without blinds: the form, its scenario, and back', async () => {
 
   // another scenario has its blinds, and this one has none again
   await p.pick(HU);
-  assert.ok(!els.blinds.value && !els.smallBlind.disabled && !els.limps.disabled);
-  assert.ok(els.blinds.options[1].disabled, 'two players always have blinds');
+  assert.deepEqual([els.smallBlind.value, els.bigBlind.value].map(Number), [0.5, 1]);
+  assert.ok(!els.limps.disabled);
   await p.pick('boot game');
-  assert.equal(els.blinds.value, 'none');
-  // down to two players: the blinds are back
-  await set(els.players, '2');
-  assert.equal(els.blinds.value, '');
-  await els.build.click();
-  assert.deepEqual([sent.positions, sent.posts], [['SB', 'BB'], [0.5, 1]]);
+  assert.deepEqual([els.smallBlind.value, els.bigBlind.value].map(Number), [0, 0]);
   assert.deepEqual(errors, []);
+  // two players always have blinds
+  await set(els.players, '2');
+  await els.build.click();
+  assert.match(errors.pop(), /3 or more players/);
 });

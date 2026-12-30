@@ -2155,7 +2155,7 @@ const preflopLab = initPreflopLab({
   els: {
     preset: $('pfl-preset'), scnSave: $('pfl-scn-save'), scnDel: $('pfl-scn-del'),
     players: $('pfl-players'), stack: $('pfl-stack'),
-    blinds: $('pfl-blinds'), smallBlind: $('pfl-sb'), bigBlind: $('pfl-bb'),
+    smallBlind: $('pfl-sb'), bigBlind: $('pfl-bb'),
     straddleType: $('pfl-straddle-type'), straddle: $('pfl-straddle'),
     straddleMore: $('pfl-straddle-more'), straddleNote: $('pfl-straddle-note'),
     straddleSeat: $('pfl-straddle-seat'), straddleFirst: $('pfl-straddle-first'), straddleAmounts: $('pfl-straddle-amounts'),

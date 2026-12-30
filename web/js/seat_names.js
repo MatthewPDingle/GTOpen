@@ -11,6 +11,8 @@
 // straddling seat ("UTG (str)", "BTN (str)") is put on only where a name is shown
 // (`straddleLabel`), never into the names themselves.
 
+import { noBlinds } from './preflop_blinds.js';
+
 const OLD = 'MP', NOW = 'LJ', AFTER = 'HJ';
 
 /** The seats of a table. Without blinds (`blinds` false: everyone antes) the
@@ -90,7 +92,7 @@ export function readSeatScenario(scenario) {
   if (!scenario || typeof scenario !== 'object') return scenario;
   const out = { ...scenario };
   for (const key of ['positionSizes', 'seatStacks', 'seatBounties']) {
-    if (out[key]) out[key] = readSeatRows(out[key], +out.players, out.blinds !== 'none');
+    if (out[key]) out[key] = readSeatRows(out[key], +out.players, !noBlinds(out));
   }
   return out;
 }

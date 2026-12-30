@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.127.0 - 2026-12-30
 
-- Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Pick "none, everyone antes" in the new Blinds list. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
+- Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
 
 ## 1.126.12 - 2026-12-30

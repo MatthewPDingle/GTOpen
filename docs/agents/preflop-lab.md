@@ -158,8 +158,10 @@ game). Config shape (see `PreflopConfig` in
   blind ante" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/bb_ante_tests.rs` and
   `node tools/test_preflop_ante.mjs`.
-- No blinds (the form's Blinds list, `blinds: 'none'` in a scenario): everyone
-  antes and all `posts` are 0. The engine needs no field for it. The page names
+- No blinds (both blind boxes at 0, the user's choice over a list of its own,
+  2026-12-30; `smallBlind` and `bigBlind` 0 in a scenario): everyone antes and
+  all `posts` are 0. The engine needs no field for it. The big blind box is 0
+  or 1, nothing else: every amount is in big blinds. The page names
   the seats `positionsFor(n, false)`, button last, and sends `limp: false`:
   with nothing to call a seat checks. Without posts the seats act in the same
   order before and after the flop. Not for two players: `postflop_order` puts
