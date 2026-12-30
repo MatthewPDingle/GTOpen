@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.11 - 2026-12-30
+
+- Linux with an AMD card: `./start.sh` finds AMD's ROCm in more places, where its newest versions install it and wherever `HIP_PATH`, `ROCM_PATH` or `LD_LIBRARY_PATH` point. Until now it could miss it and build GTOpen for the processor only. The answers were right, but on the PC of the user who told us a flop took 50 seconds instead of 6.
+- An AMD card works on Linux too: an RX 9070 passed all our checks there. The notes on AMD cards (docs/amd-cards.md) say how to set it up.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to juanda-097, who tried it and found the gap (issue 483).
+
 ## 1.126.10 - 2026-12-30
 
 - On a graphics card the first solve of a flop with two players is nearly as fast again as before version 1.126.2, with the same answers. Since then it had taken 0.2 to 0.4 seconds longer on our RTX 5090 PC, because GTOpen keeps such a solve in full; now that costs less than 0.1. Solving further after that is as fast as before or faster.

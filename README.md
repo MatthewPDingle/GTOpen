@@ -64,7 +64,7 @@ python -m pip install --target .cuda-nvrtc nvidia-cuda-nvrtc-cu12
 .\GTOpen.cmd
 ```
 
-An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT, an RX 6800 and an RX 5700 XT have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
+An AMD card needs nothing but its newest driver: the launcher finds it and builds GTOpen for it. So far a Radeon RX 9070 XT, an RX 6800 XT, an RX 6800, an RX 5700 XT and, on Linux, an RX 9070 have been tried; the first is about as fast as an RTX 3090 on a two-player flop. [More on AMD cards](docs/amd-cards.md).
 
 #### Linux / WSL
 
@@ -74,7 +74,7 @@ Install a C/C++ build toolchain, then run:
 ./start.sh
 ```
 
-Open **http://127.0.0.1:3737** in your browser. The launcher builds for the GPU when it finds NVIDIA support or AMD's ROCm, and for the CPU otherwise. To use an NVIDIA GPU without a full CUDA toolkit:
+Open **http://127.0.0.1:3737** in your browser. The launcher builds for the GPU when it finds NVIDIA support or AMD's ROCm ([where it looks](docs/amd-cards.md#on-linux)), and for the CPU otherwise. To use an NVIDIA GPU without a full CUDA toolkit:
 
 ```sh
 python3 -m pip install --target ~/.local/cuda-nvrtc nvidia-cuda-nvrtc-cu12

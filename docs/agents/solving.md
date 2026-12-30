@@ -406,14 +406,19 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   behind the same names (`hip/`); with both, the card that is there decides at
   run time (`device_either.rs`). What the two share is behind feature `card`.
   The kernels are one text for both, with `hip/prelude.h` in front on AMD.
-- Four cards passed `hip-check` on Windows, as their owners report (issue 483,
+- Five cards passed `hip-check`, as their owners report (issue 483,
   December 2026): an RX 6800 XT (switz, the first commit of PR 498), an RX 6800
   (FakeGodMTT, v1.121.0), an RX 5700 XT with 8 GB (sietseromijn, v1.121.1, and
   the first of the test commands in amd-cards.md) and an RX 9070 XT (gag0712,
-  v1.121.0 with PR 562, and the server's tests too). All that follows is from
-  that RX 9070 XT with an earlier version, in the fork gag0712/GTOpen: every check
-  and test, at the speeds in [amd-cards.md](../amd-cards.md). "Solve further" in Browse and
-  `solve-cli upi` came later: nobody has reported them from a real card yet.
+  v1.121.0 with PR 562, and the server's tests too) on Windows, and an RX 9070 on
+  Linux with ROCm 7.2 (juanda-097, v1.126.1, and the second of those commands).
+  All that follows is from that RX 9070 XT with an earlier version, in the fork
+  gag0712/GTOpen: every check and test, at the speeds in
+  [amd-cards.md](../amd-cards.md). "Solve further" in Browse and `solve-cli upi`
+  came later: nobody has reported them from a real card yet.
+- On Linux `start.sh` chooses the build and `sdk_folders` in `hip/library.rs`
+  loads the libraries. Both have to look in the same places. ROCm 10 installs to
+  `/opt/rocm/core-10.2` and leaves nothing in `/opt/rocm/lib`, as its users say.
 - `hip::check::passed` makes a card prove itself before its first solve, once for
   every set of kernels; one that computes something else is not used and the CPU
   solves, with the reason. Do not take that out: the other cards are untried. A
