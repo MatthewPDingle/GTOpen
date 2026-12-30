@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.5 - 2026-12-30
+
+- WHY is about two and a half times faster on flops with two players, and the chart in a hand's popup comes up sooner too. The answers are exactly the same as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 599).
+
 ## 1.126.4 - 2026-12-30
 
 - A spot you edit and build again is ready to solve a little sooner: on a big flop, picking up from the earlier answer takes about half as long as before (around 0.15 seconds less). Big flops on a graphics card save about as much. The answers are the same to the last digit.

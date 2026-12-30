@@ -82,14 +82,24 @@
 //! How it is worked out. The plain way is one EV traversal per piece, each
 //! for all of the player's hands (`traverse_reply`): hundreds of walks of the
 //! whole tree on a flop. The same numbers come from walking the tree the
-//! other way round, a few of the PLAYER'S hands at a time against every
-//! opponent hand at once (`traverse_reply_against`). A hand that plays a
-//! fixed best reply takes one action at each of its decisions, so it is
-//! only carried down that one line, and the opponent's strategy at a node
-//! is read once for all the hands carried there. On a wide single-raised
-//! flop that is about a sixtieth of the work (4 threads: 184 s the plain
-//! way, 3 s this way, every number the same to four decimals of a big
-//! blind). `tests/reasons.rs` holds the plain way and checks the two agree.
+//! other way round, the PLAYER'S hands together against every opponent hand
+//! at once. A hand that plays a fixed best reply takes one action at each of
+//! its decisions, so it is only carried down that one line, and the
+//! opponent's strategy at a node is read once for all the hands carried
+//! there. On a wide single-raised flop that is about a sixtieth of the work
+//! (4 threads: 184 s the plain way, 3 s this way, every number the same to
+//! four decimals of a big blind). `tests/reasons.rs` holds the plain way and
+//! checks the two agree.
+//!
+//! `traverse_ends_against` is that walk written plainly. `reasons_walk` does
+//! the same in two passes, in a third to a half of the time: one pass reads a
+//! small part of the tree and writes down the ends of the pots, with the
+//! opponent's reach at each (`Script`); then every hand, each on one thread,
+//! adds up the ends it comes to in plain loops over the opponent's hands,
+//! which the processor does several at a time. Every number is added up from
+//! the same terms in the same order, so it is the same to the last bit:
+//! `tests/reasons_perf.rs` checks that. Keep it so: a gain that is nothing but
+//! rounding goes to a part by its sign, and another order would move it.
 //!
 //! Any two actions can be compared, not only a bet with a check: the louder
 //! one is the action explained (`target`) and the quieter one what it is
@@ -124,17 +134,21 @@
 //! let other requests at the solver between steps and report progress;
 //! `bet_reasons` runs them all.
 
+use std::{collections::VecDeque, ops::Range, sync::OnceLock};
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    best_response::{Ends, ReplyPolicy, ENDS, END_FOLDS, END_LOSES, END_TAKES},
-    cards::{combo_to_string, Card},
+    best_response::{
+        Ends, ReplyPolicy, ENDS, END_FOLDS, END_LOSES, END_SPLITS, END_TAKES, END_WINS,
+    },
+    cards::{combo_to_string, permute_card, Card},
     cfr::Solver,
     evaluator::evaluate7,
-    game::{Dealt, HandInfo},
+    game::{Dealt, HandInfo, Spot},
     query::PathStep,
-    tree::{Action, KIND_ACTION},
+    tree::{Action, Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
 /// Part names, in the order every `parts` array uses.
@@ -285,12 +299,6 @@ fn worth(e: &Ends) -> f64 {
     e.iter().map(|x| x[1]).sum()
 }
 
-/// Most hands of the acting player that go down the tree in one walk. The
-/// opponent's side of a node is worked out once for all of them, so more is
-/// cheaper per hand, up to about this many (measured on a wide flop: 4 hands
-/// a walk take 1.8 times the work of 32, 64 the same as 32).
-const TOGETHER: usize = 32;
-
 /// The caller's label for each opponent hand, and how many labels there are.
 #[derive(Clone, Copy)]
 struct Labels<'a> {
@@ -308,6 +316,19 @@ struct HandRow {
     how: [[f64; HOW]; NP],
     /// Per group, how often it meets the hand with each reply (`KINDS`).
     kinds: Vec<f64>,
+}
+
+impl HandRow {
+    fn empty(ng: usize) -> HandRow {
+        HandRow {
+            base: 0.0,
+            target: 0.0,
+            parts: [0.0; NP],
+            who: vec![0.0; NP * ng],
+            how: [[0.0; HOW]; NP],
+            kinds: vec![0.0; ng * KINDS],
+        }
+    }
 }
 
 /// Everything fixed before the first step: the decision, the two actions
@@ -358,10 +379,10 @@ pub struct ReasonsPlan {
     /// The children of the decision whose line is solved: after those the
     /// acting player plays its best reply.
     reply_roots: Vec<u32>,
-    /// That best reply, written down by the first `reasons_step` (it costs
-    /// two walks of the tree, and a plan made only to see which actions are
-    /// compared, or to look an answer up, never needs it).
-    policy: std::sync::OnceLock<ReplyPolicy>,
+    /// That best reply and what else the walks read, worked out by the first
+    /// `reasons_step` (it costs two walks of the tree, and a plan made only to
+    /// see which actions are compared, or to look an answer up, never needs it).
+    ready: OnceLock<Ready>,
     /// Opponent hand indexes, one list per piece.
     orbits: Vec<Vec<u32>>,
     valid: Vec<f64>,
@@ -398,7 +419,7 @@ impl ReasonsPlan {
         if self.target_solved {
             self.reply_roots.push(self.target_child);
         }
-        self.policy = std::sync::OnceLock::new();
+        self.ready = OnceLock::new();
     }
 
     /// What the opponent's replies to the explained action are, in order:
@@ -429,11 +450,28 @@ impl ReasonsPlan {
         self.orbits.len()
     }
 
+    /// How long a row of the opponent's hands is, filled up (`ABREAST`).
+    fn width(&self) -> usize {
+        self.reach_o.len().next_multiple_of(ABREAST)
+    }
+
+    /// How many numbers a hand's sums are: per line, `2 * ENDS` rows.
+    fn sums(&self) -> usize {
+        (1 + self.reply_children.len()) * 2 * ENDS * self.width()
+    }
+
+    /// Whether hand `i` (as the solved branch names it) can be held here
+    /// against anything the opponent has. Without that there is no split.
+    fn meets_any(&self, i: usize) -> bool {
+        self.strong[0][i] > 0 && self.valid[i] > 1e-9
+    }
+
     /// A good number of hands to give `reasons_step` at a time when other
-    /// work waits for the solver in between: enough for every thread to
-    /// carry two full walks.
+    /// work waits for the solver in between: a step reads the tree once, however
+    /// many hands it has (measured on a wide flop: twice as many a step saved
+    /// 1 to 4 %).
     pub fn turn(&self) -> usize {
-        2 * TOGETHER * rayon::current_num_threads().max(1)
+        64 * rayon::current_num_threads().max(1)
     }
 }
 
@@ -984,7 +1022,7 @@ impl Solver {
             target_solved,
             closes,
             reply_roots: roots,
-            policy: std::sync::OnceLock::new(),
+            ready: OnceLock::new(),
             orbits,
             actions: self
                 .action_views(walk.node_idx)
@@ -1006,6 +1044,21 @@ impl Solver {
     /// per opponent hand, in the order of the opponent's hand list).
     pub fn reasons_acc(&self, plan: &ReasonsPlan, groups: &[u16]) -> Result<ReasonsAcc, String> {
         let nh = self.spot.hands[plan.player].len();
+        let ng = self.count_groups(plan, groups)?;
+        Ok(ReasonsAcc {
+            ng,
+            parts: vec![0.0; nh * NP],
+            who: vec![0.0; nh * NP * ng],
+            how: vec![[0.0; HOW]; nh * NP],
+            kinds: vec![0.0; nh * ng * KINDS],
+            cfv_base: vec![0.0; nh],
+            cfv_target: vec![0.0; nh],
+        })
+    }
+
+    /// How many kinds of hand the caller's `groups` tell apart, and one more:
+    /// the hands level with the hand.
+    fn count_groups(&self, plan: &ReasonsPlan, groups: &[u16]) -> Result<usize, String> {
         let nh_o = self.spot.hands[1 - plan.player].len();
         if groups.len() != nh_o {
             return Err(format!(
@@ -1017,17 +1070,7 @@ impl Solver {
         if ng > SAME_HAND as usize {
             return Err(format!("too many opponent groups ({SAME_HAND} at most)"));
         }
-        // one more than the caller's: the hands level with the hand
-        let ng = ng + 1;
-        Ok(ReasonsAcc {
-            ng,
-            parts: vec![0.0; nh * NP],
-            who: vec![0.0; nh * NP * ng],
-            how: vec![[0.0; HOW]; nh * NP],
-            kinds: vec![0.0; nh * ng * KINDS],
-            cfv_base: vec![0.0; nh],
-            cfv_target: vec![0.0; nh],
-        })
+        Ok(ng + 1)
     }
 
     /// Map caller's opponent `groups` (in browsed-branch hand order) onto the
@@ -1047,9 +1090,9 @@ impl Solver {
     /// Work through the acting player's hands `range` (indexes below
     /// `plan.len()`), in parallel, and write their sums to `acc`.
     ///
-    /// One hand at a time against every piece of the opponent's range at
-    /// once (`traverse_reply_against`), not one piece at a time against
-    /// every hand: the same sums, in a small part of the work.
+    /// All of them against every piece of the opponent's range at once
+    /// (`reasons_walk`), not one piece at a time against every hand: the same
+    /// sums, in a small part of the work.
     pub fn reasons_step(
         &self,
         plan: &ReasonsPlan,
@@ -1059,28 +1102,21 @@ impl Solver {
     ) {
         let ng = acc.ng;
         let canon_groups = self.permute_groups(plan, groups);
-        // before the walks share it out
-        self.reply_policy(plan);
-        let all: Vec<u32> = range.clone().map(|i| i as u32).collect();
-        // A walk is one thread's work: at least two per thread, so the
-        // threads stay busy when some hands take longer than others.
-        let walks = 2 * rayon::current_num_threads().max(1);
-        let together = all.len().div_ceil(walks).clamp(TOGETHER / 4, TOGETHER);
-        let rows: Vec<HandRow> = all
-            .par_chunks(together)
-            .flat_map_iter(|hands| {
-                self.reasons_hands(
-                    plan,
-                    hands,
-                    Labels {
-                        groups: &canon_groups,
-                        ng,
-                    },
-                    None,
-                )
-            })
+        let labels = Labels {
+            groups: &canon_groups,
+            ng,
+        };
+        let live: Vec<u32> = range
+            .filter(|&i| plan.meets_any(i))
+            .map(|i| i as u32)
             .collect();
-        for (i, row) in range.zip(rows) {
+        let together = (SUMS / plan.sums()).max(1);
+        let rows = live.chunks(together).flat_map(|hands| {
+            self.reasons_walk(plan, hands, |i, ends| {
+                self.reasons_hand(plan, i, ends, labels, None)
+            })
+        });
+        for (i, row) in live.iter().map(|&i| i as usize).zip(rows) {
             acc.cfv_base[i] = row.base;
             acc.cfv_target[i] = row.target;
             acc.parts[i * NP..(i + 1) * NP].copy_from_slice(&row.parts);
@@ -1090,59 +1126,49 @@ impl Solver {
         }
     }
 
-    /// The acting player's best reply after each action whose line is
-    /// solved, worked out against the opponent's whole range when first asked for.
-    fn reply_policy<'a>(&self, plan: &'a ReasonsPlan) -> &'a ReplyPolicy {
-        plan.policy.get_or_init(|| {
-            let reaches: Vec<&[f32]> = plan.reply_roots.iter().map(|_| &plan.reach_o[..]).collect();
-            self.best_reply_policy(&plan.reply_roots, plan.player, &reaches, plan.dealt)
-        })
-    }
-
-    /// A few hands of the acting player in one walk: their sums over all pieces.
-    /// `detail`: where the sums come from, holding by holding (`Against`),
-    /// for a caller that walks ONE hand.
-    fn reasons_hands(
+    /// Walk `hands` of the acting player down the lines after both actions, and
+    /// `done` with each: the hand, and its sums, per line `2 * ENDS` rows of the
+    /// opponent's hands (`Ends`: per ending how often, then what it adds).
+    ///
+    /// Reading the tree (the opponent's strategy, the reach it leaves) costs the
+    /// same for one hand as for all, so it is done once, for all of them, and
+    /// written down (`Script`); then every hand adds up the ends it comes to.
+    /// Each number is added up from the same terms in the same order as by
+    /// `traverse_ends_against`: it is the same to the last bit.
+    fn reasons_walk<R: Send>(
         &self,
         plan: &ReasonsPlan,
         hands: &[u32],
-        labels: Labels,
-        mut detail: Option<&mut Vec<Against>>,
-    ) -> Vec<HandRow> {
-        let spot = &*self.spot;
-        let p = plan.player;
-        let nh_o = spot.hands[1 - p].len();
-        let nr = plan.reply_children.len();
-        let policy = self.reply_policy(plan);
-        let base = self.traverse_ends_against(
-            plan.base_child,
-            p,
-            hands,
-            &plan.reach_o,
-            plan.dealt,
-            policy,
-        );
-        let mut rk = vec![0f32; nh_o];
-        let replies: Vec<Vec<Ends>> = (0..nr)
-            .map(|k| {
-                let sigma = &plan.sigma_o[k * nh_o..(k + 1) * nh_o];
-                for ((x, &r), &sig) in rk.iter_mut().zip(&plan.reach_o).zip(sigma) {
-                    *x = r * sig;
-                }
-                let child = plan.reply_children[k];
-                self.traverse_ends_against(child, p, hands, &rk, plan.dealt, policy)
-            })
-            .collect();
-        hands
-            .iter()
-            .enumerate()
-            .map(|(n, &i)| {
-                let row = n * nh_o..(n + 1) * nh_o;
-                let after: Vec<&[Ends]> = replies.iter().map(|v| &v[row.clone()]).collect();
-                let detail = detail.as_deref_mut();
-                self.reasons_hand(plan, i as usize, &base[row], &after, labels, detail)
-            })
-            .collect()
+        done: impl Fn(usize, &[f64]) -> R + Sync,
+    ) -> Vec<R> {
+        let ready = plan.ready.get_or_init(|| Ready::new(self, plan));
+        let mut reader = Reader::new(self, plan, ready, hands);
+        let add = |scripts: &[Script], n: usize, sums: &mut Vec<f64>| {
+            if sums.is_empty() {
+                *sums = vec![0.0; plan.sums()];
+            }
+            for script in scripts {
+                script.add(self, plan.player, ready, n, sums);
+            }
+        };
+        let mut sums: Vec<Vec<f64>> = vec![Vec::new(); hands.len()];
+        let mut now = reader.read().unwrap_or_default();
+        // while the hands add up one window, the next is read
+        let mut next = reader.read();
+        while let Some(scripts) = next {
+            let sums = sums.par_iter_mut().enumerate();
+            let add = || sums.for_each(|(n, sums)| add(&now, n, sums));
+            next = rayon::join(add, || reader.read()).1;
+            reader.spare.extend(now.into_iter().map(Script::emptied));
+            now = scripts;
+        }
+        // what is left for each hand: the last window, and `done`
+        let numbers = plan.sums() + now.iter().map(|s| s.reach.len()).sum::<usize>();
+        let left = sums.into_iter().enumerate().collect();
+        each(left, LITTLE / numbers, |(n, mut sums)| {
+            add(&now, n, &mut sums);
+            done(hands[n] as usize, &sums)
+        })
     }
 
     /// One hand's whole split in one go, with where it comes from holding by
@@ -1157,19 +1183,26 @@ impl Solver {
         hand: usize,
         groups: &[u16],
     ) -> Result<(ReasonsHand, Vec<Against>), String> {
-        let acc = self.reasons_acc(plan, groups)?;
+        let ng = self.count_groups(plan, groups)?;
         if hand >= plan.len() {
             return Err(format!("no hand {hand}: the range has {}", plan.len()));
         }
-        let ng = acc.ng;
         let canon_hand = self.spot.hand_perm[plan.player][plan.perm][hand] as usize;
         let canon_groups = self.permute_groups(plan, groups);
-        let mut against = Vec::new();
         let labels = Labels {
             groups: &canon_groups,
             ng,
         };
-        let rows = self.reasons_hands(plan, &[canon_hand as u32], labels, Some(&mut against));
+        let (row, mut against) = if plan.meets_any(canon_hand) {
+            let one = self.reasons_walk(plan, &[canon_hand as u32], |i, ends| {
+                let mut against = Vec::new();
+                let row = self.reasons_hand(plan, i, ends, labels, Some(&mut against));
+                (row, against)
+            });
+            one.into_iter().next().expect("the hand was walked")
+        } else {
+            (HandRow::empty(ng), Vec::new())
+        };
         if plan.perm != 0 {
             let inv_o = &self.spot.hand_perm[1 - plan.player][plan.inv_perm];
             for a in &mut against {
@@ -1177,8 +1210,7 @@ impl Solver {
                 a.piece = inv_o[a.piece as usize] as u32;
             }
         }
-        let row = &rows[0];
-        Ok((self.hand_view(plan, hand, canon_hand, row, ng), against))
+        Ok((self.hand_view(plan, hand, canon_hand, &row, ng), against))
     }
 
     /// One hand's sums over the pieces, from what it earns against each
@@ -1188,27 +1220,19 @@ impl Solver {
         &self,
         plan: &ReasonsPlan,
         i: usize,
-        base: &[Ends],
-        after: &[&[Ends]],
+        ends: &[f64],
         labels: Labels,
         mut detail: Option<&mut Vec<Against>>,
     ) -> HandRow {
         let Labels { groups, ng } = labels;
-        let mut row = HandRow {
-            base: 0.0,
-            target: 0.0,
-            parts: [0.0; NP],
-            who: vec![0.0; NP * ng],
-            how: [[0.0; HOW]; NP],
-            kinds: vec![0.0; ng * KINDS],
-        };
+        let mut row = HandRow::empty(ng);
         let all = plan.valid[i];
-        if plan.strong[0][i] == 0 || all <= 1e-9 {
-            return row;
-        }
         let spot = &*self.spot;
         let p = plan.player;
         let nh_o = spot.hands[1 - p].len();
+        let width = plan.width();
+        let (base, after) = ends.split_at(2 * ENDS * width);
+        let after = after.chunks_exact(2 * ENDS * width);
         let nr = after.len();
         let mask = spot.hands[p][i].mask;
         // run-outs won and tied, only for a caller that wants the holdings
@@ -1251,12 +1275,13 @@ impl Solver {
             let given_up = plan.given_up
                 + (spot.prize.as_ref()).map_or(0.0, |z| z.pair(p, i, live as usize, 1 - p));
             // summed over the twins, and counted from folding here and now
-            let ends = |v: &[Ends]| -> Ends {
+            let ends = |v: &[f64]| -> Ends {
                 let mut out = [[0f64; 2]; ENDS];
                 for &j in members {
-                    for (o, e) in out.iter_mut().zip(&v[j as usize]) {
-                        o[0] += e[0];
-                        o[1] += e[1] - given_up * e[0];
+                    for (o, e) in out.iter_mut().zip(v.chunks_exact(2 * width)) {
+                        let (often, worth) = (e[j as usize], e[width + j as usize]);
+                        o[0] += often;
+                        o[1] += worth - given_up * often;
                     }
                 }
                 out
@@ -1265,9 +1290,8 @@ impl Solver {
             let base = ends(base);
             row.base += worth(&base) + given_up * often(&base);
             let first = detail.as_ref().map(|d| d.len());
-            let mut afters = Vec::new();
-            let mut gains = Vec::with_capacity(nr);
-            for (k, after) in after.iter().enumerate() {
+            let (mut gains, mut afters) = (Vec::new(), Vec::new());
+            for (k, after) in after.clone().enumerate() {
                 let end = ends(after);
                 row.target += worth(&end) + given_up * often(&end);
                 let sigma = plan.sigma_o[k * nh_o + j0] as f64;
@@ -1294,8 +1318,8 @@ impl Solver {
                     *u += x;
                     g += x;
                 }
-                gains.push(g);
                 if first.is_some() {
+                    gains.push(g);
                     afters.push(end.map(|x| x.map(|x| x / all)));
                 }
             }
@@ -1475,6 +1499,9 @@ impl Solver {
         let nh = spot.hands[p].len();
         let tbl_p = &spot.hand_perm[p][plan.perm];
         let hands = (0..nh)
+            .into_par_iter()
+            // for fewer hands it takes longer to wake another thread
+            .with_min_len(64)
             .map(|browsed| {
                 let i = tbl_p[browsed] as usize;
                 let mut parts = [0f64; NP];
@@ -1642,6 +1669,700 @@ impl Solver {
     /// Tree node of a plan's decision (for callers that key a cache on it).
     pub fn reasons_node(&self, plan: &ReasonsPlan) -> u32 {
         plan.node_idx
+    }
+}
+
+/// Rows of the opponent's hands are filled up to a multiple of this with hands
+/// of no reach, so the loops over them have no odd ones left over: the
+/// processor takes 4 to 16 hands in one go.
+const ABREAST: usize = 16;
+
+/// Most numbers in the sums of the hands that go down the tree together
+/// (128 MB). Only very wide ranges have more and go in turns.
+const SUMS: usize = 16 << 20;
+
+/// About how many numbers a thread goes through while another one wakes up.
+const LITTLE: usize = 8_000;
+
+/// `f` of every item, by all the threads, `few` items at least to each. Where
+/// that leaves nothing to share out, the thread that asks wakes no other.
+fn each<T: Send, R: Send>(items: Vec<T>, few: usize, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let items = items.into_par_iter().with_min_len(few);
+    items.map(&f).collect()
+}
+
+/// `row` with zeros up to `width`.
+fn filled<T: Copy + Default>(row: &[T], width: usize) -> Vec<T> {
+    let mut out = row.to_vec();
+    out.resize(width, T::default());
+    out
+}
+
+/// Nothing of the opponent's range is left: every value is then 0.
+fn nobody(reach: &[f32]) -> bool {
+    reach.iter().all(|&r| r <= 0.0)
+}
+
+/// `card` is out: 0 for the hands that hold it.
+fn without(row: &mut [f32], hands: &[HandInfo], card: Card) {
+    for (x, h) in row.iter_mut().zip(hands) {
+        if h.mask & (1 << card) != 0 {
+            *x = 0.0;
+        }
+    }
+}
+
+/// What all the walks of a plan read, worked out once.
+struct Ready {
+    /// `ReasonsPlan::width`.
+    width: usize,
+    /// The acting player's best reply where the lines are solved: the action
+    /// each of its hands takes, per decision (`None`: average play).
+    replies: ReplyPolicy,
+    /// Per hand of the acting player, which of the opponent's hands can be out
+    /// there with it (all bits set, or none), filled in when first asked for.
+    beside: Vec<OnceLock<Box<[u32]>>>,
+    /// What the seven-deuce prize brings the acting player per hand of the
+    /// opponent's that wins the pot. Empty without a prize.
+    prize: Vec<f64>,
+    /// Who beats whom on each complete board, filled in as the walks get there.
+    boards: Vec<OnceLock<Box<Showdown>>>,
+}
+
+/// Who beats whom on a complete board.
+struct Showdown {
+    /// How strong the opponent's hands are (0: the hand holds a board card).
+    theirs: Vec<i32>,
+    /// Per hand of the acting player how strong it is, and from where to where
+    /// in `by_strength` the hands exactly as strong are. (0: the hand holds a
+    /// board card.)
+    mine: Vec<(i32, u16, u16)>,
+    /// The opponent's hands, from the weakest to the strongest.
+    by_strength: Vec<u16>,
+}
+
+impl Showdown {
+    /// `key`: the board (`RiverTable::key`).
+    fn new(spot: &Spot, p: usize, key: usize, width: usize) -> Showdown {
+        let eval = spot.river.entries[key].as_deref();
+        let sorted = &eval.expect("river eval missing").sorted;
+        let sorted_o = &sorted[1 - p];
+        let mut theirs = vec![0; width];
+        for &(s, j) in sorted_o {
+            theirs[j as usize] = s as i32;
+        }
+        let mut mine = vec![(0, 0, 0); spot.hands[p].len()];
+        let (mut from, mut to) = (0, 0);
+        for &(s, i) in &sorted[p] {
+            from += sorted_o[from..].iter().take_while(|t| t.0 < s).count();
+            to = to.max(from);
+            to += sorted_o[to..].iter().take_while(|t| t.0 == s).count();
+            mine[i as usize] = (s as i32, from as u16, to as u16);
+        }
+        Showdown {
+            theirs,
+            mine,
+            by_strength: sorted_o.iter().map(|&(_, j)| j).collect(),
+        }
+    }
+}
+
+impl Ready {
+    fn new(solver: &Solver, plan: &ReasonsPlan) -> Ready {
+        let spot = &*solver.spot;
+        let (p, o) = (plan.player, 1 - plan.player);
+        let nh_o = spot.hands[o].len();
+        let width = plan.width();
+        let reaches = vec![&plan.reach_o[..]; plan.reply_roots.len()];
+        let replies = solver.best_reply_policy(&plan.reply_roots, p, &reaches, plan.dealt);
+        let prize = |z: &crate::seven_deuce::HandPrize| -> Vec<f64> {
+            let each: Vec<f64> = (0..nh_o).map(|j| z.pair(p, 0, j, o)).collect();
+            filled(&each, width)
+        };
+        Ready {
+            width,
+            replies,
+            beside: spot.hands[p].iter().map(|_| OnceLock::new()).collect(),
+            prize: spot.prize.as_ref().map(prize).unwrap_or_default(),
+            boards: (0..spot.river.entries.len())
+                .map(|_| OnceLock::new())
+                .collect(),
+        }
+    }
+}
+
+impl Ready {
+    /// The row of `beside` for hand `i`.
+    #[inline]
+    fn beside(&self, spot: &Spot, p: usize, i: usize) -> &[u32] {
+        self.beside[i].get_or_init(|| {
+            let mask = spot.hands[p][i].mask;
+            let mut row = vec![u32::MAX; self.width];
+            for (row, h) in row.iter_mut().zip(&spot.hands[1 - p]) {
+                if h.mask & mask != 0 {
+                    *row = 0;
+                }
+            }
+            row.into_boxed_slice()
+        })
+    }
+}
+
+/// A card that can come at a card node, and whose branch it shares: its own,
+/// or that of the lowest card the suit swaps make of it, where every hand goes
+/// by the name `swap` (an index into `Spot::suit_perms`) gives it.
+struct Coming {
+    card: Card,
+    stands_in: Card,
+    swap: usize,
+}
+
+/// The cards that can come at `node`, exactly as `Solver::chance_node` groups
+/// them.
+fn coming(solver: &Solver, node: &Node, dealt: &Dealt) -> Vec<Coming> {
+    let spot = &*solver.spot;
+    let swaps = if solver.use_isomorphism && spot.suit_perms.len() > 1 {
+        spot.perms_fixing(dealt)
+    } else {
+        Vec::new()
+    };
+    let children = &spot.tree.children[node.children_start as usize..][..52];
+    (0..52u8)
+        .filter(|&c| children[c as usize] != SENTINEL && !dealt.contains(c))
+        .map(|card| {
+            let (mut stands_in, mut swap) = (card, 0);
+            for &k in &swaps {
+                let twin = permute_card(card, &spot.suit_perms[k]);
+                if twin < stands_in {
+                    (stands_in, swap) = (twin, k);
+                }
+            }
+            Coming {
+                card,
+                stands_in,
+                swap,
+            }
+        })
+        .collect()
+}
+
+/// `sigma`, how often each hand of the opponent's takes an action, becomes the
+/// reach below it: what is left there of `reach`.
+fn arrive(sigma: &mut [f32], reach: &[f32]) {
+    for (s, r) in sigma.iter_mut().zip(reach) {
+        *s *= r;
+    }
+}
+
+/// A hand of the acting player on its way down the tree.
+#[derive(Clone, Copy)]
+struct Carried {
+    /// Which of the hands walked it is.
+    row: u16,
+    /// The hand's index here: under a suit twin's branch it goes by the name
+    /// the swap gives it.
+    hand: u16,
+    /// How much of the hand comes this way (chance and mixed play so far).
+    x: f32,
+}
+
+/// A part of the tree still to be read, with everything that comes to it.
+struct Stretch {
+    /// The line it is of: the base action's (0) or that of a reply to the
+    /// explained one (from 1).
+    line: u32,
+    node: u32,
+    dealt: Dealt,
+    hands: Vec<Carried>,
+    /// The opponent's reach.
+    reach: Vec<f32>,
+    /// About how many tree nodes it has.
+    nodes: usize,
+}
+
+/// Ends of the pots in a part of the tree, in the order the walk came to them.
+#[derive(Default)]
+struct Script {
+    ends: Vec<End>,
+    /// The opponent's reach at each end, a row per end.
+    reach: Vec<f32>,
+    /// Per hand walked (`Carried::row`) the ends it comes to.
+    comes: Vec<Vec<Comes>>,
+}
+
+/// One end of a pot, and what the hand gets there.
+struct End {
+    /// The line it is in (`Stretch::line`).
+    line: u32,
+    way: Way,
+    /// The board the hands are shown on (`RiverTable::key`).
+    board: usize,
+    /// If it wins (takes the pot), loses (folds), ties.
+    pays: [f32; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Takes,
+    Folds,
+    Shown,
+}
+
+/// A hand comes to an end of a pot.
+struct Comes {
+    /// The end's place in `Script::ends`.
+    at: u32,
+    /// The hand's name there, and how much of it (`Carried`).
+    hand: u16,
+    x: f32,
+}
+
+/// Hands of the acting player on their way down the tree, against every hand of
+/// the opponent's at once: the walk that reads the tree (`Solver::reasons_walk`).
+struct Walk<'a> {
+    solver: &'a Solver,
+    p: usize,
+    ready: &'a Ready,
+    line: u32,
+    /// The hands on their way, node by node: those at the node in hand last.
+    hands: Vec<Carried>,
+    /// The opponent's reach on the way, likewise.
+    reach: Vec<f32>,
+    script: Script,
+    /// Go no further than the next card to come and list what is below.
+    cut: Option<Vec<Stretch>>,
+}
+
+impl<'a> Walk<'a> {
+    fn new(solver: &'a Solver, plan: &ReasonsPlan, ready: &'a Ready) -> Walk<'a> {
+        Walk {
+            solver,
+            p: plan.player,
+            ready,
+            line: 0,
+            hands: Vec::new(),
+            reach: Vec::new(),
+            script: Script::default(),
+            cut: None,
+        }
+    }
+
+    /// Read a part of the tree to the end.
+    fn take(&mut self, s: &Stretch) {
+        self.line = s.line;
+        self.hands.clone_from(&s.hands);
+        self.reach.clone_from(&s.reach);
+        self.down(s.node, 0..s.hands.len(), 0, s.dealt);
+    }
+
+    /// Read a part of the tree down to the next card to come: what is below.
+    fn split(mut self, s: &Stretch) -> Vec<Stretch> {
+        self.cut = Some(Vec::new());
+        self.take(s);
+        self.cut.unwrap_or_default()
+    }
+
+    /// Carry the hands `w` (of `self.hands`) through `node_idx`, where the
+    /// opponent's reach starts at `r` (of `self.reach`).
+    fn down(&mut self, node_idx: u32, w: Range<usize>, r: usize, dealt: Dealt) {
+        let (solver, p, ready, width) = (self.solver, self.p, self.ready, self.ready.width);
+        if w.is_empty() || nobody(&self.reach[r..r + width]) {
+            return;
+        }
+        let spot = &*solver.spot;
+        let node = &spot.tree.nodes[node_idx as usize];
+        let child = |a: usize| spot.tree.children[node.children_start as usize + a];
+        match node.kind {
+            KIND_TERM_FOLD | KIND_TERM_SHOWDOWN if self.cut.is_some() => {
+                self.put_off(node_idx, w, r, dealt, 1);
+            }
+            KIND_TERM_FOLD => {
+                let folds = node.player as usize == p;
+                let way = if folds { Way::Folds } else { Way::Takes };
+                let pays = [spot.fold_payoff(node_idx, node, p); 3];
+                self.write(way, 0, pays, w, r);
+            }
+            KIND_TERM_SHOWDOWN => {
+                let (win, lose, tie) = spot.showdown_payoffs(node_idx, node, p);
+                let key = spot.river.key(&dealt);
+                self.write(Way::Shown, key, [win, lose, tie], w, r);
+            }
+            KIND_CHANCE => {
+                let inv = 1.0 / (46 - node.street as i32) as f32;
+                let mut cards = coming(solver, node, &dealt);
+                // every card's part of the tree is as large, one after the other
+                let nodes = match (cards.first(), cards.last()) {
+                    (Some(a), Some(b)) if a.card < b.card => {
+                        let [from, to] = [a, b].map(|c| child(c.card as usize) as usize);
+                        (to.saturating_sub(from) / (cards.len() - 1)).max(1)
+                    }
+                    _ => 1,
+                };
+                cards.sort_by_key(|c| c.stands_in);
+                let (top, next) = (self.hands.len(), self.reach.len());
+                // A card and its suit twins: a hand goes down the one branch
+                // for each of them, under the name the swap gives it.
+                for twins in cards.chunk_by(|a, b| a.stands_in == b.stands_in) {
+                    for c in twins {
+                        let names = &spot.hand_perm[p][c.swap];
+                        for k in w.clone() {
+                            let mut e = self.hands[k];
+                            if spot.hands[p][e.hand as usize].mask & (1 << c.card) != 0 {
+                                continue;
+                            }
+                            e.x *= inv;
+                            if c.card != c.stands_in {
+                                e.hand = names[e.hand as usize];
+                            }
+                            self.hands.push(e);
+                        }
+                    }
+                    if twins.len() > 1 {
+                        self.join_names(top);
+                    }
+                    let card = twins[0].stands_in;
+                    self.reach.extend_from_within(r..r + width);
+                    without(&mut self.reach[next..], &spot.hands[1 - p], card);
+                    let (below, w) = (child(card as usize), top..self.hands.len());
+                    if self.cut.is_some() {
+                        self.put_off(below, w, next, dealt.push(card), nodes);
+                    } else {
+                        self.down(below, w, next, dealt.push(card));
+                    }
+                    self.hands.truncate(top);
+                    self.reach.truncate(next);
+                }
+            }
+            KIND_ACTION => {
+                let na = node.num_children as usize;
+                if na == 1 && solver.lock_view(node_idx, false).is_none() {
+                    return self.down(child(0), w, r, dealt);
+                }
+                if node.player as usize != p {
+                    let next = self.reach.len();
+                    self.reach.resize(next + na * width, 0.0);
+                    let (above, below) = self.reach.split_at_mut(next);
+                    solver.average_strategy_into(node_idx, node, below);
+                    for below in below.chunks_exact_mut(width) {
+                        arrive(below, &above[r..r + width]);
+                    }
+                    for a in 0..na {
+                        self.down(child(a), w.clone(), next + a * width, dealt);
+                    }
+                    self.reach.truncate(next);
+                    return;
+                }
+                let top = self.hands.len();
+                if let Some(picks) = ready.replies.at(node_idx) {
+                    // each hand goes down its one written-down action
+                    for a in 0..na {
+                        for k in w.clone() {
+                            let e = self.hands[k];
+                            if picks[e.hand as usize] as usize == a {
+                                self.hands.push(e);
+                            }
+                        }
+                        self.down(child(a), top..self.hands.len(), r, dealt);
+                        self.hands.truncate(top);
+                    }
+                    return;
+                }
+                let nh = spot.hands[p].len();
+                let mut sigma = vec![0f32; na * nh];
+                solver.average_strategy_into(node_idx, node, &mut sigma);
+                for (a, sigma) in sigma.chunks_exact(nh).enumerate() {
+                    for k in w.clone() {
+                        let e = self.hands[k];
+                        let x = e.x * sigma[e.hand as usize];
+                        if x != 0.0 {
+                            self.hands.push(Carried { x, ..e });
+                        }
+                    }
+                    self.down(child(a), top..self.hands.len(), r, dealt);
+                    self.hands.truncate(top);
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Twins of a hand that came to the same name go down as one: join them
+    /// among the hands from `top` on.
+    fn join_names(&mut self, top: usize) {
+        self.hands[top..].sort_unstable_by_key(|e| (e.row, e.hand));
+        let mut kept = top;
+        for k in top + 1..self.hands.len() {
+            let e = self.hands[k];
+            let last = &mut self.hands[kept];
+            if (last.row, last.hand) == (e.row, e.hand) {
+                last.x += e.x;
+            } else {
+                kept += 1;
+                self.hands[kept] = e;
+            }
+        }
+        self.hands.truncate(kept + 1);
+    }
+
+    /// List the tree from `node` on as a part to be read later.
+    fn put_off(&mut self, node: u32, w: Range<usize>, r: usize, dealt: Dealt, nodes: usize) {
+        let reach = &self.reach[r..r + self.ready.width];
+        if let (Some(cut), false) = (&mut self.cut, w.is_empty() || nobody(reach)) {
+            cut.push(Stretch {
+                line: self.line,
+                node,
+                dealt,
+                hands: self.hands[w].to_vec(),
+                reach: reach.to_vec(),
+                nodes,
+            });
+        }
+    }
+
+    /// Write down that the hands `w` come to an end of the pot.
+    fn write(&mut self, way: Way, board: usize, pays: [f32; 3], w: Range<usize>, r: usize) {
+        let script = &mut self.script;
+        let at = script.ends.len() as u32;
+        script.ends.push(End {
+            line: self.line,
+            way,
+            board,
+            pays,
+        });
+        let reach = &self.reach[r..r + self.ready.width];
+        script.reach.extend_from_slice(reach);
+        for &Carried { row, hand, x } in &self.hands[w] {
+            if script.comes.len() <= row as usize {
+                script.comes.resize_with(row as usize + 1, Vec::new);
+            }
+            script.comes[row as usize].push(Comes { at, hand, x });
+        }
+    }
+}
+
+/// About how much is read before the hands add up what was written down, in
+/// tree nodes times hands of the opponent's: little enough for it to stay
+/// close to the processor.
+const WINDOW: usize = 400_000;
+
+/// Reads the tree behind both actions, a window (`WINDOW`) at a time.
+struct Reader<'a> {
+    solver: &'a Solver,
+    plan: &'a ReasonsPlan,
+    ready: &'a Ready,
+    hands: usize,
+    /// What is still to be read, in order: first the parts in `next`.
+    parts: std::vec::IntoIter<Stretch>,
+    next: VecDeque<Stretch>,
+    /// Scripts that are done with, for the room they have.
+    spare: Vec<Script>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(
+        solver: &'a Solver,
+        plan: &'a ReasonsPlan,
+        ready: &'a Ready,
+        hands: &[u32],
+    ) -> Reader<'a> {
+        let hand_count = hands.len();
+        let hands: Vec<Carried> = (0..)
+            .zip(hands)
+            .map(|(row, &hand)| Carried {
+                row,
+                hand: hand as u16,
+                x: 1.0,
+            })
+            .collect();
+        let line = |line: usize, node: u32| Stretch {
+            line: line as u32,
+            node,
+            dealt: plan.dealt,
+            hands: hands.clone(),
+            reach: filled(&plan.reach_o, ready.width),
+            nodes: 1,
+        };
+        let mut lines = vec![line(0, plan.base_child)];
+        let sigma = plan.sigma_o.chunks_exact(plan.reach_o.len());
+        for (k, (&node, sigma)) in plan.reply_children.iter().zip(sigma).enumerate() {
+            let mut line = line(k + 1, node);
+            arrive(&mut line.reach, sigma);
+            lines.push(line);
+        }
+        if !plan.river {
+            let cut = |s| Walk::new(solver, plan, ready).split(s);
+            lines = lines.iter().flat_map(cut).collect();
+        }
+        Reader {
+            solver,
+            plan,
+            ready,
+            hands: hand_count,
+            parts: lines.into_iter(),
+            next: VecDeque::new(),
+            spare: Vec::new(),
+        }
+    }
+
+    /// Read on by a window. `None`: that was all.
+    fn read(&mut self) -> Option<Vec<Script>> {
+        let new = || Walk::new(self.solver, self.plan, self.ready);
+        let window = WINDOW / self.ready.width.max(self.hands).max(1);
+        let mut nodes: usize = self.next.iter().map(|s| s.nodes).sum();
+        while nodes < window {
+            let Some(s) = self.parts.next() else {
+                break;
+            };
+            // on a flop the parts are turn cards: cut on to the river cards,
+            // so that there are many small ones for all the threads to read
+            let last_card = self.solver.spot.board.len() + s.dealt.len as usize == 5;
+            let parts = if last_card { vec![s] } else { new().split(&s) };
+            nodes += parts.iter().map(|s| s.nodes).sum::<usize>();
+            self.next.extend(parts);
+        }
+        nodes = 0;
+        let fit = self.next.iter().take_while(|s| {
+            nodes += s.nodes;
+            nodes <= window
+        });
+        let fit = fit.count().max(1).min(self.next.len());
+        if fit == 0 {
+            return None;
+        }
+        let parts: Vec<Stretch> = self.next.drain(..fit).collect();
+        // a river is read by one thread: nothing to share out there
+        let threads = if self.plan.river {
+            1
+        } else {
+            rayon::current_num_threads().max(1)
+        };
+        let share: Vec<(&[Stretch], Script)> = parts
+            .chunks(fit.div_ceil(threads))
+            .map(|parts| (parts, self.spare.pop().unwrap_or_default()))
+            .collect();
+        Some(each(share, 1, |(parts, script)| {
+            let mut walk = Walk { script, ..new() };
+            parts.iter().for_each(|s| walk.take(s));
+            walk.script
+        }))
+    }
+}
+
+impl Script {
+    /// Nothing written down, with the room it had.
+    fn emptied(mut self) -> Script {
+        self.ends.clear();
+        self.reach.clear();
+        self.comes.iter_mut().for_each(Vec::clear);
+        self
+    }
+
+    /// Add what is written down for the `n`-th hand to its sums.
+    fn add(&self, solver: &Solver, p: usize, ready: &Ready, n: usize, sums: &mut [f64]) {
+        let (spot, width) = (&*solver.spot, ready.width);
+        // the seven-deuce prize goes with the two hands: what the hand wins of
+        // it is the same against all others, what it pays goes by the other's
+        let won = |i: usize| (spot.prize.as_ref()).map_or(0.0, |z| z.pair(p, i, 0, p));
+        for &Comes { at, hand, x } in self.comes.get(n).into_iter().flatten() {
+            let end = &self.ends[at as usize];
+            let reach = &self.reach[at as usize * width..][..width];
+            let ends = &mut sums[end.line as usize * 2 * ENDS * width..][..2 * ENDS * width];
+            let (x, i) = (x as f64, hand as usize);
+            let beside = &ready.beside(spot, p, i)[..width];
+            let [win, lose, tie] = end.pays.map(|pay| x * pay as f64);
+            if end.way == Way::Takes {
+                let ends = &mut ends[2 * END_TAKES * width..];
+                add_end::<false>(ends, reach, beside, x, win + x * won(i), &[]);
+                continue;
+            }
+            if end.way == Way::Folds {
+                let ends = &mut ends[2 * END_FOLDS * width..];
+                if ready.prize.is_empty() {
+                    add_end::<false>(ends, reach, beside, x, lose, &[]);
+                } else {
+                    add_end::<true>(ends, reach, beside, x, lose, &ready.prize);
+                }
+                continue;
+            }
+            let board = ready.boards[end.board]
+                .get_or_init(|| Box::new(Showdown::new(spot, p, end.board, width)));
+            let (mine, from, to) = board.mine[i];
+            // a hand that holds a board card earns nothing here
+            if mine == 0 {
+                continue;
+            }
+            let pays = [win + x * won(i), lose];
+            let strong = (&board.theirs[..], mine);
+            if ready.prize.is_empty() {
+                add_shown::<false>(ends, reach, beside, strong, x, pays, &[]);
+            } else {
+                add_shown::<true>(ends, reach, beside, strong, x, pays, &ready.prize);
+            }
+            let splits = &mut ends[2 * END_SPLITS * width..][..2 * width];
+            for &j in &board.by_strength[from as usize..to as usize] {
+                let j = j as usize;
+                if beside[j] != 0 {
+                    splits[j] += reach[j] as f64 * x;
+                    splits[width + j] += reach[j] as f64 * tie;
+                }
+            }
+        }
+    }
+}
+
+/// Add a pot that is not shown down to a hand's two rows for that ending, the
+/// first of `ends`. `pay`: `x`, how much of the hand comes this way, times what
+/// it gets. With `PRIZE` also what `prize` brings it per hand of the opponent's.
+#[inline(never)]
+fn add_end<const PRIZE: bool>(
+    ends: &mut [f64],
+    reach: &[f32],
+    beside: &[u32],
+    x: f64,
+    pay: f64,
+    prize: &[f64],
+) {
+    let n = reach.len();
+    let (often, worth) = ends[..2 * n].split_at_mut(n);
+    let beside = &beside[..n];
+    let prize = if PRIZE { &prize[..n] } else { prize };
+    for j in 0..n {
+        let r = f32::from_bits(reach[j].to_bits() & beside[j]) as f64;
+        let pay = if PRIZE { pay + x * prize[j] } else { pay };
+        often[j] += r * x;
+        worth[j] += r * pay;
+    }
+}
+
+/// Add a pot that is shown down to a hand's rows `ends`, but for the opponent's
+/// hands exactly as strong. `theirs`, `mine`: how strong their hands and this
+/// one are; `win`, `lose`: `x` times what the hand gets.
+#[inline(never)]
+fn add_shown<const PRIZE: bool>(
+    ends: &mut [f64],
+    reach: &[f32],
+    beside: &[u32],
+    (theirs, mine): (&[i32], i32),
+    x: f64,
+    [win, lose]: [f64; 2],
+    prize: &[f64],
+) {
+    const { assert!(END_WINS < END_LOSES) };
+    let n = reach.len();
+    let (wins, loses) = ends.split_at_mut(2 * END_LOSES * n);
+    let (won, won_worth) = wins[2 * END_WINS * n..][..2 * n].split_at_mut(n);
+    let (lost, lost_worth) = loses[..2 * n].split_at_mut(n);
+    let (beside, theirs) = (&beside[..n], &theirs[..n]);
+    let prize = if PRIZE { &prize[..n] } else { prize };
+    for j in 0..n {
+        let r = reach[j].to_bits() & beside[j];
+        let below = f32::from_bits(if theirs[j] < mine { r } else { 0 }) as f64;
+        let above = f32::from_bits(if theirs[j] > mine { r } else { 0 }) as f64;
+        let lose = if PRIZE { lose + x * prize[j] } else { lose };
+        won[j] += below * x;
+        won_worth[j] += below * win;
+        lost[j] += above * x;
+        lost_worth[j] += above * lose;
     }
 }
 
