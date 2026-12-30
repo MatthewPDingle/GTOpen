@@ -742,6 +742,10 @@ struct TreeInfo {
     hands_oop: usize,
     hands_ip: usize,
     board: String,
+    /// A script changed bets of this tree one by one (`add_line` in
+    /// docs/upi.md). SETUP cannot show those, and a rebuild leaves them out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    script_lines: bool,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -1150,6 +1154,7 @@ fn tree_info(solver: &Solver) -> TreeInfo {
         hands_oop: spot.hands[0].len(),
         hands_ip: spot.hands[1].len(),
         board: spot.config.board.clone(),
+        script_lines: spot.config.tree.has_lines(),
     }
 }
 

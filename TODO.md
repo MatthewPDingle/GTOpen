@@ -520,8 +520,8 @@ same exploitability, before keeping any of them.
   per hand class. Open: per combo (a report keeps no combos), and the
   layout other tools already read.
 - **A text interface for scripts, the rest.** `solve-cli upi`
-  (`docs/upi.md`) covers two and three players. Open: trees given line by
-  line (`add_line`), and the tool in the installers.
+  (`docs/upi.md`) covers two and three players, trees given line by line
+  (`add_line`) with two. Open: the tool in the installers.
 - **A same-machine benchmark against PioSOLVER**, speed and equilibrium
   EVs on a few standard trees, published in `docs/`. Professional players
   ask for exactly this before they trust a new solver. The EVs of nine

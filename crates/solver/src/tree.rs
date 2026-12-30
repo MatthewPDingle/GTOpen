@@ -306,7 +306,7 @@ fn deserialize_lines<'de, D: serde::Deserializer<'de>>(
 }
 
 impl TreeConfig {
-    pub(crate) fn has_lines(&self) -> bool {
+    pub fn has_lines(&self) -> bool {
         !self.add_lines.is_empty() || !self.remove_lines.is_empty()
     }
 
