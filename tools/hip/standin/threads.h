@@ -196,6 +196,20 @@ static inline int __all_sync(unsigned int mask, int predicate)
     __syncwarp();
     return all;
 }
+static inline unsigned int __ballot_sync(unsigned int mask, int predicate)
+{
+    gto_whole(mask);
+    gto_block* b = gto_now;
+    unsigned int t = gto_number, first = t - t % GTO_WAVE, threads = blockDim.x * blockDim.y;
+    b->lane[t] = predicate != 0;
+    __syncwarp();
+    unsigned int all = 0;
+    for (unsigned int i = first; i < first + GTO_WAVE && i < threads; i++) all |= (unsigned int)(b->lane[i] != 0) << (i - first);
+    __syncwarp();
+    return all;
+}
+static inline float __fsqrt_rn(float x) { return sqrtf(x); }
+static inline int __ffsll(long long x) { return __builtin_ffsll(x); }
 // (these on the card's memory, where blocks meet that run at the same time)
 static inline unsigned int atomicExch(unsigned int* at, unsigned int value)
 {
@@ -211,6 +225,7 @@ static inline int __ffs(int i) { return __builtin_ffs(i); }
 static inline int __clz(int i) { return i ? __builtin_clz((unsigned int)i) : 32; }
 // (in shared memory only: the threads of a block take turns)
 static inline float atomicAdd(float* at, float value) { float old = *at; *at = old + value; return old; }
+static inline unsigned int atomicOr(unsigned int* at, unsigned int bits) { unsigned int old = *at; *at = old | bits; return old; }
 static inline unsigned int __float_as_uint(float f) { unsigned int u; memcpy(&u, &f, 4); return u; }
 static inline float __uint_as_float(unsigned int u) { float f; memcpy(&f, &u, 4); return f; }
 static inline int min(int a, int b) { return a < b ? a : b; }

@@ -1929,7 +1929,7 @@ impl GpuSolver {
         let nh_o = self.nh[1 - p];
         let nh_max = self.nh_max;
         let pi = p as i32;
-        let show_shared = (self.riv_max_cnt[1 - p] * 16) as u32;
+        let show_shared = (self.riv_max_cnt[1 - p] * 16 + nh_o as usize * 4) as u32;
         // fits exist only on single-sweep plans (with_options refuses them otherwise)
         let fits = a.eval.is_none() && self.sweeps.len() == 1;
         for (l, ls) in self.sweeps[s].levels.iter().enumerate().rev() {

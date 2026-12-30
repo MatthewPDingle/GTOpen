@@ -197,46 +197,23 @@ extern "C" __global__ void up_fold(
     const float* ro = local_reach;
     // Card lists preserve opponent hand order; all sums use the existing f32 precision.
     // Each card has one writer, so no atomic order noise or contention.
-    float T;
-    if (blockDim.x == 128) {
-        if (threadIdx.x < 52) {
-            int card = (int)threadIdx.x;
-            float sum = 0.0f;
-            for (u32 k = card_off[card]; k < card_off[card + 1]; k++)
-                sum += ro[card_idx[k]];
-            s[card] = sum;
-        } else if (threadIdx.x >= 64) {
-            int tid = (int)threadIdx.x - 64;
-            float partial = 0.0f;
-            for (int j = tid; j < nh_o; j += 64)
-                partial += ro[j];
-            #pragma unroll
-            for (int off = 16; off > 0; off >>= 1)
-                partial += __shfl_down_sync(0xffffffffu, partial, off);
-            if ((tid & 31) == 0)
-                total_parts[tid >> 5] = partial;
-        }
-        __syncthreads();
-        T = total_parts[0] + total_parts[1];
-    } else {
-        for (int card = threadIdx.x; card < 52; card += blockDim.x) {
-            float sum = 0.0f;
-            for (u32 k = card_off[card]; k < card_off[card + 1]; k++)
-                sum += ro[card_idx[k]];
-            s[card] = sum;
-        }
-        float partial = 0.0f;
-        for (int j = threadIdx.x; j < nh_o; j += blockDim.x)
-            partial += ro[j];
-        total_parts[threadIdx.x] = partial;
-        __syncthreads();
-        for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
-            if (threadIdx.x < (u32)step)
-                total_parts[threadIdx.x] += total_parts[threadIdx.x + step];
-            __syncthreads();
-        }
-        T = total_parts[0];
+    for (int card = threadIdx.x; card < 52; card += blockDim.x) {
+        float sum = 0.0;
+        for (u32 k = card_off[card]; k < card_off[card + 1]; k++)
+            sum += (float)ro[card_idx[k]];
+        s[card] = sum;
     }
+    float partial = 0.0;
+    for (int j = threadIdx.x; j < nh_o; j += blockDim.x)
+        partial += (float)ro[j];
+    total_parts[threadIdx.x] = partial;
+    __syncthreads();
+    for (int step = blockDim.x >> 1; step > 0; step >>= 1) {
+        if (threadIdx.x < (u32)step)
+            total_parts[threadIdx.x] += total_parts[threadIdx.x + step];
+        __syncthreads();
+    }
+    float T = total_parts[0];
     float amount = node_player[n] == p ? node_tlose[n] : node_twin[n];
     float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
@@ -277,8 +254,9 @@ extern "C" __global__ void up_show(
     int slot = node_river_slot[n];
     int m_o = o_cnt[slot];
     u32 ob = o_off[slot];
-    float* reach_sh = (float*)shraw;
-    float* prefix = reach_sh + m_o;
+    float* ro_sh = (float*)shraw; // nh_o entries, original hand order
+    float* reach_sh = (float*)(shraw + sizeof(float) * nh_o);
+    float* prefix = (float*)(shraw + sizeof(float) * (nh_o + m_o));
     // Reused in-place: first holds 2*m_o opponent position indices, then each
     // card c overwrites its own disjoint slice with float bits of its inclusive
     // prefix sum over reach_sh[pos].
@@ -287,18 +265,21 @@ extern "C" __global__ void up_show(
     __shared__ float card_tot[52];
     u32 card_base = o_card_off[(u64)slot * 53];
     const float* ro_g = reach_o_buf + (u64)rsrc_o[n] * nh_o;
-    int m_p = p_cnt[slot];
-    for (int k = threadIdx.x; k < m_o; k += blockDim.x)
-        reach_sh[k] = ro_g[o_idx[ob + k]];
+
+    for (int j = threadIdx.x; j < nh_o; j += blockDim.x) ro_sh[j] = ro_g[j];
     for (int j = threadIdx.x; j < 2 * m_o; j += blockDim.x)
         card_sh[j] = o_card_pos[card_base + j];
     if (threadIdx.x < 53)
         card_rel[threadIdx.x] = o_card_off[(u64)slot * 53 + threadIdx.x] - card_base;
-    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
-    if (m_p < nh_p) {
-        for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
-            cfv_n[i] = 0.f;
+    __syncthreads();
+    const float* ro = ro_sh;
+    for (int k = threadIdx.x; k < m_o; k += blockDim.x) {
+        reach_sh[k] = ro[o_idx[ob + k]];
     }
+    // zero my full cfv span (hands missing from this river's sorted list stay 0)
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    for (int i = threadIdx.x; i < nh_p; i += blockDim.x)
+        cfv_n[i] = 0.f;
     __syncthreads();
     // Blocked inclusive scan of reach_sh into prefix, overlapped with the 52
     // per-card inclusive prefix scans (warps 1-2 run while warp 0 scans chunk_sum).
@@ -374,6 +355,7 @@ extern "C" __global__ void up_show(
     float total = m_o > 0 ? prefix[m_o - 1] : 0.f;
     float win = node_twin[n], lose = node_tlose[n], tie = node_ttie[n];
 
+    int m_p = p_cnt[slot];
     u32 pb = p_off[slot];
     for (int k = threadIdx.x; k < m_p; k += blockDim.x) {
         u32 i = p_idx[pb + k];
@@ -401,7 +383,7 @@ extern "C" __global__ void up_show(
         if (tie != 0.f) {
             float tot_c = tot1 + tot2;
             u32 sc = same_p[i];
-            float same_r = sc != SENTINEL ? ro_g[sc] : 0.f;
+            float same_r = sc != SENTINEL ? ro[sc] : 0.f;
             float valid = total - tot_c + same_r;
             float tied = valid - lower - higher;
             cfv_n[i] = win * lower + lose * higher + tie * tied;

@@ -119,13 +119,9 @@ impl EnvOpts {
         }
     }
 
-    /// The GPU engine needs full-precision arenas unless small-number GPU mode
-    /// is requested (which requires compressed host storage).
+    /// The GPU engine needs full-precision arenas; otherwise the env choice.
     fn storage_for(&self, use_gpu: bool) -> Storage {
         if use_gpu {
-            if std::env::var("SOLVER_GPU_SMALL").is_ok_and(|v| !v.is_empty() && v != "0") {
-                return Storage::Compressed;
-            }
             Storage::F32
         } else {
             self.storage
@@ -1334,64 +1330,21 @@ fn build_grouped(
 }
 
 #[cfg(feature = "card")]
-enum SmallGpuMode {
-    Auto,
-    River(solver::gpu::RiverMode),
-}
-
-#[cfg(feature = "card")]
-fn small_gpu_mode_or_exit() -> Option<SmallGpuMode> {
-    let Ok(v) = std::env::var("SOLVER_GPU_SMALL") else {
-        return None;
-    };
-    if v.is_empty() || v == "0" {
-        return None;
-    }
-    match v.as_str() {
-        "auto" => Some(SmallGpuMode::Auto),
-        "16" | "exact16" => Some(SmallGpuMode::River(solver::gpu::RiverMode::Exact16)),
-        "i8u16" => Some(SmallGpuMode::River(
-            solver::gpu::RiverMode::I8RegretU16Strat,
-        )),
-        "u8" | "compact" => Some(SmallGpuMode::River(solver::gpu::RiverMode::CompactU8Sqrt)),
-        _ => {
-            eprintln!("error: SOLVER_GPU_SMALL={v:?} is not one of auto, exact16, i8u16, u8");
-            std::process::exit(2);
-        }
-    }
-}
-
-#[cfg(feature = "card")]
 fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
     let pot = solver.spot.tree.config.starting_pot;
     // `_turn` comes first so that `gpu` is dropped before the turn ends.
     let _turn = solver::gpu_turn::take();
     let budget = gpu_budget_or_exit();
     let by_hand = std::env::var_os("SOLVER_GPU_BUDGET_MB").is_some();
-    let small_mode = small_gpu_mode_or_exit();
     // A save can record an algorithm the GPU engine cannot run (pcfr+) or a
     // tree the device cannot hold; report that instead of panicking through
     // `expect`.
-    let built = match small_mode {
-        Some(SmallGpuMode::Auto) => solver::gpu::GpuSolver::new_auto(solver, budget),
-        Some(SmallGpuMode::River(river)) => {
-            let mut o =
-                grouped_gpu_options_or_exit(budget).unwrap_or_else(|| solver::gpu::HuGpuOptions {
-                    budget_bytes: by_hand.then_some(budget),
-                    terminal_scratch: Some(true),
-                    max_cards_per_group: Some(0),
-                    ..Default::default()
-                });
-            o.small = Some(river);
-            solver::gpu::GpuSolver::with_options(solver, &o)
-        }
-        None => match grouped_gpu_options_or_exit(budget) {
-            Some(o) => build_grouped(solver, &o),
-            None if by_hand => solver::gpu::GpuSolver::new_with_budget(solver, budget),
-            // One spot has no other way to be solved when it is refused, so it
-            // may use the whole card.
-            None => solver::gpu::GpuSolver::new(solver),
-        },
+    let built = match grouped_gpu_options_or_exit(budget) {
+        Some(o) => build_grouped(solver, &o),
+        None if by_hand => solver::gpu::GpuSolver::new_with_budget(solver, budget),
+        // One spot has no other way to be solved when it is refused, so it
+        // may use the whole card.
+        None => solver::gpu::GpuSolver::new(solver),
     };
     let mut gpu = match built {
         Ok(gpu) => gpu,
@@ -1400,9 +1353,6 @@ fn run_gpu(solver: &mut Solver, opts: &RunOptions) {
             std::process::exit(1);
         }
     };
-    if small_mode.is_some() || std::env::var("SOLVER_GPU_PROFILE").is_ok_and(|v| v == "1") {
-        println!("gpu layout: {}", gpu.describe());
-    }
     let start_iteration = gpu.iteration;
 
     if std::env::var("SOLVER_GPU_PROFILE")

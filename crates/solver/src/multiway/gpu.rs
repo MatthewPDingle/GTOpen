@@ -60,18 +60,15 @@ const HEADROOM: u64 = 512 << 20;
 /// Most actions a node may have on compressed arenas (kernel register array).
 const MAX_ACTIONS_Q: usize = 16;
 
-pub(crate) const KERNELS: &str = concat!(
-    include_str!("kernels.cu"),
-    "\n",
-    include_str!("../hip/three.cu")
-);
+pub(crate) const KERNELS: &str = concat!(include_str!("kernels.cu"), "\n", include_str!("ends.cu"));
 /// The same for solves in small numbers.
 pub(crate) const SMALL_KERNELS: &str = concat!(
     "#define SMALL_NUMBERS 1\n",
     include_str!("kernels.cu"),
     "\n",
-    include_str!("../hip/three.cu")
+    include_str!("ends.cu")
 );
+
 /// Pushes every argument (bound to a local so it outlives the launch) and
 /// launches `$f` on `$stream`.
 macro_rules! launch {
@@ -498,9 +495,9 @@ struct SplitRiver {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SmallNumbers {
     /// Never: a spot that does not fit otherwise is refused.
+    #[default]
     Never,
     /// Only for a spot that does not fit otherwise.
-    #[default]
     ToFit,
     /// Always, in this mode (tests and tuning).
     Always(RiverMode),
@@ -1166,7 +1163,7 @@ impl Plan {
                 .as_deref()
                 .ok_or("river eval missing")?;
             // The showdowns only compare strengths. `ShowLayout::Table` holds
-            // them in 16 bits (hip/three.cu), so give it their classes.
+            // them in 16 bits (ends.cu), so give it their classes.
             let classes = ev.class_pair();
             rank_pair.extend_from_slice(&classes);
             for k in 0..NP {
@@ -1559,35 +1556,25 @@ impl<'a> Start<'a> {
 /// How the showdowns use the shared memory of a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ShowLayout {
-    /// `mw_up_show` with copies of the rank table and the card lists.
-    #[allow(dead_code)]
-    Fast,
-    /// `mw_up_show` reads those where they lie. Same numbers, slower reads: for
-    /// cards that give a block less than `Fast` asks for on wide ranges (64 KB on
-    /// NVIDIA's 20-series, where up to 80 KB is asked).
-    Lean,
-    /// `amd_up_show` (hip/three.cu), used on both NVIDIA and AMD cards. Same
-    /// numbers in less shared memory; `Lean` is the fallback for ultra-wide
-    /// ranges that exceed a card's shared-memory cap.
+    /// `mw_quick_show` (ends.cu): its look-up tables lie in the block's shared
+    /// memory, up to 84 KB of it on the widest ranges.
     Table,
+    /// `mw_up_show`, which reads what it can from the card's memory. Same
+    /// numbers, slower, at most 54 KB: for ranges the card has no room for in
+    /// `Table` (AMD's cards and NVIDIA's 20-series give a block 64 KB).
+    Lean,
 }
 
 impl ShowLayout {
-    /// What this make of card is fastest with.
-    fn best() -> ShowLayout {
-        ShowLayout::Table
-    }
-
     /// The kernel for this card and these ranges, ready to be launched.
     fn load(
         module: &Arc<CudaModule>,
         max_sorted: &[usize; NP],
         lean: bool,
     ) -> Result<(CudaFunction, ShowLayout), String> {
-        let best = ShowLayout::best();
         if !lean {
-            if let Ok(f) = best.kernel(module, max_sorted) {
-                return Ok((f, best));
+            if let Ok(f) = ShowLayout::Table.kernel(module, max_sorted) {
+                return Ok((f, ShowLayout::Table));
             }
         }
         let f = ShowLayout::Lean.kernel(module, max_sorted)?;
@@ -1602,8 +1589,8 @@ impl ShowLayout {
     ) -> Result<CudaFunction, String> {
         let f = module
             .load_function(match self {
-                ShowLayout::Fast | ShowLayout::Lean => "mw_up_show",
-                ShowLayout::Table => "amd_up_show",
+                ShowLayout::Lean => "mw_up_show",
+                ShowLayout::Table => "mw_quick_show",
             })
             .map_err(e)?;
         // Always opt in: the kernel's static shared memory counts toward the
@@ -1623,7 +1610,6 @@ impl ShowLayout {
         let (q, r) = others(p);
         let (mq, mr) = (max_sorted[q], max_sorted[r]);
         match self {
-            ShowLayout::Fast => (3 * 2704 + 6 * mq + 5 * mr) * 4,
             ShowLayout::Lean => (2 * 2704 + 4 * mq + 3 * mr) * 4,
             ShowLayout::Table => {
                 let words = (mq / 32 + 1) + (mr / 32 + 1);
@@ -1635,11 +1621,10 @@ impl ShowLayout {
 }
 
 /// The kernel for pots that a fold decided, and the bytes of shared memory a
-/// block needs. AMD's cards have one of their own (hip/three.cu): the same
-/// numbers in about three quarters of the time.
-fn fold_kernel(module: &Arc<CudaModule>, amd: bool) -> Result<(CudaFunction, usize), String> {
-    let (name, shared) = match amd {
-        true => ("amd_up_fold", ((1378 + 52) * 2 + 3 * BLOCK as usize) * 4),
+/// block needs: the quick one of ends.cu, or the one it is checked against.
+fn fold_kernel(module: &Arc<CudaModule>, quick: bool) -> Result<(CudaFunction, usize), String> {
+    let (name, shared) = match quick {
+        true => ("mw_quick_fold", ((1378 + 52) * 2 + 3 * BLOCK as usize) * 4),
         false => ("mw_up_fold", 2 * 2704 * 4),
     };
     Ok((module.load_function(name).map_err(e)?, shared))
@@ -2108,7 +2093,7 @@ impl MwGpuSolver {
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
                 .map(|t| (t + 31) / 32 * 32)
-                // (`amd_up_show` adds up wrong in a block of 32)
+                // (`mw_quick_show` adds up wrong in a block of 32)
                 .filter(|&t| (64..=256).contains(&t)),
             bufs,
             locks,
@@ -2514,7 +2499,6 @@ impl MwGpuSolver {
                             nh_q,
                             nh_r,
                             nh_max,
-                            (self.show_layout == ShowLayout::Lean) as i32,
                         ]
                     )
                 })?;
@@ -3907,8 +3891,8 @@ mod tests {
         far
     }
 
-    /// AMD's own kernels give the same values as those they stand in for, and
-    /// the showdowns the same in every layout: on narrow ranges and on wide ones,
+    /// The quick kernels of ends.cu give the same values as those they stand in
+    /// for: on narrow ranges and on wide ones,
     /// with full reaches and with thinned ones. Compared is what each player
     /// learns alone from the same start: after more than that two solves are
     /// apart anyway, because sums that come in another order decide which regrets
@@ -3933,7 +3917,7 @@ mod tests {
             drop(g);
             let starts = [(&full, "full"), (&thinned, "thinned")];
             for (start, reaches, p) in (0..NP).flat_map(|p| starts.map(|(s, r)| (s, r, p))) {
-                let ways = [(false, ShowLayout::Lean), (true, ShowLayout::best())];
+                let ways = [(false, ShowLayout::Lean), (true, ShowLayout::Table)];
                 let [(usual, x), (other, y)] = ways.map(|(own, layout)| {
                     let mut g = MwGpuSolver::from_solver_with(start, &options).unwrap();
                     (g.f_up_fold, g.fold_shared) = fold_kernel(&g._module, own).unwrap();

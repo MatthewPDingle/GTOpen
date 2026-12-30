@@ -352,11 +352,8 @@ __device__ __forceinline__ int count_below(const u32* pos, int n, u32 lim) {
     return lo;
 }
 
-// One opponent's reach on hands that hold card c, for the sets L (positions
-// below lb), Q (below ub) and A (all): out[0], out[1], out[2]. n0 and n1 say
-// whether L and Q are asked for. The hands from lb to ub tie with the hero's,
-// usually a few, so Q's end is walked to from L's (a second search is no
-// faster, not even on boards where almost everyone ties).
+// The reach on hands holding c, strictly below the hero (L), below
+// or tied (Q), and total (A). Read the same prefix sums in both layouts.
 __device__ __forceinline__ void card_sums(
     int c, const u32* off, const u32* pos, const float* cpre, const float* tot,
     bool n0, bool n1, int lb, int ub, float out[3])
@@ -364,6 +361,9 @@ __device__ __forceinline__ void card_sums(
     float t = tot[c];
     out[2] = t;
     if (t == 0.f) { out[0] = 0.f; out[1] = 0.f; return; }
+#ifdef SMALL_NUMBERS
+    // Keep the compact layout on its original path. n0 and n1 select
+    // the required bounds. Walk from the first to the second across ties.
     u32 o0 = off[c], o1 = off[c + 1];
     int len = (int)(o1 - o0);
     const u32* ps = pos + o0;
@@ -388,6 +388,24 @@ __device__ __forceinline__ void card_sums(
             out[1] = 0.f;
         }
     }
+#else
+    // Most look-ups after a fold need the total alone.
+    if (!n0 && !n1) { out[0] = 0.f; out[1] = 0.f; return; }
+    u32 start = off[c];
+    u32 lo = start, hi = start;
+    // Nonzero reach implies a nonempty sorted list. Move the two bounds
+    // together. For a shared blocker every lane now takes the same number
+    // of steps, even when many hands tie. Unused sums have zero coefficients.
+    for (u32 n = off[c + 1] - start; n > 1; n -= n >> 1) {
+        u32 step = n >> 1;
+        if (pos[lo + step - 1] < (u32)lb) lo += step;
+        if (pos[hi + step - 1] < (u32)ub) hi += step;
+    }
+    lo += pos[lo] < (u32)lb;
+    hi += pos[hi] < (u32)ub;
+    out[0] = lo > start ? cpre[lo - 1] : 0.f;
+    out[1] = hi > start ? cpre[hi - 1] : 0.f;
+#endif
 }
 
 // River showdowns. One block per terminal.
@@ -395,15 +413,13 @@ __device__ __forceinline__ void card_sums(
 // sorted (strength srt_strK, hand srt_idxK) entries; card lists
 // cpos_offK[slot*53 + c] .. [+1] hold positions (relative to the slot's
 // sorted list) of hands containing card c, ascending.
-// Shared: Pq[2704], Pr[2704], rank[2704], preq[mq], kpre[mq], cpreq[2mq],
-// prer[mr], cprer[2mr], posq[2mq], posr[2mr]. Launched with up to 256
+// Shared: Pq[2704], Pr[2704], preq[mq], kpre[mq], cpreq[2mq], prer[mr],
+// cprer[2mr]. Launched with up to 256
 // threads (occupancy hides the card-list searches' latency; 256 measured
 // fastest on lean-flop ranges). A card that no hand of one opponent holds adds
 // nothing to the sum over shared cards, so act_c lists only the others.
-// lean != 0: for cards whose shared memory cannot hold all of that (64 KB a
-// block against up to 80 KB on wide ranges). rank, posq and posr are only
-// copies of device arrays, so they are read where they lie and shared holds
-// Pq, Pr, preq, kpre, cpreq, prer, cprer. The arithmetic is the same.
+// For ranges too wide for mw_quick_show (ends.cu) in the shared memory a card
+// gives a block. Ranks and card positions are read where they lie.
 extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
     const int* __restrict__ node_class, const float* __restrict__ coef,
@@ -420,7 +436,7 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* __restrict__ c1q, const u32* __restrict__ c2q,
     const u32* __restrict__ c1r, const u32* __restrict__ c2r,
     const u32* __restrict__ same_qr,
-    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max, int lean)
+    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max)
 {
     extern __shared__ float sh[];
     __shared__ float chunk_sum[257];
@@ -444,30 +460,21 @@ extern "C" __global__ void __launch_bounds__(256) mw_up_show(
     const u32* strr = srt_strr + orr; const u32* idxr = srt_idxr + orr;
     const u32* cq_off = cpos_offq + (u64)slot * 53; const u32* cr_off = cpos_offr + (u64)slot * 53;
     u32 cq_base = cq_off[0], cr_base = cr_off[0];
-    const u32* rk = rank_pair + (u64)slot * 2704;
+    const u32* rks = rank_pair + (u64)slot * 2704;
+    const u32* posq = cposq + cq_base;
+    const u32* posr = cposr + cr_base;
 
     float* Pq = sh;
     float* Pr = Pq + 2704;
-    u32* rks_sh = (u32*)(Pr + 2704);
-    float* preq = lean ? Pr + 2704 : (float*)(rks_sh + 2704);
+    float* preq = Pr + 2704;
     float* kpre = preq + mq;
     float* cpreq = kpre + mq;
     float* prer = cpreq + 2 * mq;
     float* cprer = prer + mr;
-    u32* posq_sh = (u32*)(cprer + 2 * mr);
-    u32* posr_sh = posq_sh + 2 * mq;
-    const u32* rks = lean ? rk : rks_sh;
-    const u32* posq = lean ? cposq + cq_base : posq_sh;
-    const u32* posr = lean ? cposr + cr_base : posr_sh;
 
     if (threadIdx.x < 9) coefs[threadIdx.x] = coef[((u64)node_class[n] * 3 + p) * 9 + threadIdx.x];
     for (int k = threadIdx.x; k < 2 * 2704; k += blockDim.x) sh[k] = 0.f;
     for (int k = threadIdx.x; k < 53; k += blockDim.x) { cqo[k] = cq_off[k] - cq_base; cro[k] = cr_off[k] - cr_base; }
-    if (!lean) {
-        for (int k = threadIdx.x; k < 2704; k += blockDim.x) rks_sh[k] = rk[k];
-        for (int k = threadIdx.x; k < 2 * mq; k += blockDim.x) posq_sh[k] = cposq[cq_base + k];
-        for (int k = threadIdx.x; k < 2 * mr; k += blockDim.x) posr_sh[k] = cposr[cr_base + k];
-    }
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) out[i] = 0.f;
     __syncthreads();
     if (threadIdx.x < 3) {
@@ -784,7 +791,7 @@ __device__ __forceinline__ float rounding_uniform(u64 seed) {
     bits ^= bits >> 31;
     return (float)(bits >> 40) * (1.0f / 16777216.0f);
 }
- 
+
 __device__ __forceinline__ u32 hash32(u32 x) {
     x ^= x >> 16;
     x *= 0x7feb352du;
@@ -1054,7 +1061,7 @@ __device__ void river_up(u32 n, int na, const u32* sh_cslot, int mode, u64 at, i
                 else {
                     const float us_e = (float)(h >> 16) * (1.0f / 65536.0f);
                     sq[k] = !sok ? 0 : (u8)round_sqrt_fast(s, smax, s_scale_sq, 255, us_e);
-                }            
+                }
             }
         }
         if (mode != 0) return;

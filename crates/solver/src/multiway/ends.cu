@@ -1,11 +1,12 @@
-// The ends of a hand in a three-player solve, written for AMD cards. These come
-// after multiway/kernels.cu (nvrtc.rs), take the same arguments as its mw_up_fold
-// and mw_up_show and add up the same numbers in the same order, so the answers
-// are the same.
+// The ends of a hand in a three-player solve, the quick way. These come after
+// kernels.cu (KERNELS in gpu.rs), take the same arguments as its mw_up_fold and
+// mw_up_show and add up the same numbers in the same order, so the answers are
+// the same.
 //
-// What makes those slow on an AMD card is waiting: for one number after the
-// other, and at barriers. And a block should need little shared memory, because
-// only blocks that find room in it run at the same time.
+// They were written for AMD cards and are quicker on NVIDIA's too. What makes the
+// others slow is waiting: for one number after the other, and at barriers. And a
+// block should need little shared memory, because only blocks that find room in it
+// run at the same time.
 
 #ifdef __AMDGCN__
 // A number that is the same in all threads of a warp, read once for all. (The
@@ -68,7 +69,7 @@ __device__ __forceinline__ void gto_sum(float x[3], float (*red)[128]) {
     for (int j = 0; j < 3; j++) x[j] = red[j][0];
 }
 
-extern "C" __global__ void amd_up_fold(
+extern "C" __global__ void mw_quick_fold(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
     const int* __restrict__ node_class, const float* __restrict__ coef,
     const u32* __restrict__ rsq, const u32* __restrict__ rsr,
@@ -286,7 +287,7 @@ __device__ __forceinline__ void over_cards(
     }
 }
 
-extern "C" __global__ void __launch_bounds__(256) amd_up_show(
+extern "C" __global__ void __launch_bounds__(256) mw_quick_show(
     const u32* __restrict__ nodes, int start, int count, int p, int q, int r,
     const int* __restrict__ node_class, const float* __restrict__ coef,
     const int* __restrict__ node_river,
@@ -302,7 +303,7 @@ extern "C" __global__ void __launch_bounds__(256) amd_up_show(
     const u32* __restrict__ c1q, const u32* __restrict__ c2q,
     const u32* __restrict__ c1r, const u32* __restrict__ c2r,
     const u32* __restrict__ same_qr,
-    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max, int)
+    const u32* __restrict__ cs, float* cfv, int nh_p, int nh_q, int nh_r, int nh_max)
 {
     extern __shared__ float sh[];
     gto_shared& all = *(gto_shared*)sh;
