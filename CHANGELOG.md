@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.131.0 - 2026-12-30
+
+- Saved solves: a new **small save** checkbox saves two- and three-player postflop spots without river strategies, cutting save size roughly 17 to 21 times compared with a regular small save.
+- Flop and turn EVs stay exact in these saves, and picking a river card in Browse solves just that river on the spot on the processor (and remembers it for the session).
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.130.1 - 2026-12-30
 
 - Preflop Lab: big tournament games now solve on the graphics card even when they do not fit in its memory. They go through it a part at a time. Until now such a game went to the processor, which takes many times longer. The same goes for bounties, squid, stand-up and seven-deuce games, a seat prize, players with different stacks, and games where you set how far to trust the read on a player.
