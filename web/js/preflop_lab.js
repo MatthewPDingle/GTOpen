@@ -135,8 +135,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // who may limp and who may cold call: the blinds and the straddle decide who can
   const table = () => ({ positions: positionsFor(+els.players.value),
     scenario: { smallBlind: +els.smallBlind.value, bigBlind: 1, ...straddle.scenario() } });
-  const limps = createLimps({ select: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
-  const coldCalls = createColdCalls({ select: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
+  const limps = createLimps({ all: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
+  const coldCalls = createColdCalls({ all: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
   els.smallBlind.addEventListener('input', limps.render);
   localStorage.removeItem(OLD_LEARNED_STORE);
   // The splash box and the side game give way to tournament payouts: a tournament has neither.

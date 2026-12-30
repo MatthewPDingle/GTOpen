@@ -1,8 +1,8 @@
 // Who may limp in the Preflop Lab: call the big blind, or a straddle, with no
 // raise in. A seat that may not raises or folds there.
 //
-// A scenario keeps the form's list (preflop_seat_list.js) as
-//   limp        whether anybody may: all there was before the list
+// A scenario keeps the form's answer (preflop_seat_list.js) as
+//   limp        whether anybody may: all there was before the seats
 //   limpSeats   '' (everyone) | 'sb' | 'pick'
 //   noLimp      with 'pick', the names of the seats that may not
 // The engine takes `limp` and, where only some seats may, the others as
@@ -38,12 +38,13 @@ export function limpsFromConfig(cfg) {
   return fieldsOf(answerFor(USUAL, seats, seats.filter(p => cfg.no_limp_seats?.includes(cfg.positions.indexOf(p)))));
 }
 
-/** The form's list. `table()` gives the form's {positions, scenario} with the
+/** The form's line. `table()` gives the form's {positions, scenario} with the
  *  blinds and the straddle: they decide who can limp. */
 export function createLimps(els, table, changed) {
   let known = []; // while a blind is being typed there is no table to read
   const list = createSeatList(els, {
     usual: USUAL,
+    table: () => table().positions,
     seats: () => {
       const { positions, scenario } = table();
       try { known = limpers(positions, blindPosts(positions, scenario)); } catch { /* keep the last ones */ }
@@ -51,6 +52,7 @@ export function createLimps(els, table, changed) {
     },
     name: 'Seats that may limp',
     tip: (p, may) => (may ? `${p} may limp. Click for raise or fold only.` : `${p} raises or folds when nobody has raised. Click to let ${p} limp.`),
+    why: p => `${p} has nothing to call when nobody has raised, so it checks instead of limping.`,
   }, changed);
   return {
     /** The scenario fields the form holds now. */

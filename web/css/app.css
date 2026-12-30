@@ -2223,6 +2223,13 @@ button.lb-go:hover { background: var(--panel2); }
 .pfl-grid2 .pfl-raises { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; }
 .pfl-raises label { justify-content:flex-start; gap:6px; white-space:nowrap; }
 .pfl-side .pfl-raises input[type="number"] { width:52px; }
+/* Who may limp and who may cold call (web/js/preflop_seat_list.js): a tick box for all of them, and
+   the table's seats in the same columns on both lines. */
+.pfl-grid2 .pfl-allow { grid-column:1 / -1; display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; gap:6px 12px; }
+.pfl-allow .pfl-seats { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0, 60px); margin-top:0; }
+@media (max-width: 480px) {   /* a phone: nine seats need the whole line */
+  .pfl-grid2 .pfl-allow { grid-template-columns:minmax(0, 1fr); }
+}
 /* The ante starts a row of its own, with who pays it beside it. */
 .pfl-grid2 .pfl-newrow { grid-column:1; }
 /* The rake type names a rule, so it gets a row of its own above the amounts. */
@@ -2310,6 +2317,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pfl-seats { display:grid; grid-template-columns:repeat(auto-fill, minmax(46px, 1fr)); gap:4px; margin-top:5px; }
 .pfl-seats button { padding:5px 0; font:11px var(--font-data); color:var(--ink-faint); background:none;
   border:1px solid var(--line2); border-radius:3px; cursor:pointer; }
+.pfl-seats span { align-self:center; font:11px var(--font-data); text-align:center; color:var(--ink-faint); cursor:help; }
 .pfl-seats button.active { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
 .pfl-seats.held label { flex-direction:column; align-items:stretch; gap:2px; font:11px var(--font-data); text-align:center; }
 .pfl-side .pfl-seats.held input { width:100%; min-width:0; box-sizing:border-box; padding:4px 2px; text-align:center; }

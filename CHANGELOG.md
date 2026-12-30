@@ -10,6 +10,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Your own solve stays as it was, and you can switch back to it at any time. The folder stays open until you reload the page.
 - A refresh of the page is enough. Thanks to Atatapupu, who built it (pull request 627).
 
+## 1.127.2 - 2026-12-30
+
+- Preflop Lab: who may limp and who may cold call is now set by clicking the seats, which are always in view. A lit seat may. The tick box in front is everyone or nobody, so limps from the small blind only are one or two clicks. A dash marks a seat that has no such choice, and its tip says why.
+- The two lines sit right under the raise settings. They replace the two lists at the bottom of the form.
+- Your scenarios and saved games open as before. Refresh the page to get it.
+
 ## 1.127.1 - 2026-12-30
 
 - Preflop Lab: one tidy row between the action strip and the hand grid, exactly as wide as the grid. On the left: Strategy or EV, and how far to trust the numbers. On the right: **node locking** and **copy range**.
