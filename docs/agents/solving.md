@@ -305,11 +305,11 @@ the open game stays until the new one is built.
   runs in full. The new arrays are made in the background while the card works
   (memory is handed out page by page at the first write, on Windows slowly), and
   its first copy fills them whole: nothing goes over from the old ones, which
-  come back if the copy breaks off (`FullNumbers`). Before 1.126.8 both cost the
-  first solve of a flop 0.2 to 0.4 s of 1.5 to 2.5 on a 5090. An opened save
-  waits for its next solve too: it loses nothing in 16 bits. Reports, size
-  comparisons and My Hands pick by the same policy before they start
-  (`StoragePolicy::choose`).
+  come back if the copy breaks off (`FullNumbers`). Before 1.126.10 both cost the
+  first solve of a flop 0.2 to 0.4 s of 1.6 to 2.7 on a 5090; what is left is
+  less than 0.1, for writing twice the bytes. An opened save waits for its next
+  solve too: it loses nothing in 16 bits. Reports, size comparisons and My Hands
+  pick by the same policy before they start (`StoragePolicy::choose`).
 - THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved
   in. A copy fills the arenas the solver already has
   (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
@@ -479,6 +479,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   are compiled by `tools/check-windows.sh` on any other system.
 - Tests: `tests/hip.rs` and, on the card, `tests/gpu.rs`, `gpu_fit.rs`,
   `gpu_kernel_parity.rs` (the first to run after a change of `gpu/kernels.cu`),
+  `gpu_kernels_q_parity.rs` (the same for `gpu/kernels_q.cu`, small numbers),
   `gpu_rnr.rs`, `first_pass.rs`, `river_games.rs`, `river_oracle.rs`,
   `preflop_gpu.rs`, `preflop_gpu_rnr.rs`, `--lib gpu::` and
   `--lib multiway -- --ignored --skip write_the_small_save_of_today`, with
