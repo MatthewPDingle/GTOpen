@@ -2,9 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.124.6 - 2026-12-30
+
+- Three-player solves on a graphics card check their accuracy nearly twice as fast, with the same answers. On the older NVIDIA card we tested, turns and flops take about 5 to 10% less time in all.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who built it (pull request 591).
+
 ## 1.124.5 - 2026-12-30
 
-- Three-player solves on a graphics card check their accuracy about twice as fast, with the same answers.
+- Two-player solves on a graphics card are faster, with the same answers to the last digit. On the older NVIDIA card we tested, turns take about a quarter less time (with very wide ranges about half), rivers about 15% less and most flops 5 to 20% less.
+- A solve that GTOpen packs into smaller numbers, because the graphics card is short of memory, gains little.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 572).
 
 ## 1.124.4 - 2026-12-30
 

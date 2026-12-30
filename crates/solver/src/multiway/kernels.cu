@@ -1571,7 +1571,7 @@ extern "C" __global__ void mw_up_chance_both(
     const u32* ch = children + node_cs[n];
     float inv = node_cdiv[n];
     u64 out_b = (u64)cs[n] * nh_max;
-    u64 out_a = (u64)avg_cs[n] * nh_max;
+    u64 out_a = (u64)avg_cs[n] * nh_p;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float vb = 0.f, va = 0.f;
@@ -1580,7 +1580,7 @@ extern "C" __global__ void mw_up_chance_both(
             if (cn == SENT || (hm >> c) & 1ull) continue;
             float bval = cfv[(u64)cs[cn] * nh_max + i];
             vb += bval;
-            va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + i];
+            va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + i];
         }
         cfv[out_b + i] = vb * inv;
         cfv_avg[out_a + i] = va * inv;
@@ -1603,7 +1603,7 @@ extern "C" __global__ void mw_up_chance_grouped_both(
     const unsigned char* cards = child_count + node_cs[n];
     float inv = node_cdiv[n];
     u64 out_b = (u64)cs[n] * nh_max;
-    u64 out_a = (u64)avg_cs[n] * nh_max;
+    u64 out_a = (u64)avg_cs[n] * nh_p;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float vb = 0.f, va = 0.f;
@@ -1615,7 +1615,7 @@ extern "C" __global__ void mw_up_chance_grouped_both(
             if ((hm >> c) & 1ull) continue;
             seen += cards[c];
             float bval = cfv[(u64)cs[cn] * nh_max + i];
-            float aval = (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + i];
+            float aval = (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + i];
             vb += (float)cards[c] * bval;
             va += (float)cards[c] * aval;
         }
@@ -1641,7 +1641,7 @@ extern "C" __global__ void mw_up_chance_iso_both(
     const unsigned char* cp = child_perm + node_cs[n];
     float inv = node_cdiv[n];
     u64 out_b = (u64)cs[n] * nh_max;
-    u64 out_a = (u64)avg_cs[n] * nh_max;
+    u64 out_a = (u64)avg_cs[n] * nh_p;
     for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
         u64 hm = mp_[i];
         float vb = 0.f, va = 0.f;
@@ -1652,7 +1652,7 @@ extern "C" __global__ void mw_up_chance_iso_both(
             u32 j = k == 0 ? (u32)i : hp[(u64)k * nh_p + i];
             float bval = cfv[(u64)cs[cn] * nh_max + j];
             vb += bval;
-            va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + j];
+            va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + j];
         }
         cfv[out_b + i] = vb * inv;
         cfv_avg[out_a + i] = va * inv;
@@ -1675,7 +1675,7 @@ extern "C" __global__ void mw_up_action_both(
     int na = node_na[n];
     const u32* ch = children + node_cs[n];
     float* cfv_n = cfv + (u64)cs[n] * nh_max;
-    float* avg_n = cfv_avg + (u64)avg_cs[n] * nh_max;
+    float* avg_n = cfv_avg + (u64)avg_cs[n] * nh_p;
     if (node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float vb = 0.f, va = 0.f;
@@ -1683,7 +1683,7 @@ extern "C" __global__ void mw_up_action_both(
                 u32 cn = ch[a];
                 float bval = cfv[(u64)cs[cn] * nh_max + i];
                 vb += bval;
-                va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + i];
+                va += (node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + i];
             }
             cfv_n[i] = vb;
             avg_n[i] = va;
@@ -1699,7 +1699,7 @@ extern "C" __global__ void mw_up_action_both(
                 float sg = lock_sigma[lo + (long long)a * nh_p + i];
                 float bval = cfv[(u64)cs[cn] * nh_max + i];
                 vb += sg * bval;
-                va += sg * ((node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + i]);
+                va += sg * ((node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + i]);
             }
             cfv_n[i] = vb;
             avg_n[i] = va;
@@ -1720,7 +1720,7 @@ extern "C" __global__ void mw_up_action_both(
             vb = fmaxf(vb, bval);
             float w = fmaxf(str[off + (u64)a * nh_p + i], 0.f);
             float sg = ok ? (w * inv) : uni;
-            va += sg * ((node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_max + i]);
+            va += sg * ((node_class[cn] >= 0) ? bval : cfv_avg[(u64)avg_cs[cn] * nh_p + i]);
         }
         cfv_n[i] = vb;
         avg_n[i] = va;
@@ -1757,14 +1757,14 @@ extern "C" __global__ void mw_up_action_q_both(
     }
     __syncthreads();
     float* cfv_n = cfv + (u64)cs[n] * nh_max;
-    float* avg_n = cfv_avg + (u64)avg_cs[n] * nh_max;
+    float* avg_n = cfv_avg + (u64)avg_cs[n] * nh_p;
     if (node_player[n] != p) {
         for (int i = threadIdx.x; i < nh_p; i += blockDim.x) {
             float vb = 0.f, va = 0.f;
             for (int a = 0; a < na; a++) {
                 float bval = cfv[(u64)sh_cslot[a] * nh_max + i];
                 vb += bval;
-                va += sh_term[a] ? bval : cfv_avg[(u64)sh_aslot[a] * nh_max + i];
+                va += sh_term[a] ? bval : cfv_avg[(u64)sh_aslot[a] * nh_p + i];
             }
             cfv_n[i] = vb;
             avg_n[i] = va;
@@ -1779,7 +1779,7 @@ extern "C" __global__ void mw_up_action_q_both(
                 float sg = lock_sigma[lo + (long long)a * nh_p + i];
                 float bval = cfv[(u64)sh_cslot[a] * nh_max + i];
                 vb += sg * bval;
-                va += sg * (sh_term[a] ? bval : cfv_avg[(u64)sh_aslot[a] * nh_max + i]);
+                va += sg * (sh_term[a] ? bval : cfv_avg[(u64)sh_aslot[a] * nh_p + i]);
             }
             cfv_n[i] = vb;
             avg_n[i] = va;
@@ -1805,7 +1805,7 @@ extern "C" __global__ void mw_up_action_q_both(
             for (int a = 0; a < na; a++) {
                 float sg = ok ? (w[a] * inv) : uni;
                 va += sg * (sh_term[a] ? cfv[(u64)sh_cslot[a] * nh_max + i]
-                                       : cfv_avg[(u64)sh_aslot[a] * nh_max + i]);
+                                       : cfv_avg[(u64)sh_aslot[a] * nh_p + i]);
             }
             cfv_n[i] = vb;
             avg_n[i] = va;
@@ -1827,7 +1827,7 @@ extern "C" __global__ void mw_up_action_q_both(
         for (int a = 0; a < na; a++) {
             float sg = ok ? (w[a] * inv) : uni;
             va += sg * (sh_term[a] ? cfv[(u64)sh_cslot[a] * nh_max + i]
-                                   : cfv_avg[(u64)sh_aslot[a] * nh_max + i]);
+                                   : cfv_avg[(u64)sh_aslot[a] * nh_p + i]);
         }
         cfv_n[i] = vb;
         avg_n[i] = va;

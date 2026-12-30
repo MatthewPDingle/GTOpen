@@ -1715,7 +1715,8 @@ pub struct MwGpuSolver {
     sweeps: Vec<Sweep>,
     nh: [i32; NP],
     nh_max: i32,
-    avg_cfv_len: usize,
+    /// Slots of the average's values, player p's of `nh[p]` floats each.
+    avg_cfv_slots: usize,
     avg_cfv_slot_host: Vec<u32>,
     root_is_terminal: bool,
     max_sorted: [usize; NP],
@@ -2161,7 +2162,7 @@ impl MwGpuSolver {
             sweeps: plan.sweeps,
             nh: nh.map(|x| x as i32),
             nh_max: nh_max as i32,
-            avg_cfv_len: plan.avg_cfv_slots.max(1) * nh_max,
+            avg_cfv_slots: plan.avg_cfv_slots.max(1),
             avg_cfv_slot_host: plan.avg_cfv_slot,
             root_is_terminal: plan.node_class.first().is_some_and(|&c| c >= 0),
             max_sorted: plan.max_sorted,
@@ -3064,6 +3065,22 @@ impl MwGpuSolver {
         self.synchronize()
     }
 
+    /// What `work` starts on the card, kept as one graph instead of run.
+    fn record(&self, work: impl FnOnce() -> Result<(), String>) -> Result<CudaGraph, String> {
+        self.stream
+            .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
+            .map_err(e)?;
+        let res = work();
+        let graph = self
+            .stream
+            .end_capture(
+                sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
+            )
+            .map_err(e)?;
+        res?;
+        graph.ok_or_else(|| "graph capture failed".into())
+    }
+
     fn round(&mut self, quit: Option<&dyn Fn() -> bool>) -> Result<bool, String> {
         self.begin_round()?;
         let parts = self.parts();
@@ -3072,20 +3089,8 @@ impl MwGpuSolver {
             // capture the parts of the three traversals. Kernels read the
             // discounts and the iteration from device memory, so the graphs
             // stay valid.
-            let mut graphs = Vec::with_capacity(NP * parts);
-            for part in 0..NP * parts {
-                self.stream
-                    .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
-                    .map_err(e)?;
-                let res = self.traversal(part / parts, part % parts);
-                let g = self
-                    .stream
-                    .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
-                    .map_err(e)?;
-                res?;
-                graphs.push(g.ok_or("graph capture failed")?);
-            }
-            self.graphs = Some(graphs);
+            let part = |i| self.record(|| self.traversal(i / parts, i % parts));
+            self.graphs = Some((0..NP * parts).map(part).collect::<Result<_, _>>()?);
         }
         for part in 0..NP * parts {
             if self.leave(quit)? {
@@ -3248,69 +3253,49 @@ impl MwGpuSolver {
         self.reach_current = false;
         if !self.cfv_avg_tried {
             self.cfv_avg_tried = true;
-            // Prefer zero-VRAM reach aliasing first so we never risk WDDM
-            // shared-RAM spilling on tight cards (and skip `down` for player p
-            // in grouped mode). Fall back to a dedicated buffer when reaches
-            // are smaller than `avg_cfv_len` (e.g. u16 reaches in SmallNumbers).
-            if (0..NP).all(|p| self.bufs.reach[p].len() >= self.avg_cfv_len) {
-                if let Ok(avg_cs) = upload(&self.stream, &self.avg_cfv_slot_host, 1) {
-                    self.cfv_avg = Some(AvgCfv::AliasReach(avg_cs));
-                }
-            }
-            if self.cfv_avg.is_none() {
-                let need = (self.avg_cfv_len as u64 + self.avg_cfv_slot_host.len() as u64) * 4;
-                if need <= HEADROOM / 2 {
-                    if let (Ok(avg_cs), Ok(cfv_avg)) = (
-                        upload(&self.stream, &self.avg_cfv_slot_host, 1),
-                        self.stream.alloc_zeros::<f32>(self.avg_cfv_len).map_err(e),
-                    ) {
-                        self.cfv_avg = Some(AvgCfv::Own(avg_cs, cfv_avg));
+            // The values of a player's average lie in his own reaches (no
+            // memory, and `down` skips him with card groups). A spot of few
+            // nodes has too few reaches for that and gets a small buffer.
+            let slots = &self.avg_cfv_slot_host;
+            let in_reach =
+                |p: usize| self.avg_cfv_slots * self.nh[p] as usize <= self.bufs.reach[p].len();
+            let own = if (0..NP).all(in_reach) {
+                0
+            } else {
+                self.avg_cfv_slots * self.nh_max as usize
+            };
+            // (the plan has no place for this: it comes out of the spare room)
+            if (own + slots.len()) as u64 * 4 <= HEADROOM / 2 {
+                self.cfv_avg = upload(&self.stream, slots, 1).ok().and_then(|slots| {
+                    if own == 0 {
+                        return Some(AvgCfv::AliasReach(slots));
                     }
-                }
+                    Some(AvgCfv::Own(
+                        slots,
+                        self.stream.alloc_zeros::<f32>(own).ok()?,
+                    ))
+                });
             }
             if self.cfv_avg.is_some() {
                 self.avg_cfv_slot_host.clear();
                 self.avg_cfv_slot_host.shrink_to_fit();
             }
         }
-        if self.cfv_avg.is_some() {
+        if let Some(backing) = &self.cfv_avg {
             let parts = self.parts();
             if self.eval_graphs.is_none() && self.eval_warmed && self.prof.is_none() {
-                let backing = self.cfv_avg.as_ref().unwrap();
-                self.stream
-                    .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
-                    .map_err(e)?;
-                let res = self.eval_down();
-                let down = self
-                    .stream
-                    .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
-                    .map_err(e)?;
-                res?;
-                let mut part_graphs = Vec::with_capacity(NP * parts);
-                for idx in 0..NP * parts {
-                    self.stream
-                        .begin_capture(
-                            sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL,
-                        )
-                        .map_err(e)?;
-                    let res = self.eval_both_part(idx / parts, idx % parts, backing);
-                    let g = self
-                        .stream
-                        .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
-                        .map_err(e)?;
-                    res?;
-                    part_graphs.push(g.ok_or("eval graph capture failed")?);
-                }
-                self.eval_graphs = Some(EvalGraphs {
-                    down: down.ok_or("eval down graph capture failed")?,
-                    parts: part_graphs,
+                let part = |i| self.record(|| self.eval_both_part(i / parts, i % parts, backing));
+                let graphs = self.record(|| self.eval_down()).and_then(|down| {
+                    let parts = (0..NP * parts).map(part).collect::<Result<_, _>>()?;
+                    Ok(EvalGraphs { down, parts })
                 });
+                // (without them a check only takes a little longer)
+                self.eval_graphs = graphs.ok();
             }
             match &self.eval_graphs {
                 Some(eg) => eg.down.launch().map_err(e)?,
                 None => self.eval_down()?,
             }
-            let backing = self.cfv_avg.as_ref().unwrap();
             let alias = matches!(backing, AvgCfv::AliasReach(_));
             let mut best: [Vec<f32>; NP] = Default::default();
             let mut avg: [Vec<f32>; NP] = Default::default();
@@ -5636,5 +5621,96 @@ mod tests {
             est_f32.2, est_f32.1,
             "F32 solver estimator must not advertise SmallNumbers::ToFit"
         );
+    }
+
+    /// An accuracy check prices a player's best answer and his own play in one
+    /// walk, his own play in his reach buffer or in a buffer of its own. That
+    /// gives what a walk for each gives, launched one by one or as graphs, and
+    /// also after a check that was left half way.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn gpu_one_walk_checks_like_two() {
+        let turn = spot("Ks7s2s9h", [40.0; 3], "50", "a", 0.0);
+        let mut locked = random_strategies(&turn, 1);
+        let root = &turn.tree.nodes[0];
+        let (hands, na) = (turn.hands[root.player as usize].len(), root.num_children);
+        let even = vec![1.0 / na as f32; hands * na as usize];
+        locked.put_lock(0, even, "even".into());
+        let river = random_strategies(&eval_cases()[4], 2);
+        let from = |s: &MwSolver, o: &MwGpuOptions| MwGpuSolver::from_solver_with(s, o).unwrap();
+        let new = |o: &MwGpuOptions| {
+            let mut g = MwGpuSolver::with_options(turn.clone(), Algorithm::Dcfr, o).unwrap();
+            (0..3).for_each(|_| g.iterate().unwrap());
+            g
+        };
+        let clusters = Some(Clusters {
+            turns: 3,
+            rivers: 4,
+        });
+        let grouped = MwGpuOptions {
+            clusters,
+            ..opts(Storage::F32, None)
+        };
+        let twins = new(&opts(Storage::Compressed, None));
+        let folded = new(&grouped);
+        assert!(twins.twins.is_some() && folded.folded.is_some());
+        let mut solves = vec![
+            from(&river, &opts(Storage::F32, None)),
+            from(&locked, &opts(Storage::F32, None)),
+            from(&locked, &opts(Storage::F32, Some(5))),
+            from(&locked, &opts(Storage::Compressed, Some(3))),
+            twins,
+            folded,
+        ];
+        for river in RiverMode::ALL {
+            solves.push(new(&small_opts(river, Some(4))));
+        }
+        for g in &mut solves {
+            let slots = g.avg_cfv_slot_host.clone();
+            for own in [false, true] {
+                let slots = upload(&g.stream, &slots, 1).unwrap();
+                let len = |p: usize| g.avg_cfv_slots * g.nh[p] as usize;
+                if !own && (0..NP).any(|p| g.bufs.reach[p].len() < len(p)) {
+                    continue;
+                }
+                let one_walk = Some(if own {
+                    let most = (0..NP).map(len).max().unwrap();
+                    let values = g.stream.alloc_zeros::<f32>(most).unwrap();
+                    AvgCfv::Own(slots, values)
+                } else {
+                    AvgCfv::AliasReach(slots)
+                });
+                g.cfv_avg_tried = true;
+                (g.eval_graphs, g.eval_warmed) = (None, false);
+                let mut kept = one_walk;
+                for check in 0..3 {
+                    g.cfv_avg = None;
+                    let two = g.root_values_all().unwrap();
+                    g.cfv_avg = kept.take();
+                    if check == 2 {
+                        g.round_secs = f64::INFINITY;
+                        assert!(g.root_values_until(Some(&|| true)).unwrap().is_none());
+                        let (asked, parts) = (std::cell::Cell::new(0), g.parts());
+                        let late = || asked.replace(asked.get() + 1) == parts;
+                        assert!(g.root_values_until(Some(&late)).unwrap().is_none());
+                        g.round_secs = 0.0;
+                    }
+                    let one = g.root_values_all().unwrap();
+                    let what = format!("{} {} {check}", g.describe(), g.eval_mode_label());
+                    assert_eq!(g.eval_graphs.is_some(), check > 0, "{what}");
+                    // (kernels add up in any order: not to the last bit)
+                    for (one, two) in [(&one.0, &two.0), (&one.1, &two.1)] {
+                        for p in 0..NP {
+                            let most = two[p].iter().fold(0f32, |m, v| m.max(v.abs()));
+                            for (a, b) in one[p].iter().zip(&two[p]) {
+                                assert!((a - b).abs() <= 1e-6 * most, "{what}: {p}, {a} and {b}");
+                            }
+                        }
+                    }
+                    kept = g.cfv_avg.take();
+                    g.iterate().unwrap();
+                }
+            }
+        }
     }
 }
