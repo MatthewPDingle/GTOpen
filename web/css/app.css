@@ -2209,7 +2209,7 @@ button.lb-go:hover { background: var(--panel2); }
 .pfl-grid2 .pfl-wide { grid-column:1 / -1; }
 .pfl-grid2 .pfl-wide select { flex:1; width:auto; min-width:0; }
 .pfl-side #pfl-ante-by { width:112px; }
-.pfl-grid2 .pfl-off { opacity:.45; }
+.pfl-grid2 .pfl-off, .pfl-row.pfl-off { opacity:.45; }
 /* Rake boxes while tournament payouts are on (web/js/icm_rake.js): greyed out, the reason is in
    their tooltip. The box lets the pointer through to its label, because a disabled box does not
    show a tooltip in every browser. */
