@@ -151,8 +151,8 @@ function tree(t, width = 1400) {
   tab.id = 'view-preflop';
   document.body.replaceChildren(tab);
   const ctx = { level:43, running:false, blocked:false, path:[...path], seat:(_,p) => p };
-  const grid = new El(), panel = new El(), bar = new El(), stale = new El();
-  tab.append(grid, panel, bar, stale);
+  const grid = new El(), panel = new El(), open = new El('button'), bar = new El(), stale = new El();
+  tab.append(grid, panel, open, bar, stale);
   for (const root of [panel, bar]) {
     root.button = label => {
       const match = root.querySelectorAll('button').find(b => b.textContent === label);
@@ -173,7 +173,7 @@ function tree(t, width = 1400) {
     pfLockRedo:sent('redo'), pfLocksClear:sent('clear'),
   };
   const box = createPreflopLocks({
-    els: { grid, locks:bar, lockPanel:panel, stale }, cells, api:actions,
+    els: { grid, locks:bar, lockPanel:panel, lockOpen:open, stale }, cells, api:actions,
     context:() => ctx, onEdit:() => {}, toast:m => errors.push(m),
     go:p => calls.push(['jump',p]), solve:s => calls.push(['solve',s]),
   });
@@ -184,7 +184,7 @@ function tree(t, width = 1400) {
   box.reset({ lock_state:stamp });
   draw();
   const pick = i => grid.fire('click',{ target:cells[i], detail:1 });
-  return { doc, tab, ctx, grid, cells, bar, stale, panel, actions, calls, errors, box, draw, pick };
+  return { doc, tab, ctx, grid, cells, bar, stale, panel, open, actions, calls, errors, box, draw, pick };
 }
 
 test('click, arrow keys and Space pick suited and offsuit hands, Esc clears', t => {
@@ -230,47 +230,61 @@ test('click, arrow keys and Space pick suited and offsuit hands, Esc clears', t 
   assert.deepEqual(calls, [['set',{path,target:{method:'hands', hands:[168,155], freqs:[0,0,1]}},'game.3']]);
 });
 
-test('the box folds where it has no room, keeps the choice, and never opens under a click', t => {
+test('the box is closed where it has no room, keeps the choice, and never opens under a click', t => {
   const sizes = [];
   t.mock.property(globalThis, 'ResizeObserver', class { constructor(f) { sizes.push(f); } observe() {} });
   t.after(() => localStorage.clear());
-  const isOpen = panel => panel.querySelector('.lock-toggle').attrs['aria-expanded'] === 'true';
+  const isOpen = ({ open, panel }) => {
+    const shown = !panel.classList.contains('hidden');
+    assert.equal(open.attrs['aria-expanded'], String(shown)); // the button says what the box does
+    return shown;
+  };
   const narrow = tree(t, 900);
   const resize = width => { narrow.tab.clientWidth = width; sizes[0](); };
-  assert.ok(!isOpen(narrow.panel));
+  assert.ok(!isOpen(narrow));
   narrow.pick(0);
   narrow.pick(1);
-  assert.ok(!isOpen(narrow.panel));
-  assert.match(narrow.panel.textContent, /2 hands picked/);
-  narrow.panel.querySelector('.lock-picked').fire('click');
-  assert.ok(isOpen(narrow.panel));
+  assert.ok(!isOpen(narrow));
+  assert.match(narrow.open.textContent, /2 hands picked/);
+  assert.ok(narrow.box.unfold()); // sent there by "How to study this line"
+  assert.ok(isOpen(narrow));
   assert.ok(narrow.panel.button('LOCK 2 HANDS'));
+  assert.doesNotMatch(narrow.open.textContent, /picked/); // the box says it now
   resize(900); // only the height changed: it stays open
-  assert.ok(isOpen(narrow.panel));
+  assert.ok(isOpen(narrow));
   resize(1400);
   resize(0); // another tab is showing
-  assert.ok(isOpen(narrow.panel));
+  assert.ok(isOpen(narrow));
   resize(900);
-  assert.ok(!isOpen(narrow.panel));
-  narrow.box.unfold();
-  assert.ok(isOpen(narrow.panel));
+  assert.ok(!isOpen(narrow));
   assert.equal(localStorage.getItem('gtopen.pflLockOpen'), null);
 
   const wide = tree(t);
-  assert.ok(isOpen(wide.panel));
-  wide.panel.querySelector('.lock-toggle').fire('click');
-  assert.ok(!isOpen(tree(t).panel)); // remembered for the next visit
-  wide.panel.querySelector('.lock-toggle').fire('click');
-  assert.ok(isOpen(tree(t, 900).panel));
+  assert.ok(isOpen(wide));
+  wide.open.fire('click');
+  assert.ok(!isOpen(wide));
+  assert.ok(!isOpen(tree(t))); // remembered for the next visit
+  wide.open.fire('click');
+  assert.ok(isOpen(tree(t, 900)));
+
+  wide.draw({ ...bb(), kind:'fold_win' }); // no decision, nothing to lock
+  assert.ok(wide.open.classList.contains('hidden') && wide.panel.classList.contains('hidden'));
+  assert.equal(wide.box.unfold(), false);
 });
 
 test('RE-SOLVE is amber only while the numbers are out of date', t => {
-  const { box, panel, draw } = tree(t);
+  const { box, panel, open, stale, draw } = tree(t);
+  t.after(() => localStorage.clear());
   assert.ok(!panel.button('RE-SOLVE').classList.contains('due'));
   const moved = { ...stamp, revision:4, locks_moved:true };
   box.sync(moved);
   draw({ ...bb(), publication:moved }, [lock]);
   assert.ok(panel.button('RE-SOLVE').classList.contains('due'));
+  assert.equal(stale.querySelector('.btn'), null);
+  open.fire('click'); // closed, it stands beside OLD SOLVE instead
+  assert.equal(stale.querySelector('.btn').textContent, 'RE-SOLVE');
+  open.fire('click');
+  assert.equal(stale.querySelector('.btn'), null);
 });
 
 test('editor handles typed mixes in reverse display order and ignores double clicks', t => {
@@ -390,7 +404,8 @@ test('chips, stale banner and strip differences follow the edit through re-solve
   draw({...bb(),publication:moved},[{...lock,hands:[167,168]}]);
   assert.match(bar.textContent,/AA, AKs · different mixes/);
   assert.ok(cells[0].classList.contains('pfl-hand-locked'));
-  assert.match(stale.textContent,/OLD SOLVE/);
+  assert.match(stale.textContent,/^OLD SOLVE$/); // the box is open and has RE-SOLVE
+  assert.match(stale.querySelector('.pfl-state').dataset.tip,/before your last lock change/);
   bar.querySelector('.lb-go').fire('click');
   assert.deepEqual(calls.at(-1),['jump',path]);
   const freq = new El();
@@ -456,8 +471,8 @@ test('RNR names the adapting opponents, disables Least EV loss and sends Scale',
   ctx.hero = 'BTN';
   const moved = { ...stamp, locks_moved:true, rnr_active:true };
   draw({...bb(),publication:moved},[lock]);
-  assert.match(stale.textContent, /HERO and the adapting opponents/);
-  assert.doesNotMatch(stale.textContent, /Only BTN/);
+  assert.match(stale.querySelector('.pfl-state').dataset.tip, /HERO and the adapting opponents/);
+  assert.doesNotMatch(stale.querySelector('.pfl-state').dataset.tip, /Only BTN/);
   assert.match(panel.textContent, /unavailable with Trust the read/);
   assert.ok(panel.button('Least EV loss').disabled);
   assert.equal(panel.button('Scale').attrs['aria-pressed'], 'true');
