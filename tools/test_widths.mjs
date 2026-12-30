@@ -98,6 +98,10 @@ only('#rep-features .rep-feat-grid', 'grid-template-columns', 'minmax(0, 1fr)', 
 assert.match(says(320, '.sr-grids', 'grid-template-columns'), /minmax\(min\(100%, max\(330px,/);
 
 // ---- the Preflop Lab ----
+// the row over the chart: its buttons take a line of their own where they do not fit beside the rest, and
+// one below the other on the narrowest phones
+only('.pfl-nodetools', 'flex-wrap', 'wrap', [320, 390, 1280, 1920]);
+only('.pfl-main > .pfl-nodehead', 'flex-wrap', 'wrap', [320, 390, 1280, 1920]);
 // "Sizes by seat": the boxes of that side are up to 90 px wide, where a phone has less
 only('.pfl-position-sizes input', 'max-width', '100%', [360]);
 

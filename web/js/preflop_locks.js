@@ -3,6 +3,7 @@
 // only the picks, the numbers being typed, and the strip's before/after.
 import { cellInfo } from './cards.js';
 import { frequencyText, frequencyDetail } from './preflop_reach.js';
+import { publicationLabel } from './preflop_preview.js';
 import { pressed as pressedKey } from './line_keys.js';
 
 const CLASSES = 169;
@@ -117,9 +118,10 @@ function button(label, cls, tip, click) {
 
 const small = 'btn ghost xs';
 
-// Narrower than this the box does not fit beside a full-size chart, so it
-// sits above it (the same width is in app.css). Folded there it takes one
-// line. The player's own choice wins and is remembered, as in Browse.
+// The button above the chart opens and closes the box. Narrower than this the
+// box does not fit beside a full-size chart, so it opens above it (the same
+// width is in app.css) and starts closed. The player's own choice wins and is
+// remembered, as in Browse.
 export const BESIDE_WIDTH = 1200;
 const OPEN_KEY = 'gtopen.pflLockOpen';
 function savedOpen() {
@@ -127,7 +129,12 @@ function savedOpen() {
 }
 
 export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit, solve }) {
-  const { grid, locks: bar, lockPanel: panel, stale } = els;
+  const { grid, locks: bar, lockPanel: panel, lockOpen: toggle, stale } = els;
+  // One element for good, so that its tip stays up while a solve redraws the rest.
+  const oldTag = el('span', 'pfl-state old');
+  oldTag.setAttribute('role', 'status');
+  oldTag.tabIndex = 0;
+  stale.replaceChildren(oldTag);
   let meta = null, locks = [], listStamp = null, drawn = null, busy = false, pressed;
   const listCurrent = () => !!listStamp && listStamp === lockStamp(meta);
   let picked = new Set(), draft = null, draftAt = null, focusCell = 0;
@@ -144,13 +151,15 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
   // click arrives after navigating away and back to the same decision.
   function suspend() {
     drawn = null;
-    for (const n of [bar, panel, stale]) n.inert = true;
+    bar.inert = panel.inert = true;
+    const again = stale.querySelector('.btn'); // (inert, the tag beside it would lose its tip)
+    if (again) again.inert = true;
     grid.classList.remove('pfl-pickable');
   }
 
   function hide() {
     suspend();
-    for (const n of [bar, panel, stale]) n.classList.add('hidden');
+    for (const n of [bar, panel, stale, toggle]) n.classList.add('hidden');
     resetDraft();
     paintPicks();
   }
@@ -228,8 +237,8 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     if (!picked.delete(h)) picked.add(h);
     focusCell = i;
     draft = null;
-    // A folded box stays folded: opening it could move the chart from under
-    // the pointer. Its heading says what is picked.
+    // A closed box stays closed: opening it could move the chart from under
+    // the pointer. Its button says what is picked.
     paintPicks();
     editor(at);
   }
@@ -296,7 +305,8 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     bar.replaceChildren();
     const current = listCurrent() ? locks : [];
     bar.classList.toggle('hidden', !listCurrent() || !(current.length || meta.can_undo || meta.can_redo));
-    if (current.length) bar.append(el('span', 'lb-head', 'LOCKS'));
+    bar.append(el('span', 'lb-head', 'LOCKS'));
+    if (!current.length) bar.append(el('span', 'lb-note', 'none'));
     for (const lock of current) {
       const { text, tip } = describe(lock, seat);
       const chip = el('span', 'lb-chip' + (same(at.path, lock.path) ? ' current' : ''));
@@ -322,13 +332,18 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
 
     const message = staleText(meta, running, hero);
     stale.classList.toggle('hidden', !message);
-    stale.replaceChildren();
-    if (message) {
-      stale.append(el('span', 'sn-tag', running ? 'RE-SOLVING' : 'OLD SOLVE'), el('span', '', message));
-      if (!running && (!canLock(at.view) || !open)) stale.append(solveButton(at));
-    }
+    stale.querySelector('.btn')?.remove();
+    if (!message) return;
+    oldTag.textContent = running ? 'RE-SOLVING' : 'OLD SOLVE';
+    oldTag.dataset.tip = running ? `${message}\n${publicationLabel(meta)}.` : message;
+    if (!running && (!canLock(at.view) || !open)) stale.append(solveButton(at));
   }
 
+  toggle.addEventListener('click', () => {
+    choice = !open;
+    try { localStorage.setItem(OPEN_KEY, choice ? '1' : '0'); } catch { /* storage off */ }
+    fold(choice);
+  });
   function fold(next) {
     open = next;
     if (!drawn) return;
@@ -346,32 +361,26 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
 
   function editor(at) {
     const v = at.view, locked = here(at.path);
+    const can = canLock(v);
     panel.replaceChildren();
-    panel.classList.toggle('hidden', !canLock(v));
-    if (!canLock(v)) return;
-    panel.classList.toggle('collapsed', !open);
+    panel.classList.toggle('hidden', !can || !open);
+    toggle.classList.toggle('hidden', !can);
+    if (!can) return;
+    toggle.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.replaceChildren('node locking');
+    if (!open && picked.size) {
+      toggle.append(el('span', 'lock-badge lock-picked', `${picked.size > 1 ? `${picked.size} hands` : names([...picked])} picked`));
+    } else if (locked) toggle.append(el('span', 'lock-badge', 'locked'));
+    toggle.append(el('i', 'lock-caret'));
+    if (!open) return;
     const who = context().seat(v.actor, v.actor_pos);
     const head = el('div', 'lock-head');
-    const toggle = button('', 'lock-toggle', 'Show or hide the lock box.', () => {
-      if (drawn !== at) return;
-      choice = !open;
-      try { localStorage.setItem(OPEN_KEY, choice ? '1' : '0'); } catch { /* storage off */ }
-      fold(choice);
-      panel.querySelector('.lock-toggle').focus();
-    });
-    toggle.append(el('span', 'lock-caret', '▸'), 'NODE LOCKING');
-    toggle.setAttribute('aria-expanded', String(open));
     const help = button('?', 'info-dot', 'A lock fixes this decision. Pick hands to change just those, or leave all hands unpicked to set the range. Re-solve lets the other decisions adjust. If the hands reaching this spot change, the range percentages can change too.', () => {});
     help.setAttribute('aria-label', 'How node locking works');
     help.dataset.tipClick = '';
-    head.append(toggle, help);
-    if (locked) head.append(el('span', 'lock-badge', 'locked'));
-    if (!open && picked.size) {
-      head.append(button(`${picked.size > 1 ? `${picked.size} hands` : names([...picked])} picked`, 'lock-badge lock-picked',
-        'Picked in the chart for the lock box. Click to open it.', () => { if (drawn === at) fold(true); }));
-    }
+    head.append('NODE LOCKING', help);
     panel.append(head);
-    if (!open) return;
     if (context().running) {
       panel.append(el('div', 'lk-for', 'Wait for the solve to finish or press STOP to edit locks.'));
       return;
@@ -497,7 +506,7 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
     draftAt = id;
     drawn = { view, path: [...path], stamp, colors,
       history: history.map((h, d) => ({ ...h, path: line.slice(0, d) })) };
-    for (const n of [bar, panel, stale]) n.inert = false;
+    bar.inert = panel.inert = false;
     paintPicks();
     renderBar(drawn);
     editor(drawn);
@@ -512,8 +521,12 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
   }
 
   return { suspend, reset, hide, show, sync, compare,
-    /** Open the box for a player who was sent to it; not remembered. */
-    unfold() { if (!open) fold(true); },
+    /** Open the box for a player who was sent to it; not remembered. False: this decision has none. */
+    unfold() {
+      if (!drawn || !canLock(drawn.view)) return false;
+      if (!open) fold(true);
+      return true;
+    },
     isLocked: path => !!drawn && !!here(path),
     get busy() { return busy; },
     get listCurrent() { return listCurrent(); },

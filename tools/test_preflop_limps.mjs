@@ -1,5 +1,5 @@
 // Who may limp in the Preflop Lab (web/js/preflop_limps.js): what the engine is told, how a loaded game reads back,
-// and the form's list. The list itself is shared with the cold calls: tools/test_preflop_cold_calls.mjs has more of it.
+// and the form's line. The line itself is shared with the cold calls: tools/test_preflop_cold_calls.mjs has more of it.
 // node tools/test_preflop_limps.mjs
 import assert from 'node:assert/strict';
 import { El } from './mini_dom.mjs';
@@ -49,51 +49,67 @@ for (const scenario of [
 }
 
 // ----- the form -----
-const select = new El('select'), box = new El(), players = new El('select');
+const all = new El('input'), box = new El(), players = new El('select');
 let scenario = { ...blinds }, changes = 0;
 players.value = '6';
-const form = createLimps({ select, box, players },
+const form = createLimps({ all, box, players },
   () => ({ positions: positionsFor(+players.value), scenario }), () => { changes++; });
 const buttons = () => box.querySelectorAll('button');
+const seat = name => buttons().find(b => b.textContent === name);
 const names = () => buttons().map(b => b.textContent).join(' ');
 const lit = () => buttons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.textContent).join(' ');
-const choose = async value => { select.value = value; await select.fire('change'); };
+const dashes = () => box.querySelectorAll('span').map(e => e.dataset.tip.split(' ')[0]).join(' ');
+const ticked = () => (all.disabled ? 'nobody to choose' : all.indeterminate ? 'some' : all.checked ? 'all' : 'none');
 
-// a scenario from before the list: yes or no
+// a scenario from before the seats: yes or no
 form.restore({ limp: false });
-assert.equal(select.value, 'none');
+assert.deepEqual([ticked(), names(), lit(), dashes()], ['none', 'UTG HJ CO BTN SB', '', 'BB']);
 assert.deepEqual(form.scenario(), { limp: false, limpSeats: '', noLimp: [] });
 form.restore({ limp: true });
-assert.equal(select.value, '');
+assert.deepEqual([ticked(), lit()], ['all', 'UTG HJ CO BTN SB']);
 assert.deepEqual(form.scenario(), { limp: true, limpSeats: '', noLimp: [] });
-assert.ok(box.hidden);
 
-// picking starts with the seats of the choice before
-await choose('sb');
+// one click from nobody: only the small blind, at a table of any size
+form.restore({ limp: false });
+await seat('SB').click();
+assert.deepEqual([ticked(), lit()], ['some', 'SB']);
 assert.deepEqual(form.scenario(), { limp: true, limpSeats: 'sb', noLimp: [] });
-await choose('pick');
-assert.equal(names(), 'UTG HJ CO BTN SB');
-assert.equal(lit(), 'SB');
-await buttons()[3].click();
-assert.equal(lit(), 'BTN SB');
+players.value = '9';
+await players.fire('change');
+assert.deepEqual([names(), lit()], ['UTG UTG1 MP LJ HJ CO BTN SB', 'SB']);
+players.value = '6';
+await players.fire('change');
+await seat('BTN').click();
+assert.deepEqual([ticked(), lit()], ['some', 'BTN SB']);
 assert.deepEqual(form.scenario(), { limp: true, limpSeats: 'pick', noLimp: ['UTG', 'HJ', 'CO'] });
-assert.match(buttons()[0].dataset.tip, /^UTG raises or folds/);
-assert.match(buttons()[3].dataset.tip, /^BTN may limp/);
-assert.equal(changes, 3);
+assert.match(seat('UTG').dataset.tip, /^UTG raises or folds/);
+assert.match(seat('BTN').dataset.tip, /^BTN may limp/);
+// the last one off is a game without limps
+await seat('BTN').click();
+await seat('SB').click();
+assert.equal(ticked(), 'none');
+assert.deepEqual(form.scenario(), { limp: false, limpSeats: '', noLimp: [] });
+assert.equal(changes, 4);
 
 // the blinds and a straddle say who can limp; half a number typed in changes nothing
+await seat('SB').click();
 scenario = { smallBlind: NaN, bigBlind: 1 };
 form.render();
 assert.equal(names(), 'UTG HJ CO BTN SB');
 scenario = { smallBlind: 1, bigBlind: 1 };
 form.render();
-assert.equal(names(), 'UTG HJ CO BTN');
+assert.deepEqual([names(), dashes(), ticked()], ['UTG HJ CO BTN', 'SB BB', 'none']);
 scenario = { ...blinds, straddle: 2 };
 form.render();
-assert.equal(names(), 'HJ CO BTN SB BB');
+assert.deepEqual([names(), dashes(), lit()], ['HJ CO BTN SB BB', 'UTG', 'SB']);
+scenario = { smallBlind: 1, bigBlind: 1 };
+players.value = '2';
+await players.fire('change');
+assert.deepEqual([ticked(), names(), dashes()], ['nobody to choose', '', 'SB BB']);
+players.value = '6';
+scenario = { ...blinds };
 form.load({ positions: six, posts: [0, 0, 0, 0, 0.5, 1], limp: true, no_limp_seats: [0, 1, 2, 3] });
-assert.equal(select.value, 'sb');
-assert.ok(box.hidden);
+assert.deepEqual([ticked(), lit()], ['some', 'SB']);
 
 // ----- a GTOpen program from before the setting would build limps for everyone -----
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 81 }, { limpSeats: true }), ['limps for some seats only']);

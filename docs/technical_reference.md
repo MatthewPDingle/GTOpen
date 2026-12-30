@@ -403,7 +403,7 @@ So the cap belongs one raise above the last raise a study cares about. The form'
 
 ## Limps by seat
 
-`PreflopConfig.limp` allows limps: calls of the biggest blind or straddle with no raise in. `no_limp_seats` (seat indices, empty by default) lists the seats that may not in such a game; they raise or fold there. The Preflop Lab's "Limps" list sets both (`web/js/preflop_limps.js`; a scenario keeps `limp`, `limpSeats` and, for picked seats, their names in `noLimp`).
+`PreflopConfig.limp` allows limps: calls of the biggest blind or straddle with no raise in. `no_limp_seats` (seat indices, empty by default) lists the seats that may not in such a game; they raise or fold there. The Preflop Lab's "Limps" line sets both (`web/js/preflop_limps.js`; a scenario keeps `limp`, `limpSeats` and, for picked seats, their names in `noLimp`).
 
 - **What stays.** A call of any raise, the all-in call of a stack no bigger than the blind, and the check of a seat that owes nothing.
 - **The tree.** With limps from the small blind only it is 3 to 5 times smaller than with limps for everyone (6 to 9 players, 15 to 100 bb, big blind ante), and fewer than 20 nodes bigger than without limps.
@@ -415,7 +415,7 @@ Tests: `crates/solver/src/preflop/limp_tests.rs`, `gpu_matches_cpu_with_calls_of
 
 ## Cold calls by seat
 
-`PreflopConfig.no_cold_call_seats` (seat indices, empty by default) lists the seats that may not cold call: facing a raise before they have acted, they raise or fold. The Preflop Lab's "Cold calls" list sets it (`web/js/preflop_cold_calls.js`; a scenario keeps `coldCalls` and, for picked seats, their names in `noColdCall`).
+`PreflopConfig.no_cold_call_seats` (seat indices, empty by default) lists the seats that may not cold call: facing a raise before they have acted, they raise or fold. The Preflop Lab's "Cold calls" line sets it (`web/js/preflop_cold_calls.js`; a scenario keeps `coldCalls` and, for picked seats, their names in `noColdCall`).
 
 - **What counts as cold.** A posted blind or straddle is not an action, so a blind that calls a raise calls cold. A seat that limped or raised has acted and may call whatever comes later.
 - **Where the call stays.** Against an all-in, and wherever the seat has no raise to make (the [raise cap](#the-raise-cap), or a stack too short to raise). Without that a seat would have to fold aces.

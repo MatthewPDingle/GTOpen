@@ -94,23 +94,27 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
-- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps list) takes
+- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps line) takes
   them from the listed seats, which then raise or fold with no raise in. A
-  stack no bigger than the blind keeps its all-in call. The page lists only
+  stack no bigger than the blind keeps its all-in call. The page offers only
   seats that owe something, sends `limp: false` when all of those are off, and
   finds the small blind by its seat name (heads-up it is the button). Saves as
   `GTOPREFLOPI` (v18), never offered to the pool. See "Limps by seat" in
   `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/limp_tests.rs` and
-  `node tools/test_preflop_limps.mjs`. Limps and cold calls share the list
-  (`web/js/preflop_seat_list.js`): keep the two alike.
-- Cold calls: `no_cold_call_seats` (the form's Cold calls list) takes the call
+  `node tools/test_preflop_limps.mjs`. Limps and cold calls share one
+  control (`web/js/preflop_seat_list.js`): a tick box for everyone or nobody
+  and every seat in view, a dash where a seat has no such choice. Matt picked
+  it on 2026-12-30 over the two drop-down lists it was before. Keep the two
+  alike. "Only the small blind" and "only the big blind" are kept as such
+  (`sb`, `bb`), so they still hold when the number of players changes.
+- Cold calls: `no_cold_call_seats` (the form's Cold calls line) takes the call
   from the listed seats where they face a raise before they have acted, the
   blinds included. The rule is one line at the end of `legal_actions_of`
   (`cold_call_barred`), which the builder and the size estimate share. A seat
   keeps the call against an all-in, or without a raise of its own to make: do
-  not drop that, or aces fold to a shove. The page never lists the first seat
-  to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
+  not drop that, or aces fold to a shove. The page never offers it to the first
+  seat to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
   calls by seat" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/cold_call_tests.rs` and
   `node tools/test_preflop_cold_calls.mjs`.
@@ -291,11 +295,24 @@ and `node tools/test_model_editor.mjs`.
 
 ### The row above the chart
 
-One row holds what the grid shows, the "not solved" warning with its steps, the
-locks, Evidence and copy range. It says nothing about who acts or what they
-face: the ribbon does (the user's wish, 2026-12-29, when "UTG to act" and a box
-per seat went). `#pfl-nodetitle` has words only for what the ribbon cannot say:
-a flop's players, pots and SPR, who wins when everyone folds, an error.
+One row, as wide as the grid (the user's wish, 2026-12-30, about the bars that
+stood there: "the stuff in between looks sloppily arranged"). `pixel_grid.js`
+writes the grid's width into `--grid-width` on the panel (`data-grid-width`), and
+the row, the locks, the study steps and the lock box above the grid end there.
+
+- Left, what the grid shows and how far to trust it: Strategy or EV, a state tag,
+  the "not solved" warning with its steps, Evidence. Right, what can be done with
+  it: node locking, copy range. A new control goes into one of the two groups.
+- A state is one word (`.pfl-state`), its tip the rest: PREVIEW (`previewTip`), or
+  after a lock change OLD SOLVE with RE-SOLVE beside it and RE-SOLVING while that
+  runs (`#pfl-stale`). One of them at a time, and no bar over the grid: it would
+  move the grid each time a solve starts or ends. The tag must not become `inert`
+  or be made anew at every poll, or its tip closes under the mouse.
+- The locks have a line of their own, only while there are locks or an undo.
+- The row says nothing about who acts or what they face: the ribbon does (the
+  user's wish, 2026-12-29, when "UTG to act" and a box per seat went).
+  `#pfl-nodetitle` has words only for what the ribbon cannot say: a flop's
+  players, pots and SPR, who wins when everyone folds, an error.
 
 ### EV view of the grid
 
@@ -360,10 +377,11 @@ games run a separate `avg` pass when `hands` are needed, and My Hands passes
 The box sits beside the chart only where a full-size chart leaves room (the
 chart area is at least `BESIDE_WIDTH` in web/js/preflop_locks.js, 1200 px, the
 same number as the container rule in app.css). Narrower, it goes above the
-chart, so the chart never shrinks for it. Until the player folds or opens it,
-it is open beside the chart and folded above it. Their choice is kept in
-localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart, so the chart never shrinks for it. The button `#pfl-lock-open` in the row
+above the chart opens and closes it. Until the player presses that, it is open
+beside the chart and closed above it. Their choice is kept in localStorage
+(`gtopen.pflLockOpen`). A pick in the chart never opens a closed box; the button
+names the pick. A finger that picks a hand gets no tip over the
 chart but its numbers in the line under it
 ([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
