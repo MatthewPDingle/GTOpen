@@ -18,6 +18,9 @@ extern "C" __global__ void pf_side_pot_cdf(
     u32 row = blockIdx.x;
     u32 base = row * row_stride;
     u32 lane = threadIdx.x & 31;
+    // Gated training ranges often have entire tiles of zero reach.
+    // Keep the straight scan for short batches and ungated evaluation.
+    const bool check_empty = gate && sample_count >= 16;
     for (u32 local = threadIdx.x / 32; local < sample_count; local += 4) {
         const u32* words = prefix + (sample_start + local) * (NC + 1);
         if (lane == 0) cdf[base + words[0]] = 0.f;
@@ -27,10 +30,14 @@ extern "C" __global__ void pf_side_pot_cdf(
             u32 code = index < NC ? words[index + 1] : 0;
             float value = index < NC
                 ? normalized[(size_t)row * NC + (code & 255)] : 0.f;
-            #pragma unroll
-            for (int step = 1; step < 32; step <<= 1) {
-                float add = __shfl_up_sync(0xffffffff, value, step);
-                if (lane >= (u32)step) value += add;
+            // Still write every requested prefix. Adding either signed
+            // zero to the nonnegative carry (initially +0) leaves it intact.
+            if (!check_empty || __ballot_sync(0xffffffff, value != 0.f)) {
+                #pragma unroll
+                for (int step = 1; step < 32; step <<= 1) {
+                    float add = __shfl_up_sync(0xffffffff, value, step);
+                    if (lane >= (u32)step) value += add;
+                }
             }
             if (code >> 8) cdf[base + (code >> 8)] = carry + value;
             carry += __shfl_sync(0xffffffff, value, 31);

@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.2 - 2026-12-31
+
+- Preflop Lab: solves on the graphics card are a little faster, 3 to 10% in nearly every game we timed on our older test card (Tesla T4): cash, tournaments, bounties and side games, also when a big game goes through the card in parts.
+- The answers are the same, to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 635).
+
 ## 1.130.1 - 2026-12-30
 
 - Preflop Lab: big tournament games now solve on the graphics card even when they do not fit in its memory. They go through it a part at a time. Until now such a game went to the processor, which takes many times longer. The same goes for bounties, squid, stand-up and seven-deuce games, a seat prize, players with different stacks, and games where you set how far to trust the read on a player.

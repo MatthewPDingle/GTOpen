@@ -1,6 +1,4 @@
 //! Exact static rank-boundary CDF storage for fresh retained GPU engines.
-use std::collections::BTreeSet;
-
 use serde_json::json;
 
 use super::{
@@ -13,48 +11,70 @@ struct Maps {
     offsets: Vec<u32>,
     stride: u32,
 }
+
+// In rank order, the upper endpoint of a tie group starts the next group.
+// The planner only needs row lengths, so it can skip both lookup tables.
+fn boundary_offsets(d: &CoupledDeck, mut write: impl FnMut(usize, u32)) -> Vec<u32> {
+    let mut offsets = Vec::with_capacity(SAMPLES + 1);
+    offsets.push(0);
+    for s in 0..SAMPLES {
+        let at = s * NUM_CLASSES;
+        let row = s * (NUM_CLASSES + 1);
+        let order = &d.order[at..at + NUM_CLASSES];
+        let upper = &d.upper[at..at + NUM_CLASSES];
+        let mut group = 0;
+        let mut start = 0;
+        while start < NUM_CLASSES {
+            write(row + start, group);
+            let end = upper[order[start] as usize] as usize;
+            assert!(start < end && end <= NUM_CLASSES);
+            start = end;
+            group += 1;
+        }
+        write(row + NUM_CLASSES, group);
+        offsets.push(offsets[s] + group + 1);
+    }
+    offsets
+}
+
 impl Maps {
     fn new(d: &CoupledDeck) -> Self {
         Self::with_batch(d, 32)
     }
     fn with_batch(d: &CoupledDeck, batch: usize) -> Self {
         assert!((1..=32).contains(&batch));
-        let mut out = Self {
-            prefix: vec![u32::MAX; 1024 * 170],
-            hand: vec![0; 1024 * 169],
-            offsets: vec![0],
-            stride: 0,
-        };
-        for s in 0..1024 {
-            let boundaries: Vec<u32> = d.lower[s * 169..(s + 1) * 169]
-                .iter()
-                .chain(&d.upper[s * 169..(s + 1) * 169])
-                .copied()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            for (i, &b) in boundaries.iter().enumerate() {
-                out.prefix[s * 170 + b as usize] = i as u32;
+        let mut prefix = vec![u32::MAX; SAMPLES * (NUM_CLASSES + 1)];
+        let offsets = boundary_offsets(d, |i, group| prefix[i] = group);
+        let stride = row_stride(&offsets, batch);
+        let mut hand = vec![0; SAMPLES * NUM_CLASSES];
+        for s in 0..SAMPLES {
+            let at = s * NUM_CLASSES;
+            let row = s * (NUM_CLASSES + 1);
+            let prefix = &prefix[row..row + NUM_CLASSES + 1];
+            let hand = &mut hand[at..at + NUM_CLASSES];
+            let lower = &d.lower[at..at + NUM_CLASSES];
+            let upper = &d.upper[at..at + NUM_CLASSES];
+            for h in 0..NUM_CLASSES {
+                let lo = prefix[lower[h] as usize];
+                assert_eq!(prefix[upper[h] as usize], lo + 1);
+                hand[h] = lo;
             }
-            for h in 0..169 {
-                out.hand[s * 169 + h] = out.prefix[s * 170 + d.lower[s * 169 + h] as usize];
-                assert_eq!(
-                    boundaries[out.hand[s * 169 + h] as usize + 1],
-                    d.upper[s * 169 + h]
-                );
-            }
-            out.offsets
-                .push(out.offsets.last().unwrap() + boundaries.len() as u32);
         }
-        out.stride = row_stride(&out.offsets, batch);
-        out
+        Self {
+            prefix,
+            hand,
+            offsets,
+            stride,
+        }
     }
 }
 
 /// Floats a slot's packed row needs for any `batch` consecutive samples.
 fn row_stride(offsets: &[u32], batch: usize) -> u32 {
-    (0..1024)
-        .map(|s| offsets[(s + batch).min(1024)] - offsets[s])
+    // A shorter tail is contained in the last full window.
+    offsets
+        .windows(batch + 1)
+        .map(|window| window[batch] - window[0])
         .max()
         .unwrap()
 }
@@ -62,7 +82,7 @@ fn row_stride(offsets: &[u32], batch: usize) -> u32 {
 /// `row_stride` for batches of 1 to 32 samples (index 0 is unused), to size
 /// a plan before any table is built.
 pub(super) fn row_strides(d: &CoupledDeck) -> [u32; 33] {
-    let offsets = Maps::with_batch(d, 32).offsets;
+    let offsets = boundary_offsets(d, |_, _| {});
     std::array::from_fn(|batch| {
         if batch == 0 {
             0
@@ -73,13 +93,49 @@ pub(super) fn row_strides(d: &CoupledDeck) -> [u32; 33] {
 }
 
 /// Words of the packed layout's sample tables: prefixes, hands and offsets.
-pub(super) const TABLE_WORDS: usize = 1024 * 170 + 1024 * 169 + 1025;
+pub(super) const TABLE_WORDS: usize =
+    SAMPLES * (NUM_CLASSES + 1) + SAMPLES * NUM_CLASSES + SAMPLES + 1;
 
 /// The packed layout's host tables for a sample order: prefix rows, hand
 /// rows, cumulative offsets, and the widest batch (the row stride it needs).
 pub(super) fn host_tables(d: &CoupledDeck, batch: usize) -> (Vec<u32>, Vec<u32>, Vec<u32>, u32) {
     let maps = Maps::with_batch(d, batch);
     (maps.prefix, maps.hand, maps.offsets, maps.stride)
+}
+
+#[cfg(all(test, feature = "card"))]
+#[test]
+fn packed_rows_match_sorted_rank_boundaries() {
+    let deck = CoupledDeck::shared();
+    let (prefix, hand, offsets, stride) = host_tables(&deck, 32);
+    let mut expected = vec![0];
+    for s in 0..SAMPLES {
+        let hands = s * NUM_CLASSES..(s + 1) * NUM_CLASSES;
+        let mut endpoints = deck.lower[hands.clone()].to_vec();
+        endpoints.extend_from_slice(&deck.upper[hands.clone()]);
+        endpoints.sort_unstable();
+        endpoints.dedup();
+        let mut row = [u32::MAX; NUM_CLASSES + 1];
+        for (i, &b) in endpoints.iter().enumerate() {
+            row[b as usize] = i as u32;
+        }
+        let start = s * row.len();
+        assert_eq!(&prefix[start..start + row.len()], &row);
+        for h in hands {
+            assert_eq!(hand[h], row[deck.lower[h] as usize]);
+            assert_eq!(hand[h] + 1, row[deck.upper[h] as usize]);
+        }
+        expected.push(expected[s] + endpoints.len() as u32);
+    }
+    assert_eq!(offsets, expected);
+    let strides = row_strides(&deck);
+    assert_eq!(stride, strides[32]);
+    for (batch, &width) in strides.iter().enumerate().skip(1) {
+        let widest = (0..SAMPLES)
+            .map(|s| expected[(s + batch).min(SAMPLES)] - expected[s])
+            .max();
+        assert_eq!(Some(width), widest);
+    }
 }
 
 fn source(base: &str) -> String {
@@ -115,10 +171,19 @@ fn source(base: &str) -> String {
         )
         .replace("float sum = 0.f;", "float sum = initial;");
     let mut reader = original.replace("pf_original_init", "pf_static_init");
+    // Only the 1,024 x 169 hand table is indexed here. In the packed
+    // CDF the two endpoints are neighbours. Production callers pass
+    // batch-relative offsets from shared memory. The standalone checks
+    // pass a slice of the absolute table and its origin.
+    // Four samples overlap well on CUDA. On RDNA that unroll more than
+    // doubles the vector register count of the packed readers.
     for (old,new) in [
-        ("u32 sample_start, u32 sample_count, float initial)","u32 sample_start, u32 sample_count, float initial, const u32* sample_offsets)"),
-        ("u32 lo = lower[hand], hi = upper[hand];","u32 lo = lower[hand], hi = lo + 1;\n        u32 local_offset = sample_offsets[sample_start + local] - sample_offsets[sample_start];"),
+        ("u32 sample_start, u32 sample_count, float initial)","u32 sample_start, u32 sample_count, float initial, const u32* batch_offsets, u32 origin = 0)"),
+        ("    #pragma unroll 2", "    #ifdef __CUDACC_RTC__\n    #pragma unroll 4\n    #else\n    #pragma unroll 1\n    #endif"),
+        ("size_t hand = (size_t)(sample_start + local) * NC + h;","u32 hand = (sample_start + local) * NC + h;"),
+        ("u32 lo = lower[hand], hi = upper[hand];","u32 lo = lower[hand];\n        u32 local_offset = batch_offsets[local] - origin;"),
         ("u32 base = opponent_bases[q] + local * (NC + 1);","u32 base = opponent_bases[q] + local_offset;"),
+        ("cdf[(size_t)(base + hi)]","cdf[(size_t)(base + lo) + 1]"),
     ] {assert_eq!(reader.matches(old).count(),1,"{old}");reader=reader.replace(old,new);}
     let mut output = base.to_string() + &writer + &original + &reader;
     for o in 2..=8 {
@@ -126,7 +191,7 @@ fn source(base: &str) -> String {
             let q = (o + 2) / 2;
             let name = if packed { "packed" } else { "original" };
             let call = if packed {
-                format!("pf_static_init<{q},{o}>(h,bases,cdf,lo,hi,start,count,initial[h],offsets)")
+                format!("pf_static_init<{q},{o}>(h,bases,cdf,lo,hi,start,count,initial[h],offsets+start,offsets[start])")
             } else {
                 format!("pf_original_init<{q},{o}>(h,bases,cdf,lo,hi,start,count,initial[h])")
             };
@@ -900,17 +965,23 @@ pub(super) fn integrated(reuse: &str) -> Result<String, String> {
     let end = start + control[start..].find("\n}\n").ok_or("C23 terminal end")? + 3;
     let mut terminal =
         control[start..end].replace("pf_exact_reuse_terminal(", "pf_static_terminal(");
+    // All 169 classes use the same (at most 32) offsets. Load them once
+    // and publish them with the opponent rows at the existing barrier.
     for (old,new) in [
         ("float* val, const u32* aliases)","float* val, const u32* aliases, u32 row_stride, const u32* sample_offsets, int cohort)"),
         ("compact_slots[(size_t)p * union_slots + global_slot]","compact_slots[(cohort ? 0 : (size_t)p * union_slots) + global_slot]"),
         ("cdf_slot * batch_capacity * (NC + 1)","cdf_slot * row_stride"),
+        ("__syncthreads();", "__shared__ u32 batch_offsets[32];
+        if (h < sample_count)
+            batch_offsets[h] = sample_offsets[sample_start + h] - sample_offsets[sample_start];
+        __syncthreads();"),
     ]{if terminal.matches(old).count()!=1{return Err(format!("C23 terminal rewrite: {old}"));}terminal=terminal.replace(old,new);}
     assert_eq!(terminal.matches("sample_start, sample_count);").count(), 7);
     terminal = terminal
         .replace("pf_multiway_sum<", "pf_static_init<")
         .replace(
             "sample_start, sample_count);",
-            "sample_start, sample_count, 0.f, sample_offsets);",
+            "sample_start, sample_count, 0.f, batch_offsets);",
         );
     candidate += &terminal;
     Ok(candidate)
