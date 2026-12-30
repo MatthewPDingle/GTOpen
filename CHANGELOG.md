@@ -2,11 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.126.3 - 2026-12-30
+## 1.126.4 - 2026-12-30
 
 - Three players: if the graphics card fails while its answer is copied back, you keep the solve you had. Until now that could wipe a saved solve that you had opened and were solving further, though not the save itself. We know of nobody it happened to.
 - After such a failure the page no longer shows the accuracy from before it. Press SOLVE to go on, and it is measured again.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.126.3 - 2026-12-30
+
+- Three-player solves on a graphics card check their accuracy nearly twice as fast, with the same answers. On the older NVIDIA card we tested, turns and flops take about 5 to 12% less time in all.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who built it (pull request 591).
 
 ## 1.126.2 - 2026-12-30
 
