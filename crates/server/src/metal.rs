@@ -23,7 +23,7 @@ use solver::{
 
 use crate::{
     end_sweep, finish_level, lock_unpoisoned, measure_at_stop, rate, record_last_measurement,
-    restart_for_locks, AppState, HistoryPoint, SolveRequest,
+    restart_for_locks, solve_in_full, AppState, HistoryPoint, SolveRequest,
 };
 
 fn enabled() -> bool {
@@ -102,6 +102,8 @@ fn solve_loop(
             // (too young for a restart)
             s.accept_locks();
         }
+        // (before the first copy comes back)
+        solve_in_full(&mut s, app);
         (gpu, s.average_epoch, pot)
     };
     lock_unpoisoned(&app.status).gpu = true;

@@ -2,10 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.126.2 - 2026-12-30
+## 1.126.3 - 2026-12-30
 
 - WHY is about two and a half times faster on flops with two players, and the chart in a hand's popup comes up sooner too. The answers are exactly the same as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 599).
+
+## 1.126.2 - 2026-12-30
+
+- Two-player solves give the right numbers with player models on. Browse could be off by up to a tenth of the pot, and by more or less depending on how closely the spot had been solved, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it. That takes twice what Setup shows before the solve, and no more time: on the processor solves are even a little faster for it.
+- Reports, size comparisons and My Hands do the same on a computer without a graphics card. With a card that takes the whole flop they already did.
+- Where memory is short a solve is kept as before, and its values with models on stay rough. Fewer bet sizes or a later street help.
+- A spot that you put a model on before this version: build and solve it again, then put the model on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.126.1 - 2026-12-30
 

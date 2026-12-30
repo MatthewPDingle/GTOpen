@@ -23,7 +23,7 @@ use crate::{
     cfr::{regret_match, regret_match_inplace, regret_match_q, Algorithm, Discounts, RunOptions},
     exit::Exit,
     scratch::Buf,
-    store::{ArenaBuf, Storage, Store},
+    store::{Storage, Store},
     tree::SENTINEL,
 };
 
@@ -1062,19 +1062,16 @@ impl MwSolver {
                 if let Store::F32(_) = store {
                     continue;
                 }
-                let full = ArenaBuf::new(spot.tree.data_size[p] as usize);
+                let full = Store::f32(spot.tree.data_size[p]);
                 let decisions = spot.tree.nodes.par_iter().enumerate();
-                decisions
+                let blocks = decisions
                     .filter(|(_, n)| n.kind == KIND_ACTION && n.player as usize == p)
-                    .for_each(|(i, n)| {
+                    .map(|(i, n)| {
                         let len = n.num_children as usize * spot.hands[p].len();
-                        // SAFETY: no two decisions share numbers.
-                        unsafe {
-                            let to = full.slice(n.data_offset, len);
-                            store.read_f32(i as u32, n.data_offset, len, to);
-                        }
+                        (i as u32, n.data_offset, len)
                     });
-                *store = Store::F32(full);
+                full.take_over(store, blocks);
+                *store = full;
             }
         }
         self.storage = Storage::F32;
