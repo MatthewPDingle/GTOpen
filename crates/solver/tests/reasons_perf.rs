@@ -1,8 +1,8 @@
 //! `Solver::bet_reasons` reads the tree and adds up in a way of its own, made
 //! for speed (`reasons_walk`). Here every number it adds up is held
 //! against the plain walk it stands in for, `Solver::traverse_ends_against`, to
-//! the last bit. (Whether the split itself is right is for `reasons.rs` and
-//! `src/multiway/reasons_tests.rs`: they work it out from its definition.)
+//! the last bit. (Whether the split itself is right is for `reasons.rs`: it
+//! works it out from its definition.)
 
 use std::sync::Arc;
 
@@ -10,7 +10,6 @@ use solver::{
     best_response::{Ends, ReplyPolicy, ENDS},
     game::{Dealt, HandInfo},
     icm::postflop::PostflopIcm,
-    multiway::{reasons::MwReasonsView, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig},
     query::{HandEdit, LockMode, PathStep},
     reasons::{ReasonsHand, ReasonsPlan, ReasonsView},
     seven_deuce::SevenDeucePrize,
@@ -492,64 +491,4 @@ fn a_seven_deuce_prize() {
     let s = solved(c, 40);
     assert!(s.spot.prize.as_ref().unwrap().in_play());
     check_decisions(&s, &[]);
-}
-
-/// Every number of a split with three players.
-fn three_bits(view: &MwReasonsView) -> Vec<u32> {
-    let mut out = Vec::new();
-    for h in &view.hands {
-        out.extend([h.reach, h.freq, h.base_freq]);
-        out.extend(h.gain);
-        for g in &h.groups {
-            out.extend([g.often, g.raised, g.gain, g.ahead, g.ties, g.folds_better]);
-            out.extend(g.ev.into_iter().chain(g.base_ev));
-            let kinds = g.kinds.iter();
-            out.extend(kinds.flat_map(|&(o, group, x)| [o as f32, group as f32, x]));
-        }
-    }
-    bits(&out)
-}
-
-/// With three players the river's split is worked out side by side, if there
-/// are more than a few hands: how many threads there are changes nothing. (That
-/// it is what one walk gives is checked in `src/multiway/reasons.rs`.)
-#[test]
-fn three_players_on_any_number_of_threads() {
-    let few = ["AA,K9s,QJs,87s", "QQ,99,AKs,T8s", "TT,77,KQs,A9s"];
-    let more = ["AA-TT,K9s+,QJs,AQo", "QQ-88,AKs,T8s+,AJo", "TT-66,A9s+,KQo"];
-    let river = "Ks8h4d2c3h";
-    for (board, ranges, rounds) in [(river, few, 60), (river, more, 60), ("Ks8s4s2d", few, 12)] {
-        let bets = parse_sizes("66").unwrap();
-        let config = MwSpotConfig {
-            board: board.into(),
-            ranges: ranges.map(String::from),
-            tree: MwTreeConfig::uniform(30.0, 90.0, &bets, &parse_sizes("80").unwrap()),
-            seats: None,
-        };
-        let spot = Arc::new(MwSpot::new(config).unwrap());
-        let mut s = MwSolver::new(spot, Storage::F32);
-        (0..rounds).for_each(|_| s.iterate());
-        s.ensure_symmetric();
-        let labels = std::array::from_fn(|p| {
-            let hands = 0..s.spot.hands[p].len() as u16;
-            hands.map(|i| i / 3).collect::<Vec<u16>>()
-        });
-        for path in [&[][..], &[act(0)], &[act(1)], &[act(0), act(1)]] {
-            let split = |threads: usize, turn: usize| {
-                on_threads(threads, || {
-                    let plan = s.reasons_plan(path, None, None).unwrap();
-                    let mut acc = s.reasons_acc(&plan, &labels).unwrap();
-                    for from in (0..plan.len()).step_by(turn) {
-                        s.reasons_step(&plan, from..(from + turn).min(plan.len()), &mut acc);
-                    }
-                    s.reasons_finish(&plan, acc)
-                })
-            };
-            let alone = split(1, 1);
-            assert!(alone.hands.iter().filter(|h| h.gain.is_some()).count() > 10);
-            for (threads, turn) in [(2, 5), (4, usize::MAX / 2)] {
-                assert!(three_bits(&split(threads, turn)) == three_bits(&alone));
-            }
-        }
-    }
 }

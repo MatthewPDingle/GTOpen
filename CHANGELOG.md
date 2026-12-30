@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.2 - 2026-12-30
+
+- WHY is about two and a half times faster on flops with two players, and the chart in a hand's popup comes up sooner too. The answers are exactly the same as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 599).
+
 ## 1.126.1 - 2026-12-30
 
 - Reports: the keys of the WHY colours look like the one under Browse's hand grid now. In a flop report's WHY view and in the "kind of bet" grids of a turn or river report, each colour has a line of its own, with its name and what it means lined up in columns.

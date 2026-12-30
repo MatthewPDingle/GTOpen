@@ -134,23 +134,20 @@
 //! let other requests at the solver between steps and report progress;
 //! `bet_reasons` runs them all.
 
-use std::{
-    collections::VecDeque,
-    ops::Range,
-    sync::{Mutex, OnceLock},
-};
+use std::{collections::VecDeque, ops::Range, sync::OnceLock};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    best_response::{Ends, ENDS, END_FOLDS, END_LOSES, END_SPLITS, END_TAKES, END_WINS},
+    best_response::{
+        Ends, ReplyPolicy, ENDS, END_FOLDS, END_LOSES, END_SPLITS, END_TAKES, END_WINS,
+    },
     cards::{combo_to_string, permute_card, Card},
     cfr::Solver,
     evaluator::evaluate7,
     game::{Dealt, HandInfo, Spot},
     query::PathStep,
-    store::Store,
     tree::{Action, Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
@@ -1721,7 +1718,7 @@ struct Ready {
     width: usize,
     /// The acting player's best reply where the lines are solved: the action
     /// each of its hands takes, per decision (`None`: average play).
-    replies: Picks,
+    replies: ReplyPolicy,
     /// Per hand of the acting player, which of the opponent's hands can be out
     /// there with it (all bits set, or none), filled in when first asked for.
     beside: Vec<OnceLock<Box<[u32]>>>,
@@ -1730,39 +1727,6 @@ struct Ready {
     prize: Vec<f64>,
     /// Who beats whom on each complete board, filled in as the walks get there.
     boards: Vec<OnceLock<Box<Showdown>>>,
-}
-
-/// The action every hand takes, by tree node.
-#[derive(Default)]
-struct Picks {
-    /// The first node that has any, and from there on the place in `picks` of
-    /// every node's (`u32::MAX`: it has none).
-    first: u32,
-    at: Vec<u32>,
-    picks: Vec<Box<[u8]>>,
-}
-
-impl Picks {
-    fn new(found: Vec<(u32, Box<[u8]>)>) -> Picks {
-        let nodes = || found.iter().map(|f| f.0);
-        let (Some(first), Some(last)) = (nodes().min(), nodes().max()) else {
-            return Picks::default();
-        };
-        let mut at = vec![u32::MAX; (last - first) as usize + 1];
-        for (k, node) in nodes().enumerate() {
-            at[(node - first) as usize] = k as u32;
-        }
-        Picks {
-            first,
-            at,
-            picks: found.into_iter().map(|f| f.1).collect(),
-        }
-    }
-
-    fn at(&self, node: u32) -> Option<&[u8]> {
-        let at = *self.at.get(node.checked_sub(self.first)? as usize)?;
-        self.picks.get(at as usize).map(|p| &p[..])
-    }
 }
 
 /// Who beats whom on a complete board.
@@ -1809,24 +1773,15 @@ impl Ready {
         let (p, o) = (plan.player, 1 - plan.player);
         let nh_o = spot.hands[o].len();
         let width = plan.width();
-        let best = BestReply {
-            solver,
-            p,
-            found: Mutex::default(),
-        };
-        let reach_o = filled(&plan.reach_o, width);
-        for &root in &plan.reply_roots {
-            let mut out = vec![0f32; spot.hands[p].len()];
-            best.walk(root, &reach_o, plan.dealt, &mut out);
-        }
-        let found = best.found.into_inner().unwrap_or_else(|e| e.into_inner());
+        let reaches = vec![&plan.reach_o[..]; plan.reply_roots.len()];
+        let replies = solver.best_reply_policy(&plan.reply_roots, p, &reaches, plan.dealt);
         let prize = |z: &crate::seven_deuce::HandPrize| -> Vec<f64> {
             let each: Vec<f64> = (0..nh_o).map(|j| z.pair(p, 0, j, o)).collect();
             filled(&each, width)
         };
         Ready {
             width,
-            replies: Picks::new(found),
+            replies,
             beside: spot.hands[p].iter().map(|_| OnceLock::new()).collect(),
             prize: spot.prize.as_ref().map(prize).unwrap_or_default(),
             boards: (0..spot.river.entries.len())
@@ -1891,195 +1846,11 @@ fn coming(solver: &Solver, node: &Node, dealt: &Dealt) -> Vec<Coming> {
         .collect()
 }
 
-/// The average strategy at `node` (locks included), a row per action, each as
-/// long as `out` has room for: what `Solver::average_strategy_into` gives, to
-/// the last bit, in loops the processor can take many hands of at a time.
-fn average(solver: &Solver, node_idx: u32, node: &Node, out: &mut [f32]) {
-    let na = node.num_children as usize;
-    let nh = solver.spot.hands[node.player as usize].len();
-    let rows = out.chunks_exact_mut(out.len() / na);
-    if let Some(lock) = solver.lock_view(node_idx, false) {
-        for (row, lock) in rows.zip(lock.chunks_exact(nh)) {
-            row[..nh].copy_from_slice(lock);
-        }
-        return;
-    }
-    if na == 1 || !node.has_data() {
-        out.fill(1.0);
-        return;
-    }
-    let even = 1.0 / na as f32;
-    let from = node.data_offset as usize;
-    match &solver.strat[node.player as usize] {
-        Store::F32(b) => {
-            let sums = &b.as_slice()[from..from + na * nh];
-            let mut all = vec![0f64; nh];
-            for sums in sums.chunks_exact(nh) {
-                for (all, x) in all.iter_mut().zip(sums) {
-                    *all += x.max(0.0) as f64;
-                }
-            }
-            for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
-                for ((out, x), &all) in row.iter_mut().zip(sums).zip(&all) {
-                    let share = (x.max(0.0) as f64 / all) as f32;
-                    *out = if all > 1e-12 { share } else { even };
-                }
-            }
-        }
-        // the scale of the 16-bit steps cancels
-        Store::U16 { q, .. } => {
-            let sums = &q.as_slice()[from..from + na * nh];
-            let mut all = vec![0i32; nh];
-            for sums in sums.chunks_exact(nh) {
-                for (all, &x) in all.iter_mut().zip(sums) {
-                    *all += x as i32;
-                }
-            }
-            for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
-                for ((out, &x), &all) in row.iter_mut().zip(sums).zip(&all) {
-                    let share = x as f32 * (1.0 / all as f32);
-                    *out = if all > 0 { share } else { even };
-                }
-            }
-        }
-        Store::I16 { .. } => unreachable!("strategy store mismatch"),
-    }
-}
-
 /// `sigma`, how often each hand of the opponent's takes an action, becomes the
 /// reach below it: what is left there of `reach`.
 fn arrive(sigma: &mut [f32], reach: &[f32]) {
     for (s, r) in sigma.iter_mut().zip(reach) {
         *s *= r;
-    }
-}
-
-/// The best reply of `p` to the opponent's average strategy, written down:
-/// `Solver::best_reply_policy`, number by number, in a form `Walk` can read.
-struct BestReply<'a> {
-    solver: &'a Solver,
-    p: usize,
-    found: Mutex<Vec<(u32, Box<[u8]>)>>,
-}
-
-impl BestReply<'_> {
-    /// Writes what every hand earns from `node_idx` on into `out`, which must
-    /// be all 0.
-    fn walk(&self, node_idx: u32, reach: &[f32], dealt: Dealt, out: &mut [f32]) {
-        if nobody(reach) {
-            return;
-        }
-        let (solver, p) = (self.solver, self.p);
-        let spot = &*solver.spot;
-        let node = &spot.tree.nodes[node_idx as usize];
-        let nh = out.len();
-        let child = |a: usize| spot.tree.children[node.children_start as usize + a];
-        match node.kind {
-            KIND_TERM_FOLD => spot.fold_values(node_idx, node, p, reach, out),
-            KIND_TERM_SHOWDOWN => spot.showdown_values(node_idx, node, &dealt, p, reach, out),
-            KIND_CHANCE => {
-                let cards = coming(solver, node, &dealt);
-                let shown: Vec<Card> = cards
-                    .iter()
-                    .filter(|c| c.card == c.stands_in)
-                    .map(|c| c.card)
-                    .collect();
-                let run = |&card: &Card| {
-                    let c = card as usize;
-                    let mut reach = reach.to_vec();
-                    without(&mut reach, &spot.hands[1 - p], card);
-                    let mut vals = vec![0f32; nh];
-                    self.walk(child(c), &reach, dealt.push(card), &mut vals);
-                    without(&mut vals, &spot.hands[p], card);
-                    vals
-                };
-                let first = shown
-                    .first()
-                    .map(|&c| &spot.tree.nodes[child(c as usize) as usize]);
-                let vals: Vec<Vec<f32>> =
-                    if first.is_some_and(|n| matches!(n.kind, KIND_ACTION | KIND_CHANCE)) {
-                        shown.par_iter().map(run).collect()
-                    } else {
-                        shown.iter().map(run).collect()
-                    };
-                let mut by_card: [&[f32]; 52] = [&[]; 52];
-                for (&c, vals) in shown.iter().zip(&vals) {
-                    by_card[c as usize] = vals;
-                }
-                for c in &cards {
-                    let vals = by_card[c.stands_in as usize];
-                    if c.card == c.stands_in {
-                        for (out, v) in out.iter_mut().zip(vals) {
-                            *out += v;
-                        }
-                    } else {
-                        for (out, &name) in out.iter_mut().zip(&spot.hand_perm[p][c.swap]) {
-                            *out += vals[name as usize];
-                        }
-                    }
-                }
-                let inv = 1.0 / (46 - node.street as i32) as f32;
-                for x in out {
-                    *x *= inv;
-                }
-            }
-            KIND_ACTION => {
-                let na = node.num_children as usize;
-                let lock = solver.lock_view(node_idx, false);
-                let fitted = solver.fits.contains_key(&node_idx);
-                if na == 1 && lock.is_none() && !fitted {
-                    return self.walk(child(0), reach, dealt, out);
-                }
-                let mut vals = vec![0f32; nh];
-                if node.player as usize != p {
-                    let mut below = vec![0f32; na * reach.len()];
-                    average(solver, node_idx, node, &mut below);
-                    for (a, below) in below.chunks_exact_mut(reach.len()).enumerate() {
-                        arrive(below, reach);
-                        if a == 0 {
-                            self.walk(child(a), below, dealt, out);
-                            continue;
-                        }
-                        vals.fill(0.0);
-                        self.walk(child(a), below, dealt, &mut vals);
-                        for (out, v) in out.iter_mut().zip(&vals) {
-                            *out += v;
-                        }
-                    }
-                } else if lock.is_some() || fitted {
-                    // No choice at a lock. A running fit is the lock it will
-                    // become: its average strategy.
-                    let mut held = vec![0f32; na * nh];
-                    match lock {
-                        Some(lock) => held.copy_from_slice(lock),
-                        None => solver.solved_strategy_into(node, &mut held),
-                    }
-                    for (a, held) in held.chunks_exact(nh).enumerate() {
-                        vals.fill(0.0);
-                        self.walk(child(a), reach, dealt, &mut vals);
-                        for ((out, v), s) in out.iter_mut().zip(&vals).zip(held) {
-                            *out += s * v;
-                        }
-                    }
-                } else {
-                    let mut picks = vec![0u8; nh].into_boxed_slice();
-                    self.walk(child(0), reach, dealt, out);
-                    for a in 1..na {
-                        vals.fill(0.0);
-                        self.walk(child(a), reach, dealt, &mut vals);
-                        for ((out, &v), pick) in out.iter_mut().zip(&vals).zip(&mut picks) {
-                            if v > *out {
-                                *out = v;
-                                *pick = a as u8;
-                            }
-                        }
-                    }
-                    let mut found = self.found.lock().unwrap_or_else(|e| e.into_inner());
-                    found.push((node_idx, picks));
-                }
-            }
-            _ => unreachable!(),
-        }
     }
 }
 
@@ -2271,7 +2042,7 @@ impl<'a> Walk<'a> {
                     let next = self.reach.len();
                     self.reach.resize(next + na * width, 0.0);
                     let (above, below) = self.reach.split_at_mut(next);
-                    average(solver, node_idx, node, below);
+                    solver.average_strategy_into(node_idx, node, below);
                     for below in below.chunks_exact_mut(width) {
                         arrive(below, &above[r..r + width]);
                     }
@@ -2298,7 +2069,7 @@ impl<'a> Walk<'a> {
                 }
                 let nh = spot.hands[p].len();
                 let mut sigma = vec![0f32; na * nh];
-                average(solver, node_idx, node, &mut sigma);
+                solver.average_strategy_into(node_idx, node, &mut sigma);
                 for (a, sigma) in sigma.chunks_exact(nh).enumerate() {
                     for k in w.clone() {
                         let e = self.hands[k];

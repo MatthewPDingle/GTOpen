@@ -627,11 +627,11 @@ impl Solver {
         free: bool,
     ) {
         if let Some(lock) = self.lock_view(node_idx, free) {
-            sigma.copy_from_slice(lock);
-            return;
-        }
-        if node.num_children == 1 || !node.has_data() {
-            sigma.fill(1.0);
+            let nh = lock.len() / node.num_children as usize;
+            let rows = sigma.chunks_exact_mut(sigma.len() / node.num_children as usize);
+            for (row, lock) in rows.zip(lock.chunks_exact(nh)) {
+                row[..nh].copy_from_slice(lock);
+            }
             return;
         }
         let p = node.player as usize;
@@ -1150,11 +1150,11 @@ impl Solver {
         free: bool,
     ) {
         if let Some(lock) = self.lock_view(node_idx, free) {
-            sigma.copy_from_slice(lock);
-            return;
-        }
-        if node.num_children == 1 || !node.has_data() {
-            sigma.fill(1.0);
+            let nh = lock.len() / node.num_children as usize;
+            let rows = sigma.chunks_exact_mut(sigma.len() / node.num_children as usize);
+            for (row, lock) in rows.zip(lock.chunks_exact(nh)) {
+                row[..nh].copy_from_slice(lock);
+            }
             return;
         }
         let p = node.player as usize;
@@ -1168,53 +1168,48 @@ impl Solver {
         self.strategy_from(&self.strat[node.player as usize], node, sigma)
     }
 
-    /// Normalized cumulative strategy of `node` from the strategy arena `store`.
+    /// Normalized cumulative strategy of `node` from the strategy arena `store`,
+    /// a row per action. A row of `sigma` may be longer than the hands: what is
+    /// past them means nothing. (Action by action, so the processor takes many
+    /// hands of a row at a time.)
     pub(crate) fn strategy_from(&self, store: &Store, node: &Node, sigma: &mut [f32]) {
         if node.num_children == 1 || !node.has_data() {
             sigma.fill(1.0);
             return;
         }
-        let p = node.player as usize;
-        let nh = self.spot.hands[p].len();
+        let nh = self.spot.hands[node.player as usize].len();
         let na = node.num_children as usize;
+        let even = 1.0 / na as f32;
+        let rows = sigma.chunks_exact_mut(sigma.len() / na);
         match store {
             Store::F32(b) => {
-                let strat = unsafe { b.slice(node.data_offset, na * nh) };
-                for i in 0..nh {
-                    let mut sum = 0f64;
-                    for a in 0..na {
-                        sum += strat[a * nh + i].max(0.0) as f64;
+                let sums = unsafe { b.slice(node.data_offset, na * nh) };
+                let mut all = vec![0f64; nh];
+                for sums in sums.chunks_exact(nh) {
+                    for (all, x) in all.iter_mut().zip(sums) {
+                        *all += x.max(0.0) as f64;
                     }
-                    if sum > 1e-12 {
-                        for a in 0..na {
-                            sigma[a * nh + i] = (strat[a * nh + i].max(0.0) as f64 / sum) as f32;
-                        }
-                    } else {
-                        let u = 1.0 / na as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = u;
-                        }
+                }
+                for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
+                    for ((out, x), &all) in row.iter_mut().zip(sums).zip(&all) {
+                        let share = (x.max(0.0) as f64 / all) as f32;
+                        *out = if all > 1e-12 { share } else { even };
                     }
                 }
             }
             // Normalization cancels the scale: average directly on quants.
             Store::U16 { q, .. } => {
-                let qs = unsafe { q.slice(node.data_offset, na * nh) };
-                for i in 0..nh {
-                    let mut sum = 0u32;
-                    for a in 0..na {
-                        sum += qs[a * nh + i] as u32;
+                let sums = unsafe { q.slice(node.data_offset, na * nh) };
+                let mut all = vec![0i32; nh];
+                for sums in sums.chunks_exact(nh) {
+                    for (all, &x) in all.iter_mut().zip(sums) {
+                        *all += x as i32;
                     }
-                    if sum > 0 {
-                        let inv = 1.0 / sum as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = qs[a * nh + i] as f32 * inv;
-                        }
-                    } else {
-                        let u = 1.0 / na as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = u;
-                        }
+                }
+                for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
+                    for ((out, &x), &all) in row.iter_mut().zip(sums).zip(&all) {
+                        let share = x as f32 * (1.0 / all as f32);
+                        *out = if all > 0 { share } else { even };
                     }
                 }
             }
