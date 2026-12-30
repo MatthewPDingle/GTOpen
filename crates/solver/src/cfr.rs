@@ -267,7 +267,21 @@ fn new_store(spot: &Spot, storage: Storage, p: usize, signed: bool) -> Store {
     }
 }
 
-/// New arrays for a solve to go over to (`Solver::keep_in`).
+/// What `store`, an array of player `p`, holds, kept in `storage`.
+fn converted(spot: &Spot, store: &Store, storage: Storage, p: usize, signed: bool) -> Store {
+    let new = new_store(spot, storage, p, signed);
+    let nodes = spot.tree.nodes.par_iter().enumerate();
+    let blocks = nodes
+        .filter(|(_, n)| n.has_data() && n.player as usize == p)
+        .map(|(i, n)| {
+            let len = n.num_children as usize * spot.hands[p].len();
+            (i as u32, n.data_offset, len)
+        });
+    new.take_over(store, blocks);
+    new
+}
+
+/// The arrays of a solve: regrets and sums of both players.
 pub struct Arenas {
     storage: Storage,
     regrets: [Store; 2],
@@ -275,7 +289,7 @@ pub struct Arenas {
 }
 
 impl Arenas {
-    pub fn new(spot: &Spot, storage: Storage) -> Arenas {
+    fn new(spot: &Spot, storage: Storage) -> Arenas {
         let new = |p, signed| new_store(spot, storage, p, signed);
         Arenas {
             storage,
@@ -284,8 +298,8 @@ impl Arenas {
         }
     }
 
-    /// With their memory there to be written at once: it takes the system longer
-    /// to hand it out than to fill it (a large flop on Windows: half a second).
+    /// New ones whose memory is there to be written: else the system hands it
+    /// out page by page as they are filled, and that takes longer.
     pub fn ready(spot: &Spot, storage: Storage) -> Arenas {
         let mut new = Arenas::new(spot, storage);
         let all = new.regrets.par_iter_mut().chain(&mut new.strat);
@@ -514,46 +528,44 @@ impl Solver {
     /// learned (16 bits round it). For a moment both are held: the memory of the
     /// old arrays goes back during the next round.
     pub fn keep_in(&mut self, storage: Storage) {
-        if storage != self.storage {
-            self.move_into(Arenas::new(&self.spot, storage));
+        if storage == self.storage {
+            return;
         }
+        let new = |store, p, signed| converted(&self.spot, store, storage, p, signed);
+        let [r0, r1] = &self.regrets;
+        let [s0, s1] = &self.strat;
+        self.swap_arenas(Arenas {
+            storage,
+            regrets: [new(r0, 0, true), new(r1, 1, true)],
+            strat: [new(s0, 0, false), new(s1, 1, false)],
+        });
     }
 
-    /// `keep_in` with the arrays made beforehand, for this spot.
-    pub fn move_into(&mut self, arenas: Arenas) {
-        let spot = self.spot.clone();
-        let change = |store: &mut Store, new: Store, p: usize| {
-            let nodes = spot.tree.nodes.par_iter().enumerate();
-            let blocks = nodes
-                .filter(|(_, n)| n.has_data() && n.player as usize == p)
-                .map(|(i, n)| {
-                    let len = n.num_children as usize * spot.hands[p].len();
-                    (i as u32, n.data_offset, len)
-                });
-            new.take_over(store, blocks);
-            *store = new;
+    /// Puts `arenas`, made for this spot, in the place of its own, which come
+    /// back. What it has learned is in those: the caller fills the new ones.
+    pub fn swap_arenas(&mut self, arenas: Arenas) -> Arenas {
+        let (spot, storage) = (self.spot.clone(), arenas.storage);
+        // (what else it keeps goes over with its numbers)
+        let change = |store: &mut Store, p: usize, signed: bool| {
+            *store = converted(&spot, store, storage, p, signed);
         };
-        let new = |p, signed| new_store(&spot, arenas.storage, p, signed);
-        for (p, regrets) in arenas.regrets.into_iter().enumerate() {
-            change(&mut self.regrets[p], regrets, p);
-        }
-        for (p, strat) in arenas.strat.into_iter().enumerate() {
-            change(&mut self.strat[p], strat, p);
-        }
         if let Some(preds) = self.preds.as_deref_mut() {
             for (p, preds) in preds.iter_mut().enumerate() {
-                change(preds, new(p, true), p);
+                change(preds, p, true);
             }
         }
         if let Some(free) = self.free_arenas.as_deref_mut() {
-            let p = free.villain;
-            change(&mut free.regrets, new(p, true), p);
-            change(&mut free.strat, new(p, false), p);
+            change(&mut free.regrets, free.villain, true);
+            change(&mut free.strat, free.villain, false);
             if let Some(preds) = &mut free.preds {
-                change(preds, new(p, true), p);
+                change(preds, free.villain, true);
             }
         }
-        self.storage = arenas.storage;
+        Arenas {
+            storage: std::mem::replace(&mut self.storage, storage),
+            regrets: std::mem::replace(&mut self.regrets, arenas.regrets),
+            strat: std::mem::replace(&mut self.strat, arenas.strat),
+        }
     }
 
     pub fn iterate(&mut self) {

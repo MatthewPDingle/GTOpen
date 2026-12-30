@@ -1986,7 +1986,7 @@ fn show_held(s: &Solver, app: &AppState) {
 }
 
 /// `solve_in_full` for a solve on the card, which needs the arrays here only
-/// when a first copy comes back: their memory is made ready while it works.
+/// when a first copy comes back: they are made ready while it works.
 #[cfg(feature = "card")]
 struct FullNumbers(Option<std::thread::JoinHandle<solver::cfr::Arenas>>);
 
@@ -2002,12 +2002,23 @@ impl FullNumbers {
         }))
     }
 
-    /// Before anything of the solve comes back from the card.
-    fn hand_over(&mut self, s: &mut Solver, app: &AppState) {
-        if let Some(arenas) = self.0.take().and_then(|made| made.join().ok()) {
-            s.move_into(arenas);
+    /// `sync_to_cpu`, the first time into the full arrays. A copy fills them
+    /// whole, so nothing goes over from the old ones, which come back if it
+    /// breaks off.
+    fn copy_back(
+        &mut self,
+        gpu: &mut solver::gpu::GpuSolver,
+        s: &mut Solver,
+        app: &AppState,
+    ) -> Result<(), String> {
+        let ready = self.0.take().and_then(|made| made.join().ok());
+        let old = ready.map(|arenas| s.swap_arenas(arenas));
+        let copied = gpu.sync_to_cpu(s);
+        if let (Err(_), Some(old)) = (&copied, old) {
+            s.swap_arenas(old);
         }
         show_held(s, app);
+        copied
     }
 }
 
@@ -2240,8 +2251,7 @@ fn gpu_solve_loop(
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
         let mut s = lock_unpoisoned(solver);
-        full.hand_over(&mut s, app);
-        let _ = gpu.sync_to_cpu(&mut s);
+        let _ = full.copy_back(&mut gpu, &mut s, app);
     }
     result
 }
@@ -2414,8 +2424,7 @@ fn gpu_solve_inner(
             } else {
                 None
             };
-            full.hand_over(&mut s, app);
-            gpu.sync_to_cpu(&mut s)?;
+            full.copy_back(gpu, &mut s, app)?;
             gpu.download_fits(&mut s)?;
             let note = finish_fits(&mut s);
             s.ensure_symmetric();
@@ -2452,7 +2461,6 @@ fn gpu_solve_inner(
                 // running fits: their lines' arenas and bounties are tiny,
                 // so the readout and stopping rule stay fresh every check
                 let fits = if s.has_fits() {
-                    full.hand_over(&mut s, app);
                     gpu.sync_fit_lines(&mut s)?;
                     gpu.download_fits(&mut s)?;
                     s.fits_view()
@@ -2488,8 +2496,7 @@ fn gpu_solve_inner(
                 }
                 let mut note = None;
                 if finished {
-                    full.hand_over(&mut s, app);
-                    gpu.sync_to_cpu(&mut s)?;
+                    full.copy_back(gpu, &mut s, app)?;
                     note = finish_fits(&mut s);
                     s.ensure_symmetric();
                 }
@@ -2527,8 +2534,7 @@ fn gpu_solve_inner(
                 // dies)
                 gpu.synchronize()?;
                 let mut s = lock_unpoisoned(solver);
-                full.hand_over(&mut s, app);
-                copies.copied(|| gpu.sync_to_cpu(&mut s))?;
+                copies.copied(|| full.copy_back(gpu, &mut s, app))?;
                 copied = true;
             }
             let mut st = lock_unpoisoned(&app.status);

@@ -897,9 +897,14 @@ fn a_solve_goes_on_in_other_numbers() {
     s.keep_in(Storage::Compressed);
     assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
     assert!(saved == save(&mut s));
-    s.move_into(Arenas::ready(&spot, Storage::F32));
-    assert_eq!(s.storage, Storage::F32);
+    // others in their place, and back
+    let mine = s.swap_arenas(Arenas::ready(&spot, Storage::F32));
+    assert_eq!(s.arena_bytes(), entries * 3 * 4);
+    assert!(saved != save(&mut s));
+    s.swap_arenas(mine);
+    assert_eq!((s.storage, s.arena_bytes()), (Storage::Compressed, small));
     assert!(saved == save(&mut s));
+    s.keep_in(Storage::F32);
     let before = s.exploitability();
     (0..50).for_each(|_| s.iterate());
     assert!(s.exploitability() < before);
