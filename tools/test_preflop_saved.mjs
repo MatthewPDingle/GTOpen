@@ -405,3 +405,41 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   assert.match(await again(p), /^Current game/, 'the same table for chips');
   assert.deepEqual(errors, []);
 });
+
+test('a game without blinds: the form, its scenario, and back', async () => {
+  fresh();
+  const p = await page(), { els } = p;
+  const set = async (e, value) => { e.value = value; await e.fire('input'); await e.fire('change'); };
+  await p.pick('6-max 100bb low-stakes: limps + 5% rake');
+  await set(els.straddleType, 'utg');
+  await set(els.anteBy, 'bb');
+  await set(els.coldCalls, 'bb');
+  await set(els.limps, 'pick');
+  await set(els.blinds, 'none');
+  // an ante to play for, from everyone, and nothing that is about a blind
+  assert.deepEqual([els.ante.value, els.anteBy.value, els.straddleType.value, els.coldCalls.value].map(String), ['1', 'each', 'none', 'none']);
+  assert.ok([els.smallBlind, els.anteBy, els.limps, els.straddleType].every(e => e.disabled) && els.limpSeats.hidden);
+  await set(els.coldCalls, '');
+  yes = true;
+  name = 'boot game';
+  await els.build.click(); // some game is open: from now on the list goes by the form
+  await els.scnSave.click();
+  await until('boot game', () => p.scenario() === 'boot game');
+  assert.equal(await again(p), 'boot game');
+  assert.deepEqual([sent.positions, sent.posts, sent.ante], [['UTG', 'UTG1', 'LJ', 'HJ', 'CO', 'BTN'], [0, 0, 0, 0, 0, 0], 1]);
+  assert.deepEqual([sent.limp, sent.bb_ante, sent.limper_extra, sent.utg_straddle, sent.no_cold_call_seats], [false, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(settings(sent), settings(scenarioConfig(scenarios[0])));
+
+  // another scenario has its blinds, and this one has none again
+  await p.pick(HU);
+  assert.ok(!els.blinds.value && !els.smallBlind.disabled && !els.limps.disabled);
+  assert.ok(els.blinds.options[1].disabled, 'two players always have blinds');
+  await p.pick('boot game');
+  assert.equal(els.blinds.value, 'none');
+  // down to two players: the blinds are back
+  await set(els.players, '2');
+  assert.equal(els.blinds.value, '');
+  await els.build.click();
+  assert.deepEqual([sent.positions, sent.posts], [['SB', 'BB'], [0.5, 1]]);
+  assert.deepEqual(errors, []);
+});

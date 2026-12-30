@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.127.0 - 2026-12-30
+
+- Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Pick "none, everyone antes" in the new Blinds list. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
+- The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
+
 ## 1.126.11 - 2026-12-30
 
 - Linux with an AMD card: `./start.sh` finds AMD's ROCm in more places, where its newest versions install it and wherever `HIP_PATH`, `ROCM_PATH` or `LD_LIBRARY_PATH` point. Until now it could miss it and build GTOpen for the processor only. The answers were right, but on the PC of the user who told us a flop took 50 seconds instead of 6.

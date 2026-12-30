@@ -158,6 +158,14 @@ game). Config shape (see `PreflopConfig` in
   blind ante" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/bb_ante_tests.rs` and
   `node tools/test_preflop_ante.mjs`.
+- No blinds (the form's Blinds list, `blinds: 'none'` in a scenario): everyone
+  antes and all `posts` are 0. The engine needs no field for it. The page names
+  the seats `positionsFor(n, false)`, button last, and sends `limp: false`:
+  with nothing to call a seat checks. Without posts the seats act in the same
+  order before and after the flop. Not for two players: `postflop_order` puts
+  the first of them last after the flop, as for a small blind on the button.
+  Tests in `crates/solver/src/preflop/no_blinds_tests.rs` and
+  `node tools/test_preflop_no_blinds.mjs`.
 - Splash pots: `splash` (default 0, the form's Splash box) is money the card
   room adds to the pot before the deal. No seat pays it: it is in every
   node's `pot` and in no seat's `invested`, so never rebuild a pot by summing

@@ -8,7 +8,7 @@
 // The engine takes `limp` and, where only some seats may, the others as
 // `no_limp_seats`. A game where everyone may, or nobody, has no such key.
 
-import { blindPosts } from './preflop_blinds.js';
+import { blindPosts, noBlinds } from './preflop_blinds.js';
 import { answerFor, barredSeats, createSeatList } from './preflop_seat_list.js';
 
 const USUAL = { none: () => false, sb: p => p === 'SB' };
@@ -20,8 +20,10 @@ const fieldsOf = ({ choice, off }) => ({ limp: choice !== 'none', limpSeats: cho
  *  small blind as big as the big one. */
 const limpers = (positions, posts) => positions.filter((_, i) => posts[i] < Math.max(...posts));
 
-/** Engine fields. Every seat barred one by one is a game without limps. */
+/** Engine fields. Every seat barred one by one is a game without limps, and so
+ *  is one without blinds: there is nothing to call, a seat checks. */
 export function limpConfig(positions, scenario) {
+  if (noBlinds(scenario)) return { limp: false };
   const seats = limpers(positions, blindPosts(positions, scenario));
   const off = barredSeats(USUAL, seats, answerOf(scenario));
   if (!scenario.limp || (off.length && off.length === seats.length)) return { limp: false };

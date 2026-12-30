@@ -27,7 +27,7 @@ export function createSeatList({ select, box, players }, { usual, seats, name, t
   let before = ''; // the choice before this one
 
   function render() {
-    box.hidden = select.value !== 'pick';
+    box.hidden = select.value !== 'pick' || select.disabled;
     if (box.hidden) return;
     box.replaceChildren(seatButtons(name, seats(), {
       isOn: p => !off.includes(p),

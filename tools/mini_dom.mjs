@@ -130,6 +130,7 @@ export class El {
     return Promise.allSettled(runs);
   }
   /** A click by the user: nothing on a button that is off. */
+  dispatchEvent(event) { this.fire(event.type); return true; }
   async click() { if (!this.disabled) await this.fire('click'); }
   focus() { focused = this; }
   blur() { if (focused === this) focused = null; }
