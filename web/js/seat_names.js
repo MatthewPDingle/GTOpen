@@ -11,9 +11,17 @@
 // straddling seat ("UTG (str)", "BTN (str)") is put on only where a name is shown
 // (`straddleLabel`), never into the names themselves.
 
+import { noBlinds } from './preflop_blinds.js';
+
 const OLD = 'MP', NOW = 'LJ', AFTER = 'HJ';
 
-export function positionsFor(nPlayers) {
+/** The seats of a table. Without blinds (`blinds` false: everyone antes) the
+ *  button is the last of them, and the others are named by their distance to it. */
+export function positionsFor(nPlayers, blinds = true) {
+  if (!blinds) {
+    const before = ['UTG', 'UTG1', 'UTG2', 'UTG3', 'MP', 'LJ', 'HJ', 'CO', 'BTN'];
+    return nPlayers > 7 ? [...before.slice(0, nPlayers - 5), ...before.slice(4)] : positionsFor(nPlayers + 2).slice(0, -2);
+  }
   const NAMED = {
     2: ['SB', 'BB'], // HU: SB is the button, acts first pre
     3: ['BTN', 'SB', 'BB'],
@@ -73,8 +81,8 @@ export function readSeatLibrary(summary) {
  * for a table of `nPlayers`: what was typed for MP belongs to LJ when the
  * table has no MP now. The order of the seats is kept.
  */
-export function readSeatRows(rows, nPlayers) {
-  const table = positionsFor(nPlayers);
+export function readSeatRows(rows, nPlayers, blinds = true) {
+  const table = positionsFor(nPlayers, blinds);
   if (!rows || typeof rows !== 'object' || !(OLD in rows) || NOW in rows || seatNameAt(table, OLD) !== NOW) return rows;
   return Object.fromEntries(Object.entries(rows).map(([seat, value]) => [seat === OLD ? NOW : seat, value]));
 }
@@ -84,7 +92,7 @@ export function readSeatScenario(scenario) {
   if (!scenario || typeof scenario !== 'object') return scenario;
   const out = { ...scenario };
   for (const key of ['positionSizes', 'seatStacks', 'seatBounties']) {
-    if (out[key]) out[key] = readSeatRows(out[key], +out.players);
+    if (out[key]) out[key] = readSeatRows(out[key], +out.players, !noBlinds(out));
   }
   return out;
 }

@@ -129,6 +129,7 @@ export class El {
     for (let n = this; n && !stop; n = n.parent) for (const fn of [...(n.on[type] || [])]) { e.currentTarget = n; runs.push(fn.call(n, e)); }
     return Promise.allSettled(runs);
   }
+  dispatchEvent(event) { this.fire(event.type); return true; }
   /** A click by the user: nothing on a button that is off. */
   async click() { if (!this.disabled) await this.fire('click'); }
   focus() { focused = this; }

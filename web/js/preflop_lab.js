@@ -21,7 +21,7 @@ import { paintGridText } from './cell_text.js';
 import { actionText, formatPreflopView } from './preflop_actions.js';
 import { classAt, createPreflopLocks, discardMessage, lockStamp, LOCK_SERVER_LEVEL } from './preflop_locks.js';
 import { createEvGrid } from './preflop_ev_grid.js';
-import { blindPosts, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
+import { blindPosts, gameWithoutBlinds, noBlinds, smallBlindBb, unraisedWinner } from './preflop_blinds.js';
 import { createStraddle, preflopOrder, straddleConfig, straddleSeats } from './preflop_straddle.js';
 import { coldCallConfig, createColdCalls, usesColdCalls } from './preflop_cold_calls.js';
 import { createLimps, limpConfig, usesLimpSeats } from './preflop_limps.js';
@@ -129,25 +129,51 @@ const PRESETS = [
 ];
 
 export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
-  const positionSizing = createPositionSizing(els, positionsFor, () => estSoon());
-  const seatStacks = createSeatStacks(els, positionsFor, () => estSoon());
-  const straddle = createStraddle(els, positionsFor, () => { limps.render(); coldCalls.render(); estSoon(); });
+  // The big blind is 1 bb, or 0 at a table where nobody posts a blind.
+  const blinds = () => ({ smallBlind: +els.smallBlind.value, bigBlind: +els.bigBlind.value > 0 ? 1 : 0 });
+  const seatsFor = n => positionsFor(n, !noBlinds(blinds()));
+  // Without blinds the table has other seats, and everyone pays the ante. This
+  // comes before the controls below: they read it when the players change.
+  let bare = false;
+  let bbPaid = false; // who paid the ante, for when there is a big blind again
+  function syncBlinds() {
+    bare = noBlinds(blinds());
+    els.anteBy.disabled = bare;
+    if (bare && els.anteBy.value === 'bb') { els.anteBy.value = 'each'; bbPaid = true; }
+    else if (!bare && bbPaid) { els.anteBy.value = 'bb'; bbPaid = false; }
+  }
+  function setBlinds(smallBlind, bigBlind) {
+    els.smallBlind.value = smallBlind;
+    els.bigBlind.value = bigBlind;
+    bbPaid = false;
+    syncBlinds();
+  }
+  els.players.addEventListener('change', syncBlinds);
+  const positionSizing = createPositionSizing(els, seatsFor, () => estSoon());
+  const seatStacks = createSeatStacks(els, seatsFor, () => estSoon());
+  const straddle = createStraddle(els, seatsFor, () => { limps.render(); coldCalls.render(); estSoon(); });
   // who may limp and who may cold call: the blinds and the straddle decide who can
-  const table = () => ({ positions: positionsFor(+els.players.value),
-    scenario: { smallBlind: +els.smallBlind.value, bigBlind: 1, ...straddle.scenario() } });
+  const table = () => ({ positions: seatsFor(+els.players.value),
+    scenario: { ...blinds(), ...straddle.scenario() } });
   const limps = createLimps({ all: els.limps, box: els.limpSeats, players: els.players }, table, () => estSoon());
   const coldCalls = createColdCalls({ all: els.coldCalls, box: els.coldCallSeats, players: els.players }, table, () => estSoon());
-  els.smallBlind.addEventListener('input', limps.render);
+  for (const el of [els.smallBlind, els.bigBlind]) el.addEventListener('input', () => {
+    if (noBlinds(blinds()) === bare) return limps.render();
+    // the table has other seats now, as when the number of players changes
+    els.players.dispatchEvent(new Event('change'));
+    syncAnteBy();
+  });
+  els.bigBlind.addEventListener('change', () => { els.bigBlind.value = blinds().bigBlind; });
   localStorage.removeItem(OLD_LEARNED_STORE);
   // The splash box and the side game give way to tournament payouts: a tournament has neither.
   const splashBox = createSplashBox(els.splash);
-  const sideGame = createSideGame({ select: els.sideGame, box: els.sideGameBox, players: els.players }, positionsFor, () => estSoon());
+  const sideGame = createSideGame({ select: els.sideGame, box: els.sideGameBox, players: els.players }, seatsFor, () => estSoon());
   const syncCashOnly = () => {
     const payouts = 'icm' in icmControls.scenario();
     splashBox.hold(payouts);
     sideGame.hold(payouts);
   };
-  const icmControls = createIcmControls(els, positionsFor, () => { syncCashOnly(); estSoon(); }, seatStacks, () => leafNets.three());
+  const icmControls = createIcmControls(els, seatsFor, () => { syncCashOnly(); estSoon(); }, seatStacks, () => leafNets.three());
   syncCashOnly();
   const leafNets = createLeafNet();
   // a new game prices three-player flops with the three-player net only on a server that knows it
@@ -723,8 +749,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // (saves/scenarios/). A saved scenario with a built-in's name replaces it.
   let SCENARIOS = [];   // [{...preset, mine: bool}]
   const applyPreset = (p) => {
-    els.smallBlind.value = smallBlindBb(p);
-    els.bigBlind.value = 1;
+    setBlinds(smallBlindBb(p), noBlinds(p) ? 0 : 1);
     els.players.value = p.players;
     straddle.restore(p);
     els.stack.value = p.stack;
@@ -758,7 +783,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   };
   const currentScenario = () => ({
     players: +els.players.value, stack: +els.stack.value,
-    smallBlind: +els.smallBlind.value, bigBlind: 1,
+    ...blinds(),
     ...straddle.scenario(),
     opens: els.opens.value.trim(), mult: els.mult.value.trim(),
     ...positionSizing.scenario(),
@@ -919,7 +944,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const estSoon = () => { clearTimeout(estT); estT = setTimeout(updateEstimate, 350); };
   // Who pays matters only once there is an ante to pay.
   function syncAnteBy() {
-    els.anteBy.closest('label').classList.toggle('pfl-off', !(+els.ante.value > 0));
+    els.anteBy.closest('label').classList.toggle('pfl-off', !(+els.ante.value > 0) || els.anteBy.disabled);
   }
   els.ante.addEventListener('input', syncAnteBy);
   syncAnteBy();
@@ -943,7 +968,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   function config() {
     const n = +els.players.value;
-    const positions = positionsFor(n);
+    const positions = seatsFor(n);
     const posts = blindPosts(positions, currentScenario());
     const limping = limpConfig(positions, currentScenario());
     const nums = s => s.split(',').map(x => parseFloat(x)).filter(x => x > 0);
@@ -1376,8 +1401,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const cfg = out.config;
     els.players.value = cfg.positions.length;
     els.stack.value = cfg.stack;
-    els.smallBlind.value = cfg.posts[cfg.positions.indexOf('SB')] ?? 0.5;
-    els.bigBlind.value = 1;
+    if (gameWithoutBlinds(cfg)) setBlinds(0, 0);
+    else setBlinds(cfg.posts[cfg.positions.indexOf('SB')] ?? 0.5, 1);
     straddle.load(cfg);
     els.opens.value = (cfg.open_raises || []).join(',');
     els.mult.value = (cfg.raise_mults || []).join(',');
@@ -3446,7 +3471,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (S.builtCfg) return JSON.parse(S.builtCfg);
     try { return config(); } catch {
       // a size that cannot be read: SOLVE says so, the editor opens all the same
-      const positions = positionsFor(+els.players.value);
+      const positions = seatsFor(+els.players.value);
       return { positions, stack: +els.stack.value || 100, posts: positions.map(p => ({ SB: .5, BB: 1 })[p] || 0) };
     }
   }
