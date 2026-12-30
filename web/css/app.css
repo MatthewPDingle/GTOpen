@@ -2117,8 +2117,16 @@ button.lb-go:hover { background: var(--panel2); }
 #pfl-ribbon .hist-head .no-chart { color: #c9a45c; text-transform: none; }
 .pfl-source select { font-weight: 600; }
 /* the narrowest phones: a line of its own, so its words are whole */
-@media (max-width: 374px) { .pfl-source { flex-wrap: wrap; gap: 4px 14px; } .pfl-source select { min-width: 100%; } }
+@media (max-width: 374px) {
+  .pfl-source { flex-wrap: wrap; gap: 4px 14px; }
+  .pfl-source select { min-width: 100%; }
+  .pfl-side .pfl-grid2 > label { flex-wrap: wrap; }
+}
 #pfl-source-hint { font-size: 11px; line-height: 1.4; margin: -4px 0 6px; }
+#pfl-pio .btn-row { justify-content: space-between; font-size: 12px; overflow-wrap: anywhere; }
+#pfl-pio-walk select { min-width: 0; }
+#pfl-pio-walk p { font-size: 11px; line-height: 1.5; margin: 6px 0; }
+#pfl-gridcap { overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .pfl-layout { grid-template-columns: 1fr; } }
 
 .pfl-unavailable { padding: 14px 16px; margin-top: 12px; border: 1px solid #74603d; border-radius: 5px; background: #28251e; color: #cec7b9; font-size: 12px; line-height: 1.6; }
@@ -2481,7 +2489,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .rz-table td:last-child { width: 52px; padding-right: 0; }
 .rz-table .rz-own { color: var(--ink-dim); }
 .rz-table .rz-best { color: var(--accent); font-weight: 600; }
-/* Setup: a PioSOLVER tree pasted or opened (pio_import.js) */
+/* A PioSOLVER tree in Setup or a folder of ranges in the Preflop Lab */
 .pio-dialog { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 18px; overflow-y: auto;
   border: 1px solid var(--line2); border-radius: 7px; background: var(--panel); color: var(--ink); font: 13px/1.5 var(--font-body); box-shadow: 0 16px 60px #0009; }
 .pio-dialog::backdrop { background: #0009; }
@@ -2491,6 +2499,12 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pio-dialog textarea { display: block; width: 100%; height: 190px; margin-top: 10px; font-size: 11px; }
 .pio-dialog .btn-row { margin-top: 12px; flex-wrap: wrap; }
 .pio-dialog [data-pio="file"] { margin-right: auto; }
+.pio-folder { overflow-wrap: anywhere; }
+.pio-folder [role="status"], .pio-folder details { margin-top: 8px; }
+.pio-folder summary { cursor: pointer; color: var(--accent); }
+.pio-folder ul { list-style: none; padding: 0; margin: 4px 0; max-height: 28dvh; overflow: auto; font-size: 12px; }
+.pio-folder li { padding: 4px 0; border-top: 1px solid var(--line); }
+.pio-folder .dim { display: block; }
 @media (max-width: 480px) {
   .pio-dialog .btn-row { display: grid; grid-template-columns: 1fr 1fr; }
   .pio-dialog [data-pio="file"] { grid-column: 1 / -1; margin: 0; }

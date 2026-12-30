@@ -28,6 +28,8 @@ import { createLimps, limpConfig, usesLimpSeats } from './preflop_limps.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes, usualFoldToPot } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
+import { pioFolder } from './pio_folder.js';
+import { pioView } from './pio_ranges.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersOf } from './preflop_blockers.js';
@@ -164,9 +166,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       finally { heroBusy--; startPolling(); }
     },
   }) : null;
-  // Range source: this game's solve, or the pre-solved GTO charts walked
-  // as a tree (no build or solve). Each source keeps its own line.
-  const canon = { on: false, summary: null, tag: null, variant: null, depth: null, lines: {} };
+  // Both chart sources are read-only. Each source keeps its own line.
+  const canon = {
+    source: 'solve', lines: {}, summary: null, tag: null, variant: null, depth: null,
+    get on() { return this.source !== 'solve'; },
+    get pio() { return this.source === 'pio'; },
+  };
   // Early strategy previews are always on (a learned strategy after 2
   // iterations, then every 10): the PREVIEW tag above the grid marks them,
   // so there is no switch. An older server without them shows the first
@@ -255,8 +260,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ----- step rail: numbered steps follow the range source -----
-  // The page ships one rail for both sources. Pre-solved GTO charts skip the
-  // build/solve/model steps, so the shared steps are renumbered.
+  // Charts skip build/solve/model. A folder has no pot or stack to send.
   const stepEls = {};
   {
     const wanted = [
@@ -277,9 +281,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const STEP_LABELS = { scenario: 'SCENARIO', build: 'BUILD', solve: 'SOLVE', model: 'MODEL', walk: 'WALK', send: 'SEND', charts: 'CHARTS' };
   const RAIL = {
     solve: ['scenario', 'build', 'solve', 'model', 'walk', 'send'],
-    charts: ['charts', 'walk', 'send'],
+    canonical: ['charts', 'walk', 'send'],
+    pio: ['charts', 'walk'],
   };
-  const railOrder = () => RAIL[canon.on ? 'charts' : 'solve'];
+  const railOrder = () => RAIL[canon.source];
   function renderStepRail() {
     const order = railOrder();
     for (const [key, el] of Object.entries(stepEls)) {
@@ -342,6 +347,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   exportCard.append(exportBody, els.exportBtn);
   els.exportBtn.textContent = 'SEND';
   function renderExportCard(continuation = null) {
+    exportCard.classList.toggle('hidden', canon.pio);
+    els.exportState.classList.toggle('hidden', canon.pio);
+    if (canon.pio) { els.exportBtn.disabled = true; return; }
     const v = S.view;
     if (!v) {
       exportBody.innerHTML = `<div class="pfl-step" style="margin:0 0 4px">POSTFLOP SETUP</div>` +
@@ -351,7 +359,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.exportBtn.disabled = true;
       return;
     }
-    exportCard.classList.remove('hidden');
     const flop = v.kind === 'pot_share';
     const live = flop ? v.positions.filter((_, i) => v.live[i]) : [];
     const shown = seatShown();
@@ -1074,8 +1081,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       switching = doing;
       renderNoChart();
       stopPolling(pollEpoch);
-      ++refreshSeq;
-      walk.forget();
+      if (!canon.on) { ++refreshSeq; walk.forget(); }
       lockBox.suspend();
       knownEmpty = false; // a lost reply can still mean the swap took place
       return await install(stamp || (legacy ? undefined : 'empty'));
@@ -1155,9 +1161,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       S.builtCfg = JSON.stringify(cfg);
       S.formCfg = JSON.stringify(cfg);
       S.positions = cfg.positions;
-      S.cursor = [];
-      S.lineP = [];
-      S.lineHist = null;
+      resetSolverLine();
       S.model = {
         seats: cfg.positions.map(() => ({ mode: 'live', profile: null, implied: null, label: 'Solver' })),
         hero: null,
@@ -1178,7 +1182,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.solve.textContent = 'SOLVE';
       renderSaveState();
       renderModelStrip();
-      clearRightPanel(); // uniform pre-solve strategies aren't worth showing
+      if (!canon.on) clearRightPanel(); // uniform pre-solve strategies aren't worth showing
       return true;
     } catch (e) {
       toast(e.message, true);
@@ -1235,7 +1239,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     if (S.staleGame || S.syncingSeats || starting || switching || heroBusy || lockBox.busy || S.solveRunning) return;
     starting = true;
     lockBox.suspend();
-    ++refreshSeq;
+    if (!canon.on) ++refreshSeq;
     stopPolling(pollEpoch);
     try {
       progressSet(0, 'solving');
@@ -1407,13 +1411,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     S.builtCfg = JSON.stringify(cfg);
     S.formCfg = JSON.stringify(config());
     S.positions = cfg.positions;
-    if (canon.on) {
-      canon.lines.solve = { cursor: [], lineP: [] };
-    } else {
-      S.cursor = [];
-      S.lineP = [];
-      S.lineHist = null;
-    }
+    resetSolverLine();
     // Older LOAD replies only report the hero via /status.
     let hero = out.hero ?? null;
     if (out.hero === undefined) {
@@ -1682,7 +1680,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   /** What to do next, in the chart's place while there is no chart. Where the
    *  line above it says what is wrong, that is enough. */
   function renderNoChart() {
-    const say = S.view || (S.staleGame && !canon.on) ? null : noChart({
+    const say = S.view || canon.pio || (S.staleGame && !canon.on) ? null : noChart({
       canonical: canon.on, charts: canon.summary?.total,
       doing: switching, empty: S.noGame, built: S.built,
       running: solveAsked || starting || S.solveRunning, iteration: lastIter, button: els.solve.textContent,
@@ -1718,8 +1716,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // The keys that walk the line, as in Browse (line_keys.js). `onScreen` is what the strip shows: when that
   // is not what was asked for last, a decision is still on its way.
   let onScreen = {};
+  const replacingLine = () => switching && !canon.on;
   const walk = walkByKeys({
-    shown: () => !!S.view && !!S.lineHist && !switching && els.ribbon.getClientRects().length > 0,
+    shown: () => !!S.view && !!S.lineHist && !replacingLine() && els.ribbon.getClientRects().length > 0,
     busy: () => onScreen.seq !== refreshSeq || onScreen.cursor !== S.cursor || onScreen.line !== S.lineP,
     press: walkKey,
   });
@@ -1827,6 +1826,15 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   async function refresh() {
     lockBox.suspend();
+    if (canon.pio) {
+      ++refreshSeq;
+      S.view = pioView(folderCharts, folderRoot, S.cursor);
+      S.lineHist = S.cursor.length === S.lineP.length ? S.view.history : pioView(folderCharts, folderRoot, S.lineP).history;
+      decision.value = S.view.id ?? '';
+      copyForModel.classList.toggle('hidden', S.view.kind !== 'action' || S.view.partial);
+      drawNode();
+      return;
+    }
     if (canon.on) return refreshCanonical();
     if (S.staleGame) { if (!switching) gameChanged(S.staleGame); return; } // a build shows its own progress
     if (!S.built || switching || starting || lockBox.busy) return;
@@ -1942,10 +1950,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           : adaptive ? '↔ ' : locked ? '🔒 ' : '';
         if (point) seg.classList.add('pfl-point-lock');
         head.innerHTML = `<span>${badge}${esc(shown(h.actor_pos))}</span>` +
-          (h.forced ? '<b class="no-chart">no chart</b>' : `<b>${h.pot.toFixed(1)}</b>`);
+          (h.forced ? '<b class="no-chart">no chart</b>' : canon.pio ? '' : `<b>${h.pot.toFixed(1)}</b>`);
         const position = head.querySelector('span');
         position.dataset.modelSeat = si;
         position.style.color = seatModelColor(si);
+      } else if (h.kind === 'range') {
+        head.textContent = h.actor_pos;
       } else {
         head.innerHTML = h.kind === 'pot_share'
           ? `<span>FLOP</span><b>${h.pot.toFixed(1)}</b>`
@@ -1962,7 +1972,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         seg.dataset.tip = autoFoldTip(h.actor_pos);
       }
       seg.addEventListener('click', () => {
-        if (seq !== refreshSeq || switching) return;
+        if (seq !== refreshSeq || replacingLine()) return;
         if (d !== cursor) { S.cursor = path; refresh(); }
       });
       if (h.kind === 'action') {
@@ -1985,13 +1995,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
             : `${shown(h.actor_pos)}: ${a.label} ${frequencyDetail(a.freq)} of the time. Click to ${h.chosen == null ? 'take' : 'branch the line onto'} this action.`;
           if (h.strategy_note) chip.dataset.tip = h.strategy_note;
           else if (h.forced) chip.dataset.tip = autoFoldTip(h.actor_pos);
-          else if (a.freq === 0) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
+          else if (a.freq === 0 && !canon.pio) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
           else if (rare) chip.dataset.tip += ` The solution has all but dropped this action, so the spots after it are not solved. To study them, take this action and click "${HOW_LABEL}" above the chart.`;
           if (a.sizingHint) chip.dataset.tip += ` ${a.sizingHint}`;
           if (keys[k]) chip.dataset.tip += ` Its key is ${keys[k]}.`;
           chip.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (seq !== refreshSeq || switching) return;
+            if (seq !== refreshSeq || replacingLine()) return;
             if (h.chosen === k) {
               S.cursor = renderedLine.slice(0, d + 1); // view after the taken action
             } else {
@@ -2005,7 +2015,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       } else {
         const chip = document.createElement('div');
         chip.className = 'hist-chip taken';
-        chip.textContent = h.kind === 'pot_share' ? 'flop reached' : 'hand over';
+        chip.textContent = h.kind === 'range' ? 'range' : h.kind === 'pot_share' ? 'flop reached' : 'hand over';
         seg.appendChild(chip);
       }
       el.appendChild(seg);
@@ -2086,6 +2096,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         els.gridCap.innerHTML = '<div class="pfl-hand"></div>';
         handLine.show(els.gridCap.firstElementChild, S.cursor.join('/'),
           `Showing <b>${esc(shown(v.actor_pos))}</b>. Point at a hand, or tap it, for exact numbers.`);
+      } else if (canon.pio) {
+        els.gridCap.textContent = v.label + (v.partial ? ' · Only some hands are listed. Percentages are for those hands alone.' : '');
       } else {
         els.gridCap.innerHTML =
           `Grid = <b>${esc(v.actor_pos)}</b>'s pre-solved GTO chart at this point (${esc(v.game.label)} · ${esc(v.game.variant_label)} · ${esc(v.game.depth)} bb)` +
@@ -2100,6 +2112,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         note.textContent = `Contextual v1 · ${model.active ? 'using this situation' : 'fallback / override'}${model.nominal_price != null ? ` · call price ${(model.nominal_price * 100).toFixed(1)}%` : ''}. ${model.note}`;
         els.gridCap.appendChild(note);
       }
+    } else if (v.kind === 'range') {
+      els.rangeSeg.innerHTML = '';
+      els.grid.classList.remove('hidden');
+      els.fillSeg.classList.add('hidden');
+      paintGrid();
+      els.gridCap.textContent = v.label;
+      els.legend.innerHTML = '<span class="key"><i style="background:#f28c26"></i>Bar height = how much of each hand took this action</span>';
     } else if (v.kind === 'fold_win') {
       const wi = v.live.findIndex(x => x);
       els.nodeTitle.textContent = `everyone folded — ${shown(v.positions[wi])} takes ${v.pot.toFixed(1)} bb`;
@@ -4049,6 +4068,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const lineWords = steps => steps.map(s => `${s.pos} ${s.label}`).join(' · ') || 'root';
 
   els.exportBtn.addEventListener('click', async () => {
+    if (canon.pio) return;
     if (S.view && S.view.exportable3 && !canon.on) {
       try {
         const ex = await api.pfExport3(S.cursor);
@@ -4101,13 +4121,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const shown = seatShown();
     // action nodes paint the actor's strategy; flop terminals paint the
     // selected live player's ARRIVING RANGE (single-color, reach heights)
-    let reachVec = null, na = 0;
-    if (v.kind === 'action') {
-      reachVec = v.reach;
-      na = v.actions.length;
-    } else if (v.kind === 'pot_share' || v.kind === 'fold_win') {
-      reachVec = (v.reaches_all || [])[S.rangeSeat] || null;
-    }
+    const na = v.kind === 'action' ? v.actions.length : 0;
+    const reachVec = v.kind === 'action' || v.kind === 'range' ? v.reach : v.reaches_all?.[S.rangeSeat];
     if (!reachVec) return;
     const colors = S.colors;
     // bar height = the actual fraction of the hand's combos still held here
@@ -4156,7 +4171,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
               `</div>`;
           }
         } else {
-          const pos = shown(v.positions[S.rangeSeat]);
+          const pos = shown(v.kind === 'range' ? v.actor_pos : v.positions[S.rangeSeat]);
           cell.dataset.tip = reach < 0.002
             ? `${lab} — not in ${pos}'s range here`
             : `${lab} — ${(reach * 100).toFixed(0)}% of ${pos}'s combos still held here`;
@@ -4179,6 +4194,14 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function copyRanges() {
     const v = S.view, acts = v?.kind === 'action';
     if (!v || els.grid.classList.contains('hidden')) return []; // no chart (yet)
+    // The chart averages the suits, but a copied range can keep every combo.
+    if (canon.pio) return [
+      { name: `all of ${v.actor_pos}'s hands here`, entries: [...v.weights.entries()] },
+      ...v.actions.map(a => ({
+        name: `${v.actor_pos}: ${a.label}`, entries: [...a.weights.entries()],
+        strategy: Array.from(a.weights, (w, i) => [i, v.weights[i] ? w / v.weights[i] : 0]),
+      })),
+    ];
     const who = seatShown()(acts ? v.actor_pos : v.positions[S.rangeSeat]);
     const reach = (acts ? v.reach : v.reaches_all?.[S.rangeSeat]) || [];
     const chart = at => classEntries((i, j) => at((12 - i) * 13 + (12 - j)));
@@ -4202,6 +4225,47 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       `<span class="key dim">\u00b7 bar height = how much of the hand is still in the range \u00b7 number = how often a mixed hand continues \u00b7 dark = hand no longer in the range</span>`;
   }
 
+  // ----- A FOLDER OF RANGES as the chart source -----
+  let folderCharts = [], folderRoot = 0;
+  const decision = els.pioWalk.querySelector('select');
+  const copyForModel = els.pioWalk.querySelector('button');
+  const openFolder = pioFolder({
+    parseRange: text => api.parseRange(text),
+    apply({ charts, name }) {
+      folderCharts = charts;
+      folderRoot = 0;
+      els.pioBox.querySelector('span').textContent = `${name} · ${charts.length} chart${charts.length === 1 ? '' : 's'}`;
+      const pick = new Option('Pick a decision…', '');
+      pick.disabled = true;
+      decision.replaceChildren(pick, ...charts.map(c => new Option(c.label, c.id)));
+      // A second folder starts a new line, even when the first is on screen.
+      if (canon.pio) { S.cursor = []; S.lineP = []; }
+      else delete canon.lines.pio;
+      setSource('pio');
+    },
+  });
+  els.pioBox.querySelector('button').addEventListener('click', openFolder);
+  decision.addEventListener('change', () => {
+    if (!canon.pio || decision.value === '') return;
+    const chart = folderCharts[+decision.value];
+    folderRoot = chart.root;
+    S.cursor = [...chart.path];
+    S.lineP = [...chart.path];
+    refresh();
+  });
+  copyForModel.addEventListener('click', () => {
+    const v = S.view;
+    if (!canon.pio || v?.kind !== 'action' || v.partial) return;
+    const policy = {};
+    v.actions.forEach((a, i) => {
+      // In a player model the call share also holds a blind's free check.
+      const key = a.kind === 'check' ? 'call' : a.kind;
+      policy[key] = v.strategy.slice(i * 169, (i + 1) * 169);
+    });
+    chartClip = { chart: copyChart(policy), from: v.label, who: 'PioSOLVER' };
+    toast('Chart copied. Switch to GTOpen’s solver, edit a player model and press paste.');
+  });
+
   // ----- PRE-SOLVED GTO CHARTS as the range source -----
 
   const CANON_KEY = 'pfl-canon';
@@ -4212,6 +4276,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.canonRakePct.value = canonPrefs.rakePct ?? els.rakePct.value;
   els.canonRakeCap.value = canonPrefs.rakeCap ?? els.rakeCap.value;
   function saveCanonPrefs() {
+    if (canon.pio) return; // the folder belongs to this page only
     try {
       localStorage.setItem(CANON_KEY, JSON.stringify({ on: canon.on, tag: canon.tag, variant: canon.variant, depth: canon.depth,
         rakePct: els.canonRakePct.value, rakeCap: els.canonRakeCap.value }));
@@ -4224,6 +4289,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const SOURCE_HINT = {
     solve: els.sourceHint.textContent,
     canonical: 'Ready-made charts for a few standard games. Nothing to solve.',
+    pio: 'Your ranges, open in this tab. The game in the solver stays as it was.',
   };
   const nearestBy = (list, key, x) => list.reduce((a, b) => Math.abs(key(b) - x) < Math.abs(key(a) - x) ? b : a);
 
@@ -4266,7 +4332,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     fillCanonAxes();
     saveCanonPrefs();
     els.canonNote.textContent = `${sm.total.toLocaleString()} charts on this computer.`;
-    if (canon.on) refresh();
+    if (canon.source === 'canonical') refresh();
   }
 
   async function refreshCanonical() {
@@ -4288,46 +4354,59 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     drawNode();
   }
 
-  function setSource(on) {
-    els.source.value = on ? 'canonical' : 'solve';
-    els.sourceHint.textContent = SOURCE_HINT[els.source.value];
-    if (canon.on !== on) {
-      canon.lines[canon.on ? 'canonical' : 'solve'] = { cursor: S.cursor, lineP: S.lineP };
-      const next = canon.lines[on ? 'canonical' : 'solve'] || { cursor: [], lineP: [] };
+  // A build or load can finish after the player switched to a chart.
+  function resetSolverLine() {
+    if (canon.on) delete canon.lines.solve;
+    else { S.cursor = []; S.lineP = []; S.lineHist = null; }
+  }
+
+  function setSource(source) {
+    els.source.value = source;
+    els.sourceHint.textContent = SOURCE_HINT[source];
+    if (canon.source !== source) {
+      canon.lines[canon.source] = { cursor: S.cursor, lineP: S.lineP };
+      const next = canon.lines[source] || { cursor: [], lineP: [] };
       S.cursor = next.cursor;
       S.lineP = next.lineP;
       S.lineHist = null;
       S.view = null;
-      canon.on = on;
+      canon.source = source;
     }
-    els.canonBox.classList.toggle('hidden', !on);
-    els.solveSetup.classList.toggle('hidden', on);
-    els.solveSaved.classList.toggle('hidden', on);
+    els.canonBox.classList.toggle('hidden', source !== 'canonical');
+    els.pioBox.classList.toggle('hidden', !canon.pio);
+    els.pioWalk.classList.toggle('hidden', !canon.pio);
+    els.solveSetup.classList.toggle('hidden', canon.on);
+    els.solveSaved.classList.toggle('hidden', canon.on);
     // charts have no solve to explain: the rail renumbers instead
-    els.step5.classList.toggle('hidden', on);
+    els.step5.classList.toggle('hidden', canon.on);
     renderStepRail();
     renderSaveState();
     renderModelStrip();
     renderApplyState();
     renderExportCard();
-    if (pill) pill.textContent = on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
+    if (pill) pill.textContent = canon.pio ? '· PioSOLVER ranges' : canon.on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
     saveCanonPrefs();
-    if (on && !canon.summary) loadCanon();
+    if (source === 'canonical' && !canon.summary) loadCanon();
     clearRightPanel();
     refresh();
   }
 
   const restartCanonLine = () => { S.cursor = []; S.lineP = []; saveCanonPrefs(); refresh(); };
   els.source.addEventListener('change', () => {
+    if (els.source.value === 'pio' && !folderCharts.length) {
+      els.source.value = canon.source;
+      openFolder();
+      return;
+    }
     if (els.source.value === 'canonical' && canon.summary && !canon.summary.total) canon.summary = null; // rescan the folders
-    setSource(els.source.value === 'canonical');
+    setSource(els.source.value);
   });
   els.canonGame.addEventListener('change', () => { canon.tag = els.canonGame.value; fillCanonAxes(); restartCanonLine(); });
   els.canonVariant.addEventListener('change', () => { canon.variant = els.canonVariant.value; fillCanonAxes(); restartCanonLine(); });
   els.canonDepth.addEventListener('change', () => { canon.depth = Number(els.canonDepth.value); restartCanonLine(); });
   els.canonRakePct.addEventListener('change', saveCanonPrefs);
   els.canonRakeCap.addEventListener('change', saveCanonPrefs);
-  if (canonPrefs.on) setSource(true);
+  if (canonPrefs.on) setSource('canonical');
 
   // A reload must not hide a live or solved session: adopt the engine's
   // current game (config, seat models, iteration) the way LOAD does, so
