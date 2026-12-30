@@ -1132,7 +1132,16 @@ textarea {
 .rep-settings summary { cursor: pointer; font-size: 11px; }
 /* over the free end of that line, so nothing below moves for it */
 .rep-settings-line { position: relative; }
-#rep-csv { position: absolute; top: -2px; right: 0; }
+#rep-csv-tools { position: absolute; top: -2px; right: 0; display: flex; gap: 2px; }
+#rep-csv-more > summary { list-style: none; cursor: pointer; }
+#rep-csv-more > summary::-webkit-details-marker { display: none; }
+.rep-csv-menu { position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; display: grid; gap: 5px;
+  width: min(247px, 80vw); padding: 10px; background: var(--panel2); border: 1px solid var(--line2); border-radius: 5px;
+  box-shadow: 0 8px 22px rgba(0,0,0,.55); font-size: 12px; line-height: 1.45; color: var(--ink-dim); }
+.rep-csv-menu span + button { margin-top: 6px; }
+@media (max-width: 390px) {
+  #rep-csv-tools { position: relative; float: right; margin-left: 6px; }
+}
 #rep-subtitle { padding: 8px 0; line-height: 1.6; }
 .rep-display { flex-wrap: wrap; margin: 8px 0; width: max-content; max-width: 100%; }
 .rep-display button { padding: 7px 14px; }
