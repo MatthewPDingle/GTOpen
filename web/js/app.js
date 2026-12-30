@@ -831,7 +831,8 @@ function detailLine(info, st) {
   const compute = computeText(st);
   if (info.hands?.length === 4) return [fourTreeText(info), compute].filter(Boolean).join(' · ');
   const hands = info.hands ? info.hands.join('/') : `${info.hands_oop}/${info.hands_ip}`;
-  return `${info.action_nodes.toLocaleString()} decisions · hands ${hands} · ` +
+  const lines = info.script_lines ? 'some bets were set by a script: SETUP does not show them, a rebuild leaves them out · ' : '';
+  return `${info.action_nodes.toLocaleString()} decisions · hands ${hands} · ${lines}` +
     `${memSummary(info)}${compute ? ` · ${compute}` : ''}`;
 }
 

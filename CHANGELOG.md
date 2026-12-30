@@ -2,6 +2,26 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.127.0 - 2026-12-30
+
+- For people who write scripts: the text commands of the command-line tool can now set single bets, in trees for two players. `add_line` gives a player a bet at one decision only, `remove_line` takes one away, and `clear_lines` starts over. The amounts are chips put in since the start, as in PioSOLVER. Without these commands nothing changes: the same trees, answers and saves.
+- If `remove_line` finds no such bet, `build_tree` says so, so a mistyped amount does not go unnoticed.
+- A save with such bets opens in the app like any other: Browse, WHY, solving on and SAVE keep them. The line under the SOLVE button says that a script set some of the bets, because SETUP cannot show them and a rebuild leaves them out. GTOpen before this version cannot open such a save.
+- On a graphics card, a time limit in a script (`go 10 seconds`) now counts from when the card is ready to solve. Very short limits used to end before the first round.
+- The manual is docs/upi.md. The note in the app arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 617).
+
+## 1.126.16 - 2026-12-30
+
+- Linux with an AMD card: a copy of AMD's ROCm that you unpacked by hand now works with `HIP_PATH` alone. The start script handed it on only in part, so some copies could not be loaded and GTOpen solved on the processor, with the right answers but about five times slower. A normal install was never affected.
+- When AMD's software is there but cannot be loaded, the page now says what is wrong with it. It used to say that it was not found.
+- A sixth AMD card works, the first in a laptop: a Radeon RX 6800S with 8 GB.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to AV3RG, who found the cause (issue 483).
+
+## 1.126.15 - 2026-12-30
+
+- EXPLOIT in Browse takes half as long with three players, with the same numbers: on a small flop 0.7 seconds instead of 1.4 on a computer with four threads.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose idea it is (PR 618).
+
 ## 1.126.14 - 2026-12-30
 
 - Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.

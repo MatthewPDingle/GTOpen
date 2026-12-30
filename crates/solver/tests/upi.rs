@@ -266,11 +266,8 @@ fn assert_reads(chat: &mut Chat, engine: &Solver, nodes: &[(&str, &str, &str, &s
     }
 }
 
-/// The two EVs and the gap of the whole spot, worked out from the engine.
-fn assert_results(chat: &mut Chat, engine: &Solver) {
-    let results = chat.ok("calc_results");
-    let root = engine.node_view(&[]).unwrap();
-    let average = |p: usize| {
+fn root_evs(root: &NodeView) -> [f64; 2] {
+    [0, 1].map(|p| {
         let (mut sum, mut mass) = (0f64, 0f64);
         for hand in &root.players[p].hands {
             let weight = hand.reach as f64 * hand.valid as f64;
@@ -278,10 +275,17 @@ fn assert_results(chat: &mut Chat, engine: &Solver) {
             mass += weight;
         }
         sum / mass
-    };
-    assert_eq!(number(&results, "OOP EV"), average(0));
-    assert_eq!(number(&results, "IP EV"), average(1));
-    assert!((average(0) + average(1) - root.pot).abs() < 1e-4);
+    })
+}
+
+/// The two EVs and the gap of the whole spot, worked out from the engine.
+fn assert_results(chat: &mut Chat, engine: &Solver) {
+    let results = chat.ok("calc_results");
+    let root = engine.node_view(&[]).unwrap();
+    let [oop, ip] = root_evs(&root);
+    assert_eq!(number(&results, "OOP EV"), oop);
+    assert_eq!(number(&results, "IP EV"), ip);
+    assert!((oop + ip - root.pot).abs() < 1e-4);
     let gap = engine.exploitability();
     assert_eq!(number(&results, "exploit_chips"), gap);
     assert_eq!(number(&results, "exploit_pct"), gap / root.pot * 100.0);
@@ -646,6 +650,270 @@ impl Chat {
             self.ok(line);
         }
     }
+
+    fn children(&mut self, id: &str) -> Vec<String> {
+        self.ok(&format!("show_children {id}"))
+            .chunks(7)
+            .map(|child| child[1].clone())
+            .collect()
+    }
+}
+
+const BY_LINE: &str = "\
+set_board Th9h2c4c
+set_pot 20
+set_eff_stack 60
+set_range OOP AA,KK:0.5,QJs,T9s,76s
+set_range IP JJ,TT,AQs,AJs,KJs
+set_storage f32
+set_accuracy 0
+add_line 10 10 20 60
+add_line 10 33 60
+add_line 0 7 28 28 55
+add_line 0 0 0 13 40
+add_line 0 60";
+
+#[test]
+fn a_line_can_end_at_any_decision_and_bets_count_from_the_root() {
+    let mut chat = Chat::new();
+    chat.all("set_board Ks7s2d\nset_pot 60\nset_eff_stack 100\nset_range OOP AA\nset_range IP KK");
+    chat.all("add_line 30 30 75 75\nadd_line 0 0 30 30\nadd_line 30 80 100\nbuild_tree");
+    assert_eq!(chat.children("r:0"), ["r:0:c", "r:0:b30"]);
+    assert_eq!(
+        chat.children("r:0:b30"),
+        ["r:0:b30:f", "r:0:b30:c", "r:0:b30:b80"]
+    );
+    assert_eq!(chat.ok("show_node r:0:b30:c:3c:b75")[3], "75 30 60");
+    assert_eq!(chat.ok("show_node r:0:b30:c:3c:b75:c:4h")[1], "END_NODE");
+    assert_eq!(chat.ok("show_node r:0:c:c:3c:b30:c:4h")[3], "30 30 60");
+    assert_eq!(
+        chat.ok("show_node r:0:b30:b80:b100:c:3c:4h")[3],
+        "100 100 60"
+    );
+    assert_eq!(chat.ok("show_node r:0:b30:c:3c:c:c:4h")[1], "END_NODE");
+    chat.all("clear_lines\nset_board Ks7s2d3c4h\nadd_line 0 92.5\nbuild_tree");
+    assert_eq!(chat.children("r:0"), ["r:0:c"]);
+    assert_eq!(chat.children("r:0:c"), ["r:0:c:c", "r:0:c:b92.5"]);
+    assert_eq!(chat.ok("show_node r:0:c:b92.5:c")[3], "92.5 92.5 60");
+}
+
+#[test]
+fn lines_change_only_the_named_branch_of_a_size_menu() {
+    let mut chat = Chat::new();
+    chat.all(BY_LINE);
+    chat.all("clear_lines\nset_board Th9h2c4c5d\nset_bet_sizes OOP river bet 50 75 a\nset_bet_sizes IP river raise 2x");
+    let size = chat.ok("build_tree");
+    let root = chat.ok("show_children r:0");
+    chat.all("remove_line 10 20\nremove_line 15\nremove_line 14 28\nadd_line 10 20 40\nadd_line 12.5\nadd_line 10 37.5\nadd_line 57");
+    assert_eq!(chat.ok("show_children r:0"), root);
+    chat.ok("build_tree");
+    assert_eq!(
+        chat.children("r:0"),
+        ["r:0:c", "r:0:b10", "r:0:b12.5", "r:0:b57", "r:0:b60"]
+    );
+    assert_eq!(
+        chat.children("r:0:b10"),
+        ["r:0:b10:f", "r:0:b10:c", "r:0:b10:b37.5"]
+    );
+    assert_eq!(chat.children("r:0:b12.5")[2], "r:0:b12.5:b25");
+    assert_eq!(chat.children("r:0:b57")[2], "r:0:b57:b60");
+    assert_eq!(chat.ok("clear_lines"), ["clear_lines ok!"]);
+    assert_eq!(chat.ok("build_tree"), size);
+    assert_eq!(chat.ok("show_children r:0"), root);
+}
+
+#[test]
+fn close_bets_have_separate_ids_and_locks() {
+    let mut chat = Chat::new();
+    chat.all(
+        "set_board 2c3d4h5d7s\nset_pot 100\nset_eff_stack 300\nset_range OOP AA\nset_range IP KK",
+    );
+    chat.all("add_line 10.0000115 40\nadd_line 10.0000125 60\nadd_line -0 20\nbuild_tree");
+    assert!(chat
+        .ok("show_metadata")
+        .contains(&"add_line 0 20".to_string()));
+    let (a, b) = ("r:0:b10.0000115", "r:0:b10.0000125");
+    assert_eq!(chat.children("r:0"), ["r:0:c", a, b]);
+    assert_eq!(chat.children(a)[2], format!("{a}:b40"));
+    assert_eq!(chat.children(b)[2], format!("{b}:b60"));
+    chat.ok(&format!("lock_node {b}"));
+    assert_eq!(chat.ok("show_node r:0:a1")[5], "flags:");
+    assert_eq!(chat.ok("show_node r:0:a2")[5], "flags: locked");
+}
+
+#[test]
+fn bad_lines_leave_the_settings_and_solve_alone() {
+    let mut chat = Chat::new();
+    chat.all(BY_LINE);
+    chat.all("build_tree\nsolve_sync 2\nlock_node r:0:b10");
+    let results = chat.ok("calc_results");
+    let settings = chat.ok("show_metadata");
+    for bad in [
+        "add_line",
+        "remove_line",
+        "clear_lines now",
+        "add_line NaN",
+        "add_line 1 -inf",
+        "add_line Inf",
+        "remove_line -1",
+        "add_line 0 30 junk",
+        "add_line 10 9",
+        "add_line 10 19",
+        "add_line 10 30 49",
+        "remove_line 30 10",
+        "remove_line 0",
+        "remove_line 10 10",
+        "add_line 60.01",
+        "add_line 60 60 60",
+        "add_line 0 0 0 0 1",
+        "remove_line 0 0 0 0 1",
+        "add_line 1e-12",
+        "add_line 59.9999999",
+        &format!("add_line {}", "0 ".repeat(65)),
+    ] {
+        let why = chat.error(bad);
+        assert!(
+            !why.is_empty() && !why.contains("internal error"),
+            "{bad}: {why}"
+        );
+    }
+    assert_eq!(chat.ok("show_metadata"), settings);
+    for (change, undo, why) in [
+        ("set_eff_stack 50", "set_eff_stack 60", "effective stack"),
+        (
+            "set_eff_stack 12345678901.23456",
+            "set_eff_stack 60",
+            "too large",
+        ),
+        ("set_pot 1e50", "set_pot 20", "too large"),
+        ("set_board Th9h2c4c5d", "set_board Th9h2c4c", "river"),
+        ("set_max_raises 0", "set_max_raises 10", "raises"),
+    ] {
+        chat.ok(change);
+        assert!(chat.error("build_tree").contains(why));
+        assert_eq!(chat.ok("calc_results"), results);
+        assert_eq!(chat.ok("show_node r:0:b10")[5], "flags: locked");
+        chat.ok(undo);
+        assert_eq!(chat.ok("show_metadata"), settings);
+    }
+    chat.ok("set_players 3");
+    let three = chat.ok("show_metadata");
+    for bad in ["add_line 10", "remove_line 10"] {
+        assert!(chat.error(bad).contains("two players only"));
+        assert_eq!(chat.ok("show_metadata"), three);
+    }
+    chat.ok("set_players 2");
+    assert!(chat.setting("add_line").is_empty());
+    assert_eq!(chat.ok("calc_results"), results);
+    let mut early = Chat::new();
+    early.all("add_line 20 30\nset_board Ks7s2d3c4h\nset_pot 60\nset_range OOP AA\nset_range IP KK\nset_eff_stack 40");
+    assert!(early.error("build_tree").contains("raise to at least 40"));
+    early.all("set_eff_stack 30\nbuild_tree");
+    early.all("set_pot 100\nbuild_tree");
+    assert_eq!(early.ok("show_node r:0:b20:b30:c")[3], "30 30 100");
+}
+
+#[test]
+fn a_line_is_kept_for_a_warm_start_a_size_comparison_and_why() {
+    use solver::tree::{Action, TreeLines};
+
+    let mut cfg = config();
+    cfg.tree.oop = Default::default();
+    cfg.tree.ip = Default::default();
+    cfg.tree
+        .set_lines(&TreeLines {
+            add_lines: vec![vec![10.0, 10.0, 20.0, 60.0], vec![0.0, 10.0, 10.0, 30.0]],
+            ..Default::default()
+        })
+        .unwrap();
+    let spot = Arc::new(Spot::new(cfg).unwrap());
+    let mut s = Solver::new(Arc::clone(&spot));
+    solve_on(&mut s, 12);
+    let river = path("1 1 9d");
+    let why = s
+        .bet_reasons(&river, Some(0), Some(1), &s.story_groups(1))
+        .unwrap();
+    assert!(why.river && why.replies.len() == 3);
+    let hand = why.hands.iter().find(|h| h.gain.is_some()).unwrap();
+    assert!((hand.gain.unwrap() - hand.parts.unwrap().iter().sum::<f32>()).abs() < 1e-4);
+    let branch = s.branch_at(&river).unwrap();
+    let sub = branch.spot(None, None).unwrap();
+    assert_eq!(sub.tree.actions[..2], [Action::Check, Action::Bet(10.0)]);
+    assert!(sub.tree.actions.contains(&Action::Raise(50.0)));
+    let mut warm = Solver::new(spot);
+    let carried = warm
+        .warm_start(&s.into_warm_source(), solver::warm::WARM_CLOCK)
+        .unwrap();
+    assert_eq!(carried.share, 1.0);
+    solve_on(&mut warm, 2);
+    assert!(warm.exploitability().is_finite());
+}
+
+#[test]
+fn lines_survive_both_saves_and_replaying_the_settings() {
+    watched(|| {
+        let mut chat = Chat::new();
+        chat.all(BY_LINE);
+        chat.all("set_bet_sizes OOP turn bet 50 a\nremove_line 60");
+        let built = chat.ok("build_tree");
+        let menu = |c: &mut Chat| {
+            ["r:0", "r:0:b10", "r:0:b10:c:9d", "r:0:c:b7:b28:c:9s"]
+                .map(|id| c.ok(&format!("show_children {id}")))
+        };
+        let before = menu(&mut chat);
+        chat.ok("solve_sync 150");
+        let solved = chat.ok("calc_results");
+        assert!(number(&solved, "exploit_pct") < 0.1, "{solved:?}");
+        assert!((number(&solved, "OOP EV") + number(&solved, "IP EV") - 20.0).abs() < 1e-4);
+        chat.ok("lock_node r:0:b10");
+        chat.ok("set_strategy r:0:b10:c:9s 0.25 0.75");
+        chat.ok("solve_sync 10");
+        let play = chat.ok("show_strategy r:0:b10:c:9d");
+        let locked = chat.ok("calc_results");
+        let metadata = chat.ok("show_metadata");
+        assert!(metadata.contains(&"remove_line 60".to_string()));
+        assert!(metadata.contains(&"add_line 0 7 28 28 55".to_string()));
+        let dir = folder("lines");
+        for kind in ["full", "small"] {
+            let file = dir.join(format!("{kind}.gto"));
+            let file = file.to_str().unwrap();
+            chat.ok(&format!("dump_tree \"{file}\" {kind}"));
+            let expected_magic = if kind == "small" {
+                b"GTOSOLVEY\n"
+            } else {
+                b"GTOSOLVE7\n"
+            };
+            assert!(
+                std::fs::read(file).unwrap().starts_with(expected_magic),
+                "{kind} save must carry line magic"
+            );
+            let mut loaded = Chat::new();
+            loaded.all("add_line 50\nset_accuracy 0\nset_storage f32");
+            let info = loaded.ok(&format!("load_tree \"{file}\""));
+            assert_eq!(number(&info, "nodes"), number(&built, "nodes"));
+            assert_eq!(loaded.ok("show_metadata"), metadata);
+            assert_eq!(loaded.ok("show_node r:0:b10")[5], "flags: locked");
+            assert_eq!(loaded.ok("show_strategy r:0:b10:c:9d"), play);
+            let read = loaded.ok("calc_results");
+            for key in ["OOP EV", "IP EV", "exploit_chips"] {
+                let tol = if kind == "small" { 0.02 } else { 0.0 };
+                assert!(
+                    (number(&read, key) - number(&locked, key)).abs() <= tol,
+                    "{kind}: {read:?}"
+                );
+            }
+            let mut replay = Chat::with_tree();
+            replay.all("add_line 3\nremove_line 10");
+            replay.all_but_comments(&loaded.ok("show_metadata"));
+            for c in [&mut replay, &mut loaded] {
+                assert_eq!(c.ok("build_tree"), built);
+                assert_eq!(menu(c), before);
+                c.ok("solve_sync 150");
+                assert_eq!(c.ok("calc_results"), solved);
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    });
 }
 
 #[test]
@@ -1806,6 +2074,59 @@ fn audit_regressions_mirrors_bet_sizes_pot_overflow_and_zero_reach() {
         !meta_rebuilt.iter().any(|l| l == "# suit isomorphism: off"),
         "{meta_rebuilt:?}"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(feature = "card")]
+#[test]
+#[ignore = "needs a graphics card"]
+fn gpu_solves_a_tree_built_line_by_line() {
+    // The first short solve in a fresh process must get a turn on the card.
+    watched(|| {
+        let mut p = Program::start(&[], &[("SOLVER_GPU", "1")]);
+        for line in BY_LINE.lines().chain(["build_tree", "go 0.5 seconds"]) {
+            let reply = p.ask(line);
+            assert!(!reply[0].starts_with("ERROR"), "{line}: {reply:?}");
+        }
+        let timed = p.ask("wait_for_solver");
+        assert!(number(&timed, "iteration") > 0.0, "{timed:?}");
+        assert!(p.end().success());
+    });
+
+    // Go straight to GpuSolver: a fallback to the processor must not pass.
+    let dir = folder("gpu_lines");
+    let file = dir.join("lines.gto");
+    let file = file.to_str().unwrap();
+    let mut chat = Chat::new();
+    chat.all(BY_LINE);
+    chat.ok("build_tree");
+    assert_eq!(chat.children("r:0:b10:c:9d:b20")[2], "r:0:b10:c:9d:b20:b60");
+    chat.ok(&format!("dump_tree \"{file}\" full"));
+    let mut cpu = Solver::load(file).unwrap();
+    let mut host = Solver::new(Arc::clone(&cpu.spot));
+    assert_eq!(host.spot.config.tree.lines().add_lines.len(), 5);
+    let mut gpu = solver::gpu::GpuSolver::new(&host).unwrap();
+    for _ in 0..300 {
+        gpu.iterate().unwrap();
+    }
+    let device_gap = gpu.exploitability(&host).unwrap();
+    gpu.sync_to_cpu(&mut host).unwrap();
+    assert_eq!(host.iteration, 300);
+    host.ensure_symmetric();
+    solve_on(&mut cpu, 300);
+    let result = |solver: &Solver| {
+        let [oop, ip] = root_evs(&solver.node_view(&[]).unwrap());
+        let gap = solver.exploitability();
+        assert!(gap.abs() < 0.001 * 20.0, "gap: {gap}");
+        assert!((oop + ip - 20.0).abs() < 1e-4);
+        [oop, ip, gap]
+    };
+    let (a, b) = (result(&cpu), result(&host));
+    eprintln!("OOP EV, IP EV, gap in chips: CPU {a:?}, GPU {b:?}, device gap {device_gap}");
+    assert!((b[2] - device_gap).abs() < 1e-4);
+    for (x, y) in a.into_iter().zip(b) {
+        assert!((x - y).abs() < 0.01, "CPU {x}, GPU {y}");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

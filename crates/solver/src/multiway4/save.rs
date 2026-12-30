@@ -31,9 +31,10 @@ struct Header {
     locks: BTreeMap<u32, Vec<f32>>,
 }
 
-// The workspace builds serde_json without float_roundtrip. Even a one-bit
-// change in a stack or bet size can change the tree rebuilt on load. Swap
-// every config float with its tagged IEEE bits in both directions. Integers
+// Even a one-bit change in a stack or bet size can change the tree rebuilt on
+// load, and serde_json did not always read a number back exactly
+// (`float_roundtrip`, since 1.127.0). These files keep their format: swap every
+// config float with its tagged IEEE bits in both directions. Integers
 // (e.g. field counts), ranges and board strings are left alone.
 fn swap_floats(v: &mut Value) {
     match v {
