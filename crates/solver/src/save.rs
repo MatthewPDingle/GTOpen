@@ -11,14 +11,16 @@
 //!   from it takes more rounds (docs/technical_reference.md, "Small saves").
 
 use std::{
+    collections::HashMap,
     io::{BufReader, BufWriter, Read, Write},
     sync::Arc,
 };
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cards::permute_card,
+    cards::{card_mask, permute_card},
     cfr::{Algorithm, Solver},
     game::{Dealt, HandInfo, Spot, SpotConfig},
     pack::{self, PackedSolve, Step},
@@ -49,6 +51,9 @@ const MAGIC_TRUST_SMALL: &[u8] = b"GTOSOLVEV\n";
 const MAGIC_TRUST_SIDE_GAME_SMALL: &[u8] = b"GTOSOLVEW\n";
 /// Small saves with the seven-deuce prize, whatever else they have.
 const MAGIC_SEVEN_DEUCE_SMALL: &[u8] = b"GTOSOLVEX\n";
+/// Small saves without river strategies, keeping exact flop & turn EVs
+/// (river-entry CFVs) and solving individual rivers on demand when browsed.
+const MAGIC_SMALL_NO_RIVERS: &[u8] = b"GTOSOLVEN\n";
 /// The same four as the fork gag0712/GTOpen wrote them first, without the
 /// traces of what a hand hardly ever does (`pack.rs`). Read, never written.
 const FORK_SMALL: &[u8] = b"GTOSOLVEP\n";
@@ -79,6 +84,12 @@ pub fn is_small(magic: &[u8]) -> bool {
     has_traces(magic) || fork.contains(&magic)
 }
 
+/// Whether it is a small save that leaves out river strategies and keeps
+/// river-entry CFVs for instant flop & turn EVs.
+pub fn is_no_rivers(magic: &[u8]) -> bool {
+    magic == MAGIC_SMALL_NO_RIVERS
+}
+
 /// Whether it is a small one that says how rare the rarest actions are.
 fn has_traces(magic: &[u8]) -> bool {
     [
@@ -86,6 +97,7 @@ fn has_traces(magic: &[u8]) -> bool {
         MAGIC_TRUST_SMALL,
         MAGIC_TRUST_SIDE_GAME_SMALL,
         MAGIC_SEVEN_DEUCE_SMALL,
+        MAGIC_SMALL_NO_RIVERS,
     ]
     .contains(&magic)
 }
@@ -194,6 +206,25 @@ pub fn check_small(
 ) -> Result<(), String> {
     fits(spot, saved)?;
     pack::check(r, 1 + free as usize)
+}
+
+/// Like [`check_small`], accounting for `no_rivers` saves which carry an extra
+/// checksummed block list of river-entry CFVs per `Played` layer.
+pub fn check_small_magic(
+    magic: &[u8],
+    spot: &Spot,
+    saved: Option<[u64; 3]>,
+    free: bool,
+    r: &mut impl Read,
+) -> Result<(), String> {
+    fits(spot, saved)?;
+    let layers = 1 + free as usize;
+    let lists = if is_no_rivers(magic) && spot.board.len() < 5 {
+        layers * 2
+    } else {
+        layers
+    };
+    pack::check(r, lists)
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -399,6 +430,49 @@ impl Solver {
         })
     }
 
+    /// Write the solved spot to `path` as a `no_rivers` small save: flop and
+    /// turn strategies are packed via `pack.rs`, river strategies are omitted,
+    /// and exact river-entry CFVs are saved so flop & turn EVs stay instant and
+    /// accurate while individual rivers are solved on demand when browsed.
+    ///
+    /// For a river root (5 board cards already dealt), falls back to `save_small`.
+    pub fn save_small_no_rivers(&self, path: &str, exploit_pct: Option<f64>) -> Result<(), String> {
+        if self.spot.board.len() >= 5 {
+            return self.save_small(path, exploit_pct);
+        }
+        let rnr = self.rnr_active();
+        let mut header = Header {
+            free_villain: None,
+            exploit_pct,
+            shape: Some(shape(&self.spot)),
+            regret_sizes: Some(true),
+            ..self.header()
+        };
+        if let Some(r) = rnr {
+            header.trust = Some(SavedTrust::InForce {
+                level: r.trust,
+                free: self.free_in_force().is_some(),
+            });
+        }
+        replace_file(path, |w| {
+            w.write_all(MAGIC_SMALL_NO_RIVERS)
+                .map_err(|e| e.to_string())?;
+            write_header(w, &header)?;
+            let holds = pack::Holds {
+                traces: true,
+                sizes: true,
+                skip_last: true,
+            };
+            for play in Played::all(self) {
+                pack::write_with(&play, self.algo, self.iteration, holds, w)?;
+            }
+            for play in Played::all(self) {
+                write_river_cfvs(self, play.free.is_some(), w)?;
+            }
+            Ok(())
+        })
+    }
+
     /// The free villain a save holds: the one in force. One the next round
     /// would drop stays out.
     fn free_in_force(&self) -> Option<&FreeArenas> {
@@ -564,12 +638,25 @@ impl Solver {
             solver.mark_sym_dirty();
         }
         if small {
+            let no_rivers = is_no_rivers(&magic) && solver.spot.board.len() < 5;
             let holds = pack::Holds {
                 traces: has_traces(&magic),
                 sizes: header.regret_sizes.unwrap_or(false),
+                skip_last: no_rivers,
             };
             for play in Played::all(&solver) {
                 pack::read(&play, solver.algo, solver.iteration, holds, &mut r)?;
+            }
+            if no_rivers {
+                let mut cfvs = RiverCfvs::default();
+                for play in Played::all(&solver) {
+                    read_river_cfvs(&solver, play.free.is_some(), &mut r, &mut cfvs)?;
+                }
+                if solver.use_isomorphism && solver.spot.board.len() == 3 {
+                    mirror_river_cfvs(&solver.spot, &mut cfvs);
+                }
+                solver.river_cfvs = Some(Arc::new(cfvs));
+                solver.no_rivers = true;
             }
             pack::at_end(&mut r)?;
             // it holds the branches the solver walks and no others
@@ -770,5 +857,321 @@ impl PackedSolve for Played<'_> {
     fn lock(&self, node: u32) -> Option<&[f32]> {
         let lock = self.solver.lock_view(node, self.free.is_some());
         lock.map(Vec::as_slice)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Saved river-entry CFVs for `no_rivers` small saves
+// ---------------------------------------------------------------------------
+
+/// Cached unnormalized CFVs at river chance nodes (`board.len() + dealt == 4`)
+/// so flop & turn EV queries stay exact and instant without river strategies.
+#[derive(Default)]
+pub(crate) struct RiverCfvs {
+    entries: HashMap<(u32, bool), [Vec<f32>; 2]>,
+}
+
+impl RiverCfvs {
+    pub(crate) fn get(&self, node_idx: u32, free: bool) -> Option<&[Vec<f32>; 2]> {
+        self.entries.get(&(node_idx, free))
+    }
+}
+
+struct RiverChanceJob {
+    node_idx: u32,
+    dealt: Dealt,
+    reach: [Vec<f32>; 2],
+}
+
+fn collect_river_chance_jobs(
+    solver: &Solver,
+    node_idx: u32,
+    dealt: Dealt,
+    reach: &[Vec<f32>; 2],
+    free: bool,
+    out: &mut Vec<RiverChanceJob>,
+) {
+    let spot = &*solver.spot;
+    let node = &spot.tree.nodes[node_idx as usize];
+    match node.kind {
+        KIND_ACTION => {
+            let p = node.player as usize;
+            let na = node.num_children as usize;
+            let nh = spot.hands[p].len();
+            let mut sigma = vec![0f32; na * nh];
+            if na == 1 && solver.lock_view(node_idx, free).is_none() {
+                sigma.fill(1.0);
+            } else {
+                solver.average_strategy_view(node_idx, node, &mut sigma, free);
+            }
+            for a in 0..na {
+                let child = spot.tree.children[node.children_start as usize + a];
+                let mut next_reach = reach.clone();
+                let sig = &sigma[a * nh..(a + 1) * nh];
+                for i in 0..nh {
+                    next_reach[p][i] *= sig[i];
+                }
+                collect_river_chance_jobs(solver, child, dealt, &next_reach, free, out);
+            }
+        }
+        KIND_CHANCE => {
+            if spot.board.len() + dealt.len as usize == 4 {
+                out.push(RiverChanceJob {
+                    node_idx,
+                    dealt,
+                    reach: reach.clone(),
+                });
+                return;
+            }
+            let swaps = if solver.use_isomorphism {
+                spot.perms_fixing(&dealt)
+            } else {
+                Vec::new()
+            };
+            for c in 0..52u8 {
+                let child = spot.tree.children[node.children_start as usize + c as usize];
+                if child == SENTINEL
+                    || dealt.contains(c)
+                    || !swaps
+                        .iter()
+                        .all(|&k| permute_card(c, &spot.suit_perms[k]) >= c)
+                {
+                    continue;
+                }
+                let cm = card_mask(c);
+                let mut next_reach = reach.clone();
+                for p in 0..2 {
+                    for (i, h) in spot.hands[p].iter().enumerate() {
+                        if h.mask & cm != 0 {
+                            next_reach[p][i] = 0.0;
+                        }
+                    }
+                }
+                collect_river_chance_jobs(solver, child, dealt.push(c), &next_reach, free, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn write_river_cfvs(solver: &Solver, free: bool, w: &mut impl Write) -> Result<(), String> {
+    let spot = &*solver.spot;
+    let init_reach = [spot.weights[0].clone(), spot.weights[1].clone()];
+    let mut jobs = Vec::new();
+    collect_river_chance_jobs(solver, 0, Dealt::default(), &init_reach, free, &mut jobs);
+
+    let board_mask = spot.board.iter().fold(0u64, |m, &c| m | card_mask(c));
+    let encoded: Vec<Vec<u8>> = jobs
+        .par_iter()
+        .map(|job| {
+            let mut dealt_mask = board_mask;
+            let turn_card = if job.dealt.len > 0 {
+                let c = job.dealt.cards[0];
+                dealt_mask |= card_mask(c);
+                c
+            } else {
+                u8::MAX
+            };
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&job.node_idx.to_le_bytes());
+            buf.push(turn_card);
+            for p in 0..2 {
+                let cfv =
+                    solver.traverse_avg_view(job.node_idx, p, &job.reach[1 - p], job.dealt, free);
+                let max_abs = cfv
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| spot.hands[p][i].mask & dealt_mask == 0)
+                    .fold(
+                        0.0f32,
+                        |m, (_, &v)| {
+                            if v.is_finite() {
+                                m.max(v.abs())
+                            } else {
+                                m
+                            }
+                        },
+                    );
+                if max_abs <= 0.0 {
+                    buf.extend_from_slice(&0.0f32.to_le_bytes());
+                } else {
+                    buf.extend_from_slice(&max_abs.to_le_bytes());
+                    let inv = 32767.0 / max_abs;
+                    for (i, h) in spot.hands[p].iter().enumerate() {
+                        if h.mask & dealt_mask == 0 {
+                            let q = (cfv[i] * inv).round().clamp(-32767.0, 32767.0) as i16;
+                            buf.extend_from_slice(&q.to_le_bytes());
+                        }
+                    }
+                }
+            }
+            buf
+        })
+        .collect();
+
+    // Pack into chunks of up to 256 nodes per checksummed block
+    for chunk in encoded.chunks(256) {
+        let total: usize = 4 + chunk.iter().map(Vec::len).sum::<usize>();
+        let mut block = Vec::with_capacity(total);
+        block.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+        for rec in chunk {
+            block.extend_from_slice(rec);
+        }
+        pack::put_block(w, &block)?;
+    }
+    pack::put_end(w)
+}
+
+fn read_river_cfvs(
+    solver: &Solver,
+    free: bool,
+    r: &mut impl Read,
+    out: &mut RiverCfvs,
+) -> Result<(), String> {
+    let spot = &*solver.spot;
+    let board_mask = spot.board.iter().fold(0u64, |m, &c| m | card_mask(c));
+    while let Some(block) = pack::get_block(r)? {
+        let mut at = 0usize;
+        let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
+            let end = at.checked_add(n).ok_or("the save is damaged")?;
+            if end > block.len() {
+                return Err("the save is damaged".into());
+            }
+            let s = &block[*at..end];
+            *at = end;
+            Ok(s)
+        };
+        let count = u32::from_le_bytes(take(&mut at, 4)?.try_into().unwrap()) as usize;
+        for _ in 0..count {
+            let node_idx = u32::from_le_bytes(take(&mut at, 4)?.try_into().unwrap());
+            let turn_card = take(&mut at, 1)?[0];
+            if (node_idx as usize) >= spot.tree.nodes.len() {
+                return Err("the save does not fit its tree".into());
+            }
+            let dealt_mask = if turn_card < 52 {
+                board_mask | card_mask(turn_card)
+            } else {
+                board_mask
+            };
+            let mut both = [
+                vec![0.0f32; spot.hands[0].len()],
+                vec![0.0f32; spot.hands[1].len()],
+            ];
+            for (p, vec_p) in both.iter_mut().enumerate() {
+                let scale = f32::from_le_bytes(take(&mut at, 4)?.try_into().unwrap());
+                if !scale.is_finite() || scale < 0.0 {
+                    return Err("the save is damaged".into());
+                }
+                if scale > 0.0 {
+                    let k = scale / 32767.0;
+                    for (i, h) in spot.hands[p].iter().enumerate() {
+                        if h.mask & dealt_mask == 0 {
+                            let q = i16::from_le_bytes(take(&mut at, 2)?.try_into().unwrap());
+                            vec_p[i] = q as f32 * k;
+                        }
+                    }
+                }
+            }
+            out.entries.insert((node_idx, free), both);
+        }
+        if at != block.len() {
+            return Err("the save is damaged".into());
+        }
+    }
+    Ok(())
+}
+
+/// Mirror canonical river-chance CFVs onto suit-symmetric sibling turn branches.
+fn mirror_river_cfvs(spot: &Spot, cfvs: &mut RiverCfvs) {
+    type RiverCfvEntry = ((u32, bool), [Vec<f32>; 2]);
+    let swaps = spot.perms_fixing(&Dealt::default());
+    if swaps.is_empty() {
+        return;
+    }
+    let mut additions: Vec<RiverCfvEntry> = Vec::new();
+    fn walk_flop(
+        spot: &Spot,
+        swaps: &[usize],
+        node_idx: u32,
+        cfvs: &RiverCfvs,
+        additions: &mut Vec<RiverCfvEntry>,
+    ) {
+        let node = &spot.tree.nodes[node_idx as usize];
+        match node.kind {
+            KIND_ACTION => {
+                for a in 0..node.num_children as usize {
+                    let child = spot.tree.children[node.children_start as usize + a];
+                    walk_flop(spot, swaps, child, cfvs, additions);
+                }
+            }
+            KIND_CHANCE => {
+                for c in 0..52u8 {
+                    let src = spot.tree.children[node.children_start as usize + c as usize];
+                    if src == SENTINEL {
+                        continue;
+                    }
+                    if !swaps
+                        .iter()
+                        .all(|&k| permute_card(c, &spot.suit_perms[k]) >= c)
+                    {
+                        continue;
+                    }
+                    for &k in swaps {
+                        let c2 = permute_card(c, &spot.suit_perms[k]);
+                        if c2 == c {
+                            continue;
+                        }
+                        let dst = spot.tree.children[node.children_start as usize + c2 as usize];
+                        if dst == SENTINEL {
+                            continue;
+                        }
+                        mirror_turn_branch(spot, src, dst, k, cfvs, additions);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn mirror_turn_branch(
+        spot: &Spot,
+        src_idx: u32,
+        dst_idx: u32,
+        k: usize,
+        cfvs: &RiverCfvs,
+        additions: &mut Vec<RiverCfvEntry>,
+    ) {
+        let src = &spot.tree.nodes[src_idx as usize];
+        let dst = &spot.tree.nodes[dst_idx as usize];
+        match src.kind {
+            KIND_ACTION => {
+                for a in 0..src.num_children as usize {
+                    let sc = spot.tree.children[src.children_start as usize + a];
+                    let dc = spot.tree.children[dst.children_start as usize + a];
+                    mirror_turn_branch(spot, sc, dc, k, cfvs, additions);
+                }
+            }
+            KIND_CHANCE => {
+                for free in [false, true] {
+                    if let Some(src_vals) = cfvs.entries.get(&(src_idx, free)) {
+                        let mut dst_vals = [
+                            vec![0.0f32; spot.hands[0].len()],
+                            vec![0.0f32; spot.hands[1].len()],
+                        ];
+                        for p in 0..2 {
+                            let tbl = &spot.hand_perm[p][k];
+                            for (i, v) in dst_vals[p].iter_mut().enumerate() {
+                                *v = src_vals[p][tbl[i] as usize];
+                            }
+                        }
+                        additions.push(((dst_idx, free), dst_vals));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    walk_flop(spot, &swaps, 0, cfvs, &mut additions);
+    for (key, vals) in additions {
+        cfvs.entries.entry(key).or_insert(vals);
     }
 }

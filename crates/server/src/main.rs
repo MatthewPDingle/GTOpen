@@ -2614,6 +2614,7 @@ async fn get_node(
     let view = tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
         s.ensure_symmetric();
+        s.ensure_river_solved(&req.path)?;
         Ok::<_, String>(NodeReply {
             view: s.node_view(&req.path)?,
             drill: s.can_deal_at(&req.path)?,
@@ -7494,6 +7495,8 @@ fn sanitize_name(name: &str) -> Result<String, ApiError> {
 #[serde(deny_unknown_fields)]
 struct SaveRequest {
     name: String,
+    #[serde(default)]
+    no_rivers: bool,
 }
 
 #[derive(Deserialize)]
@@ -7567,6 +7570,7 @@ async fn save_solve(
             st.history.last().map(|h| (h.iteration, h.exploit_pct)),
         )
     };
+    let no_rivers = req.no_rivers;
     let app = state.clone();
     tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
@@ -7580,8 +7584,12 @@ async fn save_solve(
         s.positions = positions;
         // the accuracy only while it is true of what is saved
         let measured = measured.filter(|m| m.0 == s.iteration && !s.locks_moved());
-        s.save_small(&path_str, measured.map(|m| m.1))
-            .map_err(bad_request)
+        let saved = if no_rivers {
+            s.save_small_no_rivers(&path_str, measured.map(|m| m.1))
+        } else {
+            s.save_small(&path_str, measured.map(|m| m.1))
+        };
+        saved.map_err(bad_request)
     })
     .await
     .map_err(|e| bad_request(e.to_string()))??;
@@ -7697,7 +7705,13 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
     )
     .map_err(|e| format!("bad header: {e}"))?;
     if solver::save::is_small(&magic) {
-        solver::save::check_small(&spot, header.shape, free_villain.is_some(), &mut r)?;
+        solver::save::check_small_magic(
+            &magic,
+            &spot,
+            header.shape,
+            free_villain.is_some(),
+            &mut r,
+        )?;
         return Ok(PeekedSave {
             spot,
             free_villain,

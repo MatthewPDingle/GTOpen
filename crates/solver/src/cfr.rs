@@ -226,6 +226,13 @@ pub struct Solver {
     pub use_isomorphism: bool,
     /// Non-representative branches hold stale data until symmetrize() runs.
     sym_dirty: bool,
+    /// Loaded from a `no_rivers` small save: flop/turn strategies and river-entry
+    /// CFVs are present, and individual rivers are solved on demand when browsed.
+    pub(crate) no_rivers: bool,
+    /// Saved river-chance CFVs for instant flop & turn EV queries on `no_rivers` saves.
+    pub(crate) river_cfvs: Option<Arc<crate::save::RiverCfvs>>,
+    /// Canonical river-root node indices already solved on demand in this session.
+    pub(crate) solved_rivers: std::collections::HashSet<u32>,
     #[cfg(test)]
     traversal_visits: std::sync::atomic::AtomicUsize,
 }
@@ -341,6 +348,9 @@ impl Solver {
             regrets_ahead: 0,
             use_isomorphism: true,
             sym_dirty: false,
+            no_rivers: false,
+            river_cfvs: None,
+            solved_rivers: std::collections::HashSet::new(),
             #[cfg(test)]
             traversal_visits: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -385,6 +395,9 @@ impl Solver {
             regrets_ahead: self.regrets_ahead,
             use_isomorphism: self.use_isomorphism,
             sym_dirty: self.sym_dirty,
+            no_rivers: self.no_rivers,
+            river_cfvs: self.river_cfvs.clone(),
+            solved_rivers: self.solved_rivers.clone(),
             #[cfg(test)]
             traversal_visits: std::sync::atomic::AtomicUsize::new(0),
         })
@@ -394,6 +407,7 @@ impl Solver {
     /// start cannot be uploaded to the card and the solve must fall back to
     /// starting from nothing).
     pub fn reset_cold(&mut self) {
+        self.clear_no_rivers();
         self.regrets[0].clear();
         self.regrets[1].clear();
         self.strat[0].clear();
@@ -576,12 +590,73 @@ impl Solver {
 
     /// Run until convergence or stop. The callback receives progress after each
     /// exploitability check; returning `false` stops the run.
+    /// Whether this solver was loaded from a `no_rivers` small save (rivers
+    /// are solved on demand when browsed, while flop & turn EVs come from
+    /// saved river-entry CFVs).
+    pub fn is_no_rivers(&self) -> bool {
+        self.no_rivers
+    }
+
+    /// Drop `no_rivers` state when a full solve or lock edit invalidates the
+    /// saved river-entry CFVs.
+    pub(crate) fn clear_no_rivers(&mut self) {
+        self.no_rivers = false;
+        self.river_cfvs = None;
+        self.solved_rivers.clear();
+    }
+
+    /// If this solver was loaded from a `no_rivers` small save and `path`
+    /// enters a river card that hasn't been solved yet, solve that single
+    /// river subgame on demand (~20–80 ms on CPU) and cache it in the arenas.
+    pub fn ensure_river_solved(&mut self, path: &[crate::query::PathStep]) -> Result<(), String> {
+        if !self.no_rivers {
+            return Ok(());
+        }
+        let need_cards = 5usize.saturating_sub(self.spot.board.len());
+        if need_cards == 0 {
+            return Ok(());
+        }
+        let mut dealt = 0usize;
+        let mut river_prefix_len = None;
+        for (i, step) in path.iter().enumerate() {
+            if matches!(step, crate::query::PathStep::Card { .. }) {
+                dealt += 1;
+                if dealt == need_cards {
+                    river_prefix_len = Some(i + 1);
+                    break;
+                }
+            }
+        }
+        let Some(prefix_len) = river_prefix_len else {
+            return Ok(());
+        };
+        let prefix = &path[..prefix_len];
+        let canon = self.canonical_path(prefix);
+        let walk = self.walk_path(&canon)?;
+        let root = walk.node_idx;
+        if self.solved_rivers.contains(&root) {
+            return Ok(());
+        }
+        // Only action nodes need solving (a river card could be a direct showdown/all-in)
+        if self.spot.tree.nodes[root as usize].kind != KIND_ACTION {
+            self.solved_rivers.insert(root);
+            return Ok(());
+        }
+        let sub = crate::subgame::Subgame::new(self, &canon, u64::MAX)?;
+        let stop = AtomicBool::new(false);
+        let out = sub.solve(200, 0.15, crate::subgame::Engine::Cpu, &stop, |_| {})?;
+        out.apply(self)?;
+        self.solved_rivers.insert(root);
+        Ok(())
+    }
+
     pub fn run(
         &mut self,
         opts: &RunOptions,
         stop: &AtomicBool,
         mut on_progress: impl FnMut(&Progress),
     ) -> Progress {
+        self.clear_no_rivers();
         let start = std::time::Instant::now();
         let mut last = Progress {
             iteration: self.iteration,

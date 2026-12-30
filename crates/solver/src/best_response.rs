@@ -624,6 +624,19 @@ impl Solver {
                 spot.showdown_values(node_idx, node, &dealt, p, reach_o, out);
             }
             KIND_CHANCE => {
+                if policy.is_none()
+                    && !self.locks_moved()
+                    && spot.board.len() + dealt.len as usize == 4
+                {
+                    if let Some(cached) = self
+                        .river_cfvs
+                        .as_deref()
+                        .and_then(|c| c.get(node_idx, free))
+                    {
+                        out.copy_from_slice(&cached[p]);
+                        return;
+                    }
+                }
                 let reach_p_dummy = Buf::filled(nh, 1.0);
                 self.chance_node(
                     node,

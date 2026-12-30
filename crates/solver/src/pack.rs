@@ -532,6 +532,8 @@ pub(crate) struct Holds {
     /// saves first have one size for all hands that play alike (`group`). They
     /// are read and not written.
     pub sizes: bool,
+    /// Leave out the last street (the river, when the root is a flop or turn).
+    pub skip_last: bool,
 }
 
 /// What both directions share.
@@ -952,10 +954,12 @@ impl<S: PackedSolve> Shared<'_, S> {
         let (data, next) = self.pack(job);
         put_block(w, &data)?;
         if next.first().is_some_and(|j| self.is_last(j)) {
-            for batch in next.chunks(BATCH) {
-                let done: Vec<Vec<u8>> = batch.par_iter().map(|j| self.pack(j).0).collect();
-                for data in done {
-                    put_block(w, &data)?;
+            if !self.holds.skip_last {
+                for batch in next.chunks(BATCH) {
+                    let done: Vec<Vec<u8>> = batch.par_iter().map(|j| self.pack(j).0).collect();
+                    for data in done {
+                        put_block(w, &data)?;
+                    }
                 }
             }
         } else {
@@ -969,14 +973,16 @@ impl<S: PackedSolve> Shared<'_, S> {
     fn read(&self, job: &Job, r: &mut impl Read) -> Result<(), String> {
         let next = self.unpack(job, &get_block(r)?.ok_or(SHORT)?)?;
         if next.first().is_some_and(|j| self.is_last(j)) {
-            for batch in next.chunks(BATCH) {
-                let data = (batch.iter())
-                    .map(|_| get_block(r)?.ok_or(SHORT.to_string()))
-                    .collect::<Result<Vec<_>, String>>()?;
-                batch
-                    .par_iter()
-                    .zip(&data)
-                    .try_for_each(|(j, d)| self.unpack(j, d).map(drop))?;
+            if !self.holds.skip_last {
+                for batch in next.chunks(BATCH) {
+                    let data = (batch.iter())
+                        .map(|_| get_block(r)?.ok_or(SHORT.to_string()))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    batch
+                        .par_iter()
+                        .zip(&data)
+                        .try_for_each(|(j, d)| self.unpack(j, d).map(drop))?;
+                }
             }
         } else {
             for job in &next {
@@ -1000,7 +1006,7 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
-fn put_block(w: &mut impl Write, data: &[u8]) -> Result<(), String> {
+pub(crate) fn put_block(w: &mut impl Write, data: &[u8]) -> Result<(), String> {
     let len = u32::try_from(data.len()).map_err(|_| "a block of the save is too large")?;
     w.write_all(&len.to_le_bytes())
         .and_then(|()| w.write_all(&checksum(data).to_le_bytes()))
@@ -1008,8 +1014,12 @@ fn put_block(w: &mut impl Write, data: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+pub(crate) fn put_end(w: &mut impl Write) -> Result<(), String> {
+    w.write_all(&END.to_le_bytes()).map_err(|e| e.to_string())
+}
+
 /// The next block, or `None` at the end of the list.
-fn get_block(r: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn get_block(r: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
     let mut word = || {
         let mut b = [0u8; 4];
         r.read_exact(&mut b).map_err(|_| SHORT)?;
@@ -1042,10 +1052,27 @@ pub(crate) fn write<S: PackedSolve>(
     traces: bool,
     w: &mut impl Write,
 ) -> Result<(), String> {
-    let holds = Holds {
-        traces,
-        sizes: true,
-    };
+    write_with(
+        solve,
+        algo,
+        iteration,
+        Holds {
+            traces,
+            sizes: true,
+            skip_last: false,
+        },
+        w,
+    )
+}
+
+/// Pack `solve` with explicit [`Holds`] flags (e.g. `skip_last` for `no_rivers`).
+pub(crate) fn write_with<S: PackedSolve>(
+    solve: &S,
+    algo: Algorithm,
+    iteration: u32,
+    holds: Holds,
+    w: &mut impl Write,
+) -> Result<(), String> {
     let of = Shared::new(solve, algo, iteration, holds);
     of.write(&of.start(), w)?;
     w.write_all(&END.to_le_bytes()).map_err(|e| e.to_string())

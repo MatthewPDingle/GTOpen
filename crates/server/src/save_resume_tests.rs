@@ -271,7 +271,10 @@ async fn save_and_load_child() {
         },
     );
     let ask = |name: &str| {
-        let req = SaveRequest { name: name.into() };
+        let req = SaveRequest {
+            name: name.into(),
+            no_rivers: false,
+        };
         (State(state.clone()), Json(req))
     };
     let save = |name| {

@@ -480,3 +480,125 @@ fn write_the_first_file() {
     s.save_small(FIRST, None).unwrap();
     println!("{}% of the pot", pct(&Solver::load(FIRST).unwrap()));
 }
+
+#[test]
+fn no_rivers_keeps_flop_and_turn_evs_and_solves_rivers_on_demand() {
+    // Two-tone flop so suit isomorphism (c <-> h) is exercised on mirrored turns too.
+    let mut c = config("As9s4d");
+    c.range_oop = "AA,KK,QQ,JJ,TT,99,AKs,AQs,AJs,KQs,QJs,JTs,T9s,98s,87s,AKo,AQo".into();
+    c.range_ip = "AA,KK,QQ,JJ,TT,88,77,AKs,AQs,AJs,ATs,KQs,KJs,QJs,JTs,T9s,AKo,AQo,KQo".into();
+    let sizes = || [sizing("50", "a"), sizing("75", "a"), sizing("75", "a")];
+    (c.tree.oop, c.tree.ip) = (sizes(), sizes());
+    let mut orig = Solver::new(Arc::new(Spot::new(c).unwrap()));
+    for _ in 0..80 {
+        orig.iterate();
+    }
+    orig.ensure_symmetric();
+
+    let p_full = path("nr_full");
+    let p_small = path("nr_small");
+    let p_nr = path("nr_norivers");
+    let p_nr2 = path("nr_norivers_again");
+    orig.save(p_full.to_str().unwrap()).unwrap();
+    orig.save_small(p_small.to_str().unwrap(), None).unwrap();
+    orig.save_small_no_rivers(p_nr.to_str().unwrap(), None)
+        .unwrap();
+
+    let sz_full = std::fs::metadata(&p_full).unwrap().len();
+    let sz_small = std::fs::metadata(&p_small).unwrap().len();
+    let sz_nr = std::fs::metadata(&p_nr).unwrap().len();
+    println!(
+        "no_rivers size check: full={sz_full} B, small={sz_small} B, no_rivers={sz_nr} B ({:.1}x smaller than full, {:.2}x smaller than small)",
+        sz_full as f64 / sz_nr as f64,
+        sz_small as f64 / sz_nr as f64,
+    );
+    assert!(
+        sz_nr < sz_small,
+        "no_rivers ({sz_nr}) should be smaller than full small save ({sz_small})"
+    );
+
+    let mut loaded = Solver::load(p_nr.to_str().unwrap()).unwrap();
+    assert!(loaded.is_no_rivers());
+    loaded.ensure_symmetric();
+
+    // Check flop root, canonical turn (2c), and mirrored turn (2h) EVs & action EVs
+    let check_paths: &[&[PathStep]] = &[
+        &[],
+        &[PathStep::Action { index: 0 }],
+        &[
+            PathStep::Action { index: 0 },
+            PathStep::Action { index: 0 },
+            PathStep::Card { card: "2c".into() },
+        ],
+        &[
+            PathStep::Action { index: 0 },
+            PathStep::Action { index: 0 },
+            PathStep::Card { card: "2h".into() },
+        ],
+    ];
+    for &p in check_paths {
+        let a = orig.node_view(p).unwrap();
+        let b = loaded.node_view(p).unwrap();
+        let mut max_ev_diff = 0.0f32;
+        for pl in 0..2 {
+            for (ha, hb) in a.players[pl].hands.iter().zip(&b.players[pl].hands) {
+                if let (Some(ea), Some(eb)) = (ha.ev, hb.ev) {
+                    max_ev_diff = max_ev_diff.max((ea - eb).abs());
+                }
+                if let (Some(eva), Some(evb)) = (&ha.evs, &hb.evs) {
+                    for (x, y) in eva.iter().zip(evb) {
+                        if let (Some(x), Some(y)) = (x, y) {
+                            max_ev_diff = max_ev_diff.max((x - y).abs());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            max_ev_diff < 0.05,
+            "path {p:?}: max EV diff {max_ev_diff} chips"
+        );
+    }
+
+    // Re-saving a loaded no_rivers save keeps flop & turn EVs intact
+    loaded
+        .save_small_no_rivers(p_nr2.to_str().unwrap(), None)
+        .unwrap();
+    let mut loaded2 = Solver::load(p_nr2.to_str().unwrap()).unwrap();
+    loaded2.ensure_symmetric();
+    let r1 = orig.node_view(&[]).unwrap();
+    let r2 = loaded2.node_view(&[]).unwrap();
+    for pl in 0..2 {
+        for (ha, hb) in r1.players[pl].hands.iter().zip(&r2.players[pl].hands) {
+            if let (Some(ea), Some(eb)) = (ha.ev, hb.ev) {
+                assert!((ea - eb).abs() < 0.05, "resave root EV diff");
+            }
+        }
+    }
+
+    // On-demand river solve when browsing into a river card (check-check -> 2c -> check-check -> 7d)
+    let river_path = vec![
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Card { card: "2c".into() },
+        PathStep::Action { index: 0 },
+        PathStep::Action { index: 0 },
+        PathStep::Card { card: "7d".into() },
+    ];
+    let t0 = std::time::Instant::now();
+    loaded.ensure_river_solved(&river_path).unwrap();
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!("on-demand river solve: {ms:.1} ms");
+    let rv = loaded.node_view(&river_path).unwrap();
+    assert_eq!(rv.street, 2);
+    assert!(rv.players[0].hands.iter().any(|h| h.ev.is_some()));
+
+    // Second call is cached (instant)
+    let t1 = std::time::Instant::now();
+    loaded.ensure_river_solved(&river_path).unwrap();
+    assert!(t1.elapsed().as_millis() < 20);
+
+    for p in [p_full, p_small, p_nr, p_nr2] {
+        std::fs::remove_file(p).ok();
+    }
+}

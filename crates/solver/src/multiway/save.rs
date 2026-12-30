@@ -637,6 +637,7 @@ pub fn load_with_limit(
         let holds = pack::Holds {
             traces,
             sizes: hdr.regret_sizes.unwrap_or(false),
+            skip_last: false,
         };
         pack::read(&s, s.algo, s.iteration, holds, &mut r)?;
         pack::at_end(&mut r)?;
@@ -792,6 +793,7 @@ impl<'a> ModelPlay<'a> {
         let holds = pack::Holds {
             traces: false,
             sizes: true,
+            skip_last: false,
         };
         pack::read(&self, Self::ALGO, Self::ROUNDS, holds, r)?;
         let found = self.found.into_inner();
