@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.127.0 - 2026-12-30
+
+- In `solve-cli`, a new two-player solve can use system memory for parts of the tree that do not fit on an NVIDIA card. This is off by default and does not change the app. Thanks to soray42 for the original work in pull request 255.
+
 ## 1.126.1 - 2026-12-30
 
 - Reports: the keys of the WHY colours look like the one under Browse's hand grid now. In a flop report's WHY view and in the "kind of bet" grids of a turn or river report, each colour has a line of its own, with its name and what it means lined up in columns.

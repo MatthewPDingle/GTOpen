@@ -560,7 +560,7 @@ that cannot run, exits with status 2.
 | `SOLVER_GPU_HOST_BUDGET_MB=N` | page-locked host memory paging may take (default: 80% of the RAM available when the solve starts). Checked before anything is allocated; a solve that needs more is refused with the MB it needs |
 
 Host paging (`gpu/paging.rs`) is for a tree whose arenas are larger than the
-card. The arithmetic is f32 and the same bit for bit; the price is PCIe traffic,
+card. It uses the resident solver's f32 kernels and adds PCIe traffic,
 20 bytes per paged strategy entry and iteration. The solver is built without
 host arenas (`Solver::without_arenas`) and gets only the average strategy, at
 the end (`finish_compact`, `compact.rs`). So it is for one fresh solve with
