@@ -6,6 +6,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
+- Thanks to AV3RG, who wrote it (PR 615).
+
+## 1.126.13 - 2026-12-30
+
+- Tournament solves in the Preflop Lab are faster when players have different stacks, with the same answers: about a fifth less time on a graphics card, and a quarter to almost half less without one. Squid games gain too. Cash games take as long as before, and so do tables where everyone has the same stack and the same bounty.
+- A big bubble game with different stacks opens about three times as fast.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who wrote it (PR 616).
 
 ## 1.126.12 - 2026-12-30
 

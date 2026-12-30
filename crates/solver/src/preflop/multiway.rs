@@ -96,8 +96,12 @@ impl Rng {
 
 impl CoupledDeck {
     pub fn shared() -> Arc<Self> {
+        Self::the_shared().clone()
+    }
+
+    pub(super) fn the_shared() -> &'static Arc<Self> {
         static TABLE: OnceLock<Arc<CoupledDeck>> = OnceLock::new();
-        TABLE.get_or_init(|| Arc::new(Self::build())).clone()
+        TABLE.get_or_init(|| Arc::new(Self::build()))
     }
 
     /// A deck with tables of a test's own.
@@ -281,14 +285,86 @@ impl CoupledDeck {
                     );
                 }
             }
-            for (sum, group) in sums.iter_mut().zip(&block.group) {
-                let group = u64::from_le_bytes(*group);
-                let v = |l: usize| shares[l][(group >> (8 * l)) as usize & 255];
-                let (a, b) = ((v(0) + v(1)) + (v(2) + v(3)), (v(4) + v(5)) + (v(6) + v(7)));
-                *sum += (a + b) as f64;
-            }
+            block.hand_out(&shares, &mut sums);
         }
         sums.map(|x| x / SAMPLES as f64)
+    }
+
+    /// What an opponent's weights add up to: in every particle a 0, then the weight
+    /// up to the end of each group. That is more than half of the work of `equities`,
+    /// so a caller whose ranges come back keeps it for `equities_from`.
+    pub(super) fn add_up(&self, range: &[f32; NUM_CLASSES], sums: &mut Vec<f32>) {
+        let mut weights = [0f32; 256];
+        weights[..NUM_CLASSES].copy_from_slice(range);
+        let mut below = [[0f32; LANES]; 256];
+        sums.clear();
+        for block in self.blocks() {
+            let mut sum = [0f32; LANES];
+            for (order, below) in block.order.iter().zip(&mut below) {
+                for (sum, &class) in sum.iter_mut().zip(order) {
+                    *sum += weights[class as usize];
+                }
+                *below = sum;
+            }
+            for l in 0..LANES {
+                let ends = &block.ends[l][..block.groups[l]];
+                sums.push(0.0);
+                sums.extend(ends.iter().map(|&end| below[end as usize][l]));
+            }
+        }
+    }
+
+    /// `equities` against two to eight opponents with these sums, to the last bit.
+    pub(super) fn equities_from(&self, sums: &[&[f32]]) -> [f64; NUM_CLASSES] {
+        match sums.len() {
+            2 => self.walk(sums, two_opponents),
+            3 => self.walk(sums, rule::<3, 2>(QUAD_T2, QUAD_W2)),
+            4 => self.walk(sums, rule::<4, 3>(QUAD_T3, QUAD_W3)),
+            5 => self.walk(sums, rule::<5, 3>(QUAD_T3, QUAD_W3)),
+            6 => self.walk(sums, rule::<6, 4>(QUAD_T4, QUAD_W4)),
+            7 => self.walk(sums, rule::<7, 4>(QUAD_T4, QUAD_W4)),
+            8 => self.walk(sums, rule::<8, 5>(QUAD_T, QUAD_W)),
+            n => panic!("{n} opponents in one pot"),
+        }
+    }
+
+    #[inline(always)]
+    fn walk<const N: usize>(
+        &self,
+        sums: &[&[f32]],
+        share: impl Fn([f32; N], [f32; N]) -> f32,
+    ) -> [f64; NUM_CLASSES] {
+        let mut sums: [&[f32]; N] = std::array::from_fn(|q| sums[q]);
+        let mut out = [0f64; NUM_CLASSES];
+        let mut shares = [[0f32; 256]; LANES];
+        for block in self.blocks() {
+            for (l, shares) in shares.iter_mut().enumerate() {
+                let groups = block.groups[l].min(GROUPS);
+                let its = sums.map(|sums| &sums[..groups + 1]);
+                for (g, to) in shares[..groups].iter_mut().enumerate() {
+                    *to = share(
+                        std::array::from_fn(|q| its[q][g]),
+                        std::array::from_fn(|q| its[q][g + 1]),
+                    );
+                }
+                sums = sums.map(|sums| &sums[groups + 1..]);
+            }
+            block.hand_out(&shares, &mut out);
+        }
+        out.map(|x| x / SAMPLES as f64)
+    }
+}
+
+impl Block {
+    /// Every class gets the share of its group, all particles at once.
+    #[inline(always)]
+    fn hand_out(&self, shares: &[[f32; 256]; LANES], out: &mut [f64; NUM_CLASSES]) {
+        for (out, group) in out.iter_mut().zip(&self.group) {
+            let group = u64::from_le_bytes(*group);
+            let v = |l: usize| shares[l][(group >> (8 * l)) as usize & 255];
+            let (a, b) = ((v(0) + v(1)) + (v(2) + v(3)), (v(4) + v(5)) + (v(6) + v(7)));
+            *out += (a + b) as f64;
+        }
     }
 }
 
