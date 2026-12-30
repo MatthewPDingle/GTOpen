@@ -23,7 +23,7 @@ use crate::{
     cfr::{regret_match, regret_match_inplace, regret_match_q, Algorithm, Discounts, RunOptions},
     exit::Exit,
     scratch::Buf,
-    store::{Storage, Store},
+    store::{ArenaBuf, Storage, Store},
     tree::SENTINEL,
 };
 
@@ -1047,6 +1047,37 @@ impl MwSolver {
         (self.regrets, self.strat, self.preds) = (none(), none(), None);
         let empty = MwSolver::new(self.spot.clone(), storage);
         (self.regrets, self.strat, self.storage) = (empty.regrets, empty.strat, storage);
+    }
+
+    /// Goes on in full numbers (`Storage::F32`) from here, with all it has
+    /// learned. One array after the other: only one is there twice at a time.
+    pub fn keep_in_full(&mut self) {
+        let spot = self.spot.clone();
+        let preds = self.preds.iter_mut().map(|p| &mut **p);
+        for arenas in [&mut self.regrets, &mut self.strat]
+            .into_iter()
+            .chain(preds)
+        {
+            for (p, store) in arenas.iter_mut().enumerate() {
+                if let Store::F32(_) = store {
+                    continue;
+                }
+                let full = ArenaBuf::new(spot.tree.data_size[p] as usize);
+                let decisions = spot.tree.nodes.par_iter().enumerate();
+                decisions
+                    .filter(|(_, n)| n.kind == KIND_ACTION && n.player as usize == p)
+                    .for_each(|(i, n)| {
+                        let len = n.num_children as usize * spot.hands[p].len();
+                        // SAFETY: no two decisions share numbers.
+                        unsafe {
+                            let to = full.slice(n.data_offset, len);
+                            store.read_f32(i as u32, n.data_offset, len, to);
+                        }
+                    });
+                *store = Store::F32(full);
+            }
+        }
+        self.storage = Storage::F32;
     }
 
     /// Clear learned arenas back to iteration 0 while preserving session locks

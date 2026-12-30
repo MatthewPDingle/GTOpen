@@ -385,7 +385,8 @@ do not. Page logic: `web/js/postflop_context.js`,
 
 A model, like the Scale way of locking a node, only moves hands the solve
 mixes (`rake_to_target`). A hand the solve plays one way every time keeps doing
-so: in the 16-bit numbers Browse solves in, that is any share under 1 in 65,535.
+so: in 16-bit numbers, which two players are solved in, that is any share under
+1 in 65,535.
 Where those hands leave no room, the model misses its percentage and
 `ProfileLockSummary` says by how much. Until 1.73.3 such a hand was given the
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
@@ -434,8 +435,16 @@ is not yet supported (`MwSolver::branch_at` refuses it clearly).
   other. A player who is all-in no longer has the initiative. Everyone who acts
   before the last to bet can lead into them.
 - Read `achieved`, not the profile. In 16 bits a model misses as heads-up (a
-  river after 1,000 rounds: folds 51% of 73%, heads-up 47% of 70%). A card
-  solves in 32 bits when they fit, and there it meets its percentages.
+  river after 1,000 rounds: folds 51% of 73%, heads-up 47% of 70%).
+- WHICH hands a model moves is told by what they hardly ever do, and 16 bits
+  round that to nothing: other hands move and the values go astray. On Ks8d4c7h
+  with two callers the third player's EV read 19 of a pot of 30 instead of 29.
+  So a three-player solve is kept in 32 bits where they fit, on a card and on
+  the processor (`has_room`, `MwSolver::keep_in_full`; as fast there as 16
+  bits). It has to be the solve the model is put on: 32 bits after that change
+  nothing. A small save keeps enough of it, whatever it is opened in.
+- To check a model's values, compare with a solve in 32 bits (`Storage::F32`,
+  or a card): `SOLVER_MEM_MB` too small for them gives the 16-bit answer.
 - Saves: see [Saves](#saves). The locks of a full one go in the header, which may
   take 128 MiB here: a turn with a model on can be over it.
 - A model's locks take about a third of the memory of the solve, and as much

@@ -4,6 +4,7 @@
 use std::{io::Cursor, sync::Arc};
 
 use solver::{
+    cfr::Algorithm,
     multiway::{
         query::{node_view, walk},
         save,
@@ -54,7 +55,7 @@ fn config(board: &str, stacks: [f64; NP], menus: [Menu; 3]) -> MwSpotConfig {
     }
 }
 
-/// In 16 bits a number, as Browse solves.
+/// In 16 bits a number, as Browse solves where memory is short.
 fn solve(config: MwSpotConfig, rounds: usize) -> MwSolver {
     solve_in(Storage::Compressed, config, rounds)
 }
@@ -490,6 +491,51 @@ fn hands_that_play_one_way_keep_doing_so() {
     println!("{always} hands stay, folds {achieved:.1} of {target:.1}");
     assert!((achieved as f64 - fold / arrive * 100.0).abs() < 0.01);
     assert!(always > 0);
+}
+
+/// A solve goes over to full numbers with what it has learned, and from there
+/// on learns how rare a rare action is, so that a model meets its percentage.
+#[test]
+fn a_solve_goes_on_in_full_numbers() {
+    for algo in [Algorithm::Dcfr, Algorithm::PcfrPlus] {
+        let mut s = MwSolver::new(
+            Arc::new(MwSpot::new(river_config()).unwrap()),
+            Storage::Compressed,
+        );
+        s.algo = algo;
+        play(&mut s, 20);
+        let held = |s: &MwSolver| -> Vec<Vec<f32>> {
+            let mut all = Vec::new();
+            for (i, n) in s.spot.tree.nodes.iter().enumerate() {
+                if n.kind != KIND_ACTION {
+                    continue;
+                }
+                let p = n.player as usize;
+                let stores = [&s.regrets[p], &s.strat[p]];
+                for store in stores.into_iter().chain(s.preds.as_ref().map(|x| &x[p])) {
+                    let mut block = vec![0.0; n.num_children as usize * s.spot.hands[p].len()];
+                    // SAFETY: nobody solves meanwhile.
+                    unsafe { store.read_f32(i as u32, n.data_offset, block.len(), &mut block) };
+                    all.push(block);
+                }
+            }
+            all
+        };
+        let before = held(&s);
+        s.keep_in_full();
+        assert!(before == held(&s), "{algo:?}");
+        let arenas = if s.preds.is_some() { 3 } else { 2 };
+        let full = s.spot.arena_bytes(Storage::F32) / 2 * arenas;
+        assert_eq!((s.storage, s.arena_bytes()), (Storage::F32, full));
+
+        play(&mut s, 580);
+        let out = s.lock_profile(2, &nit(), Some(1)).unwrap();
+        let (target, achieved) = row(&out, "river fold vs bet");
+        assert!(
+            (target - achieved).abs() < 1.0,
+            "{algo:?}: {achieved} of {target}"
+        );
+    }
 }
 
 /// Runouts that are the same but for the names of the suits read the same,
