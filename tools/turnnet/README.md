@@ -68,6 +68,27 @@ With small nets (0.4 million numbers, 13,000 steps), 8,000 spots gave 2.38 a han
 45,000 2.22. Rates from 0.002 to 0.004 do equally well, batches of 8 to 32 too. All 511,000 spots do not fit in
 a small card's memory at once: train on a different part of the jobs in each `--minutes` run.
 
-What these misses do to a flop solve is not known yet.
+## What that does to a flop solve
+
+Five flops with the pool's bet sizes were solved with the best net in place of the turn and the river
+(30 December 2026). Then each player's flop play was held fixed in an exact solve, to see how much a perfect
+opponent wins from it:
+
+| flop play from | gives up, % of the pot |
+|---|---|
+| an ordinary solve, stopped at 0.3% (three of the flops) | less than 0.05 |
+| **the best net** | **0.1 to 0.5, on average 0.2** |
+| showdown equity in place of a net (four of them) | 2 to 12 |
+
+- **Good play, but no gain in time.** The net's solves took 1 to 3.5 minutes on a Tesla T4. The exact ones took 2
+  to 65 seconds there, to 0.05%. A net can only pay off for trees too large to solve whole, and those have more
+  bet sizes than it was trained on.
+- **It needs many rounds** (240), with both players updated from the same answer of the net and round t counted
+  t^2. The pace of GTOpen's own solves swings here: after 120 rounds it gave up about twice as much.
+- **What is left is the net's miss, at least on the smallest flop.** With every turn solved exactly in place of the
+  net that flop came out right (0.05% after 60 rounds). The second net, and three nets averaged, did about as well
+  as the best one on the three flops where they were tried, so the nets miss in much the same places.
+- **Clean narrow ranges:** the net knows only ranges in which every hand has at least 1/10,000 of the weight.
+  For the showdown part of a value take the range as it is, or narrow ranges are off by up to 0.3% of the pot.
 
 Tests: `python tools/turnnet/test_turnnet.py`.

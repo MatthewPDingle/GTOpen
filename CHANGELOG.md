@@ -6,7 +6,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
-- Thanks to AV3RG, who wrote it (PR 615).
+- Refresh the page to get this. Thanks to AV3RG, who wrote it (PR 615).
+
+## 1.126.14 - 2026-12-30
+
+- Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 611).
 
 ## 1.126.13 - 2026-12-30
 
