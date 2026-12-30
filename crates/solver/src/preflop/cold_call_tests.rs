@@ -10,7 +10,7 @@ use super::{
     *,
 };
 
-fn table() -> Arc<EquityTable> {
+pub(super) fn table() -> Arc<EquityTable> {
     static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
     T.get_or_init(|| Arc::new(EquityTable::build(200))).clone()
 }
@@ -39,11 +39,11 @@ fn four(barred: &[usize]) -> PreflopConfig {
     .unwrap()
 }
 
-fn game(cfg: PreflopConfig) -> PreflopSolver {
+pub(super) fn game(cfg: PreflopConfig) -> PreflopSolver {
     PreflopSolver::new(cfg, table()).unwrap()
 }
 
-fn walk(s: &PreflopSolver, path: &[&str]) -> usize {
+pub(super) fn walk(s: &PreflopSolver, path: &[&str]) -> usize {
     path.iter().fold(0, |node, kind| {
         let a = s.nodes[node].actions.iter().position(|a| a.kind == *kind);
         s.child(node, a.unwrap_or_else(|| panic!("no {kind} on {path:?}")))
@@ -51,7 +51,7 @@ fn walk(s: &PreflopSolver, path: &[&str]) -> usize {
 }
 
 /// The kinds of action at the end of a line.
-fn menu(s: &PreflopSolver, path: &[&str]) -> Vec<String> {
+pub(super) fn menu(s: &PreflopSolver, path: &[&str]) -> Vec<String> {
     let mut kinds: Vec<_> = (s.nodes[walk(s, path)].actions.iter())
         .map(|a| a.kind.clone())
         .collect();
@@ -169,7 +169,7 @@ fn a_seat_that_is_not_at_the_table_is_refused() {
 }
 
 /// A calling station on the BTN.
-fn seat_a_station(s: &mut PreflopSolver) {
+pub(super) fn seat_a_station(s: &mut PreflopSolver) {
     let (name, stats) = (archetypes().into_iter())
         .find(|(name, _)| *name == "Calling station")
         .unwrap();
