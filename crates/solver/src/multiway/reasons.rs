@@ -205,6 +205,29 @@ struct BestReply<'a> {
 }
 
 impl BestReply<'_> {
+    /// What the bettor makes at `at`, a row per reach. `apart`: once the play is
+    /// picked, the reaches after the first go side by side.
+    fn values(&self, at: &Place, dealt: Dealt, apart: bool) -> Vec<f32> {
+        let nh = self.s.spot.hands[self.p].len();
+        let rows: Vec<_> = at.reach.iter().map(row).collect();
+        let mut out = vec![0f32; rows.len() * nh];
+        let together = if apart && !rows.is_empty() {
+            1
+        } else {
+            rows.len()
+        };
+        let (first, parts) = out.split_at_mut(together * nh);
+        self.walk(at.node, &rows[..together], dealt, None, first);
+        if together < rows.len() && nh > 0 {
+            let every = vec![true; nh];
+            let parts = parts.par_chunks_exact_mut(nh);
+            rows[together..].par_iter().zip(parts).for_each(|(r, out)| {
+                self.walk(at.node, &[*r], dealt, Some(&every), out);
+            });
+        }
+        out
+    }
+
     /// What the bettor makes below `idx` against each of `reach`, a row of
     /// `out` each (zeroed before). Without `hands` every hand picks its play
     /// against the first of them. With `hands` only those walk on, each down
@@ -628,13 +651,14 @@ impl MwSolver {
             known.insert(at.node, sums);
         }
         let reply = self.best_reply(p, known);
-        let value = |at: &Place| {
-            let rows: Vec<_> = at.reach.iter().map(row).collect();
-            let mut out = vec![0f32; rows.len() * nh];
-            reply.walk(at.node, &rows, plan.dealt, None, &mut out);
-            out
-        };
-        let values: Vec<Vec<f32>> = plan.places.iter().map(value).collect();
+        // a few hands are done before another thread is awake
+        let few = spot.hands.iter().map(Vec::len).sum::<usize>() < 100;
+        let at_once = if few { usize::MAX } else { 1 };
+        // on a river there were no steps: the whole split is worked out here
+        let apart = plan.deals.is_empty() && !few;
+        let values = |at: &Place| reply.values(at, plan.dealt, apart);
+        let places = plan.places.par_iter().with_min_len(at_once);
+        let values: Vec<Vec<f32>> = places.map(values).collect();
         let (base, ends) = values.split_first().unwrap();
         let add = |to: &mut [f64], x: &[f32], sign: f64| {
             to.iter_mut()
@@ -681,7 +705,8 @@ impl MwSolver {
         }
         let stats: Vec<GroupStats> = plan
             .groups
-            .iter()
+            .par_iter()
+            .with_min_len(at_once)
             .map(|&live| {
                 let folds = node.live & !live & !(1 << p);
                 let holdings: Vec<&Reach> = plan
@@ -852,4 +877,107 @@ fn products(lines: &[Line], (q, r): (usize, usize)) -> Vec<(u8, Reach)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        multiway::{MwSpot, MwSpotConfig, MwTreeConfig},
+        query::LockMode,
+        store::Storage,
+        tree::parse_sizes,
+    };
+
+    /// On a river the reaches after the first are walked side by side: each
+    /// gets what one walk with all of them gives it, to the last bit.
+    #[test]
+    fn reaches_walked_apart_get_what_they_get_together() {
+        let [bets, raises] = ["66", "80"].map(|sizes| parse_sizes(sizes).unwrap());
+        let spot = MwSpotConfig {
+            board: "Ks8h4d2c3h".into(),
+            ranges: ["AA,K9s,QJs,87s", "QQ,99,AKs,T8s", "TT,77,KQs,A9s"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 90.0, &bets, &raises),
+            seats: None,
+        };
+        let mut s = MwSolver::new(Arc::new(MwSpot::new(spot).unwrap()), Storage::F32);
+        (0..60).for_each(|_| s.iterate());
+        // the first player checked and faces a bet: a play held where it mixes
+        let act = |index| PathStep::Action { index };
+        let mode = LockMode::Range {
+            freqs: vec![0.4, 0.4, 0.2],
+        };
+        let facing = [act(0), act(1), act(0)];
+        s.lock_node(&facing, mode, String::new()).unwrap();
+        s.ensure_symmetric();
+        let mut parts = 0;
+        for path in [&[][..], &[act(0)], &[act(1)], &[act(0), act(1)]] {
+            let plan = s.reasons_plan(path, None, None).unwrap();
+            assert!(plan.deals.is_empty());
+            for at in &plan.places {
+                let bits = |apart: bool| -> Vec<u32> {
+                    let reply = s.best_reply(plan.player, HashMap::new());
+                    let values = reply.values(at, plan.dealt, apart);
+                    values.iter().map(|x| x.to_bits()).collect()
+                };
+                assert_eq!(bits(true), bits(false));
+                parts += at.reach.len() - 1;
+            }
+        }
+        assert!(parts > 5, "{parts}");
+    }
+
+    /// Parallel river reaches also match one walk bit-for-bit with >= 100
+    /// total combos under ICM prizes, unequal stacks (side pot), and a lock.
+    #[test]
+    fn reaches_walked_apart_with_icm_and_side_pot() {
+        let [bets, raises] = ["60", "a"].map(|sizes| parse_sizes(sizes).unwrap());
+        let mut tree = MwTreeConfig::uniform(30.0, 60.0, &bets, &raises);
+        tree.stacks = [25.0, 60.0, 40.0];
+        tree.icm = Some(crate::icm::postflop::PostflopIcm {
+            payouts: vec![50.0, 30.0, 20.0],
+            behind: None,
+            others: vec![],
+            field_groups: vec![],
+            bounties: None,
+        });
+        let spot = MwSpotConfig {
+            board: "Ks8h4d2c3h".into(),
+            ranges: ["AA-TT,K9s+,QJs,AQo", "QQ-88,AKs,T8s+,AJo", "TT-66,A9s+,KQo"]
+                .map(String::from),
+            tree,
+            seats: None,
+        };
+        let mut s = MwSolver::new(Arc::new(MwSpot::new(spot).unwrap()), Storage::F32);
+        assert!(s.spot.hands.iter().map(Vec::len).sum::<usize>() >= 100);
+        (0..40).for_each(|_| s.iterate());
+        let act = |index| PathStep::Action { index };
+        let mode = LockMode::Range {
+            freqs: vec![0.4, 0.4, 0.2],
+        };
+        s.lock_node(&[act(1)], mode, String::new()).unwrap();
+        s.ensure_symmetric();
+        let mut parts = 0;
+        let mut saw_folds = false;
+        for (path, base, target) in [
+            (&[][..], None, None),
+            (&[act(0)][..], None, None),
+            (&[act(1)][..], Some(1), Some(2)),
+        ] {
+            let plan = s.reasons_plan(path, base, target).unwrap();
+            assert!(plan.deals.is_empty());
+            saw_folds |= plan.folds;
+            for at in &plan.places {
+                let bits = |apart: bool| -> Vec<u32> {
+                    let reply = s.best_reply(plan.player, HashMap::new());
+                    let values = reply.values(at, plan.dealt, apart);
+                    values.iter().map(|x| x.to_bits()).collect()
+                };
+                assert_eq!(bits(true), bits(false));
+                parts += at.reach.len().saturating_sub(1);
+            }
+        }
+        assert!(saw_folds);
+        assert!(parts > 5, "{parts}");
+    }
 }
