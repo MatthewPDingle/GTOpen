@@ -16,10 +16,14 @@ export function publicationLabel(publication) {
     : `gap ${gap ?? '?'} bb measured at iteration ${measured}`;
   return `Preview · iteration ${iteration} · ${accuracy}`;
 }
-// The banner above the node marks ranges that are still a preview. A solve that
-// reached its target needs no banner: the gap chip already shows it.
-export function showsPublicationBanner(publication) {
+// The PREVIEW tag above the chart marks ranges that can still move. A solve that
+// reached its target needs none: the gap chip already shows it.
+export function isPreview(publication) {
   return !!publication && !publication.converged;
+}
+/** The tag's tooltip: what the word means, then the round and the gap. */
+export function previewTip(publication) {
+  return `These ranges can still move: the solve has not reached its target.\n${publicationLabel(publication)}.`;
 }
 export function solveCompletionLabel(status) {
   if (status.stop_reason === 'target_reached') return 'Target gap reached';
