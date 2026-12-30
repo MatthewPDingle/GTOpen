@@ -3,6 +3,7 @@
 
 use super::tree::{Kind, Mw4TreeConfig, Node, Tree, NP};
 use crate::icm::postflop::IcmPricer;
+use rayon::prelude::*;
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +102,86 @@ fn settle(table: &Table, rank: [u8; NP]) -> ([f64; NP], [u32; NP]) {
     (net, last)
 }
 
+/// The rankings that can make a difference to the prizes, for these seats left.
+fn rankings(table: &Table, live: u8) -> Vec<[u8; NP]> {
+    if nested(table, live) {
+        // Keep exactly the rankings using consecutive labels from zero.
+        let all = (0..=u8::MAX).map(|code| std::array::from_fn(|i| (code >> (2 * i)) & 3));
+        let used = |ranks: &[u8; NP]| ranks.iter().fold(0u8, |m, &v| m | 1 << v);
+        all.filter(|ranks| (used(ranks) + 1).is_power_of_two())
+            .collect()
+    } else {
+        let winners = (1..=live).filter(|mask| mask & !live == 0);
+        winners
+            .map(|mask| std::array::from_fn(|i| (mask >> i) & 1))
+            .collect()
+    }
+}
+
+/// Whether different seats can win different pots.
+fn nested(table: &Table, live: u8) -> bool {
+    let smaller = |pot: &Pot| pot.eligible != live && pot.eligible.count_ones() > 1;
+    table.pots.iter().any(smaller)
+}
+
+/// Give each end its prizes, and return all the different ones. They take most
+/// of the time to open a spot with a large field: there all threads price.
+fn award(
+    icm: &IcmPricer,
+    reference: &[f64; NP],
+    large: bool,
+    ends: &mut [(u8, Table)],
+) -> Vec<[f64; NP]> {
+    // By final stacks, and who takes the bounty of each seat that is out.
+    let mut outcomes = Vec::new();
+    let mut place_of = HashMap::new();
+    let mut outcome = |table: &Table, ranks| {
+        let (net, mut takers) = settle(table, ranks);
+        let after: [f64; NP] = std::array::from_fn(|i| reference[i] + net[i]);
+        let out = icm.knocked_out(&after);
+        for (i, t) in takers.iter_mut().enumerate() {
+            if out & (1 << i) == 0 {
+                *t = 0;
+            }
+        }
+        let place = place_of.entry((after.map(f64::to_bits), takers));
+        *place.or_insert_with(|| {
+            outcomes.push((after, takers));
+            outcomes.len() - 1
+        })
+    };
+    let mut rows: Vec<Vec<([u8; NP], usize)>> = Vec::with_capacity(ends.len());
+    for (live, table) in ends.iter() {
+        let ranks = rankings(table, *live).into_iter();
+        rows.push(ranks.map(|ranks| (ranks, outcome(table, ranks))).collect());
+    }
+    let price = |(after, takers): &([f64; NP], [u32; NP])| -> [f64; NP] {
+        let pay = icm.value(after, |q| takers[q]);
+        std::array::from_fn(|i| pay[i])
+    };
+    let prices: Vec<[f64; NP]> = if large {
+        outcomes.par_iter().map(price).collect()
+    } else {
+        outcomes.iter().map(price).collect()
+    };
+    for ((live, table), rows) in ends.iter_mut().zip(rows) {
+        let rows = rows
+            .into_iter()
+            .map(|(ranks, place)| (ranks, prices[place]));
+        table.prizes = Some(if nested(table, *live) {
+            Prizes::Ordered(rows.collect())
+        } else {
+            let mut wins = Box::new([[0.0; NP]; 1 << NP]);
+            for (won, pay) in rows {
+                let mask = (0..NP).fold(0, |m, i| m | usize::from(won[i]) << i);
+                wins[mask] = pay;
+            }
+            Prizes::Winners(wins)
+        });
+    }
+    prices
+}
+
 impl Payoffs {
     pub fn new(cfg: &Mw4TreeConfig, tree: &Tree) -> Result<Self, String> {
         let reference = cfg.stacks.map(|s| s + cfg.root_put());
@@ -117,82 +198,47 @@ impl Payoffs {
         {
             return Err("unrepresentable ICM scale or starting equity".into());
         }
-        let mut outcomes = HashMap::new();
-        let mut cache = HashMap::new();
-        let tables = tree
-            .nodes
-            .iter()
-            .map(|node| {
-                if !matches!(node.kind, Kind::Fold | Kind::Showdown) {
-                    return None;
-                }
+        // Ends with the same bets and the same players left share a table.
+        let mut kinds = HashMap::new();
+        let mut ends = Vec::new();
+        let kind_of = tree.nodes.iter().map(|node| {
+            matches!(node.kind, Kind::Fold | Kind::Showdown).then(|| {
                 let key = (node.live, node.put.map(f64::to_bits));
-                let t = cache.entry(key).or_insert_with(|| {
-                    let mut table = layers(node, cfg);
-                    if let Some(icm) = &pricer {
-                        let mut price = |ranks| {
-                            let (net, mut takers) = settle(&table, ranks);
-                            let after: [f64; NP] = std::array::from_fn(|i| reference[i] + net[i]);
-                            let out = icm.knocked_out(&after);
-                            for (i, t) in takers.iter_mut().enumerate() {
-                                if out & (1 << i) == 0 {
-                                    *t = 0;
-                                }
-                            }
-                            *outcomes
-                                .entry((after.map(f64::to_bits), takers))
-                                .or_insert_with(|| {
-                                    let pay = icm.value(&after, |q| takers[q]);
-                                    std::array::from_fn(|i| pay[i])
-                                })
-                        };
-                        let nested = table
-                            .pots
-                            .iter()
-                            .any(|pot| pot.eligible != node.live && pot.eligible.count_ones() > 1);
-                        table.prizes = Some(if nested {
-                            let mut rows = Vec::with_capacity(75);
-                            for code in 0..=u8::MAX {
-                                let ranks = std::array::from_fn(|i| (code >> (2 * i)) & 3);
-                                // Keep exactly the rankings using consecutive labels from zero.
-                                let used = ranks.iter().fold(0u8, |m, &v| m | 1 << v);
-                                if (used + 1).is_power_of_two() {
-                                    rows.push((ranks, price(ranks)));
-                                }
-                            }
-                            Prizes::Ordered(rows)
-                        } else {
-                            let mut wins = Box::new([[0.0; NP]; 1 << NP]);
-                            let mut mask = node.live;
-                            while mask != 0 {
-                                wins[mask as usize] =
-                                    price(std::array::from_fn(|i| (mask >> i) & 1));
-                                mask = (mask - 1) & node.live;
-                            }
-                            Prizes::Winners(wins)
-                        });
-                    }
-                    Arc::new(table)
-                });
-                Some(t.clone())
+                *kinds.entry(key).or_insert_with(|| {
+                    ends.push((node.live, layers(node, cfg)));
+                    ends.len() - 1
+                })
             })
-            .collect();
-        // Every Winners / Ordered row comes from outcomes. Check each
+        });
+        let kind_of: Vec<Option<usize>> = kind_of.collect();
+        let mut prices = Vec::new();
+        if let (Some(icm), Some(prizes)) = (&pricer, &cfg.icm) {
+            // One price takes a microsecond at a final table and milliseconds
+            // with a large field: a step for each way to place the others.
+            let large = crate::icm::state_count(NP, &prizes.groups(), prizes.payouts.len())
+                .is_none_or(|s| s > 256);
+            prices = award(icm, &reference, large, &mut ends);
+        }
+        // Every Winners / Ordered row comes from `prices`. Check each
         // distinct price and each distinct set of chip layers just once.
-        if outcomes.values().flatten().any(|x| !x.is_finite())
-            || cache.values().any(|t| {
+        if prices.iter().flatten().any(|x| !x.is_finite())
+            || ends.iter().any(|(_, t)| {
                 t.base.iter().any(|x| !x.is_finite())
                     || t.pots.iter().any(|pot| !pot.amount.is_finite())
             })
         {
             return Err("non-finite four-player payoff".into());
         }
+        let ends: Vec<Arc<Table>> = ends.into_iter().map(|(_, t)| Arc::new(t)).collect();
+        let tables = kind_of
+            .into_iter()
+            .map(|kind| kind.map(|k| ends[k].clone()));
         Ok(Self {
             scale,
             equity: pricer
                 .as_ref()
                 .map_or_else(Vec::new, |p| p.start_equity().to_vec()),
-            tables,
+            tables: tables.collect(),
             icm: pricer.map(|p| (p, reference)),
         })
     }
