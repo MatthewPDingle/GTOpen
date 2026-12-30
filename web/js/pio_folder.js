@@ -10,12 +10,12 @@ export function pioFolder({ parseRange, apply }) {
   dialog.setAttribute('aria-labelledby', 'pio-folder-title');
   dialog.innerHTML = `
     <h2 id="pio-folder-title">Open a PioSOLVER range folder</h2>
-    <p>Choose a folder or drop it here. Each action has its own .txt file, named by the line of play, like <b>BB_vs_BTN_call.txt</b> or <b>BTN_2.5bb_BB_Call.txt</b>.</p>
+    <p>Choose the top folder of your ranges or drop it here. Each action has its own .txt file, named by the line of play, like <b>BB_vs_BTN_call.txt</b> or <b>BTN_2.5bb_BB_Call.txt</b>.</p>
     <div role="status"></div>
     <div class="pio-files"></div>
     <p class="bs-error" role="alert" hidden></p>
     <div class="btn-row">
-      <button type="button" class="btn ghost" data-pio="file" autofocus data-tip="Pick the folder that holds your range files. Folders inside it are read too.">CHOOSE FOLDER…</button>
+      <button type="button" class="btn ghost" data-pio="file" autofocus data-tip="Pick the folder that holds all your range files. Folders inside it are read too.">CHOOSE FOLDER…</button>
       <button type="button" class="btn ghost" data-pio="cancel" data-tip="Closes this window. The charts you had open stay.">CANCEL</button>
       <button type="button" class="btn primary" data-pio="open" disabled data-tip="Shows these ranges in the Preflop Lab. Your solve stays as it is, and you can switch back to it at any time.">OPEN RANGES</button>
     </div>
@@ -71,8 +71,14 @@ export function pioFolder({ parseRange, apply }) {
       const picked = drop ? await droppedRanges(drop, signal) : files;
       const result = await readPioRanges(picked, parseRange, { signal, progress });
       if (signal.aborted || !dialog.open) return;
-      const { name, charts, accepted, repeats, skipped } = result;
+      const { name, midHand, charts, accepted, repeats, skipped } = result;
       status.textContent = `${name} · ${count(accepted.length, 'range')} at ${count(charts.length, 'decision')}${repeats.length ? ` · ${count(repeats.length, 'repeat')}` : ''} · ${skipped.length} skipped`;
+      if (midHand) {
+        const hint = document.createElement('p');
+        hint.className = 'warn';
+        hint.textContent = `“${name}” looks like part of a hand. If it sits inside a bigger folder, pick that one, so GTOpen can see what happened before.`;
+        box.append(hint);
+      }
       list('Ranges found', accepted, true);
       list('Files that repeat a range', repeats, false);
       list('Files skipped and why', skipped, !accepted.length);

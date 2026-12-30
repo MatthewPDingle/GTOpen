@@ -2522,6 +2522,7 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pio-folder ul { list-style: none; padding: 0; margin: 4px 0; max-height: 28dvh; overflow: auto; font-size: 12px; }
 .pio-folder li { padding: 4px 0; border-top: 1px solid var(--line); }
 .pio-folder .dim { display: block; }
+.pio-folder .warn { margin-top: 6px; color: #e0b84a; }
 @media (max-width: 480px) {
   .pio-dialog .btn-row { display: grid; grid-template-columns: 1fr 1fr; }
   .pio-dialog [data-pio="file"] { grid-column: 1 / -1; margin: 0; }

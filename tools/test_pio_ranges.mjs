@@ -100,6 +100,39 @@ test('the names range libraries use: sizes, seat and action in one word, folders
     'CO/BTN_raise.txt', 'vs UTG/BTN_call.txt', 'UTG/vs_3bet/UTG_call.txt', 'vs open/BTN_call.txt', '3bet pots/BTN_call.txt', 'BB_vs_BTN_2.5bb.txt', 'BTN_range.txt', '5.1.3.txt']) assert.equal(pioLine(path), null, path);
 });
 
+test('a folder picked from the middle of a line must agree with it, and says so', async () => {
+  const pick = async path => {
+    const { accepted: [row], midHand } = await read([[path, 'AA']]);
+    return [row?.label ?? null, midHand];
+  };
+  for (const [path, label, midHand] of [
+    ['vs_3bet/BTN_11bb.txt', null, true],
+    ['vs_3bet/BTN_call.txt', null, true],
+    ['vs BB/BTN_raise.txt', null, true],
+    ['vs open/BTN_raise.txt', null, true],
+    ['11.0bb/BTN/24.0bb.txt', null, true],
+    ['Call/BB/Fold/BTN_range.txt', null, true],
+    // the file has the whole line
+    ['vs_3bet/BTN_2.5bb_BB_11bb_BTN_call.txt', 'BTN open 2.5 bb · BB 3-bet 11 bb · BTN call', true],
+    ['vs BB/BTN_open_BB_3bet_BTN_call.txt', 'BTN open · BB 3-bet · BTN call', true],
+    // looks the same at the top of a library and inside one
+    ['BTN/raise.txt', 'BTN open', true],
+    ['HJfolds/CO_raise.txt', 'CO open', true],
+    ['3bet pots/BTN_raise.txt', 'BTN open', true],
+    // names of a whole set
+    ['BTN_open/BB_call.txt', 'BTN open · BB call', false],
+    ['RFI and 3bet ranges/UTG_open.txt', 'UTG open', false],
+    ['PioRanges_100bb_3x/UTG_open.txt', 'UTG open', false],
+    ['100bb/UTG_open.txt', 'UTG open', false],
+    ['6max_range/BTN_fold.txt', 'BTN fold', false],
+  ]) assert.deepEqual(await pick(path), [label, midHand], path);
+  // From the folder above, the same files get the same answer.
+  assert.equal(pioLine('Ranges/vs_3bet/BTN_11bb.txt', true), null);
+  assert.equal(pioLine('Ranges/vs open/BTN_raise.txt', true), null);
+  assert.equal(pioLine('Ranges/vs BB/BTN_open_BB_3bet_BTN_call.txt', true).label, 'BTN open · BB 3-bet · BTN');
+  assert.equal(pioLine('Ranges/RFI/SB_call.txt', true).action, 'Limp');
+});
+
 test('two sizes of one raise are two actions, and each leads to its own answer', async () => {
   const { charts } = await read([['BTN_2bb.txt', 'AhKh:0.25'], ['BTN_3bb.txt', 'AhKh:0.75'],
     ['BTN_3bb_BB_Call.txt', 'AA'], ['BTN_3bb_BB_9bb.txt', 'AhKh']]);
@@ -332,6 +365,10 @@ test('preview, cancel, walk, copy a range, then paste a chart and save the playe
   await pick([file('Ranges/UTG_open.txt', 'bad')]);
   assert.ok(open.disabled);
   assert.match(words(dlg), /No ranges to open/);
+  assert.doesNotMatch(words(dlg), /part of a hand/);
+  await pick([file('vs_3bet/BTN_call.txt', 'AA')]);
+  assert.ok(open.disabled);
+  assert.match(words(dlg), /“vs_3bet” looks like part of a hand\. If it sits inside a bigger folder, pick that one/);
   let finish;
   const pending = pick([{ ...file('Old/CO_open.txt', 'AA'), text: () => new Promise(ok => { finish = ok; }) }]);
   await dlg.querySelector('[data-pio="cancel"]').click();

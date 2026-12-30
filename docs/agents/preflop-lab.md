@@ -570,7 +570,11 @@ their own folders](https://piosolver.com/docs/). See the examples in
 line from each path, keeps games apart by parent folder and sends only the
 range text to Setup's `/api/range/parse`. Limit the selection to 5,000 files,
 128 KiB each and 8 MiB of ranges in all. A folder that names a seat or an action we
-cannot read means no answer (`gameOf`): left out, a 3-bet passed for an open. The names
+cannot read means no answer (`gameOf`): left out, a 3-bet passed for an open. This
+goes for the picked folder too: the browser gives its name and nothing above it, so
+"vs_3bet" with `BTN_raise.txt` inside is no open. Some names look the same at the top of a
+library and inside one ("BTN"), so the window asks for the bigger folder (`midHand`). When
+you change the names it reads, try every folder of a library as the picked one. The names
 were checked on the four libraries in `ranges/` of the public TexasSolver GPU repository
 (read its names, never copy its ranges here).
 
