@@ -101,7 +101,8 @@ impl Sweep {
         let budget = match self {
             Self::Local => return run(),
             Self::SmallTurn => 4,
-            Self::Turn => 8,
+            // 8 is slower where there are 16 cores, more than 16 is no faster.
+            Self::Turn => 16,
             Self::Flop => usize::MAX,
         };
         if rayon::current_thread_index().is_some() {
