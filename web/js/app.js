@@ -831,7 +831,8 @@ function detailLine(info, st) {
   const compute = computeText(st);
   if (info.hands?.length === 4) return [fourTreeText(info), compute].filter(Boolean).join(' · ');
   const hands = info.hands ? info.hands.join('/') : `${info.hands_oop}/${info.hands_ip}`;
-  return `${info.action_nodes.toLocaleString()} decisions · hands ${hands} · ` +
+  const lines = info.script_lines ? 'some bets were set by a script: SETUP does not show them, a rebuild leaves them out · ' : '';
+  return `${info.action_nodes.toLocaleString()} decisions · hands ${hands} · ${lines}` +
     `${memSummary(info)}${compute ? ` · ${compute}` : ''}`;
 }
 
@@ -2167,12 +2168,13 @@ const preflopLab = initPreflopLab({
     build: $('pfl-build'), solve: $('pfl-solve'), stop: $('pfl-stopbtn'),
     prog: $('pfl-prog'),
     buildInfo: $('pfl-buildinfo'), status: $('pfl-status'),
-    ribbon: $('pfl-ribbon'), nodeTitle: $('pfl-nodetitle'), nodeEvidence: $('pfl-node-evidence'),
+    ribbon: $('pfl-ribbon'), nodeTitle: $('pfl-nodetitle'), nodeEvidence: $('pfl-node-evidence'), preview: $('pfl-publication'),
     ribbonLeft: $('pfl-ribbon-left'), ribbonRight: $('pfl-ribbon-right'),
     rangeSeg: $('pfl-rangeseg'), grid: $('pfl-grid'),
-    lockPanel: $('pfl-lock-panel'), locks: $('pfl-locks'), stale: $('pfl-stale'),
-    legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), empty: $('pfl-empty'), exportBtn: $('pfl-export'),
+    lockPanel: $('pfl-lock-panel'), lockOpen: $('pfl-lock-open'), locks: $('pfl-locks'), stale: $('pfl-stale'),
+    legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), empty: $('pfl-empty'), exportBtn: $('pfl-export'), exportState: $('pfl-export-state'),
     source: $('pfl-source'), sourceHint: $('pfl-source-hint'), canonBox: $('pfl-canon'), canonGame: $('pfl-canon-game'),
+    pioBox: $('pfl-pio'), pioWalk: $('pfl-pio-walk'),
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),
     solveSetup: $('pfl-solve-setup'), solveSaved: $('pfl-solve-saved'), step5: $('pfl-step5'),

@@ -415,7 +415,18 @@
         <div class="pfl-nodehead"><h1 id="rep-title"></h1></div>
         <div id="rep-context"></div>
         <div class="rep-settings-line">
-        <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
+        <div id="rep-csv-tools" class="hidden">
+          <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
+          <details id="rep-csv-more">
+            <summary class="btn ghost xs" aria-label="More files for a spreadsheet" data-tip="Two more files for a spreadsheet: every single hand, or a table laid out like PioViewer's report.">▾</summary>
+            <div class="rep-csv-menu">
+              <button type="button" id="rep-csv-combos" class="btn ghost xs" aria-describedby="rep-combo-note" data-tip="Every exact hand of both players on each flop on show: how often it gets here, its EV and equity, and for the player to act how often it takes each action and what each is worth. A long file: about 700 to 1,000 lines per flop with wide ranges. Excel opens about a million lines, so filter the flops first when a report has more than a thousand.">COMBOS AS CSV</button>
+              <span id="rep-combo-note"></span>
+              <button type="button" id="rep-csv-pio" class="btn ghost xs" aria-describedby="rep-pio-note" data-tip="For a spreadsheet or script made for PioViewer's report.csv: the same column order, OOP and IP instead of seats, bets in chips. &quot;Global %&quot; is how often the hand gets to this point on that flop. The EQR of a player facing a bet leaves that bet out of the pot, so it is higher than on this page.">PIO-STYLE CSV</button>
+              <span id="rep-pio-note"></span>
+            </div>
+          </details>
+        </div>
         <details class="rep-settings"><summary>Report settings</summary>
         <div id="rep-subtitle" class="mono dim" style="font-size:10px;margin-bottom:6px"></div>
         </details>
@@ -447,11 +458,14 @@
     <div class="pfl-layout">
       <section class="panel pfl-side">
         <h2>PREFLOP GAME <span class="pill">· 2 to 9 players</span> <button type="button" class="info-dot" aria-label="About the Preflop Lab" data-tip="Solves preflop play for 2 to 9 players. It doesn't play out the flop, turn and river. Instead the Leafnet model, a neural net trained on real flop solves, estimates what each hand is worth on a two-player flop. Bigger pots and all-in pots use a simpler estimate. Treat close decisions as approximate. When a line reaches the flop with two or three players, you can send it on to the postflop solver.">?</button></h2>
-        <label class="pfl-row pfl-source">Ranges from
-          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option></select></label>
+        <label class="pfl-row pfl-source" data-tip="Where the charts come from: a solve of the game you set up, ready-made charts, or a folder of your own ranges saved from PioSOLVER.">Ranges from
+          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option><option value="pio">PioSOLVER folder…</option></select></label>
         <div id="pfl-source-hint" class="dim">GTOpen works out the ranges for the game you set up below.</div>
+        <div class="pfl-step hidden">1 · CHOOSE THE CHARTS</div>
+        <div id="pfl-pio" class="hidden">
+          <div class="btn-row"><span></span><button type="button" class="btn ghost xs" data-tip="Shows the ranges of another folder in place of these.">OPEN ANOTHER FOLDER…</button></div>
+        </div>
         <div id="pfl-canon" class="hidden">
-          <div class="pfl-step">1 · CHOOSE THE CHARTS</div>
           <label class="pfl-row" data-tip="The charts set the number of players, blinds, straddle, antes and rake.">Game <select id="pfl-canon-game" style="flex:1"></select></label>
           <div class="pfl-grid2">
             <label data-tip="The open size for cash games, the stage for tournaments.">Open / stage <select id="pfl-canon-variant"></select></label>
@@ -473,8 +487,8 @@
             <option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option>
           </select></label>
           <label data-tip="Everyone's starting stack. To give seats different stacks, open Stacks by seat below.">Stack (bb) <input id="pfl-stack" type="number" value="100" min="2" step="0.5"></label>
-          <label data-tip="The small blind in big blinds, like every amount here: 0.5 for $1/$2, 1 for $2/$2, 0.4 for $2/$5.">Small blind (bb) <input id="pfl-sb" type="number" value="0.5" min="0.01" max="1" step="any"></label>
-          <label data-tip="Every amount in the Preflop Lab is in big blinds, so the big blind is always 1.">Big blind (bb) <input id="pfl-bb" type="number" value="1" disabled></label>
+          <label data-tip="The small blind in big blinds, like every amount here: 0.5 for $1/$2, 1 for $2/$2, 0.4 for $2/$5. For a table without blinds set both blinds to 0.">Small blind (bb) <input id="pfl-sb" type="number" value="0.5" min="0" max="1" step="any"></label>
+          <label data-tip="Every amount in the Preflop Lab is in big blinds, so the big blind is 1. If nobody posts a blind and everyone pays an ante, set both blinds to 0 and the ante to 1: amounts then count in antes. The seat after the button acts first and may check, so there are no limps or straddles. The pot starts bigger than with blinds, so open bigger too. Needs 3 or more players.">Big blind (bb) <input id="pfl-bb" type="number" value="1" min="0" max="1" step="1"></label>
           <label class="pfl-straddle" data-tip="A blind raise posted before the cards. The straddler acts last before the flop. Pick who posts it: the first seat, two or three seats in a row, the button, or another seat. Amounts stay in big blinds.">Straddle <select id="pfl-straddle-type" aria-label="Straddle"></select>
             <input id="pfl-straddle" type="number" value="2" min="2" step="0.5" disabled aria-label="Straddle in big blinds" data-tip="The straddle in big blinds, at least 2. With two or three straddles this is the first one, and each one after it is double."> <span>bb</span></label>
           <details id="pfl-straddle-more" class="pfl-straddle-more" hidden>
@@ -489,6 +503,12 @@
             <label data-tip="How many raises a hand can have. The open is raise 1, a 3-bet is 2, a 4-bet is 3, a 5-bet is 4. The last one can never be re-raised, so a solve leans on it too much: allow one more raise than the last one you want to study.">Max raises <input id="pfl-maxraises" type="number" value="4" min="1" max="8"></label>
             <label class="chk" data-tip="Adds going all-in to every raising choice, beside the sizes you set."><input id="pfl-allin" type="checkbox"> All-in as a raise size</label>
             <label data-tip="A raise that would put in more than this share of the stack is offered as all-in instead. Past about 30% you could not fold to a re-raise anyway. Leave it empty to switch the rule off.">Jam if a raise commits over <input id="pfl-jampct" type="number" value="30" min="1" max="100" step="1" placeholder="off"> % of stack</label>
+          </div>
+          <div class="pfl-allow">
+            <label class="chk" data-tip="Limping is calling the big blind, or a straddle, without raising. A lit seat may limp. Click a seat to change it, or the box for everyone or nobody. A seat that may not limp raises or folds instead. In tournaments often only the small blind limps. Fewer limpers make a smaller game that solves faster."><input id="pfl-limps" type="checkbox" checked> Limps</label>
+            <div id="pfl-limp-seats"></div>
+            <label class="chk" data-tip="A cold call is a call of a raise before having acted, blinds included. A lit seat may cold call. Click a seat to change it, or the box for everyone or nobody. A seat that may not raises or folds there. It can still call an all-in, or a raise that comes after its own limp or raise. Fewer callers make a smaller game that solves faster."><input id="pfl-cold-calls" type="checkbox" checked> Cold calls</label>
+            <div id="pfl-cold-call-seats"></div>
           </div>
           <label class="pfl-newrow" data-tip="The ante, in big blinds. It goes into the pot before the cards and is paid on top of the stack, so every seat still plays the stack you set.">Ante (bb) <input id="pfl-ante" type="number" value="0" min="0" step="0.1"></label>
           <label data-tip="Who pays the ante. Each seat: everyone pays it. Big blind: the big blind pays it for the whole table, as in most tournaments (usually 1 bb). A 1 bb ante from the big blind makes the same pot as 0.125 bb from each of 8 seats.">Paid by <select id="pfl-ante-by">
@@ -514,20 +534,6 @@
         <div class="pfl-row">
           <label class="chk" data-tip="Beta. Values three-player pots more accurately, with all three hands dealt from one deck. The first game built with it takes a few extra minutes."><input id="pfl-eq3" type="checkbox"> exact 3-way equity</label>
         </div>
-        <label class="pfl-row" data-tip="Who may limp: call the big blind, or a straddle, without raising. A seat that may not limp raises or folds instead. In tournaments often only the small blind limps. Fewer limpers make a smaller game that solves faster.">Limps <select id="pfl-limps">
-          <option value="" selected>everyone</option>
-          <option value="sb">small blind only</option>
-          <option value="none">nobody</option>
-          <option value="pick">pick seats…</option>
-        </select></label>
-        <div id="pfl-limp-seats" hidden></div>
-        <label class="pfl-row" data-tip="Who may call a raise before having acted, blinds included. A seat that may not raises or folds there. It can still call an all-in, or a raise that comes after its own limp or raise. Fewer callers make a smaller game that solves faster.">Cold calls <select id="pfl-cold-calls">
-          <option value="" selected>everyone</option>
-          <option value="bb">big blind only</option>
-          <option value="none">nobody</option>
-          <option value="pick">pick seats…</option>
-        </select></label>
-        <div id="pfl-cold-call-seats" hidden></div>
         <div id="pfl-estimate" class="mono dim" style="font-size:11px;margin:6px 0 2px" tabindex="0"
           data-tip="How big the game on the form is, how much memory it needs, and whether it will solve on the GPU or the CPU. It updates as you change the form."></div>
         <div class="pfl-btncol">
@@ -553,11 +559,16 @@
         </div>
 
         <div class="pfl-step">5 · SET UP THE PREFLOP ACTION</div>
+        <div id="pfl-pio-walk" class="hidden">
+          <label class="pfl-row" data-tip="Every decision the folder has a chart for, with the actions before it. The last seat is the one to act.">Decision <select></select></label>
+          <p class="dim">Pick a decision or click an action above the chart to follow the hand. Where the charts end, you see the hands that took that action.</p>
+          <button type="button" class="btn ghost xs" data-tip="Copies this decision. Switch back to GTOpen’s solver, edit a player model and press paste on the chart you want to change.">COPY CHART FOR A PLAYER MODEL</button>
+        </div>
         <p id="pfl-step5" class="dim" style="font-size:11px;line-height:1.5;margin:2px 0 0">
           Click an action in the strip above the chart to follow the hand, or an earlier one to
           try another line. <span class="with-keyboard">With the keyboard: F folds, C checks or calls, R raises
           (1, 2 or 3 where there are several sizes), A goes all-in, ← and → go along the line.</span>
-          Use NODE LOCKING by the chart to change a decision, then RE-SOLVE.
+          Use NODE LOCKING above the chart to change a decision, then RE-SOLVE.
           A line that reaches the flop with two or three players can be sent postflop.
         </p>
         <div class="pfl-step">6 · SEND IT POSTFLOP</div>
@@ -572,7 +583,7 @@
         </div>
         </div>
       </section>
-      <section class="panel pfl-main">
+      <section class="panel pfl-main" data-grid-width>
         <div id="pfl-ribbon-wrap">
           <button id="pfl-ribbon-left" class="hist-nav hidden" type="button" aria-label="Scroll action history left" aria-controls="pfl-ribbon">‹</button>
           <div id="pfl-ribbon" tabindex="0" role="region" aria-label="Preflop action history"></div>
@@ -587,16 +598,18 @@
             <span id="pfl-evnote" class="dim" role="status"></span>
           </div>
           <span id="pfl-nodetitle"></span>
-          <div id="pfl-locks" class="locks-bar hidden" role="group" aria-label="Preflop locks"></div>
+          <span id="pfl-publication" class="pfl-state hidden" role="status" tabindex="0">PREVIEW</span>
+          <div id="pfl-stale" class="hidden"></div>
+          <div id="pfl-node-evidence" class="hidden"></div>
           <div class="pfl-nodetools">
-            <div id="pfl-node-evidence" class="hidden"></div>
+            <button id="pfl-lock-open" type="button" class="view-menu-btn hidden" aria-controls="pfl-lock-panel" data-tip="Change how a player acts at this decision: type how often they take each action, lock it, then re-solve so the others adjust. Opens and closes the lock box."></button>
             <div class="view-menu-wrap hidden" id="pfl-copy-range">
               <button type="button" class="view-menu-btn" aria-haspopup="true" aria-expanded="false" data-tip="Copies the hands at this decision as text, for Setup's range box or another program: every hand that gets here, those that take one action, or how often each hand takes it.">⧉ copy range ▾</button>
               <div class="view-menu copy-menu hidden"></div>
             </div>
           </div>
         </div>
-        <div id="pfl-stale" class="stale-note hidden" role="status"></div>
+        <div id="pfl-locks" class="locks-bar hidden" role="group" aria-label="Preflop locks"></div>
         <div id="pfl-empty" class="tab-empty hidden"><h2></h2><p></p></div>
         <div class="pfl-chart">
           <div class="pfl-grid-wrap"><div id="pfl-grid" class="matrix browse hidden"></div></div>

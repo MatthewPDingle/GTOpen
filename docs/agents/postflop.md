@@ -351,7 +351,7 @@ holds the whole solve.
   front of that of the players (`ModelPlay`), and the header's `models` names
   their decisions. It is rounded like all play in the file. The user's own locks
   stay in the header, to the last digit. Two players have all locks there.
-- It also packs how large each hand's regrets are (`Street::sizes`; the header
+- It also packs how large each hand's regrets are (`Desk::sizes`; the header
   says `regret_sizes`). One size for all hands that play alike, as in the fork's
   files, looks as good from 0.3% of the pot, but an accurate solve then gets up
   to 5 times worse before it gets better. Check a change here from 0.05% too.
@@ -368,8 +368,11 @@ holds the whole solve.
   would be dropped.
 - Saving a loaded solve again must give the same bytes, or a solve would wear
   out by being opened and saved.
-- Tests: `cargo test --release -p solver --test save_small --test rnr
-  --test save_compat --test cli_save_load`, `cargo test --release -p solver
+- `pack.rs` works out many hands at once and takes shortcuts by tables. Whatever
+  is made faster there, the bytes stay: `pack_parity` compares files, and the
+  solves that open from them, with what 1.121.1 made.
+- Tests: `cargo test --release -p solver --test save_small --test pack_parity
+  --test rnr --test save_compat --test cli_save_load`, `cargo test --release -p solver
   --lib pack::`, the same with `small_save`, `cargo test --release -p solver
   --test multiway_profile save`, and `cargo test --release -p server save_`.
 
@@ -455,7 +458,7 @@ is not yet supported (`MwSolver::branch_at` refuses it clearly).
   the spot was solved before; in 32 bits it stays put.
   So a solve is kept in 32 bits where they fit, on a card and on the processor
   (`keep_in` of both solvers; `has_room` says so for three players,
-  `solve_in_full` for two; no slower than 16 bits). It has to be the solve the
+  `solve_in_full` for two; times: `solving.md`). It has to be the solve the
   model is put on: 32 bits after that change nothing. A small save keeps enough
   of it, whatever it is opened in.
 - To check a model's values, compare with a solve in 32 bits (`Storage::F32`,

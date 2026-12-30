@@ -48,7 +48,7 @@ export function normalizeError(e) {
   return new Error(summarize(String(e)) || 'unknown error');
 }
 
-async function req(method, url, body, more = {}) {
+async function req(method, url, body, { binary, ...more } = {}) {
   const opts = { method, headers: {}, ...more };
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
@@ -65,9 +65,10 @@ async function req(method, url, body, more = {}) {
     throw new ApiError(res.status, summarize(text), url);
   }
   try {
+    if (binary) return await res.arrayBuffer();
     return await res.json();
   } catch {
-    throw new ApiError(res.status, 'invalid JSON response', url);
+    throw new ApiError(res.status, binary ? 'incomplete combo data' : 'invalid JSON response', url);
   }
 }
 
@@ -291,6 +292,7 @@ export const api = {
   reportsList: () => req('GET', '/api/reports'),
   reportsGet: name => req('POST', '/api/reports/get', { name }),
   reportsLines: (name, line) => req('POST', '/api/reports/lines', { name, line }),
+  reportsCombos: (name, ids) => req('POST', '/api/reports/combos', { name, ids }, { binary: true }),
   reportsDelete: name => req('POST', '/api/reports/delete', { name }),
   unlock: path => req('POST', postflop('unlock'), { path }),
   locks: () => readLocks('locks', []),

@@ -295,43 +295,53 @@ fn said(e: &dyn std::error::Error) -> String {
     }
 }
 
-/// Where a HIP SDK keeps its libraries: `HIP_PATH`, which its installer sets,
-/// then its usual places, the newest version first.
+/// Where a HIP SDK keeps its libraries: where `HIP_PATH`, which its installer
+/// sets, and `ROCM_PATH` point, then its usual places, the newest version
+/// first. `start.sh` looks in the same ones to choose what it builds.
 fn sdk_folders() -> Vec<PathBuf> {
     let sub = if cfg!(windows) { "bin" } else { "lib" };
-    let mut folders = Vec::new();
-    let mut add = |folder: PathBuf| {
-        if folder.is_dir() && !folders.contains(&folder) {
-            folders.push(folder);
-        }
-    };
-    if let Some(path) = std::env::var_os("HIP_PATH").filter(|p| !p.is_empty()) {
-        add(Path::new(&path).join(sub));
-    }
     let home = if cfg!(windows) {
         std::env::var_os("ProgramFiles").map(|p| Path::new(&p).join("AMD").join("ROCm"))
     } else {
         Some(PathBuf::from("/opt"))
     };
-    let mut versions: Vec<(Vec<u32>, PathBuf)> = home
-        .and_then(|home| std::fs::read_dir(home).ok())
+    let named = ["HIP_PATH", "ROCM_PATH"]
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let number = match name.strip_prefix("rocm") {
-                Some(rest) => rest.trim_start_matches('-').to_string(),
-                None if cfg!(windows) => name,
-                None => return None,
-            };
-            let version = number.split('.').filter_map(|n| n.parse().ok()).collect();
-            Some((version, entry.path().join(sub)))
-        })
-        .collect();
-    versions.sort_by(|a, b| b.cmp(a));
-    versions.into_iter().for_each(|(_, folder)| add(folder));
+        .filter_map(std::env::var_os)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let mut folders = Vec::new();
+    for sdk in named.chain(home.iter().flat_map(|home| installed(home))) {
+        let folder = sdk.join(sub);
+        if folder.is_dir() && !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
     folders
+}
+
+/// The SDKs in the folder where AMD's installer puts them, the newest first:
+/// on Windows `7.1`, else `rocm-7.2.0` and `rocm`, and in the newest versions
+/// `rocm/core-10.2`.
+fn installed(home: &Path) -> Vec<PathBuf> {
+    let versions = |home: &Path, start: &str| -> Vec<(Vec<u32>, PathBuf)> {
+        let entries = std::fs::read_dir(home).into_iter().flatten().flatten();
+        entries
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let number = name.strip_prefix(start)?.trim_start_matches('-');
+                let version = number.split('.').filter_map(|n| n.parse().ok()).collect();
+                Some((version, entry.path()))
+            })
+            .collect()
+    };
+    let mut sdks = if cfg!(windows) {
+        versions(home, "")
+    } else {
+        [versions(home, "rocm"), versions(&home.join("rocm"), "core")].concat()
+    };
+    sdks.sort_by(|a, b| b.cmp(a));
+    sdks.into_iter().map(|(_, sdk)| sdk).collect()
 }
 
 fn runtime_name(major: u32) -> String {
@@ -396,7 +406,7 @@ fn load_runtime(
     let wanted = |&&(major, _): &&(u32, [usize; 2])| only.is_none_or(|only: u32| only == major);
     let mut all: Vec<_> = MAJORS.iter().filter(wanted).flat_map(named).collect();
     all.sort_by_key(|&(in_sdk, ..)| in_sdk);
-    let mut without_card = None;
+    let (mut without_card, mut broken) = (None, None);
     for (_, path, compilers) in all {
         let loaded = load(&path).and_then(|library| {
             let runtime = Runtime::of(&library)?;
@@ -413,15 +423,29 @@ fn load_runtime(
                 tried.push(format!("{}: loaded, shows no card", path.display()));
                 without_card.get_or_insert((runtime, pages, compilers));
             }
-            Err(e) => tried.push(format!("{}: {e}", path.display())),
+            Err(e) => {
+                let what = format!("{}: {e}", path.display());
+                if is_there(&path, &e) {
+                    broken.get_or_insert_with(|| what.clone());
+                }
+                tried.push(what);
+            }
         }
     }
-    without_card.ok_or_else(|| {
-        format!(
+    without_card.ok_or_else(|| match broken {
+        Some(what) => format!("AMD's HIP runtime is here but cannot be loaded: {what}"),
+        None => format!(
             "AMD's HIP runtime ({}) was not found: it comes with the AMD graphics driver",
             runtime_name(MAJORS[0].0)
-        )
+        ),
     })
+}
+
+/// Whether the library that could not be loaded is there: then it is another one
+/// it needs that is missing, or it is no library. For a bare name the loader of
+/// Linux knows the folder, and its error names the file it did not find.
+fn is_there(library: &Path, error: &str) -> bool {
+    library.is_file() || library.is_relative() && !error.contains(&*library.to_string_lossy())
 }
 
 /// Where the compiler can be, the driver's own first. In an SDK for Windows it
@@ -486,3 +510,54 @@ fn load_compiler(
 const NO_COMPILER: &str = "AMD's compiler for the card's programs (amd_comgr) is not on this \
     computer. It comes with AMD's graphics driver: install the newest one from AMD's website, \
     then stop GTOpen and start it again";
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_place_amd_installs_to_is_found_the_newest_first() {
+        let home = std::env::temp_dir().join(format!("gtopen-sdks-{}", std::process::id()));
+        for sdk in [
+            "rocm-6.4.1",
+            "rocm-7.2.0",
+            "rocm/core-10.2",
+            "rocm/core-9.1",
+            "rocm/extras-10",
+            "other",
+        ] {
+            std::fs::create_dir_all(home.join(sdk)).unwrap();
+        }
+        let found = installed(&home);
+        std::fs::remove_dir_all(&home).unwrap();
+        let wanted = [
+            "rocm/core-10.2",
+            "rocm/core-9.1",
+            "rocm-7.2.0",
+            "rocm-6.4.1",
+            "rocm",
+        ];
+        assert_eq!(found, wanted.map(|sdk| home.join(sdk)));
+    }
+
+    #[test]
+    fn a_runtime_that_is_there_and_cannot_be_loaded_is_not_called_missing() {
+        let why = |sdk: &[PathBuf]| load_runtime(sdk, &mut Vec::new()).err();
+        let Some(none) = why(&[]) else {
+            return println!("SKIPPED: this computer has AMD's runtime");
+        };
+        assert!(none.contains("was not found"), "{none}");
+        let sdk = std::env::temp_dir().join(format!("gtopen-hip-{}", std::process::id()));
+        std::fs::create_dir_all(&sdk).unwrap();
+        let library = sdk.join(runtime_name(MAJORS[0].0));
+        std::fs::write(&library, "no library").unwrap();
+        let broken = why(std::slice::from_ref(&sdk)).unwrap();
+        std::fs::remove_dir_all(&sdk).unwrap();
+        let start = format!("cannot be loaded: {}: ", library.display());
+        assert!(broken.contains(&start), "{broken}");
+        // one that lacks another library, found by the loader itself
+        let name = Path::new("libamdhip64.so.7");
+        assert!(is_there(name, "libhsa-runtime64.so.1: cannot open"));
+        assert!(!is_there(name, "libamdhip64.so.7: cannot open"));
+    }
+}

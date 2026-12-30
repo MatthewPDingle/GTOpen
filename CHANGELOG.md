@@ -2,6 +2,108 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.1 - 2026-12-30
+
+- Preflop Lab: big tournament games now solve on the graphics card even when they do not fit in its memory. They go through it a part at a time. Until now such a game went to the processor, which takes many times longer. The same goes for bounties, squid, stand-up and seven-deuce games, a seat prize, players with different stacks, and games where you set how far to trust the read on a player.
+- An example: an eight-handed final table with limps, 3.1 million decisions, now runs in 7 GB of card memory. A round takes about 2 seconds on our older test card (Tesla T4), against 40 to 50 on a processor with four threads.
+- Tournament and side games that only just fit on the card go in parts too when that is faster. A nine-handed game took 0.5 seconds a round instead of 1.2.
+- The answers are the same. Games that fit easily, and cash games with equal stacks, solve as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 623).
+
+## 1.130.0 - 2026-12-30
+
+- Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
+- The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
+- Refresh the page to get this. Thanks to AV3RG, who wrote it (PR 615).
+
+## 1.129.0 - 2026-12-30
+
+- Preflop Lab: open a folder of your own preflop ranges, as PioSOLVER keeps them, one `.txt` file per action. Pick **PioSOLVER folder…** under "Ranges from", choose the folder or drop it in, check what was found, and press OPEN RANGES. Then follow the hand action by action, as with a solve.
+- GTOpen reads the line of play from the names of the files and folders, in the ways players and range libraries write it: `BB_vs_BTN_call.txt`, `BTN_2.5bb_BB_Call.txt`, `UTG/Raise/BTN/3bet.txt`, `LJ2bets/HJfolds/CO_raise.txt`. A file whose name it cannot read is skipped, and the window says why.
+- **copy range** takes a range to Setup with every single combo. COPY CHART FOR A PLAYER MODEL lets you paste a chart into a player's ranges.
+- Your own solve stays as it was, and you can switch back to it at any time. The folder stays open until you reload the page.
+- A refresh of the page is enough. Thanks to Atatapupu, who built it (pull request 627).
+
+## 1.128.0 - 2026-12-30
+
+- Postflop Reports: the small arrow beside FLOPS AS CSV has two more files for a spreadsheet, for two players.
+- COMBOS AS CSV has a line for every exact hand of both players on each flop: how often it gets there, its EV and equity, and how often it takes each action and what each is worth. It is there at the start of the flop and after the first check. A report made before this version has to be run again for it.
+- PIO-STYLE CSV has a line per flop in the column order of PioViewer's report, for sheets and scripts made for that. It works at every decision on the flop, on older reports too.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 628).
+
+## 1.127.2 - 2026-12-30
+
+- Preflop Lab: who may limp and who may cold call is now set by clicking the seats, which are always in view. A lit seat may. The tick box in front is everyone or nobody, so limps from the small blind only are one or two clicks. A dash marks a seat that has no such choice, and its tip says why.
+- The two lines sit right under the raise settings. They replace the two lists at the bottom of the form.
+- Your scenarios and saved games open as before. Refresh the page to get it.
+
+## 1.127.1 - 2026-12-30
+
+- Preflop Lab: one tidy row between the action strip and the hand grid, exactly as wide as the grid. On the left: Strategy or EV, and how far to trust the numbers. On the right: **node locking** and **copy range**.
+- The yellow bar "Preview · iteration 1841 · gap …" is now a small PREVIEW tag, and the "old solve" bar is an OLD SOLVE tag with RE-SOLVE beside it. Point at a tag, or tap it, for the rest. The grid no longer moves down for them.
+- NODE LOCKING is a button now, not a bar over the grid. It says when this decision is locked and which hands you picked. The box it opens is a third lower when it stands above the grid.
+- Your locks have a line of their own, which is only there when you have locks or can undo one.
+- Nothing else changed. A refresh of the page is enough.
+
+## 1.127.0 - 2026-12-30
+
+- For people who write scripts: the text commands of the command-line tool can now set single bets, in trees for two players. `add_line` gives a player a bet at one decision only, `remove_line` takes one away, and `clear_lines` starts over. The amounts are chips put in since the start, as in PioSOLVER. Without these commands nothing changes: the same trees, answers and saves.
+- If `remove_line` finds no such bet, `build_tree` says so, so a mistyped amount does not go unnoticed.
+- A save with such bets opens in the app like any other: Browse, WHY, solving on and SAVE keep them. The line under the SOLVE button says that a script set some of the bets, because SETUP cannot show them and a rebuild leaves them out. GTOpen before this version cannot open such a save.
+- On a graphics card, a time limit in a script (`go 10 seconds`) now counts from when the card is ready to solve. Very short limits used to end before the first round.
+- The manual is docs/upi.md. The note in the app arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 617).
+
+## 1.126.16 - 2026-12-30
+
+- Linux with an AMD card: a copy of AMD's ROCm that you unpacked by hand now works with `HIP_PATH` alone. The start script handed it on only in part, so some copies could not be loaded and GTOpen solved on the processor, with the right answers but about five times slower. A normal install was never affected.
+- When AMD's software is there but cannot be loaded, the page now says what is wrong with it. It used to say that it was not found.
+- A sixth AMD card works, the first in a laptop: a Radeon RX 6800S with 8 GB.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to AV3RG, who found the cause (issue 483).
+
+## 1.126.15 - 2026-12-30
+
+- EXPLOIT in Browse takes half as long with three players, with the same numbers: on a small flop 0.7 seconds instead of 1.4 on a computer with four threads.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose idea it is (PR 618).
+
+## 1.126.14 - 2026-12-30
+
+- Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 611).
+
+## 1.126.13 - 2026-12-30
+
+- Tournament solves in the Preflop Lab are faster when players have different stacks, with the same answers: about a fifth less time on a graphics card, and a quarter to almost half less without one. Squid games gain too. Cash games take as long as before, and so do tables where everyone has the same stack and the same bounty.
+- A big bubble game with different stacks opens about three times as fast.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who wrote it (PR 616).
+
+## 1.126.12 - 2026-12-30
+
+- Player models with two players are right again on computers without an NVIDIA card where GTOpen is the version for such cards, as the Windows app is. If you solved a spot further there before you turned a model on, the model moved the wrong hands: on one turn with a pot of 30 the first player's value came out as 3.6 instead of 1.7. If you saved such a solve, solve its spot again.
+- The same could happen with a card that fails or is too full when you solve further.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.126.11 - 2026-12-30
+
+- Linux with an AMD card: `./start.sh` finds AMD's ROCm in more places, where its newest versions install it and wherever `HIP_PATH`, `ROCM_PATH` or `LD_LIBRARY_PATH` point. Until now it could miss it and build GTOpen for the processor only. The answers were right, but on the PC of the user who told us a flop took 50 seconds instead of 6.
+- An AMD card works on Linux too: an RX 9070 passed all our checks there. The notes on AMD cards (docs/amd-cards.md) say how to set it up.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to juanda-097, who tried it and found the gap (issue 483).
+
+## 1.126.10 - 2026-12-30
+
+- On a graphics card the first solve of a flop with two players is nearly as fast again as before version 1.126.2, with the same answers. Since then it had taken 0.2 to 0.4 seconds longer on our RTX 5090 PC, because GTOpen keeps such a solve in full; now that costs less than 0.1. Solving further after that is as fast as before or faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.126.9 - 2026-12-30
+
+- SAVE of a solve after the flop takes about half as long and LOAD about a third less, with two and with three players. On a computer with four threads a big flop is saved in 3.4 seconds instead of 7.
+- The files are the same to the last byte, so your saves open as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 600).
+
+## 1.126.8 - 2026-12-30
+
+- Two players: a spot that is too big for your graphics card in full detail solves faster there, with the same accuracy. On our older test card (Tesla T4) flops took 2 to 9% less time and turns 8 to 20% less; the author saw 18 to 55% less on a newer one (RTX 5060). Spots that fit on the card are as fast as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 597).
+
 ## 1.126.7 - 2026-12-30
 
 - Four players: solves are faster on the processor, with the same answers to the last digit. In our tests rivers and turns took 30 to 50% less time, and tournament spots with side pots take about a third as long as before. Macs and very old PCs gain less.

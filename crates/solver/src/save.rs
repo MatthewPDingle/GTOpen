@@ -43,6 +43,9 @@ const MAGIC_TRUST: &[u8] = b"GTOSOLVE5\n";
 /// Saves with the seven-deuce prize, whatever else they have: a program that
 /// does not know it would solve on without it.
 const MAGIC_SEVEN_DEUCE: &[u8] = b"GTOSOLVE6\n";
+/// Saves with custom betting lines (`add_line` / `remove_line`), whatever else
+/// they have: older binaries would ignore the lines and build the wrong tree.
+const MAGIC_LINES: &[u8] = b"GTOSOLVE7\n";
 /// Small saves, with payouts, a side game or neither. Letters, where the full
 /// ones count.
 const MAGIC_SMALL: &[u8] = b"GTOSOLVER\n";
@@ -54,6 +57,8 @@ const MAGIC_SEVEN_DEUCE_SMALL: &[u8] = b"GTOSOLVEX\n";
 /// Small saves without river strategies, keeping exact flop & turn EVs
 /// (river-entry CFVs) and solving individual rivers on demand when browsed.
 const MAGIC_SMALL_NO_RIVERS: &[u8] = b"GTOSOLVEN\n";
+/// Small saves with custom betting lines, whatever else they have.
+const MAGIC_LINES_SMALL: &[u8] = b"GTOSOLVEY\n";
 /// The same four as the fork gag0712/GTOpen wrote them first, without the
 /// traces of what a hand hardly ever does (`pack.rs`). Read, never written.
 const FORK_SMALL: &[u8] = b"GTOSOLVEP\n";
@@ -69,6 +74,7 @@ pub fn known_magic(magic: &[u8]) -> bool {
         MAGIC_SIDE_GAME,
         MAGIC_TRUST,
         MAGIC_SEVEN_DEUCE,
+        MAGIC_LINES,
     ];
     full.contains(&magic) || is_small(magic)
 }
@@ -98,6 +104,7 @@ fn has_traces(magic: &[u8]) -> bool {
         MAGIC_TRUST_SIDE_GAME_SMALL,
         MAGIC_SEVEN_DEUCE_SMALL,
         MAGIC_SMALL_NO_RIVERS,
+        MAGIC_LINES_SMALL,
     ]
     .contains(&magic)
 }
@@ -399,7 +406,9 @@ impl Solver {
     pub fn save_small(&self, path: &str, exploit_pct: Option<f64>) -> Result<(), String> {
         let tree = &self.spot.config.tree;
         let rnr = self.rnr_active();
-        let magic = if tree.seven_deuce.is_some() {
+        let magic = if tree.has_lines() {
+            MAGIC_LINES_SMALL
+        } else if tree.seven_deuce.is_some() {
             MAGIC_SEVEN_DEUCE_SMALL
         } else if rnr.is_none() {
             MAGIC_SMALL
@@ -513,7 +522,9 @@ impl Solver {
     }
 
     fn write_full(&self, w: &mut BufWriter<std::fs::File>) -> Result<(), String> {
-        let magic = if self.spot.config.tree.seven_deuce.is_some() {
+        let magic = if self.spot.config.tree.has_lines() {
+            MAGIC_LINES
+        } else if self.spot.config.tree.seven_deuce.is_some() {
             MAGIC_SEVEN_DEUCE
         } else if self.rnr_active().is_some() {
             MAGIC_TRUST
@@ -1017,7 +1028,7 @@ fn write_river_cfvs(solver: &Solver, free: bool, w: &mut impl Write) -> Result<(
         for rec in chunk {
             block.extend_from_slice(rec);
         }
-        pack::put_block(w, &block)?;
+        pack::put_raw_block(w, &block)?;
     }
     pack::put_end(w)
 }
@@ -1030,7 +1041,7 @@ fn read_river_cfvs(
 ) -> Result<(), String> {
     let spot = &*solver.spot;
     let board_mask = spot.board.iter().fold(0u64, |m, &c| m | card_mask(c));
-    while let Some(block) = pack::get_block(r)? {
+    while let Some(block) = pack::get_raw_block(r)? {
         let mut at = 0usize;
         let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
             let end = at.checked_add(n).ok_or("the save is damaged")?;

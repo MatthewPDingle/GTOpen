@@ -3334,10 +3334,9 @@ fn build_lock_table(solver: &Solver) -> (Vec<i64>, Vec<f32>) {
 /// Write an f32 arena image into a CPU store (encoding if compressed).
 fn write_arena(solver: &Solver, store: &Store, p: usize, data: &[f32]) {
     match store {
-        // On every core: one alone takes a third of a second for the largest,
-        // most of it on memory that nobody has touched before.
+        // On every core: one alone takes a third of a second for the largest.
         Store::F32(b) => data.par_chunks(1 << 16).enumerate().for_each(|(i, part)| {
-            unsafe { b.slice((i as u64) << 16, part.len()) }.copy_from_slice(part);
+            arena::copy_large(unsafe { b.slice((i as u64) << 16, part.len()) }, part);
         }),
         _ => {
             let nh = solver.spot.hands[p].len();

@@ -100,6 +100,26 @@ async fn a_solve_ends_where_checks_every_10_rounds_would_end_it() {
     }
 }
 
+/// Going on rounds nothing on the processor, also in a program for graphics
+/// cards that finds none: a player model goes by the hands' rarest plays.
+#[tokio::test]
+async fn a_solve_in_two_goes_is_the_solve_in_one() {
+    let mut ends = vec![];
+    for goes in [&[0.05][..], &[0.5, 0.05]] {
+        let state = Arc::new(AppState::default());
+        let solver = build(&state, spot(IP, "50")).await;
+        for &target in goes {
+            if solve(&state, target).await.0.gpu {
+                return; // (a card adds up in any order)
+            }
+        }
+        let s = lock_unpoisoned(&solver);
+        ends.push((s.storage, s.iteration, s.exploitability()));
+    }
+    assert_eq!(ends[0].0, Storage::F32);
+    assert_eq!(ends[0], ends[1]);
+}
+
 #[tokio::test]
 async fn an_edited_spot_goes_on_from_the_last_answer() {
     let state = Arc::new(AppState::default());

@@ -22,8 +22,9 @@
 
 const COUNT = { utg: 1, utg2: 2, utg3: 3 };
 
-/** Seats that can straddle: everyone but the blinds (nobody heads-up). */
-const straddleSeatsOf = positions => positions.length < 3 ? [] : positions.slice(0, -2);
+/** Seats that can straddle: everyone but the blinds (nobody heads-up, nor at
+ *  a table without blinds, where the button is the last seat). */
+const straddleSeatsOf = positions => positions.length < 3 || positions.at(-1) === 'BTN' ? [] : positions.slice(0, -2);
 
 const doubles = (first, count) => Array.from({ length: count }, (_, i) => first * 2 ** i);
 

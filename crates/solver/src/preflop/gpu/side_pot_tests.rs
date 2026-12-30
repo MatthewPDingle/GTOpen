@@ -149,7 +149,11 @@ fn packed_side_pots_alone_keep_every_batch_and_window() {
     assert!(plain.sp_ncoupled > 0);
     for batch in [1, 2, 4, 8, 16, 32] {
         plain.mw_batch = batch;
-        let mut g = PreflopGpu::before_packing(&s, 2000, false).unwrap();
+        let whole = WholeTree {
+            pack: true,
+            or_parts: false,
+        };
+        let mut g = PreflopGpu::before_packing(&s, 2000, whole).unwrap();
         g.mw_batch = batch;
         assert!(g.d_mw_cdf.is_empty() && g.d_mw_order.is_empty());
         let mut packed = static_cdf::ordinary::promote(g, &s, 2000).unwrap();

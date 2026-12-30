@@ -29,6 +29,17 @@ impl<T: Copy + Default> ArenaBuf<T> {
         ArenaBuf { buf, ptr }
     }
 
+    /// Has the system hand out the memory of this new buffer now. Else it does so
+    /// page by page as each is first written, and the writer waits for it.
+    pub fn touch(&mut self) {
+        let page = 4096 / size_of::<T>();
+        for first in self.as_mut_slice().iter_mut().step_by(page) {
+            // SAFETY: an exclusive reference (volatile: it is zero already, so
+            // a plain write could be left out)
+            unsafe { std::ptr::write_volatile(first, T::default()) };
+        }
+    }
+
     /// Shared read-only view of `len` entries at `offset`.
     ///
     /// # Safety
@@ -225,6 +236,15 @@ impl Store {
                 scale.read_at(node_idx as usize),
                 out,
             ),
+        }
+    }
+
+    /// `ArenaBuf::touch` for all that is large in here.
+    pub fn touch(&mut self) {
+        match self {
+            Store::F32(b) => b.touch(),
+            Store::I16 { q, .. } => q.touch(),
+            Store::U16 { q, .. } => q.touch(),
         }
     }
 

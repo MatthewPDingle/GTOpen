@@ -1090,7 +1090,7 @@ fn write_mw_river_cfvs(s: &MwSolver, w: &mut impl Write) -> Result<(), String> {
         for rec in chunk {
             block.extend_from_slice(rec);
         }
-        pack::put_block(w, &block)?;
+        pack::put_raw_block(w, &block)?;
     }
     pack::put_end(w)
 }
@@ -1099,7 +1099,7 @@ fn read_mw_river_cfvs(s: &MwSolver, r: &mut impl Read) -> Result<MwRiverCfvs, St
     let spot = &*s.spot;
     let board_mask = spot.board.iter().fold(0u64, |m, &c| m | card_mask(c));
     let mut out = MwRiverCfvs::default();
-    while let Some(block) = pack::get_block(r)? {
+    while let Some(block) = pack::get_raw_block(r)? {
         let mut at = 0usize;
         let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
             let end = at.checked_add(n).ok_or("the save is damaged")?;

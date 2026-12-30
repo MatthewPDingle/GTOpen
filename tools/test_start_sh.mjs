@@ -12,15 +12,15 @@ if (process.platform === 'win32') {
 const home = mkdtempSync(join(tmpdir(), 'gtopen start '));
 const program = (path, text) => writeFileSync(join(home, path), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
 
-/** The words of a start on a computer with these programs. */
-function start(system, processor, programs = {}) {
+/** The words of a start on a computer with these programs and variables. */
+function start(system, processor, programs = {}, variables = {}) {
   rmSync(join(home, 'bin'), { recursive: true, force: true });
   mkdirSync(join(home, 'bin'));
   for (const name of ['dirname', 'grep']) symlinkSync(execFileSync('/bin/sh', ['-c', `command -v ${name}`]).toString().trim(), join(home, 'bin', name));
   program('bin/uname', `[ "$1" = -s ] && echo ${system} || echo ${processor}`);
   program('bin/cargo', 'echo "cargo $*"');
   for (const [name, text] of Object.entries(programs)) program(`bin/${name}`, text);
-  return execFileSync('/bin/bash', [join(home, 'start.sh'), 'an argument'], { env: { HOME: home, PATH: join(home, 'bin') } }).toString();
+  return execFileSync('/bin/bash', [join(home, 'start.sh'), 'an argument'], { env: { HOME: home, PATH: join(home, 'bin'), ...variables } }).toString();
 }
 
 try {
@@ -50,6 +50,22 @@ try {
   assert.equal(start('Linux', 'x86_64', { ldconfig: amd }), card.replace('gpu', 'rocm'));
   assert.equal(start('Linux', 'x86_64', { ldconfig: both, 'nvidia-smi': none }), card.replace('gpu', 'rocm'));
   assert.equal(start('Linux', 'x86_64', { ldconfig: both, 'nvidia-smi': listed }), card);
+  // a ROCm that only the user's own variables name
+  const rocm = join(home, 'my rocm'), lib = join(rocm, 'lib');
+  mkdirSync(lib, { recursive: true });
+  writeFileSync(join(lib, 'libamdhip64.so.7'), '');
+  for (const named of [{ HIP_PATH: rocm }, { ROCM_PATH: rocm }, { LD_LIBRARY_PATH: `/nowhere:${lib}` }]) {
+    assert.equal(start('Linux', 'x86_64', {}, named), card.replace('gpu', 'rocm'), JSON.stringify(named));
+    assert.equal(start('Linux', 'x86_64', { 'nvidia-smi': listed }, named), card);
+  }
+  // the libraries beside it are found only where the loader is told to look
+  program('target/release/gto-server', 'echo "$LD_LIBRARY_PATH"');
+  for (const named of [{ HIP_PATH: rocm }, { ROCM_PATH: rocm }, { LD_LIBRARY_PATH: lib }]) {
+    const told = start('Linux', 'x86_64', {}, named).trim().split('\n').at(-1).split(':');
+    assert.ok(told.includes(lib), JSON.stringify(named));
+  }
+  program('target/release/gto-server', 'echo "server: $1"');
+  if (!existsSync('/usr/lib/wsl/lib/libcuda.so.1')) assert.match(start('Linux', 'x86_64', {}, { HIP_PATH: home, LD_LIBRARY_PATH: ':' }), plain);
   console.log('start.sh tests passed');
 } finally {
   rmSync(home, { recursive: true, force: true });

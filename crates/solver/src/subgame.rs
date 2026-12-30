@@ -152,6 +152,7 @@ impl Span {
             children,
             actions,
             data_size: self.size,
+            idle_removals: Vec::new(),
         }
     }
 

@@ -49,6 +49,7 @@ mod preflop_saved;
 use preflop_saved::PfSave;
 mod rangelab;
 mod report_card;
+mod report_combos;
 mod report_queue;
 mod resize;
 mod river_sizes;
@@ -742,6 +743,10 @@ struct TreeInfo {
     hands_oop: usize,
     hands_ip: usize,
     board: String,
+    /// A script changed bets of this tree one by one (`add_line` in
+    /// docs/upi.md). SETUP cannot show those, and a rebuild leaves them out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    script_lines: bool,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -1063,6 +1068,8 @@ impl SpotRequest {
                 icm: self.icm.clone(),
                 side_gains: self.side_gains.clone(),
                 seven_deuce: self.seven_deuce,
+                add_lines: Vec::new(),
+                remove_lines: Vec::new(),
             },
         })
     }
@@ -1148,6 +1155,7 @@ fn tree_info(solver: &Solver) -> TreeInfo {
         hands_oop: spot.hands[0].len(),
         hands_ip: spot.hands[1].len(),
         board: spot.config.board.clone(),
+        script_lines: spot.config.tree.has_lines(),
     }
 }
 
@@ -1952,10 +1960,17 @@ fn restart_for_locks(s: &mut Solver, pct: f64, target: f64) -> bool {
     s.average_epoch != epoch
 }
 
-/// Goes over to full numbers for the solve that starts, where the memory cap has
-/// room for them twice (WHY makes a copy), and says what is held now. The build
-/// only asked for 16 bits, once.
+/// Goes over to full numbers for the solve that starts, where there is room.
 fn solve_in_full(s: &mut Solver, app: &AppState) {
+    if room_in_full(s) {
+        s.keep_in(Storage::F32);
+    }
+    show_held(s, app);
+}
+
+/// Whether the memory cap has room for the full numbers of a solve twice (WHY
+/// makes a copy). The build only asked for 16 bits, once.
+fn room_in_full(s: &Solver) -> bool {
     // before the first round the arenas are untouched and take no memory yet
     let held = if s.iteration > 0 { s.arena_bytes() } else { 0 };
     let cap_mb = mem_cap_beside_mb() + credit_mb(held as f64 / 1e6);
@@ -1963,15 +1978,55 @@ fn solve_in_full(s: &mut Solver, app: &AppState) {
         Algorithm::PcfrPlus => 3.0,
         _ => 2.0,
     };
-    if let Ok((Storage::F32, _)) = storage_policy().choose(&s.spot, cap_mb, copies, None) {
-        s.keep_in(Storage::F32);
-    }
+    let choice = storage_policy().choose(&s.spot, cap_mb, copies, None);
+    matches!(choice, Ok((Storage::F32, _)))
+}
+
+/// Says what the open spot takes now.
+fn show_held(s: &Solver, app: &AppState) {
     if let Some(tree) = lock_unpoisoned(&app.status).tree.as_mut() {
         let to_come = match s.has_preds() {
             true => 0,
             false => s.spot.pred_bytes_for(s.storage, s.algo),
         };
         tree.arena_mb = (s.arena_bytes() + to_come) as f64 / 1e6;
+    }
+}
+
+/// `solve_in_full` for a solve on the card, which needs the arrays here only
+/// when a first copy comes back: they are made ready while it works.
+#[cfg(feature = "card")]
+struct FullNumbers(Option<std::thread::JoinHandle<solver::cfr::Arenas>>);
+
+#[cfg(feature = "card")]
+impl FullNumbers {
+    fn prepare(gpu: &solver::gpu::GpuSolver, s: &Solver) -> FullNumbers {
+        // (a card that works in smaller numbers has none to give)
+        let whole = gpu.small_numbers().is_none();
+        let wanted = whole && s.storage != Storage::F32 && room_in_full(s);
+        FullNumbers(wanted.then(|| {
+            let spot = s.spot.clone();
+            std::thread::spawn(move || solver::cfr::Arenas::ready(&spot, Storage::F32))
+        }))
+    }
+
+    /// `sync_to_cpu`, the first time into the full arrays. A copy fills them
+    /// whole, so nothing goes over from the old ones, which come back if it
+    /// breaks off.
+    fn copy_back(
+        &mut self,
+        gpu: &mut solver::gpu::GpuSolver,
+        s: &mut Solver,
+        app: &AppState,
+    ) -> Result<(), String> {
+        let ready = self.0.take().and_then(|made| made.join().ok());
+        let old = ready.map(|arenas| s.swap_arenas(arenas));
+        let copied = gpu.sync_to_cpu(s);
+        if let (Err(_), Some(old)) = (&copied, old) {
+            s.swap_arenas(old);
+        }
+        show_held(s, app);
+        copied
     }
 }
 
@@ -2131,7 +2186,8 @@ fn gpu_solve_loop(
     if let Some(why) = solver::device::refused() {
         return Err(why);
     }
-    let budget = gpu_budget().0 * 1_000_000;
+    let (budget_mb, usable) = gpu_budget();
+    let budget = budget_mb * 1_000_000;
     let headstart = first_pass(solver, stop, app, req, budget, started);
     let started = headstart.as_ref().map(|_| started);
     if stop.load(Ordering::Relaxed) && app.discard_solve.load(Ordering::Relaxed) {
@@ -2141,7 +2197,7 @@ fn gpu_solve_loop(
         return Ok(());
     }
     let had_headstart = headstart.is_some();
-    let (mut gpu, pot, run_base) = {
+    let (mut gpu, mut full, pot, run_base) = {
         let mut s = lock_unpoisoned(solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
@@ -2150,10 +2206,14 @@ fn gpu_solve_loop(
         // CPU (GpuSolver::new_auto)
         let mut run_base = if had_headstart { s.iteration } else { *base };
         let mut built = GpuSolver::new_auto_from(&s, budget, headstart);
-        if needs_16_bits(&s, &built, budget) {
+        if usable && needs_16_bits(&s, &built, budget) {
             drop(built);
-            s.keep_in(Storage::Compressed);
+            let full = s.keep_in(Storage::Compressed);
             built = GpuSolver::new_auto(&s, budget);
+            if let (Err(_), Some(full)) = (&built, full) {
+                // the processor goes on, and needs nothing rounded
+                s.swap_arenas(full);
+            }
         }
         let mut gpu = match built {
             Ok(g) => g,
@@ -2183,12 +2243,9 @@ fn gpu_solve_loop(
                 }
             }
         }
-        if gpu.small_numbers().is_none() {
-            // (before the first copy comes back)
-            solve_in_full(&mut s, app);
-        }
+        let full = FullNumbers::prepare(&gpu, &s);
         *base = run_base;
-        (gpu, pot, run_base)
+        (gpu, full, pot, run_base)
     };
     if !gpu.groups().is_empty() || gpu.small_numbers().is_some() {
         println!("the tree does not fit the GPU as it is: {}", gpu.describe());
@@ -2202,12 +2259,12 @@ fn gpu_solve_loop(
     // the time shown is the user's wait, so a first pass counts
     let start = started.unwrap_or_else(std::time::Instant::now);
     let result = gpu_solve_inner(
-        &mut gpu, solver, stop, lock_gen, app, req, run_base, pot, start,
+        &mut gpu, &mut full, solver, stop, lock_gen, app, req, run_base, pot, start,
     );
     if result.is_err() {
         // best-effort final sync — see the fallback guarantee above
         let mut s = lock_unpoisoned(solver);
-        let _ = gpu.sync_to_cpu(&mut s);
+        let _ = full.copy_back(&mut gpu, &mut s, app);
     }
     result
 }
@@ -2298,6 +2355,7 @@ fn first_pass(
 #[allow(clippy::too_many_arguments)]
 fn gpu_solve_inner(
     gpu: &mut solver::gpu::GpuSolver,
+    full: &mut FullNumbers,
     solver: &Arc<Mutex<Solver>>,
     stop: &AtomicBool,
     lock_gen: &std::sync::atomic::AtomicU64,
@@ -2379,7 +2437,7 @@ fn gpu_solve_inner(
             } else {
                 None
             };
-            gpu.sync_to_cpu(&mut s)?;
+            full.copy_back(gpu, &mut s, app)?;
             gpu.download_fits(&mut s)?;
             let note = finish_fits(&mut s);
             s.ensure_symmetric();
@@ -2451,7 +2509,7 @@ fn gpu_solve_inner(
                 }
                 let mut note = None;
                 if finished {
-                    gpu.sync_to_cpu(&mut s)?;
+                    full.copy_back(gpu, &mut s, app)?;
                     note = finish_fits(&mut s);
                     s.ensure_symmetric();
                 }
@@ -2489,7 +2547,7 @@ fn gpu_solve_inner(
                 // dies)
                 gpu.synchronize()?;
                 let mut s = lock_unpoisoned(solver);
-                copies.copied(|| gpu.sync_to_cpu(&mut s))?;
+                copies.copied(|| full.copy_back(gpu, &mut s, app))?;
                 copied = true;
             }
             let mut st = lock_unpoisoned(&app.status);
@@ -5498,17 +5556,6 @@ fn board_read(
             },
         );
     }
-    let (players, root_strat) = report_node_stats(&view, chip_ev);
-    // IP's response after a root check, when the root has one
-    let mut vs_check = serde_json::Value::Null;
-    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
-        if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
-            let (_, st2) = report_node_stats(&v2, chip_ev);
-            if let Some(st2) = st2 {
-                vs_check = st2;
-            }
-        }
-    }
     let (mut lines_secs, mut n_lines, mut why_secs) = (0.0, 0, 0.0);
     if let Some(dir) = job.lines_dir {
         // every recorded node of this board, for any-node aggregation
@@ -5544,6 +5591,23 @@ fn board_read(
             why_secs = wt0.elapsed().as_secs_f64();
         }
         write_lines(dir, board, &lines)?;
+    }
+    // Keep the two hand tables we already read, once STOP during WHY can
+    // no longer discard this flop. Browsing loads only the line summaries.
+    let combo_dir = job.lines_dir.filter(|_| view.board.len() == 3);
+    let stats = |v: &solver::NodeView| {
+        let (players, mut strat) = report_node_stats(v, chip_ev);
+        if let (Some(dir), Some(s)) = (combo_dir, &mut strat) {
+            s["combos"] = report_combos::save(dir, v)?.into();
+        }
+        Ok::<_, BoardErr>((players, strat))
+    };
+    let (players, root_strat) = stats(&view)?;
+    let mut vs_check = serde_json::Value::Null;
+    if let Some(ci) = view.actions.iter().position(|a| a.kind == "check") {
+        if let Ok(v2) = solver.node_view(&[solver::query::PathStep::Action { index: ci }]) {
+            vs_check = stats(&v2)?.1.unwrap_or_default();
+        }
     }
     let seconds = seconds + t0.elapsed().as_secs_f64();
     if let (Some(c), None) = (carry, villain) {
@@ -5837,9 +5901,16 @@ async fn report_lines(
         .iter()
         .filter_map(|f| {
             f.lines.get(&key).map(|s| {
-                serde_json::json!({
+                let mut row = serde_json::json!({
                     "board": f.board, "weight": f.weight, "exploit_pct": f.exploit_pct, "s": s,
-                })
+                });
+                // The denominator of Global % in a Pio-style flop export.
+                if rep.players == 2 && s.street == 0 && s.actor.is_some() {
+                    if let Some(p) = f.lines.get("").and_then(|root| root.players.first()) {
+                        row["root_w"] = p.w.into();
+                    }
+                }
+                row
             })
         })
         .collect();
@@ -8163,6 +8234,7 @@ async fn main() {
         .route("/api/reports", get(report_list))
         .route("/api/reports/get", post(report_get))
         .route("/api/reports/lines", post(report_lines))
+        .route("/api/reports/combos", post(report_combos::get))
         .route("/api/reports/delete", post(report_delete))
         .route("/api/unlock", post(unlock_node))
         .route("/api/fit", post(start_fit))

@@ -94,23 +94,27 @@ game). Config shape (see `PreflopConfig` in
 - Per-seat overrides: `open_raises_by_seat`/`raise_mults_by_seat` (len-6 lists
   of lists; empty inner list = use global). Lets one seat explore a size menu
   while others stay pinned. `call_only_seats` bans raising for listed seats.
-- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps list) takes
+- Limps: `limp` allows them, and `no_limp_seats` (the form's Limps line) takes
   them from the listed seats, which then raise or fold with no raise in. A
-  stack no bigger than the blind keeps its all-in call. The page lists only
+  stack no bigger than the blind keeps its all-in call. The page offers only
   seats that owe something, sends `limp: false` when all of those are off, and
   finds the small blind by its seat name (heads-up it is the button). Saves as
   `GTOPREFLOPI` (v18), never offered to the pool. See "Limps by seat" in
   `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/limp_tests.rs` and
-  `node tools/test_preflop_limps.mjs`. Limps and cold calls share the list
-  (`web/js/preflop_seat_list.js`): keep the two alike.
-- Cold calls: `no_cold_call_seats` (the form's Cold calls list) takes the call
+  `node tools/test_preflop_limps.mjs`. Limps and cold calls share one
+  control (`web/js/preflop_seat_list.js`): a tick box for everyone or nobody
+  and every seat in view, a dash where a seat has no such choice. Matt picked
+  it on 2026-12-30 over the two drop-down lists it was before. Keep the two
+  alike. "Only the small blind" and "only the big blind" are kept as such
+  (`sb`, `bb`), so they still hold when the number of players changes.
+- Cold calls: `no_cold_call_seats` (the form's Cold calls line) takes the call
   from the listed seats where they face a raise before they have acted, the
   blinds included. The rule is one line at the end of `legal_actions_of`
   (`cold_call_barred`), which the builder and the size estimate share. A seat
   keeps the call against an all-in, or without a raise of its own to make: do
-  not drop that, or aces fold to a shove. The page never lists the first seat
-  to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
+  not drop that, or aces fold to a shove. The page never offers it to the first
+  seat to act. Saves as `GTOPREFLOPH` (v17), never offered to the pool. See "Cold
   calls by seat" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/cold_call_tests.rs` and
   `node tools/test_preflop_cold_calls.mjs`.
@@ -158,6 +162,16 @@ game). Config shape (see `PreflopConfig` in
   blind ante" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/bb_ante_tests.rs` and
   `node tools/test_preflop_ante.mjs`.
+- No blinds (both blind boxes at 0, the user's choice over a list of its own,
+  2026-12-30; `smallBlind` and `bigBlind` 0 in a scenario): everyone antes and
+  all `posts` are 0. The engine needs no field for it. The big blind box is 0
+  or 1, nothing else: every amount is in big blinds. The page names
+  the seats `positionsFor(n, false)`, button last, and sends `limp: false`:
+  with nothing to call a seat checks. Without posts the seats act in the same
+  order before and after the flop. Not for two players: `postflop_order` puts
+  the first of them last after the flop, as for a small blind on the button.
+  Tests in `crates/solver/src/preflop/no_blinds_tests.rs` and
+  `node tools/test_preflop_no_blinds.mjs`.
 - Splash pots: `splash` (default 0, the form's Splash box) is money the card
   room adds to the pot before the deal. No seat pays it: it is in every
   node's `pot` and in no seat's `invested`, so never rebuild a pot by summing
@@ -174,7 +188,7 @@ game). Config shape (see `PreflopConfig` in
   `s.icm` is set in a cash game too: ask `cfg.icm` when you mean tournament
   prizes. Rake and the three-player leaf net work with it, ICM does not. The
   leaf nets see `felt_pot`, the pot plus what winning it is worth. Never on
-  the shared-CDF or large-game GPU plans. A flop export carries `side_gains`,
+  the shared-CDF GPU plans. A flop export carries `side_gains`,
   and every page path that copies an export's `icm` to a spot copies that too.
   Saves as `GTOPREFLOPF` (v15). See "Side games" in
   `docs/technical_reference.md`; tests in `crates/solver/src/side_game.rs`,
@@ -291,11 +305,24 @@ and `node tools/test_model_editor.mjs`.
 
 ### The row above the chart
 
-One row holds what the grid shows, the "not solved" warning with its steps, the
-locks, Evidence and copy range. It says nothing about who acts or what they
-face: the ribbon does (the user's wish, 2026-12-29, when "UTG to act" and a box
-per seat went). `#pfl-nodetitle` has words only for what the ribbon cannot say:
-a flop's players, pots and SPR, who wins when everyone folds, an error.
+One row, as wide as the grid (the user's wish, 2026-12-30, about the bars that
+stood there: "the stuff in between looks sloppily arranged"). `pixel_grid.js`
+writes the grid's width into `--grid-width` on the panel (`data-grid-width`), and
+the row, the locks, the study steps and the lock box above the grid end there.
+
+- Left, what the grid shows and how far to trust it: Strategy or EV, a state tag,
+  the "not solved" warning with its steps, Evidence. Right, what can be done with
+  it: node locking, copy range. A new control goes into one of the two groups.
+- A state is one word (`.pfl-state`), its tip the rest: PREVIEW (`previewTip`), or
+  after a lock change OLD SOLVE with RE-SOLVE beside it and RE-SOLVING while that
+  runs (`#pfl-stale`). One of them at a time, and no bar over the grid: it would
+  move the grid each time a solve starts or ends. The tag must not become `inert`
+  or be made anew at every poll, or its tip closes under the mouse.
+- The locks have a line of their own, only while there are locks or an undo.
+- The row says nothing about who acts or what they face: the ribbon does (the
+  user's wish, 2026-12-29, when "UTG to act" and a box per seat went).
+  `#pfl-nodetitle` has words only for what the ribbon cannot say: a flop's
+  players, pots and SPR, who wins when everyone folds, an error.
 
 ### EV view of the grid
 
@@ -360,10 +387,11 @@ games run a separate `avg` pass when `hands` are needed, and My Hands passes
 The box sits beside the chart only where a full-size chart leaves room (the
 chart area is at least `BESIDE_WIDTH` in web/js/preflop_locks.js, 1200 px, the
 same number as the container rule in app.css). Narrower, it goes above the
-chart, so the chart never shrinks for it. Until the player folds or opens it,
-it is open beside the chart and folded above it. Their choice is kept in
-localStorage (`gtopen.pflLockOpen`). A pick in the chart never opens a folded
-box; its heading names the pick. A finger that picks a hand gets no tip over the
+chart, so the chart never shrinks for it. The button `#pfl-lock-open` in the row
+above the chart opens and closes it. Until the player presses that, it is open
+beside the chart and closed above it. Their choice is kept in localStorage
+(`gtopen.pflLockOpen`). A pick in the chart never opens a closed box; the button
+names the pick. A finger that picks a hand gets no tip over the
 chart but its numbers in the line under it
 ([browse-and-page.md](browse-and-page.md#tips-and-a-finger)).
 
@@ -509,7 +537,7 @@ stay as painted. Tests: `--test preflop_price`.
 The Preflop Lab's "Ranges from" choice can walk ready-made charts instead of
 solving. The app calls them "Pre-solved GTO charts" everywhere a user reads
 (never "Range Lab", which nobody outside the project knows, and no longer
-"Canonical GTO charts"); the other choice reads "GTOpen's solver (Leafnet
+"Canonical GTO charts"); the solver choice reads "GTOpen's solver (Leafnet
 model)". The charts come from
 Pan's Range Lab trainer and code names keep `rangelab`
 (`web/js/rangelab_ref.js`, `crates/server/src/rangelab.rs`). The data
@@ -532,6 +560,29 @@ players, line:["F","R",…], stack, open_to?}` (same kind-only action history,
 then nearest open size and depth). Charts are
 8-max cash (10% live rake; straddle game), 9-max chip-EV and 8-max ICM
 tournaments, so they are a shape reference, not the same game as a GTOpen solve.
+
+## PioSOLVER range folders
+
+The third "Ranges from" choice opens one folder in the tab. Players [name
+their own folders](https://piosolver.com/docs/). See the examples in
+[Using GTOpen](../using_gtopen.md#open-a-piosolver-range-folder).
+`web/js/pio_folder.js` previews a pick or drop. `pio_ranges.js` reads the
+line from each path, keeps games apart by parent folder and sends only the
+range text to Setup's `/api/range/parse`. Limit the selection to 5,000 files,
+128 KiB each and 8 MiB of ranges in all. A folder that names a seat or an action we
+cannot read means no answer (`gameOf`): left out, a 3-bet passed for an open. The names
+were checked on the four libraries in `ranges/` of the public TexasSolver GPU repository
+(read its names, never copy its ranges here).
+
+A [PioSOLVER range](https://piosolver.com/docs/faq/gto_concept/) already
+includes the earlier actions of that seat. Check duplicates and overlapping
+weights on the 1,326 combos before averaging suits. The grid uses the Lab's
+usual reach and action-major strategy in 169 classes. Copy range uses the
+combos. Copying a complete decision into a player uses the model editor's
+existing paste, undo and save. Keep the solve, the ready-made charts and the
+folder on their own lines. A folder supplies no stacks, pot, EVs or locks.
+Tests run with `node tools/test_pio_ranges.mjs` and
+`cargo test --locked -p solver --lib range::`.
 
 ## The standard study recipe (used for everything in gtopen-studies)
 

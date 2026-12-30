@@ -302,9 +302,14 @@ the open game stays until the new one is built.
 - TWO PLAYERS: the open spot too goes over to full numbers as its solve starts,
   where the cap has room for two copies of them, as WHY's private copy takes one
   (`solve_in_full`). On a card that is after the solve is there, and only if it
-  runs in full. An opened save waits for its next solve too: it loses nothing in
-  16 bits. Reports, size comparisons and My Hands pick by the same policy before
-  they start (`StoragePolicy::choose`).
+  runs in full. The new arrays are made in the background while the card works
+  (memory is handed out page by page at the first write, on Windows slowly), and
+  its first copy fills them whole: nothing goes over from the old ones, which
+  come back if the copy breaks off (`FullNumbers`). Before 1.126.10 both cost the
+  first solve of a flop 0.2 to 0.4 s of 1.6 to 2.7 on a 5090; what is left is
+  less than 0.1, for writing twice the bytes. An opened save waits for its next
+  solve too: it loses nothing in 16 bits. Reports, size comparisons and My Hands
+  pick by the same policy before they start (`StoragePolicy::choose`).
 - THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved
   in. A copy fills the arenas the solver already has
   (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
@@ -401,14 +406,23 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   behind the same names (`hip/`); with both, the card that is there decides at
   run time (`device_either.rs`). What the two share is behind feature `card`.
   The kernels are one text for both, with `hip/prelude.h` in front on AMD.
-- Four cards passed `hip-check` on Windows, as their owners report (issue 483,
+- Six cards passed `hip-check`, as their owners report (issue 483,
   December 2026): an RX 6800 XT (switz, the first commit of PR 498), an RX 6800
   (FakeGodMTT, v1.121.0), an RX 5700 XT with 8 GB (sietseromijn, v1.121.1, and
   the first of the test commands in amd-cards.md) and an RX 9070 XT (gag0712,
-  v1.121.0 with PR 562, and the server's tests too). All that follows is from
-  that RX 9070 XT with an earlier version, in the fork gag0712/GTOpen: every check
-  and test, at the speeds in [amd-cards.md](../amd-cards.md). "Solve further" in Browse and
-  `solve-cli upi` came later: nobody has reported them from a real card yet.
+  v1.121.0 with PR 562, and the server's tests too) on Windows, and an RX 9070 with
+  ROCm 7.2 (juanda-097, v1.126.1, and the second of those commands) and an RX 6800S
+  laptop with 8 GB and Ubuntu's HIP 7.1 (AV3RG, v1.126.12) on Linux.
+  All that follows is from that RX 9070 XT with an earlier version, in the fork
+  gag0712/GTOpen: every check and test, at the speeds in
+  [amd-cards.md](../amd-cards.md). "Solve further" in Browse and `solve-cli upi`
+  came later: nobody has reported them from a real card yet.
+- On Linux `start.sh` chooses the build and `sdk_folders` in `hip/library.rs`
+  loads the libraries. Both have to look in the same places. ROCm 10 installs to
+  `/opt/rocm/core-10.2` and leaves nothing in `/opt/rocm/lib`, as its users say.
+  Ubuntu's `libamdhip64` has no RUNPATH, so in a folder of its own the loader does
+  not find `libhsa-runtime64` beside it: `start.sh` adds the folder that
+  `HIP_PATH` or `ROCM_PATH` names to `LD_LIBRARY_PATH`.
 - `hip::check::passed` makes a card prove itself before its first solve, once for
   every set of kernels; one that computes something else is not used and the CPU
   solves, with the reason. Do not take that out: the other cards are untried. A
@@ -474,6 +488,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   are compiled by `tools/check-windows.sh` on any other system.
 - Tests: `tests/hip.rs` and, on the card, `tests/gpu.rs`, `gpu_fit.rs`,
   `gpu_kernel_parity.rs` (the first to run after a change of `gpu/kernels.cu`),
+  `gpu_kernels_q_parity.rs` (the same for `gpu/kernels_q.cu`, small numbers),
   `gpu_rnr.rs`, `first_pass.rs`, `river_games.rs`, `river_oracle.rs`,
   `preflop_gpu.rs`, `preflop_gpu_rnr.rs`, `--lib gpu::` and
   `--lib multiway -- --ignored --skip write_the_small_save_of_today`, with
@@ -519,7 +534,8 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   a card many times slower can still get near the limit. That PC allows its
   driver 20 seconds (`TdrDelay` in the registry). The usual two held in
   `hip-check` on the RX 6800 XT (longest piece 0.09 seconds), the RX 6800 (0.12)
-  and the RX 5700 XT (0.16); a long solve with them has not been reported.
+  and the RX 5700 XT (0.16); a long solve with them has not been reported. The
+  RX 6800S took up to 0.56 seconds under Linux, on the three-player flop.
 - AMD's runtime asks Windows not to watch the time, and Windows can interrupt a
   launch when hardware scheduling is on. Nobody has seen either hold here, so
   do not count on them.
@@ -539,7 +555,9 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 - Only a 16-bit store can be solved in smaller numbers, so a flop of a report or
   of My Hands that does not fit beside other programs gets one (`beside_others`
   in the server). The open spot, kept in full numbers since its last solve, goes
-  back to one when the card no longer takes it whole (`needs_16_bits`).
+  back to one when the card no longer takes it whole (`needs_16_bits`). Never
+  without a card, and not for good when the card refuses that too: the processor
+  goes on from the full numbers, or a player model moves the wrong hands.
 - What is free need not be in one stretch, and `hipMalloc` on Windows wants each
   block in one: with 14.5 GB free there was room for 16 blocks of 512 MB, or for
   three of 2 GB. A block without a stretch lies in the computer's memory, and no
