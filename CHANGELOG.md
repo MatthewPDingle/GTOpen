@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.3 - 2026-12-30
+
+- Three players: if the graphics card fails while its answer is copied back, you keep the solve you had. Until now that could wipe a saved solve that you had opened and were solving further, though not the save itself. We know of nobody it happened to.
+- After such a failure the page no longer shows the accuracy from before it. Press SOLVE to go on, and it is measured again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.126.2 - 2026-12-30
 
 - Two-player solves give the right numbers with player models on. Browse could be off by up to a tenth of the pot, and by more or less depending on how closely the spot had been solved, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it. That takes twice what Setup shows before the solve, and no more time: on the processor solves are even a little faster for it.
