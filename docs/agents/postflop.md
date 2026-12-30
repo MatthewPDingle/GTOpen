@@ -225,13 +225,13 @@ until a build or load succeeds.
   is separate. Build chooses F32, then compressed if needed. Try turns,
   rivers or short stacks first. A deep flop can exceed RAM even compressed.
 - Four-player Setup offers Auto, GPU and CPU under Advanced when an NVIDIA
-  card is available. The gate in `four_players.js` uses master's level 84
-  pending the merge level. Earlier servers still take the original request
-  without an engine. POST `/api/mw4/solve` accepts `engine` set to `auto`
-  (default), `gpu` or `cpu`. Auto checks memory, street, ranges, tree size
-  and round count. Public deals also take available CPU parallelism into
-  account. A machine without a supported NVIDIA card uses the CPU quietly
-  with no GPU selector or memory note. A forced GPU request that cannot
+  card is available. `four_players.js` shows it from server level 85 on.
+  Earlier servers still take the original request without an engine. POST
+  `/api/mw4/solve` accepts `engine` set to `auto` (default), `gpu` or `cpu`.
+  Auto checks memory, street, ranges, tree size, round count and the number
+  of solver threads; rivers for chips stay on the CPU. A machine without a
+  supported NVIDIA card uses the CPU quietly with no GPU selector or memory
+  note. A forced GPU request that cannot
   start returns HTTP 400 before standing down background work or changing
   the algorithm, iterations, locks or measurement. A running solve keeps
   its engine.

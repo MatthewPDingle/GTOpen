@@ -41,9 +41,9 @@ impl Info {
     pub fn estimate(bytes: u64) -> Self {
         let room = budget();
         #[cfg(feature = "gpu")]
-        // The page asks for status even before the first spot exists.
-        // Overlap PTX loading (or source compilation) with Setup.
-        if room.as_ref().is_ok_and(|&cap| cap > 0 && bytes <= cap) {
+        // Get the card program ready while the user is still in Setup, but
+        // only for a four-player spot: every page asks for the idle status.
+        if bytes > 0 && room.as_ref().is_ok_and(|&cap| cap > 0 && bytes <= cap) {
             solver::multiway4::gpu::warm_up();
         }
         Self {
@@ -68,11 +68,9 @@ pub(super) enum Engine {
     },
 }
 
-// The CPU splits public deals across its workers. A river has no
-// remaining deal, so the river crossover is independent of CPU count.
-// Entries include every action and public runout, including raises.
-// Use the second smallest range to avoid counting one wide seat as
-// four, but allow a tight seat alongside three broad ranges.
+/// Whether the card finishes a solve before the processor, with the upload,
+/// a copy back after each round and the accuracy checks on the clock. Timings:
+/// docs/four-way-gpu.md. `entries` counts every action, hand and runout.
 fn worth_upload(
     street: u8,
     mut hands: [usize; 4],
@@ -81,42 +79,34 @@ fn worth_upload(
     rounds: u32,
     workers: usize,
 ) -> bool {
+    // The second smallest range, so that one wide seat does not count as
+    // four, and one tight seat does not hide three broad ranges.
     hands.sort_unstable();
     let width = hands[1];
-    let short = rounds <= 2;
     if street == 2 {
-        // A raise tree can amortize the upload with fewer hands, but
-        // even many actions do not feed a warp on a very narrow river.
-        // Tournament comparisons do more work per deal. The calibration
-        // cases and end-to-end times are in docs/four-way-gpu.md.
-        let (min_hands, floor) = match (prizes, short) {
-            (true, false) => (16, 1_024),
-            (true, true) => (24, 1_536),
-            (false, false) => (24, 3_072),
-            (false, true) => (32, 4_096),
-        };
-        return width >= min_hands && entries >= floor;
+        // The processor shares a river's bets among its cores, and a round
+        // for chips takes it a few milliseconds. Prizes cost more per deal.
+        return prizes && width >= 40 && entries >= 2_560;
     }
     // Even an all-in turn with six hands per seat has 18,816 entries
     // across its river cards. It already amortizes both transfers.
     let workers = workers.clamp(4, 48) as u64;
-    let floor = if short { 384 } else { 256 };
+    let floor = if rounds <= 2 { 384 } else { 256 };
     width >= 4 && entries >= workers * floor
 }
 
 fn prefer_cpu(solver: &Mw4Solver, rounds: u32) -> Option<&'static str> {
     let spot = solver.spot();
     let tree = spot.tree();
-    let workers = std::thread::available_parallelism().map_or(1, usize::from);
     if !worth_upload(
         tree.nodes[0].street,
         spot.hands().each_ref().map(Vec::len),
         tree.entries,
         spot.config().tree.icm.is_some(),
         rounds,
-        workers,
+        rayon::current_num_threads(),
     ) {
-        return Some("Using the CPU for this small tree.");
+        return Some("Using the CPU, which is faster for this spot.");
     }
     #[cfg(feature = "gpu")]
     {
@@ -270,36 +260,28 @@ mod tests {
     };
 
     #[test]
-    fn auto_accounts_for_raise_sizes_runouts_and_worker_count() {
-        for workers in [4, 32, 64] {
+    fn auto_takes_the_card_where_it_is_faster() {
+        for workers in [4, 16, 64] {
             for (street, width, entries, prizes) in [
-                (2, 100, 34_000, false),
-                (2, 100, 10_800, true),
-                (1, 250, 8_464_000, false),
-                (1, 50, 310_400, true),
-                (1, 150, 470_400, true),
+                (2, 50, 3_200, true),
+                (2, 100, 6_400, true),
                 (1, 6, 18_816, false),
                 (1, 6, 18_816, true),
+                (1, 150, 5_078_400, false),
+                (1, 250, 8_464_000, false),
+                (1, 50, 310_400, true),
                 (0, 20, 3_074_560, false),
             ] {
                 assert!(worth_upload(
                     street, [width; 4], entries, prizes, 10, workers
                 ));
             }
-            assert!(!worth_upload(2, [6; 4], 384, false, 10, workers));
-            assert!(!worth_upload(2, [24; 4], 1_536, false, 10, workers));
-            assert!(!worth_upload(2, [4, 6, 8, 600], 34_000, false, 10, workers));
-            assert!(!worth_upload(2, [32; 4], 2_048, false, 10, workers));
-            assert!(!worth_upload(2, [16; 4], 5_440, false, 1, workers));
-            assert!(worth_upload(2, [24; 4], 8_160, false, 10, workers));
-            assert!(!worth_upload(2, [24; 4], 8_160, false, 1, workers));
-            assert!(!worth_upload(2, [48; 4], 3_072, false, 1, workers));
-            assert!(worth_upload(2, [64; 4], 4_096, false, 1, workers));
-            assert!(worth_upload(2, [64; 4], 4_096, false, 10, workers));
-            assert!(!worth_upload(2, [12; 4], 768, true, 10, workers));
-            assert!(worth_upload(2, [16; 4], 1_024, true, 10, workers));
-            assert!(!worth_upload(2, [16; 4], 1_024, true, 1, workers));
-            assert!(worth_upload(2, [24; 4], 1_536, true, 1, workers));
+            // Rivers for chips, narrow to wide, and a narrow one for prizes.
+            assert!(!worth_upload(2, [24; 4], 8_160, false, 10, workers));
+            assert!(!worth_upload(2, [100; 4], 34_000, false, 10, workers));
+            assert!(!worth_upload(2, [250; 4], 85_000, false, 10, workers));
+            assert!(!worth_upload(2, [16; 4], 1_024, true, 10, workers));
+            assert!(!worth_upload(2, [4, 6, 8, 600], 34_000, true, 10, workers));
         }
         assert!(worth_upload(1, [8; 4], 6_000, false, 10, 4));
         assert!(!worth_upload(1, [8; 4], 6_000, false, 10, 32));

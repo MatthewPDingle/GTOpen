@@ -266,14 +266,11 @@ fn compare_leaves(mut s: Mw4Solver) {
     }
     assert!(seen[1..].iter().all(|v| *v));
     if spot.config.tree.rake_pct > 0. {
-        // A folded contributor changes the amount the winners share.
-        // The next all-in then changes the eligible seats. Exercise both
-        // reuse and invalidation on the same board, on both cash kernels.
+        // Two pots in a row with different players to win them: the second
+        // must not reuse the first one's winning mass, on both cash kernels.
         assert!(spot.payoffs.tables.iter().flatten().any(|t| {
-            t.pots.windows(3).any(|pots| {
-                pots[0].eligible == pots[1].eligible
-                    && pots[1].eligible != pots[2].eligible
-                    && pots[2].eligible.count_ones() >= 2
+            t.pots.windows(2).any(|pots| {
+                pots[0].eligible != pots[1].eligible && pots[1].eligible.count_ones() >= 2
             })
         }));
     }

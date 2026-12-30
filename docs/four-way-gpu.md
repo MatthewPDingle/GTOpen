@@ -14,7 +14,7 @@ hand edits).
   every kernel runs in single-precision `float` (0 `.f64` instructions across
   `compute_50`–`compute_120`, 0 `ptxas` register spills on `sm_75/89/120`).
   Consumer RTX GPUs execute FP32 at 64× their FP64 rate, which keeps wide
-  turns ahead of 32-thread AVX2 CPU solves.
+  turns ahead of the CPU.
 - **Exact blocker exclusion and tie handling:** `mw4_ranked` excludes blocked
   opponents with an analytical inclusion-exclusion pass and falls back to an
   exact free-hand recount when cancellation approaches `float` precision or
@@ -24,19 +24,41 @@ hand edits).
   `engine: "gpu"` requests against the GPU memory cap before standing down
   background work. Between rounds, `sync_to_cpu` keeps the session's
   `Mw4Solver` ready for Browse, locks, and saves without blocking readers.
-- **Auto engine (`worth_upload` in `engine.rs`):** chooses GPU only when the
-  tree amortizes upload and sync, calibrated end-to-end against 32-thread
-  AVX2 CPU (`#608`):
-  - River cash: `second_smallest_range >= 24` and `entries >= 3,072` (short
-    runs `<= 2` rounds: `>= 32` and `>= 4,096`).
-  - River prizes (ICM/PKO): `>= 16` and `>= 1,024` (short runs: `>= 24` and
-    `>= 1,536`).
-  - Turn / flop: `>= 4` and `entries >= workers.clamp(4, 48) * 256` (short
-    runs: `* 384`).
-  - While the CUDA module warms up on startup, small/medium trees fall back
-    immediately to CPU; large multi-street trees (`street < 2`,
-    `entries >= 200,000`) wait for the module rather than running minutes on
-    CPU.
+- **Auto engine (`worth_upload` in `engine.rs`):** chooses the card where it
+  finishes first with the upload, the copies back and the checks counted.
+  - Rivers for chips stay on the CPU. It shares their bets among its cores
+    and needs a few milliseconds a round, whatever the ranges.
+  - Rivers for prizes (ICM/PKO) go to the card from 40 hands in the second
+    smallest range and 2,560 entries on.
+  - Turns and flops go to the card from 4 hands and
+    `threads.clamp(4, 48) * 256` entries on (`* 384` for one or two rounds).
+  - The card program is loaded when a four-player spot is set up. Until it is
+    ready a small tree starts on the CPU. A large one (`street < 2`,
+    `entries >= 200,000`) waits rather than run for minutes on the CPU.
+
+## RTX 5090 against a 16-core CPU
+
+Windows, RTX 5090, Ryzen 9 5950X, GTOpen 1.130.6's CPU code, 31 December 2026.
+Everything is on the clock: solver, upload, a copy back after each round and a
+check every 10. Cash is F32/DCFR, prizes are Compressed/PCFR+. Both sides reach
+the same accuracy. GTOpen uses one thread per core, so the first column is what
+a player gets here. Middle of 2 to 5 runs in turn.
+
+| Spot (hands a seat, rounds) | Card ms | 16 threads | 32 threads |
+|---|---:|---:|---:|
+| River cash, 24 to 250 (20) | 31 to 215 | 0.3 to 0.7x | 0.3 to 0.8x |
+| River prizes, 16 (20) | 24 | 0.6x | 0.9x |
+| River prizes, 50 / 100 (20) | 33 / 57 | 1.3x / 1.9x | 1.5x / 1.9x |
+| Turn cash, 20 / 50 / 100 (20) | 72 / 200 / 522 | 3.1x / 3.3x / 2.9x | 2.2x / 2.4x / 2.1x |
+| Turn cash, 150 / 250 (20) | 745 / 2217 | 3.5x / 2.2x | 2.7x / 1.7x |
+| Turn cash, 156/467/249/197, one bet (10) | 949 | 2.3x | 1.7x |
+| Turn cash, the same ranges, all-in only (20) | 576 | 1.7x | 1.3x |
+| Turn prizes, 50 (20) | 359 | 6.9x | 5.0x |
+| Turn prizes, 156/467/249/197, all-in only (10) | 6145 | 2.9x | 2.0x |
+| Flop cash, 20 (10) | 220 | 4.9x | 3.6x |
+
+The table below is older. GTOpen 1.130.3 and 1.130.6 made the CPU faster since,
+most of all on rivers.
 
 ## Benchmarks (32-thread AVX2 CPU vs FP32 GPU)
 
@@ -62,10 +84,6 @@ RTX 5060 (NVRTC 12.9). Arithmetic mean `[min..max]` and sample `σ` in ms:
 | Turn ICM, 50h 1-raise (10r) | 1,692,800 | 1728.5 `[1677.2..1753.3]` σ 31.2 | 900.9 `[894.3..908.9]` σ 5.4 | 1.92× | 5/5 | 6.39e-7 |
 | Turn PKO, 50h (10r) | 310,400 | 1665.6 `[1622.2..1696.7]` σ 28.0 | 404.4 `[401.0..409.6]` σ 3.3 | 4.12× | 5/5 | 1.51e-5 |
 | Flop cash, 20h (20r) | 3,074,560 | 10897.1 `[10074.0..11431.9]` σ 508.6 | 1408.7 `[1385.2..1430.7]` σ 21.2 | 7.74× | 5/5 | 1.40e-5 |
-
-The two `< 1×` river rows (`24h` cash and `12h` ICM) sit strictly below the
-`worth_upload` floor, so `Auto` keeps them on CPU while sending every winning
-row above the floor to GPU.
 
 ## Verification
 

@@ -4,8 +4,8 @@ const smaller = 'Try a turn or river, shorter stacks or fewer bet and raise size
 const mb = n => n >= 1000 ? `${(n / 1000).toFixed(2)} GB`
   : n > 0 && n < 0.01 ? `${+(n * 1000).toFixed(1)} kB` : `${+n.toFixed(2)} MB`;
 
-// Use master's current level here. Matthew will set the release level at merge.
-export const FOUR_ENGINE_SERVER_LEVEL = 84;
+/** The first server that solves four players on a card (SERVER_LEVEL in version.rs). */
+export const FOUR_ENGINE_SERVER_LEVEL = 85;
 
 /** Older servers and machines without a supported card solve on the CPU quietly. */
 export function enableFourEngine(select, level, available = true) {

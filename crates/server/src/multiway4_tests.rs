@@ -1254,18 +1254,19 @@ async fn gpu_refusal_preserves_trained_spot_and_auto_falls_back() {
 
 #[cfg(feature = "gpu")]
 #[tokio::test]
-async fn auto_uses_a_warm_card_for_a_wide_river() {
+async fn auto_uses_a_warm_card_for_a_turn() {
     let _guard = multiway_api::MW_TEST_LOCK.lock().await;
     close().await;
     let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
-    // The page asks for status on startup. A source build can compile
-    // while the player is still in Setup, before any explicit GPU run.
+    // The card program gets ready as soon as a four-player spot is set
+    // up, before any explicit GPU run.
     let start = Instant::now();
     let empty = read(&r, "/api/mw4/status").await;
     assert_eq!(empty["gpu_available"], true);
     let status = start.elapsed();
     let mut spot = river();
-    spot["ranges"] = json!(["22+,AK,AQ", "22+,AK,AQ", "22+,AK,AQ", "22+,AK,AQ"]);
+    spot["board"] = json!("Ks9d4c2h");
+    spot["ranges"] = json!(["TT+,AK", "TT+,AK", "TT+,AK", "TT+,AK"]);
     let setup = Instant::now();
     let built = send(&r, "/api/mw4/spot", spot).await;
     assert_eq!(built["gpu_fits"], true);
@@ -1356,7 +1357,10 @@ async fn gpu_auto_explicit_and_cpu_resume_match_browse_and_exploit_after_lock_ed
         assert_eq!(st["tree"]["gpu"], st["gpu"]);
         assert_eq!(st["tree"]["gpu_mb"], st["gpu_mb"]);
         if engine == "auto" {
-            assert!(st["gpu_note"].as_str().unwrap().contains("small tree"));
+            assert!(st["gpu_note"]
+                .as_str()
+                .unwrap()
+                .contains("faster for this spot"));
         } else {
             assert_eq!(st["gpu_note"], "");
         }

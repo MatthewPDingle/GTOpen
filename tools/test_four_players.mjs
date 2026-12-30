@@ -23,13 +23,13 @@ assert.equal(fourDeadCards('AsAs'), 'AsAs', 'the server checks duplicate cards')
 assert.equal(fourDeadCards('As, X'), 'AsX', 'invalid cards must not disappear');
 
 // Until the version request succeeds there must be no enabled GPU control.
-enableFourEngine(null, 84, true); // still running in a tab with the old Setup markup
+enableFourEngine(null, 85, true); // still running in a tab with the old Setup markup
 {
   const running = { solves: 1, state: 'running', gpu_available: false, gpu_note: 'old build hint' };
   assert.equal(fourComputeText({ ...running, solves: 0 }), '');
   assert.equal(fourComputeText(running), 'computing on CPU');
   assert.equal(fourComputeText({ ...running, state: 'done' }), 'solved on CPU');
-  const small = { ...running, gpu_available: true, gpu_note: 'Using the CPU for this small tree.' };
+  const small = { ...running, gpu_available: true, gpu_note: 'Using the CPU, which is faster for this spot.' };
   assert.equal(fourComputeText(small), small.gpu_note);
   assert.equal(fourComputeText({ ...small, state: 'stopped' }), 'stopped on CPU');
   assert.match(fourComputeText({ ...small, gpu: true }), /computing on GPU/);
@@ -114,8 +114,8 @@ try {
   const label = { classList: { toggle(name, on) { this[name] = on; } } };
   const select = { closest: () => label, value: 'gpu' };
   for (const [level, available, wantOn] of [
-    [undefined, true, false], [48, true, false], [82, true, false], [83, true, false],
-    [84, false, false], [84, true, true], [85, true, true],
+    [undefined, true, false], [48, true, false], [83, true, false], [84, true, false],
+    [85, false, false], [85, true, true], [86, true, true],
   ]) {
     enableFourEngine(select, level, available);
     assert.equal(select.disabled, !wantOn);
