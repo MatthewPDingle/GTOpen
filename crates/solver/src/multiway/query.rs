@@ -2,11 +2,12 @@
 //! summarize the node for the Browse page in the same shape the heads-up
 //! solver answers with (`crate::query::NodeView`), for three players.
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use super::{
-    eval::{compatible_mass, showdown_equity},
-    solver::{Dealt, MwSolver},
+    eval::{compatible_mass, folded_cfv, showdown_equity, terminal_cfv},
+    solver::{opponents_dead, possible_cards, Dealt, MwSolver},
     tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
 };
 use crate::{
@@ -44,8 +45,9 @@ pub struct MwNodeView {
 }
 
 /// Arena entries above which root-street EVs are skipped while browsing (one
-/// pass over this many takes several seconds). One pass gives one player's
-/// EVs, so all three players get theirs up to a third of this.
+/// pass over this many takes several seconds). The budget for all three players
+/// keeps the historical threshold (`EV_MAX_ENTRIES / 3`) even though one pass
+/// now evaluates all requested players together.
 const EV_MAX_ENTRIES: u64 = 1_200_000_000;
 
 /// Index 0..169 of a combo's hand class: pairs on the diagonal, suited above
@@ -291,8 +293,8 @@ pub(super) fn perm_index(spot: &super::game::MwSpot, perm: &[u8; 4]) -> Result<u
 }
 
 /// Which EVs a node view may work out: (the player to act, the others).
-/// Below the root street a pass is cheap; on it, one pass per player is a
-/// third of an iteration's work each.
+/// Below the root street a pass is cheap; on it, all requested players are
+/// evaluated together in one pass while keeping the existing size thresholds.
 pub(crate) fn ev_budget(s: &MwSolver, node: &MwNode) -> (bool, bool) {
     let tree = &s.spot.tree;
     let first_street = node.street == tree.root_street
@@ -345,6 +347,137 @@ pub(super) fn display_ev<'a>(
             None => (cfv as f64 / m - loss) as f32,
         })
     }
+}
+
+/// A row of values: whose hands they are, and whether that player plays the
+/// best reply from there on. If not they play as solved, like the others.
+pub(super) type Asked = (usize, bool);
+
+/// `MwSolver::node_values` for each of `asked`, the same to the last digit, in
+/// one walk: the way to where a hand ends is the same for every row, and what a
+/// player gets there for both of theirs. (Rows of one player come together.)
+pub(super) fn values_below(
+    s: &MwSolver,
+    idx: u32,
+    reach: [&[f32]; NP],
+    dealt: Dealt,
+    asked: &[Asked],
+) -> Vec<Vec<f32>> {
+    let (spot, node) = (&*s.spot, s.node(idx));
+    let over = !matches!(node.kind, KIND_ACTION | KIND_CHANCE);
+    let mut out: Vec<Vec<f32>> = Vec::with_capacity(asked.len());
+    // the rows that go on from here
+    let mut on: Vec<usize> = Vec::new();
+    for (k, &(p, _)) in asked.iter().enumerate() {
+        let mut row = Vec::new();
+        if opponents_dead(p, &reach) {
+            row.resize(spot.hands[p].len(), 0.0);
+        } else if !over && !s.is_out(node, p) {
+            on.push(k);
+        } else if k > 0 && asked[k - 1].0 == p {
+            row.clone_from(&out[k - 1]);
+        } else {
+            row.resize(spot.hands[p].len(), 0.0);
+            if s.is_out(node, p) {
+                folded_cfv::<f64>(spot, node, p, reach, &mut row);
+            } else {
+                terminal_cfv::<f64>(spot, node, dealt.as_slice(), p, reach, &mut row, None);
+            }
+        }
+        out.push(row);
+    }
+    if on.is_empty() {
+        return out;
+    }
+    let below: Vec<Asked> = on.iter().map(|&k| asked[k]).collect();
+    let got = if node.kind == KIND_ACTION {
+        let sigma = s.average_strategy(idx);
+        at_decision(s, idx, &sigma, reach, dealt, &below, |_| ())
+    } else {
+        at_chance(s, idx, reach, dealt, &below)
+    };
+    for (k, got) in on.into_iter().zip(got) {
+        out[k] = got;
+    }
+    out
+}
+
+/// `values_below` at the decision `idx`, where `sigma` is played. `keep` gets
+/// the values after each action.
+fn at_decision(
+    s: &MwSolver,
+    idx: u32,
+    sigma: &[f32],
+    reach: [&[f32]; NP],
+    dealt: Dealt,
+    asked: &[Asked],
+    mut keep: impl FnMut(Vec<Vec<f32>>),
+) -> Vec<Vec<f32>> {
+    let node = s.node(idx);
+    let q = node.player as usize;
+    // (a locked player has nothing to pick)
+    let free = !s.locks.contains_key(&idx);
+    let none = |&(p, _): &Asked| vec![0f32; s.spot.hands[p].len()];
+    let mut out: Vec<Vec<f32>> = asked.iter().map(none).collect();
+    let mut taken = vec![0f32; reach[q].len()];
+    for (a, play) in sigma.chunks_exact(taken.len()).enumerate() {
+        let hands = taken.iter_mut().zip(reach[q]).zip(play);
+        hands.for_each(|((x, r), s)| *x = r * s);
+        let mut reach = reach;
+        reach[q] = &taken;
+        let got = values_below(s, s.spot.tree.child(node, a), reach, dealt, asked);
+        for ((out, got), &(p, best)) in out.iter_mut().zip(&got).zip(asked) {
+            let sums = out.iter_mut().zip(got);
+            if p != q {
+                sums.for_each(|(x, v)| *x += v);
+            } else if !(best && free) {
+                sums.zip(play).for_each(|((x, v), s)| *x += s * v);
+            } else if a == 0 {
+                sums.for_each(|(x, v)| *x = *v);
+            } else {
+                sums.for_each(|(x, v)| *x = x.max(*v));
+            }
+        }
+        keep(got);
+    }
+    out
+}
+
+/// `values_below` at the chance node `idx`: the first of the cards that differ
+/// only by their suits is walked for all of them.
+fn at_chance(
+    s: &MwSolver,
+    idx: u32,
+    reach: [&[f32]; NP],
+    dealt: Dealt,
+    asked: &[Asked],
+) -> Vec<Vec<f32>> {
+    let (spot, node) = (&*s.spot, s.node(idx));
+    let cards = s.next_cards(node, dealt);
+    let walked = cards.iter().filter(|next| next.card == next.stands);
+    let walked: Vec<u8> = walked.map(|next| next.card).collect();
+    let run = |&c: &u8| {
+        let reach: [Vec<f32>; NP] = std::array::from_fn(|p| {
+            let hands = spot.hands[p].iter().zip(reach[p]);
+            let left = hands.map(|(h, &x)| if h.mask & card_mask(c) != 0 { 0.0 } else { x });
+            left.collect()
+        });
+        let reach = reach.each_ref().map(|r| &r[..]);
+        let child = spot.tree.children[node.children_start as usize + c as usize];
+        values_below(s, child, reach, dealt.push(c), asked)
+    };
+    let got: Vec<Vec<Vec<f32>>> = walked.par_iter().map(run).collect();
+    let inv = 1.0 / possible_cards(node);
+    let row = |(k, &(p, _)): (usize, &Asked)| {
+        let mut out = vec![0f32; spot.hands[p].len()];
+        for next in &cards {
+            let of = walked.iter().position(|&c| c == next.stands).unwrap();
+            s.add_card(p, next, &got[of][k], &mut out);
+        }
+        out.iter_mut().for_each(|x| *x *= inv);
+        out
+    };
+    asked.iter().enumerate().map(row).collect()
 }
 
 /// Summarize the node reached by `path` for the Browse page: every
@@ -415,6 +548,26 @@ pub(crate) fn view(s: &MwSolver, path: &[PathStep], values: Values) -> Result<Mw
     });
 
     let dealt_mask = dealt.as_slice().iter().fold(0u64, |m, &c| m | (1u64 << c));
+    let asked = |p: usize| match values {
+        Values::Nothing => false,
+        Values::Budget | Values::All => true,
+        Values::Only(q) => q == p,
+    };
+    let over = matches!(node.kind, KIND_TERM_FOLD | KIND_TERM_SHOWDOWN);
+    let has_ev = |p: usize| {
+        let of_actor = actor == Some(p) && ev_actor;
+        let of_other = actor != Some(p) && node.live & (1 << p) != 0 && (ev_others || over);
+        asked(p) && (of_actor || of_other)
+    };
+    let rows: Vec<Asked> = (0..NP).filter(|&p| has_ev(p)).map(|p| (p, false)).collect();
+    let sg = actor.map(|_| s.average_strategy(idx));
+    // what each action of the player to act brings, and what the node does
+    let mut each: Vec<Vec<Vec<f32>>> = Vec::new();
+    let at = match &sg {
+        _ if rows.is_empty() => Vec::new(),
+        Some(sg) => at_decision(s, idx, sg, rr, dealt, &rows, |got| each.push(got)),
+        None => values_below(s, idx, rr, dealt, &rows),
+    };
     let mut skipped_actor = false;
     let mut skipped_others = false;
     let players: [PlayerView; NP] = std::array::from_fn(|p| {
@@ -428,27 +581,20 @@ pub(crate) fn view(s: &MwSolver, path: &[PathStep], values: Values) -> Result<Mw
                 *m = 0.0;
             }
         }
-        let asked = match values {
-            Values::Nothing => false,
-            Values::Budget | Values::All => true,
-            Values::Only(q) => q == p,
-        };
-        let eq = if asked {
+        let eq = if asked(p) {
             showdown_equity(spot, node.live, dealt.as_slice(), p, rr, &mass)
         } else {
             vec![f32::NAN; nh]
         };
         let mut ev: Vec<Option<f32>> = vec![None; nh];
         let mut evs: Option<Vec<Vec<Option<f32>>>> = None;
-        let mut sigma: Option<Vec<f32>> = None;
-        if actor == Some(p) {
-            let sg = s.average_strategy(idx);
-            if asked && ev_actor {
+        let sigma = sg.as_ref().filter(|_| actor == Some(p));
+        let row = rows.iter().position(|row| row.0 == p);
+        if let Some(sg) = sigma {
+            if let Some(row) = row {
                 let mut per = vec![vec![None; na]; nh];
                 let mut total = vec![0f64; nh];
-                let values: Vec<_> = (0..na)
-                    .map(|a| s.node_values(spot.tree.child(node, a), p, rr, dealt, false))
-                    .collect();
+                let values: Vec<_> = each.iter().map(|rows| rows[row].clone()).collect();
                 let ev_of = display_ev(s, node, ev_live, p, &mass, &values);
                 for (a, cfv) in values.iter().enumerate() {
                     for i in 0..nh {
@@ -465,14 +611,11 @@ pub(crate) fn view(s: &MwSolver, path: &[PathStep], values: Values) -> Result<Mw
             } else {
                 skipped_actor = true;
             }
-            sigma = Some(sg);
         } else if live {
-            let over = matches!(node.kind, KIND_TERM_FOLD | KIND_TERM_SHOWDOWN);
-            if asked && (ev_others || over) {
-                let cfv = s.node_values(idx, p, rr, dealt, false);
+            if let Some(row) = row {
                 let ev_of = display_ev(s, node, ev_live, p, &mass, &[]);
                 for i in 0..nh {
-                    ev[i] = ev_of(cfv[i], i);
+                    ev[i] = ev_of(at[row][i], i);
                 }
             } else {
                 skipped_others = true;
@@ -574,23 +717,26 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
     };
     let lock = s.locks.get(&idx);
 
+    // the best reply and the solved play
+    let rows = [(p, true), (p, false)];
     let mut acfv: Vec<Vec<f32>> = Vec::new();
-    let br_cfv: Vec<f32> = if is_actor {
-        for a in 0..na {
-            acfv.push(s.node_values(spot.tree.child(node, a), p, rr, dealt, true));
-        }
-        (0..nh)
+    let [br_cfv, cur_cfv] = if is_actor {
+        let sigma = s.average_strategy(idx);
+        let keep = |mut got: Vec<Vec<f32>>| acfv.push(got.swap_remove(0));
+        let at = at_decision(s, idx, &sigma, rr, dealt, &rows, keep);
+        let [_, cur] = at.try_into().unwrap();
+        let br = (0..nh)
             .map(|i| match lock {
                 Some(l) => (0..na).map(|a| l[a * nh + i] * acfv[a][i]).sum(),
                 None => (0..na)
                     .map(|a| acfv[a][i])
                     .fold(f32::NEG_INFINITY, f32::max),
             })
-            .collect()
+            .collect();
+        [br, cur]
     } else {
-        s.node_values(idx, p, rr, dealt, true)
+        values_below(s, idx, rr, dealt, &rows).try_into().unwrap()
     };
-    let cur_cfv = s.node_values(idx, p, rr, dealt, false);
     let ev_of = display_ev(s, node, ev_live, p, &mass, &acfv);
 
     let hands: Vec<ExploitHandView> = (0..nh)
