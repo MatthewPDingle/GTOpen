@@ -1,24 +1,24 @@
 # GTOpen on an AMD card
 
 GTOpen solves on AMD graphics cards: spots after the flop with two or three
-players, those of reports and My Hands among them, and Preflop Lab games. The
-card's driver is all it needs.
+players, those of reports and My Hands among them, and Preflop Lab games. On Windows
+the card's driver is all it needs, on [Linux](#on-linux) AMD's ROCm.
 
 For now that takes a GTOpen you [build yourself](../README.md#build-it-yourself),
 which is one command once Rust and Git are there: the launcher finds the card and
 builds for it. The app from the download page does not solve on AMD cards yet. In
 a computer with an NVIDIA card too, that one solves.
 
-**Four cards have been tried so far**, all by their owners in December 2026: a
+**Five cards have been tried so far**, all by their owners in December 2026: a
 Radeon RX 9070 XT in the fork [gag0712/GTOpen](https://github.com/gag0712/GTOpen),
-where this was written, and a Radeon RX 6800 XT, an RX 6800 and an RX 5700 XT that
-passed [the check](#the-check)
-([issue 483](https://github.com/MatthewPDingle/GTOpen/issues/483)). The RX 5700 XT
-has 8 GB and ran on Windows 10, the others 16 GB and Windows 11. What they run
+where this was written, and a Radeon RX 9070, an RX 6800 XT, an RX 6800 and an
+RX 5700 XT that passed [the check](#the-check)
+([issue 483](https://github.com/MatthewPDingle/GTOpen/issues/483)). The RX 9070 ran
+on Linux, the RX 5700 XT on Windows 10 and the others on Windows 11. The
+RX 5700 XT has 8 GB, the others 16. What they run
 also compiles for every other Radeon from the RX 5000 series on. So the other cards
 may work too, and GTOpen finds out by itself (see
-[below](#how-gtopen-knows-the-card-is-right)). On Linux with AMD's ROCm it is
-untried.
+[below](#how-gtopen-knows-the-card-is-right)).
 
 ## How fast it is
 
@@ -34,9 +34,23 @@ The RX 9070 XT, in a PC with a Ryzen 7 9800X3D:
 The RX 6800 XT, beside the same processor, takes 70 ms a round for the first of
 these (3.8 times as fast as the processor) and 13 ms for the second (3.2 times).
 The RX 5700 XT does 50 rounds of the first in 5.7 seconds, a Ryzen 5 3600 in 32.
+The RX 9070 on Linux does them in 2.6 seconds, a Ryzen 5 9600X in 17.
 
 A three-player flop too big for the card is solved in parts, in numbers that take
 less room.
+
+## On Linux
+
+GTOpen needs AMD's ROCm there. `./start.sh` finds it where AMD or your Linux
+installs it. If yours is somewhere else, for example unpacked from an archive, name
+its folder, the one that has `lib` in it:
+
+```sh
+HIP_PATH=/folder/of/rocm ./start.sh
+```
+
+`ROCM_PATH` or `LD_LIBRARY_PATH` does as well. If you see "building CPU-only", it was
+not found. It was tried with ROCm 7.2.
 
 ## What solves on the card
 
@@ -101,7 +115,8 @@ The reason stands under SOLVE (see above). The likely ones:
 - **No word of a card.** You have the app from the download page (see above), or
   the launcher built GTOpen without the AMD part because it did not find the
   driver (`amdhip64_7.dll`, or `amdhip64_6.dll` in the ones for older cards).
-  Install the newest one and start the launcher again.
+  Install the newest one and start the launcher again. On Linux it did not find
+  ROCm: see [above](#on-linux).
 
 A report says above its table how many boards the processor solved, and why. My
 Hands leaves such hands out if you tick **GPU only**, and says why there too.
@@ -116,6 +131,12 @@ PowerShell:
 
 ```powershell
 cmd /c "cargo run --release -p solver --features rocm --bin solve-cli -- hip-check 2>&1" | Tee-Object hip-check.log
+```
+
+On Linux:
+
+```sh
+cargo run --release -p solver --features rocm --bin solve-cli -- hip-check 2>&1 | tee hip-check.log
 ```
 
 It shows the libraries and the card, compiles the programs, runs small tests on
