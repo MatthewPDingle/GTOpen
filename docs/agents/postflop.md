@@ -245,12 +245,23 @@ until a build or load succeeds.
   first round that is left leaves the spot as built. Browse lets go of the
   game when the page hangs up (`fourNode` in `web/js/api.js` does so when the
   user goes on to another decision) or another spot replaces it.
+- Nearly all of a round goes into folds and showdowns (`eval.rs`, `pairs.rs` and
+  `ordered.rs` in `multiway4/`). Their sums are written once, for the trait
+  `Four`: `Avx2` where the processor has it (looked up while the program runs,
+  so the installed app has it too), `Plain` elsewhere and on Macs. Both add the
+  same numbers in the same order, so the answers agree to the last bit. Between
+  a function built for AVX2 and the sums everything has to be
+  `#[inline(always)]`. What the compiler leaves apart makes the installed app
+  far slower, and no test fails: after a change there, time a build with
+  `RUSTFLAGS="-C target-cpu=x86-64"` too (`--example multiway4_bench`).
 - The page speaks of memory only ("Needs about 43 MB of memory", "Too big for
   this computer"), not of arenas or precision. The choice of algorithm is
   under Advanced.
 
 Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests::`,
-`cargo test -p solver --lib --release --locked -- multiway4::` and
+`cargo test -p solver --lib --release --locked -- multiway4::`,
+`cargo test -p solver --release --locked --test mw4_eval_oracle` (every deal
+counted by hand) and
 `node tools/test_four_players.mjs`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
