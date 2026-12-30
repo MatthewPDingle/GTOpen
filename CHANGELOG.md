@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.3 - 2026-12-30
+
+- A spot you edit and build again is ready to solve a little sooner: on a big flop, picking up from the earlier answer takes about half as long as before (around 0.15 seconds less). Big flops on a graphics card save about as much. The answers are the same to the last digit.
+- "Exact 3-way equity" in the Preflop Lab: the table that GTOpen makes once, for the first game built with it, takes about half as long to make.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 598).
+
 ## 1.126.2 - 2026-12-30
 
 - Two-player solves give the right numbers with player models on. Browse could be off by up to a tenth of the pot, and by more or less depending on how closely the spot had been solved, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it. That takes twice what Setup shows before the solve, and no more time: on the processor solves are even a little faster for it.
