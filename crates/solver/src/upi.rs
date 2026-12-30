@@ -43,7 +43,8 @@ use crate::{
     store::Storage,
     sysmem,
     tree::{
-        parse_sizes, Action, BetSize, StreetSizing, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL,
+        parse_sizes, validate_line, Action, BetSize, StreetSizing, TreeConfig, TreeLines,
+        KIND_ACTION, KIND_CHANCE, MAX_LINES, MAX_LINE_STEPS, SENTINEL,
     },
 };
 
@@ -102,6 +103,9 @@ const COMMANDS: &[(&str, &str, bool, Handler)] = &[
     ("set_eff_stack", "<chips>", false, UpiSession::set_eff_stack),
     ("set_range", "<OOP|IP> <range or 1326 weights>", false, UpiSession::set_range),
     ("set_bet_sizes", "<OOP|IP> <flop|turn|river> <bet|raise|donk> <sizes or none>", false, UpiSession::set_bet_sizes),
+    ("add_line", "<chips> [<chips> ...]", false, |s, args| s.line(args, false)),
+    ("remove_line", "<chips> [<chips> ...]", false, |s, args| s.line(args, true)),
+    ("clear_lines", "", false, |s, _| { s.settings.clear_lines(); Ok(vec![]) }),
     ("set_max_raises", "<n>", false, UpiSession::set_max_raises),
     ("set_allin_threshold", "<percent or fraction>", false, UpiSession::set_allin_threshold),
     ("set_rake", "<percent or fraction> <cap>", false, UpiSession::set_rake),
@@ -200,6 +204,7 @@ struct Settings {
     stacks: Option<Stacks>,
     ranges: [Option<String>; multiway::NP],
     sizing: [[StreetSizing; 3]; multiway::NP],
+    lines: TreeLines,
     max_raises: Option<u8>,
     allin_threshold: f64,
     rake_pct: f64,
@@ -224,6 +229,7 @@ impl Settings {
             stacks: None,
             ranges: [None, None, None],
             sizing: std::array::from_fn(|_| std::array::from_fn(|_| StreetSizing::default())),
+            lines: TreeLines::default(),
             max_raises: None,
             allin_threshold: defaults.allin_threshold,
             rake_pct: defaults.rake_pct,
@@ -244,6 +250,10 @@ impl Settings {
             3 => 2,
             _ => TreeConfig::default().max_raises,
         })
+    }
+
+    fn clear_lines(&mut self) {
+        self.lines = TreeLines::default();
     }
 
     fn spot(&self) -> Result<SpotConfig, String> {
@@ -267,7 +277,7 @@ impl Settings {
             return Err(format!("not set yet: {}", missing.join(", ")));
         };
         let effective_stack = stacks.as_two()?;
-        Ok(SpotConfig {
+        let mut spot = SpotConfig {
             board: cards_to_string(board),
             range_oop: oop.clone(),
             range_ip: ip.clone(),
@@ -287,8 +297,12 @@ impl Settings {
                 // the shape of trees from before September 2026, not for new ones
                 carry_aggressor_through_checks: None,
                 single_action_rows: None,
+                add_lines: Vec::new(),
+                remove_lines: Vec::new(),
             },
-        })
+        };
+        spot.tree.set_lines(&self.lines)?;
+        Ok(spot)
     }
 
     fn mw_spot(&self) -> Result<MwSpotConfig, String> {
@@ -352,9 +366,10 @@ impl Settings {
         ];
         self.sizing = [
             config.tree.oop.clone(),
-            std::array::from_fn(|_| StreetSizing::default()),
+            Default::default(),
             config.tree.ip.clone(),
         ];
+        self.lines = config.tree.lines();
         self.max_raises = Some(config.tree.max_raises);
         self.allin_threshold = config.tree.allin_threshold;
         self.rake_pct = config.tree.rake_pct;
@@ -381,6 +396,7 @@ impl Settings {
         });
         self.ranges = std::array::from_fn(|p| Some(one_line(&config.ranges[p])));
         self.sizing = config.tree.sizing.clone();
+        self.clear_lines();
         self.max_raises = Some(config.tree.max_raises);
         self.allin_threshold = config.tree.allin_threshold;
         self.rake_pct = config.tree.rake_pct;
@@ -424,32 +440,47 @@ impl Settings {
                 out.push(format!("set_range {} {range}", PLAYERS_3[slot]));
             }
         }
+        // A line-only tree must also be line-only in a session that had sizes.
+        let custom = !self.lines.add_lines.is_empty() || !self.lines.remove_lines.is_empty();
         for &slot in slots {
             let streets = &self.sizing[slot];
             for (s, sizing) in streets.iter().enumerate() {
-                let donk: &[BetSize] = if self.players == 2 && can_donk(slot, s) {
-                    &sizing.donk
-                } else {
-                    &[]
-                };
                 for (kind, sizes) in [
-                    ("bet", &sizing.bet[..]),
+                    ("bet", &sizing.bet),
                     ("raise", &sizing.raise),
-                    ("donk", donk),
+                    ("donk", &sizing.donk),
                 ] {
-                    if !sizes.is_empty() {
-                        let sizes: Vec<String> = sizes.iter().map(size_text).collect();
-                        out.push(format!(
-                            "set_bet_sizes {} {} {kind} {}",
-                            PLAYERS_3[slot],
-                            STREETS[s],
-                            sizes.join(" ")
-                        ));
+                    if kind == "donk" && (self.players != 2 || !can_donk(slot, s)) {
+                        continue;
                     }
+                    let sizes = if sizes.is_empty() {
+                        if !custom {
+                            continue;
+                        }
+                        "none".to_string()
+                    } else {
+                        sizes.iter().map(size_text).collect::<Vec<_>>().join(" ")
+                    };
+                    out.push(format!(
+                        "set_bet_sizes {} {} {kind} {sizes}",
+                        PLAYERS_3[slot], STREETS[s],
+                    ));
                 }
             }
         }
         out.push(format!("set_max_raises {}", self.effective_max_raises()));
+        if self.players == 2 {
+            out.push("clear_lines".to_string());
+            for (name, lines) in [
+                ("add_line", &self.lines.add_lines),
+                ("remove_line", &self.lines.remove_lines),
+            ] {
+                for line in lines {
+                    let chips: Vec<_> = line.iter().map(f64::to_string).collect();
+                    out.push(format!("{name} {}", chips.join(" ")));
+                }
+            }
+        }
         out.push(format!("set_allin_threshold {}", self.allin_threshold));
         out.push(format!("set_rake {} {}", self.rake_pct, self.rake_cap));
         out.push(match self.accuracy {
@@ -877,6 +908,21 @@ impl Engine {
         either!(self, s => s.spot.tree.config.starting_pot)
     }
 
+    // Two line bets a millionth apart can round to the same six-place id.
+    fn put_text(&self, chips: f64) -> String {
+        if matches!(self, Engine::Hu(s) if s.spot.tree.config.has_lines()) {
+            let text = format!("{:.9}", chips + 0.0);
+            let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+            if trimmed == "-0" {
+                "0".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        } else {
+            round(chips).to_string()
+        }
+    }
+
     fn iteration(&self) -> u32 {
         either!(self, s => s.iteration)
     }
@@ -1000,32 +1046,35 @@ fn try_gpu_hu(
         GpuMode::Auto if !worth_gpu(solver, goal) => return Offload::Fallback,
         GpuMode::Auto | GpuMode::Force => {}
     }
+    // A short timed solve can otherwise spend all its time getting the card
+    // ready, especially when it has to compile the programs for the first time.
+    let start_clock = || deadline.set(goal.time.and_then(|t| Instant::now().checked_add(t)));
     // Check for a usable card before waiting on another process's turn.
     if crate::gpu::vram_info_mb().is_none() {
+        start_clock();
         return Offload::Fallback;
     }
     // `_turn` comes first so `gpu` drops (and frees VRAM) before the turn ends.
-    let waiting = Instant::now();
     let Some(_turn) = crate::gpu_turn::take_until(asked) else {
         return Offload::Done;
     };
     // (an AMD card shows first that it computes what the processor does)
-    let refused = crate::device::refused();
-    // a time limit is for solving: a solve that waited longer than that for
-    // the card would answer without a single round
-    deadline.set((deadline.get()).and_then(|end| end.checked_add(waiting.elapsed())));
-    if let Some(why) = refused {
+    if let Some(why) = crate::device::refused() {
         eprintln!("  solving on the processor, not the graphics card: {why}");
+        start_clock();
         return Offload::Fallback;
     }
-    if stopped() {
+    if asked() {
         return Offload::Done;
     }
     let Some((free_mb, total_mb)) = crate::gpu::vram_info_mb() else {
+        start_clock();
         return Offload::Fallback;
     };
     let budget = gpu_budget_bytes(free_mb, total_mb);
-    let mut gpu = match crate::gpu::GpuSolver::new_auto(solver, budget) {
+    let gpu = crate::gpu::GpuSolver::new_auto(solver, budget);
+    start_clock();
+    let mut gpu = match gpu {
         Ok(gpu) => gpu,
         Err(why) => {
             eprintln!("  solving on the processor, not the graphics card: {why}");
@@ -1325,6 +1374,7 @@ impl UpiSession {
         };
         if self.settings.players != n {
             self.settings.players = n;
+            self.settings.clear_lines();
             // Save-only rules (payouts, side games, 7-2) are shaped for one
             // player count and do not transfer across 2 <-> 3 switches.
             self.settings.icm = None;
@@ -1449,6 +1499,35 @@ impl UpiSession {
             "bet" => sizing.bet = sizes,
             "raise" => sizing.raise = sizes,
             _ => sizing.donk = sizes,
+        }
+        Ok(vec![])
+    }
+
+    fn line(&mut self, args: &str, remove: bool) -> Reply {
+        let settings = &mut self.settings;
+        if settings.players != 2 {
+            return Err(
+                "add_line and remove_line are for two players only. Use set_bet_sizes for three"
+                    .into(),
+            );
+        }
+        if args.is_empty() {
+            return Err(Wrong::Usage);
+        }
+        if settings.lines.add_lines.len() + settings.lines.remove_lines.len() >= MAX_LINES {
+            return Err(format!("a tree takes at most {MAX_LINES} lines").into());
+        }
+        if args.split_whitespace().nth(MAX_LINE_STEPS).is_some() {
+            return Err(format!("a line takes at most {MAX_LINE_STEPS} chip amounts").into());
+        }
+        let line = chips(args)?;
+        let first = settings.board.as_ref().map_or(0, |b| b.len() as u8 - 3);
+        let stack = settings.stacks.map(Stacks::as_two).transpose()?;
+        validate_line(&line, remove, first, stack, settings.effective_max_raises())?;
+        if remove {
+            settings.lines.remove_lines.push(line);
+        } else {
+            settings.lines.add_lines.push(line);
         }
         Ok(vec![])
     }
@@ -2167,7 +2246,10 @@ impl Place {
                                     "check" | "call" => "c".to_string(),
                                     // all the player has put in since the root
                                     _ => {
-                                        format!("b{}", round(put - tree.config.starting_pot / 2.0))
+                                        format!(
+                                            "b{}",
+                                            engine.put_text(put - tree.config.starting_pot / 2.0)
+                                        )
                                     }
                                 },
                                 label: action.label,
@@ -2307,7 +2389,7 @@ impl Place {
         let board: Vec<String> = (engine.board().iter().chain(dealt))
             .map(|&c| card_to_string(c))
             .collect();
-        let mut chips: Vec<String> = put.iter().map(|x| round(*x).to_string()).collect();
+        let mut chips: Vec<String> = put.iter().map(|&x| engine.put_text(x)).collect();
         chips.push(engine.pot().to_string());
         let locked = ["", " locked"][self.is_locked(engine) as usize];
         vec![
@@ -2825,7 +2907,7 @@ fn chips(text: &str) -> Result<Vec<f64>, String> {
     (text.split_whitespace())
         .map(|word| match number(word)? {
             x if x < 0.0 => Err(format!("{word} is below 0")),
-            x => Ok(x),
+            x => Ok(x + 0.0),
         })
         .collect()
 }

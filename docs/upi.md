@@ -98,8 +98,11 @@ its own.
 | `set_eff_stack 200` or `set_eff_stack 40 80 120` | What each player still has behind. Three-player spots accept one equal stack or three individual stacks (`OOP`, `MID`, `IP`) for side pots. |
 | `set_range OOP AA,KK:0.5,AKs` | For `OOP` or `IP` (and `MID` with three players): a range as the app writes it, or 1326 weights from 0 to 1 in the order of `show_hand_order`. |
 | `set_bet_sizes OOP flop bet 33% 75 a` | For `OOP`, `IP` (and `MID` with three players), on the `flop`, `turn` or `river`, sizes to `bet`, `raise` or (two-player OOP turn/river only) `donk`: percent of the pot (the sign may be left out: `0.5` is half a percent), `a` for all-in, `a300` for all-in up to 300% of the pot, `e` for the same share of the pot on every street that is left (`2e`: over two streets, `e150`: at most 150% of the pot), and `2.5x` for a raise to 2.5 times the bet. `none` takes them away. In three-player trees every player leads with `bet`. |
+| `add_line 30 30 75` | Also offer these bets and raises on this path ([lines](#building-a-tree-line-by-line), two players). |
+| `remove_line 0 30 90` | Leave out the last bet or raise of this path and everything behind it (two players). |
+| `clear_lines` | Forget all additions and removals. The sizes set by `set_bet_sizes` stay. |
 | `set_max_raises 3` | Raises on one street (10 for two players and 2 for three if not set). |
-| `set_allin_threshold 85%` | A bet or raise of this part of the player's remaining stack or more becomes all-in; 85% if not set. |
+| `set_allin_threshold 85%` | A size that puts in this much of the stack or more becomes all-in. The default is 85%. A line keeps its own amounts. |
 | `set_rake 5% 3` | Rake in percent of the pot and its cap in chips, 0 for no cap. |
 | `set_storage i16` or `f32` | How the next tree is held: in 16 bits, or in full precision with up to twice the memory. |
 | `build_tree` | Builds the tree and prints `nodes:` and `arena_mb:`. A tree that needs more than four fifths of the free memory, or more than 48 GB, is refused (`SOLVER_MEM_MB` sets another limit). |
@@ -109,6 +112,54 @@ In `set_allin_threshold` and `set_rake` a number without `%` is a percentage if
 it is above 1 and a fraction otherwise: `5%`, `5` and `0.05` are the same. The
 reply says how it was read.
 
+## Building a tree line by line
+
+For two players, start with no bet sizes and give just the lines you want.
+Or set sizes as usual and change the play at a few decisions. To try the
+lines below, start a new session and run the first five commands of
+[the example](#an-example) for the board, pot, stack and ranges.
+
+```text
+add_line 30 30 75 75
+add_line 30 90 200
+add_line 0 0 30
+build_tree
+show_children r:0:b30
+show_children r:0:b30:c:9d
+```
+
+Each number is what the player to act will have put in since the root, leaving
+out the starting pot. OOP acts first on each street. Give the same number as
+the last (0 at the start) to check or call, a larger one to bet or raise.
+Two checks or a call end the street. The line holds on every card.
+
+- In the first line OOP bets 30, IP calls and OOP bets 45 more on the turn,
+  to `b75`. IP calls. In the second line IP can raise the flop to 90 and OOP
+  can go all-in for 200. The third adds a turn bet after the flop checks through.
+- Checking is always possible when nobody has bet, folding and calling when
+  someone has. A line may stop anywhere. Where no more bets are offered the
+  hand checks down. As after an all-in call, the remaining cards then come
+  without the forced checks.
+- Use chips, including fractions. Only the full stack is all-in. A raise must
+  add at least as much as the last bet or raise added, unless it is all-in.
+  `set_max_raises` applies. Bet sizes less than 0.000001 apart count as one.
+  Node ids use up to nine decimal places to tell close bets apart.
+  Add at least 0.000001 to bet or raise and leave more than that behind or
+  go all-in. If the stack plus half the pot is too large to tell such bets
+  apart, use a larger unit for the chips.
+- `remove_line 30 90` takes away the raise to 90, whether it came from a line
+  or a size menu. The bet of 30 stays. A removal must end in a bet or raise.
+  A missing bet is left out without error. Removals apply last, whichever
+  command came first.
+- The board, stack and raise limit are checked again at `build_tree`. A line
+  takes 1 to 64 numbers. A tree takes up to 65,536 lines counting both kinds,
+  with up to 250 actions at a decision, checks, calls and folds included.
+- Lines stay for the next build until `clear_lines`, a change of player count
+  or `load_tree`. Both kinds of save keep them. `show_metadata` gives the
+  commands to make the tree again, including `clear_lines` before the lines.
+  To repeat a solve in a new session, give the same `set_storage` and
+  `set_accuracy` before `load_tree`. These settings belong to the session.
+
 ## Solving
 
 | Command | What it does |
@@ -116,7 +167,7 @@ reply says how it was read.
 | `set_accuracy 0.3%` or `set_accuracy 0.2` | Where a solve ends: at an exploitability of 0.3% of the pot, or of 0.2 **chips**. 0.3% if not set; 0 to go on until a limit or `stop`. |
 | `set_algorithm dcfr` | `dcfr`, `cfr+` or `pcfr+`, from the next solve on. |
 | `set_threads 8` | Processor threads to use, 0 for the program's own choice. More than the processor has would only slow it down and are not taken; the reply says how many there are. |
-| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. Waiting for a graphics card that another GTOpen solve is using does not count as time, nor does the check of an AMD card before the first solve on it. |
+| `go`, `go 200`, `go 30 seconds` | Starts to solve and answers at once. Ends at the accuracy, or after so many more `iterations` (`steps`), `seconds` or `minutes`. The time leaves out the wait for another solve to give up the card and the first check of an AMD card. With two players the clock starts once the card is ready to solve. |
 | `stop` | Ends the solve after the iteration it is in. |
 | `wait_for_solver` | Waits until the solve has ended. No other command is read until then, also not `stop`: give `go` a limit if the accuracy may be out of reach. |
 | `solve_sync 200` | `go` and `wait_for_solver` in one. |
@@ -206,6 +257,7 @@ solves.
 
 ## Other than in PioSOLVER
 
-There is no `add_line`: a tree comes from its bet sizes. `set_strategy` locks at
-once, so a `lock_node` after it changes nothing. `go 200` counts from where the
-solve is. Files are GTOpen saves, not `.cfr`.
+Here lines can change a tree built from bet sizes. For three players use
+`set_bet_sizes` alone. `set_strategy` locks at once, so a `lock_node` after it
+changes nothing. `go 200` counts from where the solve is. Files are GTOpen
+saves, not `.cfr`.
