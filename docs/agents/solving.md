@@ -463,6 +463,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   `device_either.rs`. The parts for Windows (`hip/windows.rs`, `gpu/wddm.rs`)
   are compiled by `tools/check-windows.sh` on any other system.
 - Tests: `tests/hip.rs` and, on the card, `tests/gpu.rs`, `gpu_fit.rs`,
+  `gpu_kernel_parity.rs` (the first to run after a change of `gpu/kernels.cu`),
   `gpu_rnr.rs`, `first_pass.rs`, `river_games.rs`, `river_oracle.rs`,
   `preflop_gpu.rs`, `preflop_gpu_rnr.rs`, `--lib gpu::` and
   `--lib multiway -- --ignored --skip write_the_small_save_of_today`, with
