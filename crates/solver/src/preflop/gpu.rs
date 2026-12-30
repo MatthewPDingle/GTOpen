@@ -493,6 +493,7 @@ struct EquityCachePlan {
 /// Side-pot terminals flattened for the GPU, priced as side_pot_value() on
 /// the CPU. Terminals the coupled kernels price (coupled_terminal) come first
 /// when the coupled model is on; `coupled` counts them.
+#[derive(Default)]
 struct SidePots {
     terms: Vec<u32>,
     start: Vec<u32>,
@@ -726,6 +727,10 @@ impl MultiwayCompactPlan {
         }
     }
     fn build(plan: &EquityCachePlan, np: usize) -> Result<Self, String> {
+        Self::build_for(plan, np, false)
+    }
+
+    fn build_for(plan: &EquityCachePlan, np: usize, required: bool) -> Result<Self, String> {
         let union = plan.blocks.len();
         if union == 0 {
             return Ok(Self::union(0));
@@ -747,7 +752,7 @@ impl MultiwayCompactPlan {
         let saved_minimum = (union - capacity)
             .checked_mul((NUM_CLASSES + 1) * 4)
             .ok_or_else(|| "multiway compact cache overflow".to_string())?;
-        if bytes >= saved_minimum {
+        if !required && bytes >= saved_minimum {
             return Ok(Self::union(union));
         }
         let mut map = vec![u32::MAX; len];
@@ -1727,14 +1732,11 @@ impl PreflopGpu {
                 "blockers (card removal) need the coupled multiway model on the GPU".into(),
             );
         }
-        // ICM (and a side game) rewrites or adds to the terminal money per
-        // traverser, which only the normal plan does.
+        // A cohort cannot share terminal money that changes per traverser.
         if s.pays_beyond_chips() && (cohorts || unrolled || _narrow) {
             return Err("ICM games and side games use the normal GPU plan".into());
         }
-        // Side-pot terminals (unequal stacks) and the 3-way table have their
-        // own kernels in the normal plan only; the shared-CDF throughput
-        // variants decline them.
+        // Cohorts do not have the side-pot and 3-way readers.
         if (cohorts || _narrow)
             && (s.three_way.is_some() || s.nodes.iter().any(|nd| !nd.side_pots.is_empty()))
         {
@@ -1938,7 +1940,9 @@ impl PreflopGpu {
         let rnr_plan = if s.rnr_active().is_some() {
             let plan = rnr::Plan::build(s, act_nodes, &spans, &off, &src, &foff, forced.len())?;
             forced.resize(forced.len() + plan.mix_len, 0.0);
-            need += rnr::bytes(s) as f64 / 1e6;
+            if large.is_none() {
+                need += rnr::bytes(s) as f64 / 1e6;
+            }
             if need > budget_mb as f64 {
                 return Err(format!(
                     "needs ~{need:.0} MB VRAM with the trust dial (budget {budget_mb} MB)"
@@ -1965,7 +1969,10 @@ impl PreflopGpu {
             .map(|(i, _)| i as u32)
             .collect();
         let use_multiway = !mw_terms.is_empty();
-        let sp = SidePots::build(s, use_multiway);
+        let sp = match large.as_mut() {
+            Some(l) => std::mem::take(&mut l.lists.sp),
+            None => SidePots::build(s, use_multiway),
+        };
         // learned terminals start from the host's corrections (zero before
         // the first refresh, which prices exactly balanced)
         let (leaf_terms, leaf_seats, leaf_corr) = match s.leaf_terminals() {
@@ -2004,7 +2011,12 @@ impl PreflopGpu {
         // Preserve the module and allocation order of the normal engine.
         // Only a side-pot candidate needs to wait for the batch and net fit.
         let load_icm = |spare| icm::IcmGpu::new(&ctx, &stream, s, arch, &sp, &reach_src, spare);
-        let ordinary = if whole == WholeTree::Pack && sp.count != 0 {
+        let large_sides = large.is_some() && sp.coupled != 0;
+        let ordinary = if large.is_some() {
+            // The whole-tree ICM engine would read the reused blocks of
+            // other parts. Only the current part's tables are launched below.
+            Some((load_module(large_sides)?, None))
+        } else if whole == WholeTree::Pack && sp.count != 0 {
             None
         } else {
             Some((load_module(false)?, load_icm(0)?))
@@ -2012,7 +2024,7 @@ impl PreflopGpu {
         if let Some(t) = tw_table {
             need += (2 * t.arrays().0.len() * 4 + tw_terms.len() * 4) as f64 / 1e6;
         }
-        if sp.count > 0 {
+        if sp.count > 0 && large.is_none() {
             need += sp.bytes() as f64 / 1e6;
         }
         // Side-pot terminals keep their CDF slots in the plans below, but the
@@ -2222,7 +2234,11 @@ impl PreflopGpu {
         };
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
         let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
-        let seven_deuce_gpu = seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?;
+        let seven_deuce_gpu = if large.is_none() {
+            seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?
+        } else {
+            None
+        };
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
 
         let arena_len = s.arena_len;
@@ -2449,9 +2465,13 @@ impl PreflopGpu {
             (load_module(packed_sides)?, icm_gpu)
         };
         let func = |name: &str| module.load_function(name).map_err(e);
-        let plain_reader = |name: &str| (!packed_sides).then(|| func(name)).transpose();
+        let plain_reader = |name: &str| {
+            (!(packed_sides || large_sides))
+                .then(|| func(name))
+                .transpose()
+        };
         let rank_table = |field: fn(&super::multiway::CoupledDeck) -> &[u32]| {
-            if packed_sides {
+            if packed_sides || large_sides {
                 stream.null()
             } else {
                 stream.clone_htod(s.multiway.as_deref().map(field).unwrap_or(&[0]))
@@ -2615,7 +2635,14 @@ impl PreflopGpu {
             d_sp_amount: stream.clone_htod(&sp.amount).map_err(e)?,
             d_sp_mask: stream.clone_htod(&sp.mask).map_err(e)?,
             d_sp_bal: stream.clone_htod(&sp.bal).map_err(e)?,
-            d_sp_prob: stream.alloc_zeros::<f32>(sp.coupled.max(1)).map_err(e)?,
+            d_sp_prob: stream
+                .alloc_zeros::<f32>(
+                    large
+                        .as_ref()
+                        .map_or(sp.coupled, |l| l.plan.sp_terms_max)
+                        .max(1),
+                )
+                .map_err(e)?,
             sp_nterms: sp.count as u32,
             sp_ncoupled: sp.coupled as u32,
             d_leaf_terms: stream
@@ -2693,7 +2720,9 @@ impl PreflopGpu {
         let gpu = match large {
             Some(selected) => {
                 let mut gpu = gpu;
-                gpu.large = Some(Box::new(large_game::Device::new(&gpu, selected)?));
+                gpu.large = Some(Box::new(large_game::Device::new(
+                    &gpu, selected, s, arch, &sp, &reach_src,
+                )?));
                 gpu.pack_large(s)?;
                 gpu
             }
@@ -2920,6 +2949,10 @@ impl PreflopGpu {
     /// Reach and sigma depend on the strategy source, not the traverser.
     /// Evaluation modes 1 and 2 both use the same average strategy.
     fn down(&mut self, mode: i32, p: i32) -> Result<(), String> {
+        if self.large.is_some() {
+            debug_assert_eq!((mode, p), (1, -1));
+            return self.large_role_down();
+        }
         #[cfg(test)]
         self.phase_mark("down", p)?;
         unsafe {
@@ -3045,6 +3078,10 @@ impl PreflopGpu {
     }
 
     fn terminals_masked(&mut self, p: i32, gate: i32) -> Result<(), String> {
+        if self.large.is_some() {
+            debug_assert_eq!(gate, 0);
+            return self.large_role_terminals(p as usize);
+        }
         self.icm_project(None)?;
         self.terminals_prepared(p, gate)
     }
@@ -3435,6 +3472,9 @@ impl PreflopGpu {
     /// Only action-node values are overwritten. Terminal values and reach
     /// stay available for another read-only evaluation of this seat.
     fn up(&mut self, p: i32, mode: i32) -> Result<(), String> {
+        if self.large.is_some() {
+            return self.large_role_up(p as usize, mode);
+        }
         #[cfg(test)]
         self.phase_mark(
             match mode {

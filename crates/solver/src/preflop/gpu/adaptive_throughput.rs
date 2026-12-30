@@ -87,9 +87,9 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
-        // ICM games (and side games) keep the normal plan, whose terminal kernels read the
-        // per-traverser ICM coefficients; so does the trust dial, whose
-        // passes swap the seat modes those kernels read.
+        // The shared-evaluation plan cannot vary the payoffs or the seat
+        // roles per pass. Keep the existing whole-tree choices when they
+        // fit, and fall back to the same arithmetic in parts.
         let normal = if s.pays_beyond_chips() {
             Some("ICM games and side games use the normal GPU plan")
         } else if s.rnr_active().is_some() {
@@ -100,10 +100,25 @@ impl PreflopGpu {
         if let Some(reason) = normal {
             // The packed sample tables read the same money as the plain ones,
             // so a game with payouts or a side game takes them too.
-            let (g, static_error) = if s.rnr_active().is_none() {
-                Self::packed(s, budget_mb, false)?
+            let whole = if s.rnr_active().is_none() {
+                Self::packed(s, budget_mb, false)
             } else {
-                (Self::new(s, budget_mb)?, None)
+                Self::new(s, budget_mb).map(|g| (g, None))
+            };
+            let (g, static_error) = match whole {
+                Ok(pair) => pair,
+                Err(why) => {
+                    #[cfg(feature = "rocm")]
+                    if crate::hip::lost() {
+                        return Err(why);
+                    }
+                    // Keep the primary context alive while `in_parts` acquires it.
+                    let _probe = match CudaContext::new(0) {
+                        Ok(ctx) => ctx,
+                        Err(_) => return Err(why),
+                    };
+                    return Self::in_parts(s, budget_mb, why);
+                }
             };
             let selection = ThroughputSelection {
                 mode: "normal_gpu",
@@ -155,27 +170,18 @@ impl PreflopGpu {
         free: Result<usize, String>,
         card: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
-        let parts = card && large_game::supported(s).is_ok();
+        // Only the original chip-EV trees were timed for slower_than_parts.
+        // Unequal stacks keep the packed side-pot plan while it fits.
+        let parts = card
+            && large_game::supported(s).is_ok()
+            && !s.nodes.iter().any(|nd| !nd.side_pots.is_empty());
         let whole = match Self::adaptive_with_offsets(s, budget_mb, free.clone(), true, parts) {
             Err(whole) if card => whole,
             other => return other,
         };
-        let large = match Self::new_large(s, budget_mb) {
-            Ok(g) => {
-                return Ok((
-                    g,
-                    ThroughputSelection {
-                        mode: "large_game",
-                        configured_budget_mb: budget_mb,
-                        cohort_limit_mb: None,
-                        fallback_reason: Some(whole),
-                        narrow_offsets: false,
-                        static_cdf: false,
-                        static_cdf_fallback_reason: None,
-                    },
-                ))
-            }
-            Err(large) => large,
+        let error = match Self::in_parts(s, budget_mb, whole) {
+            Ok(pair) => return Ok(pair),
+            Err(error) => error,
         };
         // no parts after all: a slower plan in one piece still beats the CPU
         if parts {
@@ -183,7 +189,26 @@ impl PreflopGpu {
                 return Ok(whole);
             }
         }
-        Err(format!("{whole}; large-game mode: {large}"))
+        Err(error)
+    }
+
+    fn in_parts(
+        s: &PreflopSolver,
+        budget_mb: u64,
+        whole: String,
+    ) -> Result<(Self, ThroughputSelection), String> {
+        let g = Self::new_large(s, budget_mb)
+            .map_err(|large| format!("{whole}; large-game mode: {large}"))?;
+        let selection = ThroughputSelection {
+            mode: "large_game",
+            configured_budget_mb: budget_mb,
+            cohort_limit_mb: None,
+            fallback_reason: Some(whole),
+            narrow_offsets: false,
+            static_cdf: g.static_cdf.is_some(),
+            static_cdf_fallback_reason: None,
+        };
+        Ok((g, selection))
     }
 
     #[cfg(feature = "preflop-research")]

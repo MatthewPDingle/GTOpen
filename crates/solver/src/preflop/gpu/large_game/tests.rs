@@ -719,8 +719,11 @@ fn games_outside_the_mode_are_declined() {
         "posts": [0.0, 0.0, 0.5, 1.0], "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3,
         "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": "static",
     })).unwrap();
-    let s = PreflopSolver::new(cfg, table()).unwrap();
-    assert!(supported(&s).unwrap_err().contains("side pots"));
+    let mut s = PreflopSolver::new(cfg, table()).unwrap();
+    assert!(s.nodes.iter().any(|nd| !nd.side_pots.is_empty()));
+    assert!(supported(&s).is_ok() && large_need_mb(&s).is_finite());
+    s.set_multiway_equity_model("legacy_product").unwrap();
+    assert!(supported(&s).unwrap_err().contains("coupled"));
     assert!(large_need_mb(&s).is_infinite());
     assert!(supported(&game(3, "static", &[2.5], 3, true)).is_ok());
 }
