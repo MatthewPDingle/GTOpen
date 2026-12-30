@@ -16,25 +16,37 @@ extern "C" __global__ void pf_ordinary_static_side_pots(
     float prob = terminal_prob[blockIdx.x];
     if (prob <= 0.f) return;
     u32 nd = terms[blockIdx.x];
-    __shared__ u32 bases[8];
-    for (u32 k = start[blockIdx.x]; k < start[blockIdx.x + 1]; k++) {
-        u32 opponents = (u32)mask[k] & ~(1u << p);
-        int n = __popc(opponents);
-        if (!((mask[k] >> p) & 1) || n < 2) continue;
-        __syncthreads();
-        int q = threadIdx.x;
-        if (q < np && ((opponents >> q) & 1)) {
-            u32 slot = slots[reach_src[(size_t)nd * np + q]];
-            u32 index = __popc(opponents & ((1u << q) - 1));
-            bases[index] = compact_slots[(size_t)p * union_slots + slot] * stride;
-        }
-        __syncthreads();
-        u32 h = threadIdx.x;
-        if (h >= NC) continue;
+    u32 first = start[blockIdx.x], end = start[blockIdx.x + 1];
+    u32 own = 1u << p;
+    if (first == end || !(mask[first] & own)) return;
+    u32 opponents = (u32)mask[first] & ~own;
+    if (__popc(opponents) < 2) return;
+    __shared__ u32 rows[9][8];
+    u32 h = threadIdx.x;
+    if (h < (u32)np && ((opponents >> h) & 1)) {
+        u32 slot = slots[reach_src[(size_t)nd * np + h]];
+        u32 base = compact_slots[(size_t)p * union_slots + slot] * stride;
+        pf_pot_rows(h, own, first, end, mask, base, rows);
+    }
+    // The second warp fetches this batch's offsets (at most 32)
+    // while the first follows the seat-to-slot mappings.
+    __shared__ u32 batch_offsets[32];
+    u32 j = h - 32;
+    if (j < sample_count)
+        batch_offsets[j] = offsets[sample_start + j] - offsets[sample_start];
+    __syncthreads();
+    if (h >= NC) return;
+    size_t at = (size_t)val_slot[nd] * NC + h;
+    float value = val[at];
+    for (u32 k = first; k < end; k++) {
+        int n = __popc((u32)mask[k]) - 1;
+        if (!(mask[k] & own) || n < 2) break;
+        const u32* bases = rows[k - first];
+        float scale = prob * amount[k];
         float sum;
         // Same ascending q, sample and Gauss loops as pf_side_pot_sum.
         // The packed reader obtains hi as lo + 1; it never reads upper.
-        #define PRICE(Q,O) pf_static_init<Q,O>(h, bases, cdf, hand, nullptr, sample_start, sample_count, 0.f, offsets)
+        #define PRICE(Q,O) pf_static_init<Q,O>(h, bases, cdf, hand, nullptr, sample_start, sample_count, 0.f, batch_offsets)
         switch (n) {
             case 2: sum = PRICE(2,2); break;
             case 3: sum = PRICE(2,3); break;
@@ -45,7 +57,7 @@ extern "C" __global__ void pf_ordinary_static_side_pots(
             default: sum = PRICE(5,8); break;
         }
         #undef PRICE
-        float scale = prob * amount[k];
-        val[(size_t)val_slot[nd] * NC + h] += scale * sum / (float)samples;
+        value += scale * sum / (float)samples;
     }
+    val[at] = value;
 }
