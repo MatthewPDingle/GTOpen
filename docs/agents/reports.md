@@ -49,6 +49,30 @@ lies over the free end of a line that was there: nothing below moves for it.
 - People type names. `field` puts an apostrophe before text that a spreadsheet
   would run as a formula.
 
+The arrow beside that button offers two more tables for heads-up flop reports.
+Keep the original two files available on older reports and servers.
+
+- `combosCsv` reads the two `node_view` results that `board_read` already needs
+  (root and after a check). `crates/server/src/report_combos.rs` saves only
+  hands with reach and compatible opponents. The optional `combos` key on
+  `root` or `vs_check` names a `.combos` file in the same `.lines` directory
+  as the summaries. The key checks the content so a replaced report cannot
+  silently supply another run's hands. Leave hands out of `LoadedReport`.
+  A click asks `/api/reports/combos` for up to eight files at a time. Keep
+  the little-endian GTC1 writer and `comboLines` reader in step. Each
+  decision takes 10 bytes plus 16 per live hand and 6 per action for each
+  hand of the player to act. Reach, opposing mass and EV use the solver's
+  `f32` values. Equity and frequencies round to 0.01 percentage points.
+  Each hand's share of the range is proportional to `reach * valid`. Run
+  `cargo test -p server --bin gto-server report_combos` and the page test above.
+- `pioCsv` follows a [PioViewer 3 report.csv](https://github.com/bkushigian/Pious/blob/main/src/pious/pio/resources/aggregation/Root/CHECK/report.csv).
+  Keep the three physical lines before the header, fixed OOP/IP names, chip
+  amounts, percentages and two-space average label at the end. `Global %`
+  divides the line's matchup mass by `root_w` from `/api/reports/lines`.
+  The average uses flop multiplicities in both sums. Pool EV and equity
+  before computing EQR. The player facing a bet uses the matched pot.
+  A Pio-style CSV is a single table. It contains no solver tree.
+
 ## Queue and time estimate
 
 The report queue and time estimate (`crates/server/src/report_queue.rs`,

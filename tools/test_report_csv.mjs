@@ -1,10 +1,10 @@
-// REPORTS "as CSV" (web/js/report_csv.js and the button in reports.js): the two tables, then the button on the
+// REPORTS "as CSV" (web/js/report_csv.js and the buttons in reports.js): the tables, then the buttons on the
 // page's own index.html against a small server made up here. A file has the numbers that are on the screen.
 // node tools/test_report_csv.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
-import { flopsCsv, classesCsv, csvName } from '../web/js/report_csv.js';
+import { flopsCsv, classesCsv, combosCsv, pioCsv, csvName } from '../web/js/report_csv.js';
 import { MADE_ORDER, DRAW_ORDER, EQA_LABELS } from '../web/js/classify.js';
 
 /** A plain CSV reader, so the test does not trust the writer's own quoting: a list of lines by heading. */
@@ -74,6 +74,78 @@ assert.deepEqual([t[0].Report, t[0].Model, t[0].Line, t[0].Wide], [`'@x, "y"`, "
 // Excel needs a mark in front for other letters, and only then
 assert.deepEqual([flopsCsv(rows, told)[0], text[0], flopsCsv(rows, { ...told, about: [['Report', '\ubc84\ud2bc']] })[0]], ['F', '\ufeff', '\ufeff']);
 
+// A PioViewer 3 reader skips three physical lines, takes the fourth as the
+// header and the last as the weighted average. Global % uses the root mass.
+const pioTable = text => read(text.split('\r\n').slice(3).join('\r\n'));
+{
+  const menu = { actions: ['Fold', 'Call', 'All-in 40'], kinds: ['fold', 'call', 'raise'] };
+  const line = rows.map((r, i) => ({ ...r, weight: 2, rootW: 50, strat: { ...r.strat, ...menu } }));
+  line[0].players = line[0].players.map(p => ({ ...p, w: 40 }));
+  const history = [{ pot: 6.7, actions: ['Check'], kinds: ['check'] }, { pot: 6.7, actions: ['Check', 'Bet 3.30 (33%)'], kinds: ['check', 'bet'] }, { pot: 10 }];
+  const pio = pioCsv(line, { name: ' =1,\r\n"x"', history, line: 'a0,a1' });
+  assert.deepEqual(pio.split('\r\n').slice(0, 3), ['Aggregation analysis,GTOpen, EV in chips', 'File,"\' =1, ""x"""', 'Action Line,Root CHECK BET 3.3']);
+  t = pioTable(pio);
+  assert.deepEqual(t.head, ['Flop', 'Global %', 'OOP Equity', 'OOP EV', 'OOP EQR', 'IP Equity', 'IP EV', 'IP EQR', 'RAISE 40 freq', 'CALL freq', 'FOLD freq']);
+  assert.deepEqual(Object.values(t[0]), ['Ac Kd 4h', '40', '55', '6', '162.69', '45', '4', '89', '20', '30', '50']);
+  assert.deepEqual(Object.values(t[1]), ['7c 7d 2h', '0', '', '', '', '', '', '', '', '', '']);
+  assert.deepEqual(Object.values(t[2]), ['  ', '20', '52.5', '5.4', '153.52', '47.5', '4.6', '96.84', '10', '25', '65']);
+  // Pot 4, bet 2, raise to 4. The player facing the raise owes 2.
+  const raised = [{ pot: 4, actions: ['Bet 2 (50%)'], kinds: ['bet'] }, { pot: 6, actions: ['Raise 4'], kinds: ['raise'] }, { pot: 10 }];
+  line[1].players = [line[1].players[0], { ...line[1].players[1], hasEqr: false }];
+  t = pioTable(pioCsv(line, { name: 'SRP', history: raised, line: 'a0,a0' }));
+  assert.deepEqual([t[0]['OOP EQR'], t[0]['IP EQR']], ['136.25', '']);
+}
+
+// GTC1 in solver order, matching report_combos.rs. The actor has two
+// playable hands with equal reach but different blocker effects.
+function packed(actor = 0, empty = false) {
+  const b = Buffer.alloc(empty ? 10 : 82);
+  b.write('GTC1');
+  b[4] = actor; b[5] = 2;
+  if (empty) return b;
+  b[6] = actor ? 1 : 2; b[8] = actor ? 2 : 1;
+  let at = 10;
+  function hand(a, c, reach, valid, ev, eq, acts = []) {
+    b[at++] = a; b[at++] = c;
+    for (const f of [reach, valid, ev]) at = b.writeFloatLE(f, at);
+    at = b.writeUInt16LE(eq, at);
+    for (const [freq, value] of acts) {
+      at = b.writeUInt16LE(freq, at);
+      at = b.writeFloatLE(value, at);
+    }
+  }
+  const other = () => hand(42, 43, 1, 2, NaN, 65535);
+  if (actor) other();
+  hand(47, 51, 0.5, 1, -0.25, 4000, [[1250, 0], [8750, -1.25]]);
+  hand(46, 49, 0.5, 3, 0, 0, [[10000, 0], [0, NaN]]);
+  if (!actor) other();
+  assert.equal(at, b.length);
+  return b;
+}
+const bytes = b => Uint8Array.from(b).buffer;
+{
+  const combos = Array.from({ length: 9 }, (_, i) => ({ ...rows[1], combos: i, strat: { actor: 0, actions: ['Check', 'Bet 2'] } }));
+  const calls = [];
+  const blob = await combosCsv(combos, { ...told, names: [' -BB', 'BTN'], about: [...about, ['Model', '＠x, "λ"']] }, async ids => {
+    calls.push(ids);
+    return bytes(Buffer.concat(ids.map(id => packed(0, id === 3))));
+  });
+  assert.deepEqual(calls, [[0, 1, 2, 3, 4, 5, 6, 7], [8]]);
+  assert.equal(Buffer.from(await blob.arrayBuffer()).toString()[0], '\ufeff');
+  t = read(await blob.text());
+  assert.equal(t.length, 24, 'empty boards add no hands');
+  assert.deepEqual(t[0], { Flop: 'Ac Kd 4h', 'Weight %': '66.6667', Pot: '10', Player: "' -BB", Combo: 'AsKs',
+    'Reach %': '50', 'Opponent combos': '1', 'Share of range %': '25', EV: '-0.25', 'Equity %': '40',
+    'Bet 2 freq %': '87.5', 'Check freq %': '12.5', 'Bet 2 EV': '-1.25', 'Check EV': '0', Report: 'SRP', Line: 'BB Check, BTN Check', Model: `'＠x, "λ"` });
+  assert.deepEqual([t[1].Combo, t[1]['Share of range %'], t[1].EV, t[1]['Equity %'], t[1]['Bet 2 freq %'], t[1]['Bet 2 EV']], ['AdKh', '75', '0', '0', '0', '']);
+  assert.deepEqual([t[2].Combo, t[2].EV, t[2]['Equity %'], t[2]['Check freq %'], t[2]['Check EV']], ['QsQh', '', '', '', '']);
+  const one = b => combosCsv(combos.slice(0, 1), told, async () => bytes(b));
+  await assert.rejects(one(packed(0, true)), /No combos reach/);
+  for (const b of [Buffer.alloc(0), packed(1), packed().subarray(1), packed().subarray(0, 80), Buffer.concat([packed(), packed()])]) {
+    await assert.rejects(one(b), /do not match/);
+  }
+}
+
 assert.equal(csvName('BTN vs BB SRP', 'BB Check, BTN Bet 3.3 (33%)', 'flops'), 'BTN vs BB SRP - BB Check, BTN Bet 3.3 (33%) - flops.csv');
 assert.equal(csvName('a/b:c?', '', 'flops'), 'a b c - flops.csv');
 assert.equal(csvName('', '', 'hand classes'), 'report - hand classes.csv');
@@ -102,6 +174,7 @@ const size = { bet: '33,75', raise: '60' }, menu = [size, size, size];
 const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 0, rake_cap: 0, max_raises: 3, range_oop: 'AA', range_ip: 'KK', oop: menu, ip: menu, positions: ['BB', 'BTN'] };
 const villain = { player: 1, name: 'Data \u00b7 Nit \u00b7 trust 50%', trust: 0.5 };
 const reports = {
+  before: { spot }, olderServer: { spot },
   srp: { spot }, icm: { spot: { ...spot, icm: { payouts: [1, 1] } } }, prize: { spot: { ...spot, seven_deuce: { gain: 2, pay: 1 } } }, winner: { spot: { ...spot, icm: { payouts: [1] } } },
   model: { spot, villain }, running: { spot, complete: false }, fresh: { spot, complete: false, flops: [] }, twins: { spot: { ...spot, positions: ['BTN', 'BTN'] } },
   three: { kind: 'three', spot: { board: 'AhKd2c', starting_pot: 6, stacks: [97, 97, 97], ranges: ['AA', 'KK', 'QQ'], seats: ['BB', 'CO', 'BTN'], rake_pct: 0, rake_cap: 0, max_raises: 3, sizes: menu } }, 'old one': { spot, lines: false },
@@ -111,7 +184,7 @@ const reply1 = { ...root, actor: 1 }, over = { kind: 'terminal_fold', street: 0,
 const POINTS = { '': root, a0: reply1, a1: over, 'a0,a0': card, 'a0,a0,c': { ...root, street: 1 }, 'a0,a1': { ...root, pot: 8, actions: ['Fold', 'Call'], kinds: ['fold', 'call'] } };
 /** Flop i at a point: more hands get there on some flops than on others, and to BTN's bet on 7s6s5h none. */
 const at = (key, i) => {
-  const point = POINTS[key], w = 100 + 37 * i + 20 * key.length;
+  const point = POINTS[key], w = (100 + 37 * i) / (key ? 2 : 1);
   if (point === over) return { ...point, players: [] };
   if (key === 'a0,a1' && i === 1) return { ...point, freqs: [0, 0], players: [0, 1].map(() => ({ w: 0, ev: 0, eq: 0, eqr: 0, cats: hands({}) })) };
   const acts = (p, freqs) => (p === point.actor ? { freqs } : {});
@@ -125,21 +198,33 @@ const atThree = (key, i) => {
   return { ...line, players: [key ? { w: 0, ev: 0, out: true } : line.players[0], line.players[1], third] };
 };
 let slow = null;   // { name, until }: this report's lines take their time
+const requests = [];
+const saved = (name, index) => ['before', 'three', 'old one'].includes(name)
+  ? undefined : String(index).padStart(16, '0');
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
   '/api/reports': () => Object.keys(reports).map(name => ({ name, created: 1766000000, lines: reports[name].lines ?? true, complete: true, n_flops: 4, summary: name === 'srp' ? { title: 'best size', size: 33 } : { title: name } })),
   '/api/reports/get': b => ({ name: b.name, created: 1766000000, lines: true, complete: true, target_pct: 0.35,
-    flops: BOARDS.map((board, i) => ({ board, weight: 1, exploit_pct: 0.3, players: [0, 1].map(p => ({ ev: 2 + i + p, eq: 0.4 + i / 30, eqr: 1 })), root: { ...root, freqs: [0.6, 0.4] }, vs_check: { ...reply1, freqs: [0.7 - i / 10, 0.3 + i / 10] } })), ...reports[b.name] }),
+    flops: BOARDS.map((board, i) => ({ board, weight: 1, exploit_pct: 0.3, players: [0, 1].map(p => ({ ev: 2 + i + p, eq: 0.4 + i / 30, eqr: 1 })),
+      root: { ...root, combos: saved(b.name, i), freqs: [0.6, 0.4] }, vs_check: { ...reply1, combos: saved(b.name, 10 + i), freqs: [0.7 - i / 10, 0.3 + i / 10] } })), ...reports[b.name] }),
+  '/api/reports/combos': async b => {
+    requests.push(b);
+    if (slow?.data) await slow.data;
+    if (slow?.missing) return new Response('Combo data is missing.', { status: 400 });
+    return new Response(Buffer.concat(b.ids.map(id => packed(+id >= 10 ? 1 : 0))));
+  },
   '/api/reports/lines': async b => {
     if (slow?.name === b.name) await slow.until;
     const steps = b.line ? b.line.split(',') : [];
     return { history: [...steps, ''].map((_, d) => ({ freqs: [0.6, 0.4], ...POINTS[steps.slice(0, d).join(',')], ev: [2, 2], n_flops: 4 })),
-      rows: BOARDS.map((board, i) => ({ board, weight: 1 + i, exploit_pct: 0.3, s: (b.name === 'three' ? atThree : at)(b.line, i) })) };
+      rows: BOARDS.map((board, i) => ({ board, weight: 1 + i, root_w: b.name === 'olderServer' ? undefined : 100 + 37 * i,
+        exploit_pct: 0.3, s: (b.name === 'three' ? atThree : at)(b.line, i) })) };
   },
   '/api/reports/status': () => ({ running: false, queue: [] }),
 };
 globalThis.fetch = async (url, opt = {}) => {
   const got = await routes[String(url).split('?')[0]]?.(opt.body ? JSON.parse(opt.body) : {});
+  if (got instanceof Response) return got;
   return got ? reply(200, got) : reply(404, { error: 'none' });
 };
 const { initReports } = await import('../web/js/reports.js');
@@ -157,6 +242,16 @@ URL.revokeObjectURL = () => {};
 const make = document.createElement;
 document.createElement = tag => { const e = make.call(document, tag); if (tag === 'a') e.click = async () => { file.name = e.download; }; return e; };
 const save = async () => { file = null; assert.ok(offered()); await button.click(); return read(await file.blob.text()); };
+const combos = $('rep-csv-combos'), pio = $('rep-csv-pio'), more = $('rep-csv-more');
+const extra = async b => {
+  file = null;
+  assert.ok(!$('rep-csv-tools').classList.contains('hidden') && !b.disabled);
+  more.open = true;
+  await b.click();
+  assert.equal(more.open, false);
+  const text = await file.blob.text();
+  return b === pio ? pioTable(text) : read(text);
+};
 const open = async name => { await els.library.querySelectorAll('.report-item').find(r => r.dataset.name === name).click(); await wait(40); };
 const view = async key => { await document.querySelectorAll('#rep-display button').find(b => b.dataset.display === key).click(); await wait(20); };
 const act = async word => { await els.ribbon.querySelectorAll('.hist-seg').at(-1).querySelectorAll('.hist-chip').find(c => c.textContent.includes(word)).click(); await wait(40); };
@@ -184,6 +279,13 @@ same(csv, 'BB');
 assert.equal(csv[0].Flop, 'All 4 flops');
 assert.deepEqual([csv[0].Report, csv[0].Line, csv[0].Model], ['srp', 'start of the flop', 'GTO']);
 assert.equal(file.name, 'best size \u00b7 33% - flops.csv', 'the title on the page, and the size that tells the reports of a size comparison apart');
+const rootCsv = await extra(pio);
+assert.deepEqual(rootCsv.map(r => r['Global %']), Array(5).fill('100'));
+assert.deepEqual([rootCsv.at(-1).Flop, rootCsv.at(-1)['OOP EV'], rootCsv.at(-1)['CHECK freq']], ['  ', csv[0]['BB EV'], csv[0]['BB Check freq %']]);
+assert.equal(requests.length, 0, 'reading and exporting the summary needs no hands');
+const exact = await extra(combos);
+assert.deepEqual(exact.filter(r => r.Combo === 'AsKs').map(r => [r.Flop, r['Weight %']]), csv.slice(1).map(r => [r.Flop, r['Weight %']]));
+assert.deepEqual([exact[0].Player, exact[0]['Check freq %'], exact[2]['Check freq %'], file.name], ['BB', '12.5', '', 'best size \u00b7 33% - combos.csv']);
 // the flops of the table, in its order
 await view('table');
 const order = () => els.table.querySelectorAll('.combo-row:not(.head) .rep-board').map(e => e.textContent.replace(/[^\dA-Z]/g, ''));
@@ -203,10 +305,19 @@ await filter('rainbow');
 csv = await save();
 same(csv, 'BTN');
 assert.deepEqual([csv[0].Flop, csv.length, file.name], ['3 of 4 flops: rainbow', 4, 'best size \u00b7 33% - BB Check - rainbow flops.csv']);
+const filtered = await extra(combos);
+assert.deepEqual(requests.at(-1), { name: 'srp', ids: [13, 12, 10].map(i => saved('srp', i)) });
+assert.deepEqual([filtered.length, filtered[0]['Check EV'], filtered[1].Player, filtered[1]['Bet 2 (33%) EV'], filtered[1].Line], [9, '', 'BTN', '-1.25', 'BB Check']);
+assert.equal(file.name, 'best size \u00b7 33% - BB Check - combos on rainbow flops.csv');
+const afterCheck = await extra(pio);
+assert.deepEqual(afterCheck.slice(0, -1).map(r => r.Flop), csv.slice(1).map(r => r.Flop));
+assert.deepEqual(afterCheck.map(r => r['Global %']), ['50', '50', '50', '50']);
+assert.match(await file.blob.text(), /Action Line,Root CHECK\r\nFlop,Global %/);
 await filter('acehigh');
 assert.equal((await save())[0].Flop, '1 of 4 flops: A-high');
 await filter('mono');
 assert.equal(offered(), null, 'no flop, no file');
+assert.ok($('rep-csv-tools').classList.contains('hidden'));
 await filter('all');
 
 // the hand classes: the first lines are those of the view, for both players
@@ -235,6 +346,9 @@ await filter('all');
 // a flop on which no hand gets here counts for nothing, and has no numbers. Alone it leaves none at all
 await act('Bet 2');
 await view('chart');
+assert.ok(combos.disabled && !pio.disabled);
+assert.match($('rep-combo-note').textContent, /first check/);
+assert.deepEqual((await extra(pio)).head.slice(-2), ['CALL freq', 'FOLD freq']);
 csv = await save();
 same(csv, 'BB');
 const never = csv.find(l => l.Flop === '7s 6s 5h');
@@ -255,11 +369,13 @@ csv = await save();
 assert.deepEqual([csv[0].Line, csv[0]['BB equity %'], csv.head.some(h => /freq/.test(h))], ['BB Check, BTN Check', '', false]);
 near(csv[0]['BB EV'], words(els.aggregate).match(/BB EV ([\d.]+)/)[1], 0.005, 'EV');
 await act('any turn');
+assert.ok(combos.disabled && pio.disabled);
 assert.equal((await save())[0].Line, 'BB Check, BTN Check, any turn');
 
 // not in Compare, which shows two reports, and not where the hand is over
 await view('compare');
 assert.equal(offered(), null);
+assert.ok($('rep-csv-tools').classList.contains('hidden'));
 await view('chart');
 assert.equal(offered(), 'FLOPS AS CSV');
 assert.ok(/ action /.test(button.dataset.tip));
@@ -294,14 +410,19 @@ for (const [name, ev, eqr] of [['icm', 'BB ICM EV (ICM bb equivalents)', false],
   await open(name);
   csv = await save();
   assert.deepEqual([csv.head.includes(ev), csv.head.some(h => /EQR/.test(h)), csv.head.filter(h => /EV/.test(h)).length], [true, eqr, 2], name);
+  assert.equal(!pio.disabled, eqr);
+  const detail = await extra(combos);
+  assert.ok(detail.head.includes(ev.slice(3)) && detail.head.includes('Check ' + ev.slice(3)));
   await view('hands');
   assert.ok((await save()).head.includes(ev.slice(3)), name);
   await view('chart');
 }
 await open('model');
 assert.equal((await save())[0].Model, 'BTN: Nit \u00b7 trust 50%');
+assert.equal((await extra(combos))[0].Model, 'BTN: Nit \u00b7 trust 50%');
 // three players: a column each, and one who has folded has no numbers and does not weigh the flops
 await open('three');
+assert.ok(combos.disabled && pio.disabled);
 assert.match(button.dataset.tip, /all three players/);
 csv = await save();
 assert.deepEqual(csv.head.filter(h => / EV$/.test(h)), ['BB EV', 'CO EV', 'BTN EV']);
@@ -317,6 +438,7 @@ assert.deepEqual([...new Set(csv.map(l => l.Player))].sort(), ['BTN', 'CO']);
 await view('chart');
 await open('running');
 assert.equal((await save())[0].Flop, 'All 4 flops so far');
+assert.equal((await extra(combos)).length, 12);
 await open('fresh');
 assert.equal(offered(), null, 'a report without a finished flop');
 await open('twins');
@@ -326,6 +448,8 @@ assert.deepEqual([csv.head.includes('IP EV'), csv[0].Line], [true, 'OOP Check'],
 
 // a report from before the line summaries: its EV and equity are those of the first decision
 await open('old one');
+assert.ok(combos.disabled && pio.disabled);
+assert.match($('rep-combo-note').textContent, /no saved combos/);
 csv = await save();
 assert.deepEqual([csv[0].Line, csv[0].Pot, csv[1]['Weight %'], csv[1]['BB Check freq %']], ['start of the flop', '6', '25', '60']);
 near(csv[0]['BB EV'], words(els.aggregate).match(/BB EV ([\d.]+)/)[1], 0.005, 'EV');
@@ -335,6 +459,38 @@ assert.deepEqual([csv[0].Line, file.name], ['BB Check', 'old one - BB Check - fl
 near(csv[0]['BTN Check freq %'], words(els.aggregate).match(/Check ([\d.]+)%/)[1], 0.05, 'check');
 near(csv[0]['BB EV at the first decision'], words(els.aggregate).match(/BB EV ([\d.]+)/)[1], 0.005, 'EV');
 
+await open('olderServer');
+assert.ok(!pio.disabled && combos.disabled);
+assert.match($('rep-combo-note').textContent, /Restart/, 'an older server can open a new file but cannot send the hands');
+await act('Check');
+assert.ok(pio.disabled);
+assert.match($('rep-pio-note').textContent, /Restart/);
+await open('before');
+assert.ok(combos.disabled && !pio.disabled);
+assert.match($('rep-combo-note').textContent, /Run it again/);
+assert.equal((await extra(pio)).length, 5);
+
+// A click is a snapshot even when it takes longer than opening another
+// report. A missing file must fail the download and leave the page usable.
+await open('srp');
+let resume;
+slow = { data: new Promise(r => { resume = r; }) };
+file = null;
+const pending = combos.click();
+assert.ok(combos.disabled);
+await open('before');
+assert.equal(file, null);
+resume(); await pending;
+assert.equal(read(await file.blob.text())[0].Report, 'srp');
+assert.ok(combos.disabled);
+slow = { missing: true };
+await open('srp');
+file = null;
+await combos.click();
+assert.equal(file, null);
+assert.match(failed.pop().message, /Combo data is missing/);
+assert.ok(!combos.disabled);
+same(await save(), 'BB');
 assert.deepEqual([failed, lost], [[], []]);
 console.log('report csv: ok');
 process.exit(0);
