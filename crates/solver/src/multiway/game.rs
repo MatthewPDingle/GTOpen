@@ -51,46 +51,58 @@ impl MwRiverEval {
         full[..n].copy_from_slice(board);
         let mask = board.iter().fold(0u64, |m, &c| m | card_mask(c));
         let mut rank = vec![0u32; NUM_COMBOS];
-        for (k, r) in rank.iter_mut().enumerate() {
-            let (c1, c2) = combo_from_index(k);
-            if (card_mask(c1) | card_mask(c2)) & mask != 0 {
+        let mut rank_pair = vec![0u32; 52 * 52];
+        // Walk combo_index in order instead of inverting it for each hand.
+        // Both tables leave card collisions (and the diagonal) at zero.
+        for hi in 1..52u8 {
+            if mask & card_mask(hi) != 0 {
                 continue;
             }
-            full[n] = c1;
-            full[n + 1] = c2;
-            *r = evaluate7(&full[..n + 2]);
+            full[n] = hi;
+            for lo in 0..hi {
+                if mask & card_mask(lo) != 0 {
+                    continue;
+                }
+                full[n + 1] = lo;
+                let strength = evaluate7(&full[..n + 2]);
+                rank[combo_index(hi, lo)] = strength;
+                rank_pair[hi as usize * 52 + lo as usize] = strength;
+                rank_pair[lo as usize * 52 + hi as usize] = strength;
+            }
         }
         let sorted: [Vec<(u32, u16)>; NP] = std::array::from_fn(|p| {
-            let mut v: Vec<(u32, u16)> = hands[p]
-                .iter()
-                .enumerate()
-                .filter(|(_, h)| h.mask & mask == 0)
-                .map(|(i, h)| (rank[combo_index(h.c1, h.c2)], i as u16))
-                .collect();
+            let mut v = Vec::with_capacity(hands[p].len());
+            for (i, h) in hands[p].iter().enumerate() {
+                if h.mask & mask == 0 {
+                    v.push((rank[combo_index(h.c1, h.c2)], i as u16));
+                }
+            }
             v.sort_unstable();
             v
         });
-        let mut strengths: Vec<u32> = sorted.iter().flatten().map(|h| h.0).collect();
-        strengths.sort_unstable();
-        strengths.dedup();
-        let places = std::array::from_fn(|p| {
-            let place = |&(strength, hand): &(u32, u16)| {
-                let h = &hands[p][hand as usize];
-                Place {
-                    class: strengths.partition_point(|&s| s < strength) as u16,
-                    hand,
-                    cards: [h.c1, h.c2],
-                }
-            };
-            sorted[p].iter().map(place).collect()
-        });
-        let mut rank_pair = vec![0u32; 52 * 52];
-        for a in 0..52usize {
-            for b in 0..52usize {
-                if a != b {
-                    rank_pair[a * 52 + b] = rank[combo_index(a as u8, b as u8)];
+        // Merge the three strength orders. The length already emitted for a
+        // player is its cursor. Consume every tie before advancing the class.
+        let mut places: [Vec<Place>; NP] =
+            std::array::from_fn(|p| Vec::with_capacity(sorted[p].len()));
+        let mut class = 0;
+        while let Some(strength) = (0..NP)
+            .filter_map(|p| sorted[p].get(places[p].len()).map(|x| x.0))
+            .min()
+        {
+            for p in 0..NP {
+                while let Some(&(s, hand)) = sorted[p].get(places[p].len()) {
+                    if s != strength {
+                        break;
+                    }
+                    let h = &hands[p][hand as usize];
+                    places[p].push(Place {
+                        class,
+                        hand,
+                        cards: [h.c1, h.c2],
+                    });
                 }
             }
+            class += 1;
         }
         MwRiverEval {
             rank,
@@ -177,21 +189,26 @@ impl Mirrors {
             let set = perms.iter().enumerate().filter(|(_, pm)| on(pm));
             set.fold(0u32, |set, (k, _)| set | 1 << k)
         };
-        let keep: [u32; 52] =
-            std::array::from_fn(|c| bits(&|pm| permute_card(c as u8, pm) == c as u8));
+        // Only a card's suit matters for a suit permutation.
+        let suits: [u32; 4] = std::array::from_fn(|s| bits(&|pm| pm[s] == s as u8));
+        let keep = std::array::from_fn(|c| suits[c % 4]);
         let mut sets = vec![bits(&|_| true)];
-        for a in keep {
-            sets.extend(keep.map(|b| a & b));
+        for a in suits {
+            sets.extend(suits.map(|b| a & b));
         }
         sets.sort_unstable();
         sets.dedup();
         let first = |set: u32| {
             tables.each_ref().map(|tables| {
-                let kept = |&(k, _): &(usize, _)| set & 1 << k != 0;
-                let image = |h: usize| tables.iter().enumerate().filter(kept).map(move |t| t.1[h]);
-                (0..tables[0].len())
-                    .map(|h| image(h).min().unwrap())
-                    .collect()
+                let mut first = tables[0].clone(); // identity
+                for (k, table) in tables.iter().enumerate().skip(1) {
+                    if set & (1 << k) != 0 {
+                        for (x, &y) in first.iter_mut().zip(table) {
+                            *x = (*x).min(y);
+                        }
+                    }
+                }
+                first
             })
         };
         let more = sets.into_iter().filter(|set| set.count_ones() > 1);
@@ -226,21 +243,19 @@ fn board_and_hands(
     let mut hands: [Vec<HandInfo>; NP] = Default::default();
     for p in 0..NP {
         let range = Range::parse(&config.ranges[p])?;
-        for (idx, &w) in range.weights.iter().enumerate() {
-            if w <= 0.0 {
-                continue;
+        for c1 in 1..52u8 {
+            for c2 in 0..c1 {
+                let w = range.weights[combo_index(c1, c2)];
+                let mask = card_mask(c1) | card_mask(c2);
+                if w > 0.0 && mask & board_mask == 0 {
+                    hands[p].push(HandInfo {
+                        c1,
+                        c2,
+                        weight: w,
+                        mask,
+                    });
+                }
             }
-            let (c1, c2) = combo_from_index(idx);
-            let mask = card_mask(c1) | card_mask(c2);
-            if mask & board_mask != 0 {
-                continue;
-            }
-            hands[p].push(HandInfo {
-                c1,
-                c2,
-                weight: w,
-                mask,
-            });
         }
         if hands[p].is_empty() {
             return Err(format!(
@@ -366,11 +381,11 @@ impl MwSpot {
             hands[p].iter().map(combo).collect()
         });
         let mut pair_combo = vec![u16::MAX; 52 * 52];
-        for a in 0..52u8 {
-            for b in 0..52u8 {
-                if a != b {
-                    pair_combo[a as usize * 52 + b as usize] = combo_index(a, b) as u16;
-                }
+        for a in 1..52u8 {
+            for b in 0..a {
+                let combo = combo_index(a, b) as u16;
+                pair_combo[a as usize * 52 + b as usize] = combo;
+                pair_combo[b as usize * 52 + a as usize] = combo;
             }
         }
         // Every deal needs three mutually disjoint hands.
@@ -512,30 +527,29 @@ fn triple_mass(hands: &[Vec<HandInfo>; NP]) -> f64 {
     // O(n0 * n1) with per-card sums for the third range.
     let mut s2 = [0f64; 52];
     let mut t2 = 0f64;
-    let mut combo2 = vec![0f64; NUM_COMBOS];
+    let mut combo2 = vec![[0f64; 52]; 52];
     for h in &hands[2] {
         let w = h.weight as f64;
         t2 += w;
         s2[h.c1 as usize] += w;
         s2[h.c2 as usize] += w;
-        combo2[combo_index(h.c1, h.c2)] += w;
+        combo2[h.c1 as usize][h.c2 as usize] += w;
+        combo2[h.c2 as usize][h.c1 as usize] += w;
     }
     let mut total = 0f64;
     for h0 in &hands[0] {
+        let (a, b) = (h0.c1 as usize, h0.c2 as usize);
+        let remaining = t2 - s2[a] - s2[b];
+        let (pa, pb) = (&combo2[a], &combo2[b]);
         for h1 in &hands[1] {
             if h0.mask & h1.mask != 0 {
                 continue;
             }
-            let cs = [h0.c1, h0.c2, h1.c1, h1.c2];
-            let mut v = t2;
-            for &c in &cs {
-                v -= s2[c as usize];
-            }
-            for i in 0..4 {
-                for j in i + 1..4 {
-                    v += combo2[combo_index(cs[i], cs[j])];
-                }
-            }
+            let (c, d) = (h1.c1 as usize, h1.c2 as usize);
+            // Preserve the subtraction order and the six pair corrections
+            // in (a,b,c,d) order, including for fractional weights.
+            let v =
+                remaining - s2[c] - s2[d] + pa[b] + pa[c] + pa[d] + pb[c] + pb[d] + combo2[c][d];
             total += h0.weight as f64 * h1.weight as f64 * v;
         }
     }
@@ -544,40 +558,26 @@ fn triple_mass(hands: &[Vec<HandInfo>; NP]) -> f64 {
 
 fn build_river_table(board: &[Card], board_mask: u64, hands: &[Vec<HandInfo>; NP]) -> MwRiverTable {
     let root_street = (board.len() - 3) as u8;
-    let eval_board = |extra: &[Card]| Box::new(MwRiverEval::new(&[board, extra].concat(), hands));
+    let eval_board = |extra: &[Card]| {
+        let mut full = [0; 5];
+        full[..board.len()].copy_from_slice(board);
+        full[board.len()..].copy_from_slice(extra);
+        Box::new(MwRiverEval::new(&full, hands))
+    };
     let entries = match root_street {
         2 => vec![Some(eval_board(&[]))],
-        1 => {
-            let mut slots: Vec<Option<Box<MwRiverEval>>> = (0..52).map(|_| None).collect();
-            let done: Vec<_> = (0..52u8)
-                .into_par_iter()
-                .filter(|&c| board_mask & card_mask(c) == 0)
-                .map(|c| (c as usize, eval_board(&[c])))
-                .collect();
-            for (i, e) in done {
-                slots[i] = Some(e);
-            }
-            slots
-        }
-        _ => {
-            let mut slots: Vec<Option<Box<MwRiverEval>>> = (0..52 * 52).map(|_| None).collect();
-            let mut pairs = Vec::new();
-            for a in 0..52u8 {
-                for b in a + 1..52 {
-                    if board_mask & (card_mask(a) | card_mask(b)) == 0 {
-                        pairs.push((a, b));
-                    }
-                }
-            }
-            let done: Vec<_> = pairs
-                .into_par_iter()
-                .map(|(a, b)| (a as usize * 52 + b as usize, eval_board(&[a, b])))
-                .collect();
-            for (i, e) in done {
-                slots[i] = Some(e);
-            }
-            slots
-        }
+        1 => (0..52u8)
+            .into_par_iter()
+            .map(|c| (board_mask & card_mask(c) == 0).then(|| eval_board(&[c])))
+            .collect(),
+        _ => (0..52 * 52usize)
+            .into_par_iter()
+            .map(|i| {
+                let (a, b) = ((i / 52) as u8, (i % 52) as u8);
+                (a < b && board_mask & (card_mask(a) | card_mask(b)) == 0)
+                    .then(|| eval_board(&[a, b]))
+            })
+            .collect(),
     };
     MwRiverTable {
         root_street,
@@ -611,7 +611,7 @@ fn suit_symmetries(
                     {
                         continue;
                     }
-                    let mut tb: [Vec<u16>; NP] = Default::default();
+                    let mut tb = hands.each_ref().map(|h| Vec::with_capacity(h.len()));
                     let mut ok = true;
                     'p: for p in 0..NP {
                         for h in &hands[p] {
@@ -645,4 +645,38 @@ fn suit_symmetries(
         }
     }
     (perms, tables)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_match_the_sorted_union_including_ties_and_empty_ranges() {
+        let cfg = MwSpotConfig {
+            board: "2c3c4c".into(),
+            ranges: ["AA,KK,AKs", "Ac5c", "QQ,22,AKs,65o"].map(String::from),
+            tree: MwTreeConfig::uniform(30.0, 90.0, &[], &[]),
+            seats: None,
+        };
+        let (_, _, hands, _) = board_and_hands(&cfg).unwrap();
+        for board in ["2c3c4c", "2c3c4cAc", "2c3c4c5c6c", "2c3c4c4h4s"] {
+            let eval = MwRiverEval::new(&parse_cards(board).unwrap(), &hands);
+            let mut union: Vec<_> = eval.sorted.iter().flatten().map(|h| h.0).collect();
+            union.sort_unstable();
+            union.dedup();
+            for (p, range) in hands.iter().enumerate() {
+                assert_eq!(eval.places[p].len(), eval.sorted[p].len());
+                for (place, &(strength, hand)) in eval.places[p].iter().zip(&eval.sorted[p]) {
+                    let h = &range[hand as usize];
+                    assert_eq!(
+                        place.class as usize,
+                        union.binary_search(&strength).unwrap()
+                    );
+                    assert_eq!(place.hand, hand);
+                    assert_eq!(place.cards, [h.c1, h.c2]);
+                }
+            }
+        }
+    }
 }
