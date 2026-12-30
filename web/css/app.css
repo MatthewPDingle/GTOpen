@@ -882,6 +882,39 @@ textarea {
 .why-pop .pc .bar { display: flex; height: 9px; background: #151515; border-radius: 2px; overflow: hidden; }
 .why-pop .pc .bar i { display: block; height: 100%; }
 .why-pop .pc.dim { opacity: .45; }
+/* the chart of the popup: the other player's range, and in each hand's cell
+   every line's share of the hand in the line's colour (why_against.js). The
+   cells are those of the chart in a My Hands tip (.mh-who). */
+#hand-pop.why.vs { width: 478px; }
+.why-vs { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.why-vs .t { margin-bottom: 6px; font: 700 9px var(--font-disp); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-dim); }
+.why-vs .b { display: flex; align-items: flex-start; gap: 12px; }
+.why-vs .g { flex: none; display: grid; grid-template-columns: repeat(13, 21px); grid-auto-rows: 17px; gap: 1px; }
+.why-vs .g i { position: relative; isolation: isolate; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #1b1d1b; color: #f2f2f2; font: 500 8px var(--font-data); font-style: normal; letter-spacing: -.02em; }
+.why-vs .g i.no { color: #5c5c5c; }
+/* a pale blue lies over the cell's light letters and carries dark ones in the same place */
+.why-vs .g i s.p { z-index: 1; overflow: hidden; text-decoration: none; }
+.why-vs .g i s.p u { position: absolute; bottom: 0; height: calc(10000% / var(--h)); display: flex; align-items: center; justify-content: center; color: #101010; text-decoration: none; }
+.why-vs .g i::before, .why-vs .g i s { content: ''; position: absolute; z-index: -1; bottom: 0; height: calc(var(--h, 0) * 1%); }
+.why-vs .g i::before { left: 0; width: 100%; background: #4a4f4b; }
+.why-vs .x { flex: 1; min-width: 0; }
+.why-vs .k { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; align-items: baseline; font-size: 11px; color: var(--ink); }
+.why-vs .k span:nth-child(even) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+.why-vs .k b { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 1px; }
+.why-vs .k b.in { background: #4a4f4b; }
+.why-vs .n { font-size: 10.5px; line-height: 1.4; color: var(--ink-dim); }
+.why-vs .k + .n { margin-top: 8px; }
+/* a window too short for the chart under the lines: the chart stands beside
+   them, with its key under it; where the grid's panel is too narrow for that
+   as well, the popup is as it is without a chart (`showHandPop` in browse.js) */
+#hand-pop.why.vs.side { width: 720px; }
+#hand-pop.why.vs.bare { width: 430px; }
+#hand-pop.bare .why-vs { display: none; }
+#hand-pop.side .why-pop { display: grid; grid-template-columns: minmax(0, 1fr) 285px; column-gap: 14px; }
+#hand-pop.side .why-pop > * { grid-column: 1; }
+#hand-pop.side .why-vs { grid-column: 2; grid-row: 1 / span 40; margin-top: 0; padding-top: 0; border-top: 0; }
+#hand-pop.side .why-vs .b { flex-direction: column; }
+#hand-pop.side .why-vs .x { width: 100%; }
 .why-pop .pc-head { font: 9.5px var(--font-data); color: var(--ink-dim); letter-spacing: .03em; padding-bottom: 3px; }
 /* the HANDS tab in the WHY view: a block per combo */
 .why-combos { padding: 2px 2px 8px; }

@@ -25,6 +25,9 @@ import { whoOf } from './hand_who.js';
 
 /** The parts as the server lists them (`PARTS` in reasons.rs). */
 export const PARTS = ['value', 'denial', 'bluff', 'draw', 'lost', 'pays', 'bloat', 'raised', 'split', 'later', 'block'];
+/** Where the numbers behind a row of a split are in the server's lists: a
+ *  raise against a fold has its folds in one row ('pot'). */
+export const partIndexes = part => (part === 'pot' ? POT_PARTS : [part]).map(n => PARTS.indexOf(n));
 
 /** The rules the running server splits by (`v` on a kept split, `SPLIT_RULES`
  *  in hands.rs). Since 3 a kind of the other player's hands is ahead or
@@ -79,10 +82,8 @@ export function decisionWhy(d, cards, w = d?.why) {
   const own = cards?.length === 2 ? storyGroup(classify(board, cardFromString(cards[0]), cardFromString(cards[1]))) : null;
   const river = !!w.river, closes = !!w.closes, told = w.v >= RULES;
   const kinds = w.kinds || [];
-  // the numbers behind a row: a raise against a fold has its folds in one
-  const behind = part => (part === 'pot' ? POT_PARTS : [part]).map(n => PARTS.indexOf(n));
   const rows = popRows({ parts, who, how, kinds }, { own, base: verbs.base, river, closes, told, pot: d.pot })
-    .map(r => ({ ...r, from: r.part === 'rest' ? null : whoOf(d, w, behind(r.part), r.part, { own, closes }) }));
+    .map(r => ({ ...r, from: r.part === 'rest' ? null : whoOf(d, w, partIndexes(r.part), r.part, { own, closes }) }));
   const { gains, costs, net } = netOf(parts);
   const mine = d.chosen === w.target;
   // close beside what is at stake, and never more than a quarter of a big blind

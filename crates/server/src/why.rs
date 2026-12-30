@@ -547,6 +547,161 @@ fn line_copy(
     Ok(copy)
 }
 
+/// At most this many hands in one `/api/why/against` request: the combos of
+/// one hand of the chart (twelve for an offsuit one).
+const AGAINST_HANDS: usize = 16;
+const NOT_READY: &str = "WHY has to work this decision out first";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AgainstRequest {
+    path: Vec<PathStep>,
+    /// As in `WhyRequest`.
+    #[serde(default)]
+    base: Option<usize>,
+    #[serde(default)]
+    target: Option<usize>,
+    /// The acting player's hands that are asked about, each by its two cards.
+    hands: Vec<[u8; 2]>,
+    /// As in `WhyRequest`, and the same labels as were sent there: a part is
+    /// made of whole kinds of hand, so other labels give other parts.
+    groups: Vec<u16>,
+}
+
+/// `POST /api/why/against`: which of the other player's hands each part of
+/// some hands' splits comes from, for the small chart in Browse's hand popup.
+/// `{hands: [{opp, from} | null, ...]}` in the order asked: what the other
+/// player holds as the hand's two cards meet it, and per part the hands it
+/// comes from, the lists My Hands keeps with a checked hand (`opp_of` and
+/// `from_of` in hands.rs; web/js/hand_who.js reads them). `null` for a hand
+/// that is not in the range or has no split.
+///
+/// Asked once `/api/why` has answered for the decision, and read from the
+/// same strategies: the session's solve, or the private copy when the range
+/// hardly takes one of the two actions (409 when that copy is gone, as while
+/// a solve runs). It is one walk of the tree per hand, in between the other
+/// Browse requests, and does not replace a `/api/why` in flight.
+pub(crate) async fn why_against(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<AgainstRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (solver, lock_gen) = crate::session_solver(&state)?;
+    if lock_unpoisoned(&state.status).busy() {
+        return Err(conflict(SOLVING));
+    }
+    if req.hands.len() > AGAINST_HANDS {
+        return Err(bad_request(format!(
+            "at most {AGAINST_HANDS} hands at a time"
+        )));
+    }
+    let app = state.clone();
+    tokio::task::spawn_blocking(move || against(&app, &solver, &lock_gen, &req))
+        .await
+        .map_err(|e| bad_request(e.to_string()))?
+        .map(Json)
+}
+
+fn against(
+    app: &AppState,
+    solver: &Arc<Mutex<Solver>>,
+    lock_gen: &AtomicU64,
+    req: &AgainstRequest,
+) -> Result<serde_json::Value, ApiError> {
+    let locks = lock_gen.load(Ordering::Relaxed);
+    let (plan, board) = {
+        let mut s = browse_lock(solver);
+        if lock_unpoisoned(&app.status).busy() {
+            return Err(conflict(SOLVING));
+        }
+        s.ensure_symmetric();
+        if let Some(rare) = s.rare_step(&req.path).map_err(bad_request)? {
+            return Err(bad_request(never_solved(&s, &rare)));
+        }
+        let plan = s
+            .reasons_plan(&req.path, req.base, req.target)
+            .map_err(bad_request)?;
+        // the board as it lies at the decision, in the suits on the screen
+        let mut board = s.spot.board.clone();
+        for step in &req.path {
+            if let PathStep::Card { card } = step {
+                board.push(solver::cards::card_from_str(card).map_err(bad_request)?);
+            }
+        }
+        (plan, board)
+    };
+    // where the range hardly takes one of the two actions, `/api/why` read
+    // its numbers off the private copy: so does this
+    let copy = if plan.unsolved().is_empty() {
+        None
+    } else {
+        let path = serde_json::to_string(&req.path).unwrap_or_default();
+        let actions = plan.unsolved();
+        let kept = lock_unpoisoned(&app.why.aside);
+        match kept.as_ref() {
+            Some(a)
+                if a.solver.ptr_eq(&Arc::downgrade(solver))
+                    && a.path == path
+                    && a.iteration == plan.iteration
+                    && a.locks == locks
+                    && actions.iter().all(|x| a.actions.contains(x)) =>
+            {
+                Some(a.copy.clone())
+            }
+            _ => return Err(conflict(NOT_READY)),
+        }
+    };
+    let side = match &copy {
+        Some(c) => {
+            let mut p = c
+                .reasons_plan(&req.path, Some(plan.base), Some(plan.target))
+                .map_err(bad_request)?;
+            p.mark_solved(true, true);
+            Some(p)
+        }
+        None => None,
+    };
+    let work = side.as_ref().unwrap_or(&plan);
+    let who = plan.player;
+    let one = |s: &Solver, cards: [u8; 2]| -> Result<serde_json::Value, ApiError> {
+        let Some(mine) = s.spot.hands[who]
+            .iter()
+            .position(|h| crate::hands::same_combo((h.c1, h.c2), (cards[0], cards[1])))
+        else {
+            return Ok(serde_json::Value::Null);
+        };
+        let (hand, against) = s
+            .reasons_one(work, mine, &req.groups)
+            .map_err(bad_request)?;
+        Ok(if hand.parts.is_some() {
+            serde_json::json!({
+                "opp": crate::hands::opp_of(s, who, &board, &against),
+                "from": crate::hands::from_of(s, who, &board, &against),
+            })
+        } else {
+            serde_json::Value::Null
+        })
+    };
+    let mut out = Vec::with_capacity(req.hands.len());
+    for &cards in &req.hands {
+        out.push(match &copy {
+            // the copy is nobody else's
+            Some(c) => one(c, cards)?,
+            // a hand at a time, so other Browse requests get in between
+            None => {
+                let s = browse_lock(solver);
+                if s.iteration != plan.iteration
+                    || lock_gen.load(Ordering::Relaxed) != locks
+                    || lock_unpoisoned(&app.status).busy()
+                {
+                    return Err(conflict(MOVED));
+                }
+                one(&s, cards)?
+            }
+        });
+    }
+    Ok(serde_json::json!({ "hands": out }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,5 +1200,137 @@ mod tests {
             view.target_share
         );
         assert!(!state.why.running());
+    }
+
+    fn ask(solver: &Mutex<Solver>, path: &[PathStep], hands: Vec<[u8; 2]>) -> Json<AgainstRequest> {
+        let WhyRequest { path, groups, .. } = request(solver, path.to_vec());
+        Json(AgainstRequest {
+            path,
+            base: None,
+            target: None,
+            hands,
+            groups,
+        })
+    }
+
+    /// A flat list of whole numbers of `opp_of` or `from_of`, in rows of `n`.
+    fn rows(list: &serde_json::Value, n: usize) -> Vec<Vec<i64>> {
+        let flat: Vec<i64> = list
+            .as_array()
+            .map(|v| v.iter().map(|x| x.as_i64().unwrap()).collect())
+            .unwrap_or_default();
+        flat.chunks(n).map(|c| c.to_vec()).collect()
+    }
+
+    #[tokio::test]
+    async fn the_hands_behind_a_split_add_up_to_its_parts() {
+        let (state, solver, path) = ip_checks(0.4);
+        let view = why_split(State(state.clone()), Json(request(&solver, path.clone())))
+            .await
+            .unwrap();
+        let asked: Vec<_> = view
+            .hands
+            .iter()
+            .filter(|h| h.parts.is_some() && h.reach > 1e-6)
+            .take(AGAINST_HANDS - 1)
+            .collect();
+        assert!(asked.len() > 10);
+        // one hand more that IP does not hold
+        let stray = solver::cards::parse_cards("3h3d").unwrap();
+        let mut hands: Vec<[u8; 2]> = asked.iter().map(|h| [h.c1, h.c2]).collect();
+        hands.push([stray[0], stray[1]]);
+        let reply = why_against(State(state.clone()), ask(&solver, &path, hands))
+            .await
+            .unwrap()
+            .0;
+        let got = reply["hands"].as_array().unwrap();
+        assert_eq!(got.len(), asked.len() + 1);
+        assert!(got[asked.len()].is_null());
+        for (h, g) in asked.iter().zip(got) {
+            let parts = h.parts.unwrap();
+            let from = g["from"].as_array().unwrap();
+            assert_eq!(from.len(), parts.len(), "{}", h.combo);
+            // what the range holds against the hand: all of it, cell by cell
+            let held: std::collections::BTreeMap<i64, i64> = rows(&g["opp"]["cells"], 2)
+                .iter()
+                .map(|c| (c[0], c[1]))
+                .collect();
+            let all: i64 = held.values().sum();
+            assert!((all - 10_000).abs() < 100, "{}: {all}", h.combo);
+            let mut lit = std::collections::BTreeMap::new();
+            for (k, f) in from.iter().enumerate() {
+                // the kinds of hand of a part bring the part, in thousandths
+                let sum: i64 = rows(&f[0], 3).iter().map(|r| r[1]).sum();
+                assert!(
+                    (sum as f32 / 1e3 - parts[k]).abs() < 0.03,
+                    "{} part {k}: {sum} vs {}",
+                    h.combo,
+                    parts[k]
+                );
+                for c in rows(&f[1], 2) {
+                    *lit.entry(c[0]).or_insert(0) += c[1];
+                }
+            }
+            // a holding's reply is in one part only: the parts never light
+            // more of a cell than the range holds there
+            for (cell, share) in lit {
+                assert!(share <= held[&cell] + 6, "{} cell {cell}", h.combo);
+            }
+        }
+        // the solve was read, not changed, and a split in flight is not replaced
+        let again = why_split(State(state.clone()), Json(request(&solver, path.clone())))
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&view, &again));
+        // too many hands at a time, and a running solve
+        let many = vec![[asked[0].c1, asked[0].c2]; AGAINST_HANDS + 1];
+        let err = why_against(State(state.clone()), ask(&solver, &path, many))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST);
+        lock_unpoisoned(&state.status).state = "running".into();
+        let err = why_against(State(state.clone()), ask(&solver, &path, vec![]))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn the_hands_behind_a_range_bet_are_read_from_the_private_copy() {
+        let (state, solver, path) = range_bet_session();
+        let hand = {
+            let s = lock_unpoisoned(&solver);
+            let h = &s.spot.hands[1][0];
+            [h.c1, h.c2]
+        };
+        // before WHY has worked the check out there is nothing to read
+        let err = why_against(State(state.clone()), ask(&solver, &path, vec![hand]))
+            .await
+            .unwrap_err();
+        assert_eq!(err, conflict(NOT_READY));
+        let view = why_split(State(state.clone()), Json(request(&solver, path.clone())))
+            .await
+            .unwrap();
+        assert!(view.aside);
+        let reply = why_against(State(state.clone()), ask(&solver, &path, vec![hand]))
+            .await
+            .unwrap()
+            .0;
+        let parts = view.hands[0].parts.unwrap();
+        for (k, f) in reply["hands"][0]["from"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let sum: i64 = rows(&f[0], 3).iter().map(|r| r[1]).sum();
+            assert!((sum as f32 / 1e3 - parts[k]).abs() < 0.03, "part {k}");
+        }
+        // the copy went with a new solve: ask WHY again first
+        state.why.forget_aside();
+        let err = why_against(State(state.clone()), ask(&solver, &path, vec![hand]))
+            .await
+            .unwrap_err();
+        assert_eq!(err, conflict(NOT_READY));
     }
 }

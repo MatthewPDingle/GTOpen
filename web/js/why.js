@@ -29,6 +29,12 @@ export const WHY_COST = '#5a5a5a';
  *  since a chart shows one line; a blue that is no gain's colour and carries
  *  the chart's white letters. */
 export const WHO_COST = '#4f86d9';
+/** The costs in a chart that shows every line of a split at once (Browse's
+ *  hand popup, `whoChart` in why_against.js): there the costs have to be told
+ *  apart too. Four blues from dark to pale, a lightness step between any two,
+ *  since blue is what a cost is in the tip above; none is the plain WHO_COST,
+ *  which a reader who sees little red cannot tell from the lilac of 'later'. */
+export const WHO_COSTS = { pays: '#1b3566', lost: '#3b78d8', bloat: '#8cc4f0', raised: '#e6ecf5' };
 
 /** The names of the parts. A gain from a better hand that stays in is one of
  *  three, by how it comes about (the server tells them apart by how the pot
