@@ -52,6 +52,7 @@ fn allin_runout(board: &str) {
     assert_eq!(spot.tree.nodes[runout as usize].kind, KIND_CHANCE);
     for storage in [Storage::F32, Storage::Compressed] {
         let mut s = Solver::with_storage(spot.clone(), storage);
+        s.traversal_visits = Some(Default::default());
         s.use_isomorphism = false;
         if storage == Storage::F32 {
             for (idx, node) in spot.tree.nodes.iter().enumerate() {
@@ -72,7 +73,7 @@ fn allin_runout(board: &str) {
             false,
             &mut out,
         );
-        let visits = s.traversal_visits.load(Ordering::Relaxed);
+        let visits = s.traversal_visits.as_ref().unwrap().load(Ordering::Relaxed);
         println!("{board} {storage:?}: zero-reach all-in visits = {visits}");
         assert_eq!(out, vec![0.0; out.len()]);
         assert_eq!(
@@ -83,7 +84,10 @@ fn allin_runout(board: &str) {
         // A live opponent still requires normal enumeration and the same CFVs
         // as the independent read-only average-strategy traversal.
         let reference = s.traverse_avg(runout, 0, &spot.weights[1], Dealt::default());
-        s.traversal_visits.store(0, Ordering::Relaxed);
+        s.traversal_visits
+            .as_ref()
+            .unwrap()
+            .store(0, Ordering::Relaxed);
         out.fill(0.0);
         s.cfr(
             runout,
@@ -95,7 +99,7 @@ fn allin_runout(board: &str) {
             false,
             &mut out,
         );
-        assert!(s.traversal_visits.load(Ordering::Relaxed) > 1);
+        assert!(s.traversal_visits.as_ref().unwrap().load(Ordering::Relaxed) > 1);
         for (actual, expected) in out.iter().zip(reference) {
             assert!((*actual - expected).abs() < 1e-5);
         }
@@ -125,7 +129,8 @@ fn zero_reach_betting_chance_keeps_own_averages() {
             .find(|&c| c != SENTINEL)
             .unwrap();
         assert_eq!(spot.tree.nodes[child as usize].kind, KIND_ACTION);
-        let s = Solver::new(spot.clone());
+        let mut s = Solver::new(spot.clone());
+        s.traversal_visits = Some(Default::default());
         let zero = vec![0.0; spot.hands[1].len()];
         let mut out = vec![0.0; spot.hands[0].len()];
         s.cfr(
@@ -138,7 +143,7 @@ fn zero_reach_betting_chance_keeps_own_averages() {
             false,
             &mut out,
         );
-        assert!(s.traversal_visits.load(Ordering::Relaxed) > 1);
+        assert!(s.traversal_visits.as_ref().unwrap().load(Ordering::Relaxed) > 1);
         let mut total = 0.0;
         for (idx, n) in spot.tree.nodes.iter().enumerate() {
             if n.has_data() && n.player == 0 {

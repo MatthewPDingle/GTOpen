@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     game::{Dealt, Spot},
-    scratch::Buf,
+    scratch::{Buf, Sweep},
     store::{Storage, Store},
     tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
@@ -227,7 +227,7 @@ pub struct Solver {
     /// Non-representative branches hold stale data until symmetrize() runs.
     sym_dirty: bool,
     #[cfg(test)]
-    traversal_visits: std::sync::atomic::AtomicUsize,
+    traversal_visits: Option<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -383,7 +383,7 @@ impl Solver {
             use_isomorphism: true,
             sym_dirty: false,
             #[cfg(test)]
-            traversal_visits: std::sync::atomic::AtomicUsize::new(0),
+            traversal_visits: None,
         }
     }
 
@@ -427,7 +427,7 @@ impl Solver {
             use_isomorphism: self.use_isomorphism,
             sym_dirty: self.sym_dirty,
             #[cfg(test)]
-            traversal_visits: std::sync::atomic::AtomicUsize::new(0),
+            traversal_visits: None,
         })
     }
 
@@ -568,7 +568,32 @@ impl Solver {
         }
     }
 
+    /// Use the number of hand/action entries across both players to
+    /// estimate the work on a turn, independently of storage mode.
+    fn turn_sweep(&self) -> Sweep {
+        let [oop, ip] = self.spot.tree.data_size;
+        match oop + ip {
+            0..=8192 => Sweep::Local,
+            8193..=65536 => Sweep::SmallTurn,
+            _ => Sweep::Turn,
+        }
+    }
+
+    pub(crate) fn sweep_at(&self, node_idx: u32) -> Sweep {
+        let node = self.node(node_idx);
+        // A chance node names the street it deals into.
+        match node.street - u8::from(node.kind == KIND_CHANCE) {
+            2 => Sweep::Local,
+            1 => self.turn_sweep(),
+            _ => Sweep::Flop,
+        }
+    }
+
     pub fn iterate(&mut self) {
+        self.sweep_at(0).run(|| self.iterate_inner());
+    }
+
+    fn iterate_inner(&mut self) {
         if self.algo == Algorithm::PcfrPlus && self.preds.is_none() {
             self.ensure_preds();
         }
@@ -793,6 +818,8 @@ impl Solver {
         } else {
             None
         };
+        let out = &out[..nh];
+        let reach_p = &reach_p[..nh];
         match self.storage {
             Storage::F32 => {
                 let regrets = match regret_store {
@@ -805,12 +832,14 @@ impl Solver {
                 };
                 for a in 0..na {
                     let base = a * nh;
+                    let r = &mut regrets[base..][..nh];
+                    let s = &mut strat[base..][..nh];
+                    let val = &vals[base..][..nh];
+                    let sig = &sigma[base..][..nh];
                     for i in 0..nh {
-                        let r = regrets[base + i];
-                        let d = if r > 0.0 { disc.pos } else { disc.neg };
-                        regrets[base + i] = r * d + (vals[base + i] - out[i]);
-                        strat[base + i] =
-                            strat[base + i] * disc.strat + reach_p[i] * sigma[base + i];
+                        let d = if r[i] > 0.0 { disc.pos } else { disc.neg };
+                        r[i] = r[i] * d + (val[i] - out[i]);
+                        s[i] = s[i] * disc.strat + reach_p[i] * sig[i];
                     }
                 }
                 if let Some(preds) = preds {
@@ -827,7 +856,7 @@ impl Solver {
                 }
             }
             Storage::Compressed => {
-                // Fused decode+update+max pass, then one quantize pass.
+                // Keep maxima out of the update loop so it can vectorize.
                 let (rq, rscale) = match regret_store {
                     Store::I16 { q, scale } => (unsafe { q.slice(off, n) }, scale),
                     _ => unreachable!(),
@@ -839,35 +868,34 @@ impl Solver {
                 let kr = unsafe { rscale.read_at(node_idx as usize) } / 32767.0;
                 // Fold the strategy discount into the decode constant.
                 let kss = unsafe { sscale.read_at(node_idx as usize) } / 65535.0 * disc.strat;
-                let mut rbuf = Buf::for_overwrite(n);
-                let mut sbuf = Buf::for_overwrite(n);
-                let mut rmax = 0f32;
-                let mut smax = 0f32;
+                let mut buf = Buf::for_overwrite(2 * n);
+                let (rbuf, sbuf) = buf.split_at_mut(n);
                 for a in 0..na {
                     let base = a * nh;
+                    let r = &mut rbuf[base..][..nh];
+                    let s = &mut sbuf[base..][..nh];
+                    let qr = &rq[base..][..nh];
+                    let qs = &sq[base..][..nh];
+                    let val = &vals[base..][..nh];
+                    let sig = &sigma[base..][..nh];
                     for i in 0..nh {
-                        let qv = rq[base + i];
-                        let d = if qv > 0 { disc.pos } else { disc.neg };
-                        let nr = qv as f32 * kr * d + (vals[base + i] - out[i]);
-                        rbuf[base + i] = nr;
-                        rmax = rmax.max(nr.abs());
-                    }
-                    for i in 0..nh {
-                        let s = sq[base + i] as f32 * kss + reach_p[i] * sigma[base + i];
-                        sbuf[base + i] = s;
-                        smax = smax.max(s);
+                        let d = if qr[i] > 0 { disc.pos } else { disc.neg };
+                        r[i] = qr[i] as f32 * kr * d + (val[i] - out[i]);
+                        s[i] = qs[i] as f32 * kss + reach_p[i] * sig[i];
                     }
                 }
+                let rmax = block_max(rbuf, f32::abs);
+                let smax = block_max(sbuf, std::convert::identity);
                 unsafe {
                     let seed = ((self.iteration as u64) << 32) | node_idx as u64;
                     rscale.write_at(
                         node_idx as usize,
-                        crate::store::quantize_i16_unbiased(&rbuf, rmax, rq, seed),
+                        crate::store::quantize_i16_unbiased(rbuf, rmax, rq, seed),
                     );
                     sscale.write_at(
                         node_idx as usize,
                         crate::store::quantize_u16_unbiased(
-                            &sbuf,
+                            sbuf,
                             smax,
                             sq,
                             seed ^ 0xD1B54A32D192ED03,
@@ -891,7 +919,7 @@ impl Solver {
                     unsafe {
                         pscale.write_at(
                             node_idx as usize,
-                            crate::store::quantize_i16(&rbuf, pmax, pq),
+                            crate::store::quantize_i16(rbuf, pmax, pq),
                         );
                     }
                 }
@@ -914,7 +942,9 @@ impl Solver {
         out: &mut [f32],
     ) {
         #[cfg(test)]
-        self.traversal_visits.fetch_add(1, Ordering::Relaxed);
+        if let Some(visits) = &self.traversal_visits {
+            visits.fetch_add(1, Ordering::Relaxed);
+        }
         // Zero opponent reach makes counterfactual values zero, but NOT the
         // traverser's own realization-weighted average-strategy update.
         // Visiting these branches also applies their regret discounts. Skipping
@@ -968,32 +998,60 @@ impl Solver {
                 let nh = spot.hands[p].len();
                 let nh_a = spot.hands[actor].len();
                 let n = na * nh_a;
-                // Borrow once per node. The traverser retains every child value
-                // for the update, while the opponent needs only the current child.
-                let extra = if actor == p { n } else { nh_a };
-                let mut scratch = Buf::for_overwrite(n + nh + extra);
+                // On a turn, independent actions can keep workers busy
+                // between deals. A flop already splits at the outer deal.
+                let split = node.street == 1
+                    && dealt.len == 0
+                    && na > 1
+                    && self.turn_sweep() != Sweep::Local
+                    && rayon::current_num_threads() > 1;
+                let own = actor == p;
+                // A serial opponent needs only one value row, reused
+                // across actions. The traverser retains all rows to learn.
+                let rows = if own || split { na } else { 1 };
+                let mut scratch = Buf::for_overwrite(n + rows * nh + nh_a);
                 let (sigma, rest) = scratch.split_at_mut(n);
+                let (vals, next) = rest.split_at_mut(rows * nh);
                 self.current_strategy(node_idx, node, sigma, free);
-                if actor == p {
-                    let locked = self.lock_view(node_idx, free).is_some();
-                    let (reach_buf, vals) = rest.split_at_mut(nh);
-                    vals.fill(0.0);
-                    for a in 0..na {
-                        let sig = &sigma[a * nh..(a + 1) * nh];
-                        for i in 0..nh {
-                            reach_buf[i] = reach_p[i] * sig[i];
-                        }
-                        self.cfr(
-                            self.child_of(node, a),
-                            p,
-                            reach_buf,
-                            reach_o,
-                            dealt,
-                            disc,
-                            free,
-                            &mut vals[a * nh..(a + 1) * nh],
-                        );
+                let visit = |a: usize, val: &mut [f32], next: &mut [f32]| {
+                    let child = self.child_of(node, a);
+                    val.fill(0.0);
+                    // Terminal payoffs use only the opponent's reach.
+                    if own && matches!(self.node(child).kind, KIND_TERM_FOLD | KIND_TERM_SHOWDOWN) {
+                        self.cfr(child, p, reach_p, reach_o, dealt, disc, free, val);
+                        return;
                     }
+                    let sig = &sigma[a * nh_a..][..nh_a];
+                    let reach = if own { reach_p } else { reach_o };
+                    for i in 0..nh_a {
+                        next[i] = reach[i] * sig[i];
+                    }
+                    let (rp, ro) = if own {
+                        (&*next, reach_o)
+                    } else {
+                        (reach_p, &*next)
+                    };
+                    self.cfr(child, p, rp, ro, dealt, disc, free, val);
+                };
+                if split {
+                    vals.par_chunks_mut(nh).enumerate().for_each(|(a, val)| {
+                        visit(a, val, &mut Buf::for_overwrite(nh_a));
+                    });
+                } else if own {
+                    for (a, val) in vals.chunks_mut(nh).enumerate() {
+                        visit(a, val, next);
+                    }
+                } else {
+                    for a in 0..na {
+                        visit(a, vals, next);
+                        for i in 0..nh {
+                            out[i] += vals[i];
+                        }
+                    }
+                    return;
+                }
+                // Always reduce siblings in action order.
+                if own {
                     if !self.fits.is_empty() {
                         if let Some(fit) = self.fits.get(&node_idx) {
                             fit.apply(sigma, reach_p, vals, na, nh);
@@ -1006,29 +1064,13 @@ impl Solver {
                             out[i] += sig[i] * val[i];
                         }
                     }
-                    if !locked {
+                    if self.lock_view(node_idx, free).is_none() {
                         self.update_node(node_idx, node, p, sigma, vals, out, reach_p, disc, free);
                     }
                 } else {
-                    let (child_out, reach_buf) = rest.split_at_mut(nh);
-                    for a in 0..na {
-                        let sig = &sigma[a * nh_a..(a + 1) * nh_a];
-                        for j in 0..nh_a {
-                            reach_buf[j] = reach_o[j] * sig[j];
-                        }
-                        child_out.fill(0.0);
-                        self.cfr(
-                            self.child_of(node, a),
-                            p,
-                            reach_p,
-                            reach_buf,
-                            dealt,
-                            disc,
-                            free,
-                            child_out,
-                        );
+                    for child in vals.chunks_exact(nh) {
                         for i in 0..nh {
-                            out[i] += child_out[i];
+                            out[i] += child[i];
                         }
                     }
                 }
@@ -1085,131 +1127,85 @@ impl Solver {
         F: Fn(&Self, u32, &[f32], &[f32], Dealt, &mut [f32]) + Sync,
     {
         let spot = &*self.spot;
-        let nh = spot.hands[p].len();
         let nh_o = spot.hands[1 - p].len();
         let divisor = (46 - node.street as i32) as f32; // turn: 45, river: 44
 
-        let mut cards_arr = [0u8; 52];
-        let mut ncards = 0usize;
-        for c in 0..52u8 {
-            if spot.tree.children[node.children_start as usize + c as usize] != SENTINEL
-                && !dealt.contains(c)
-            {
-                cards_arr[ncards] = c;
-                ncards += 1;
-            }
-        }
-        let cards = &cards_arr[..ncards];
-
-        // Suit isomorphism: group cards into orbits under the suit symmetries
-        // that fix the board and dealt cards; traverse one representative per
-        // orbit and synthesize the others via hand-index permutation
-        // (cfv_c[h] == cfv_rep[sigma(h)] exactly, because orbit branches share
-        // their strategy by construction).
-        let mut rep_of = [255u8; 52];
+        // Suit permutations fix ranks. The smallest card in an orbit is
+        // its representative and is always in the same output block.
+        let valid =
+            (self.use_isomorphism && spot.suit_perms.len() > 1).then(|| spot.perms_fixing(&dealt));
+        let mut rep_of = [u8::MAX; 52];
         let mut perm_of = [0usize; 52];
-        if self.use_isomorphism && spot.suit_perms.len() > 1 {
-            let valid = spot.perms_fixing(&dealt);
-            for &c in cards {
-                let mut rep = c;
-                let mut k_rep = 0usize;
-                for &k in &valid {
+        for c in 0..52u8 {
+            if self.child_of(node, c as usize) == SENTINEL || dealt.contains(c) {
+                continue;
+            }
+            let rep = &mut rep_of[c as usize];
+            *rep = c;
+            if let Some(valid) = &valid {
+                for &k in valid {
                     let pc = crate::cards::permute_card(c, &spot.suit_perms[k]);
-                    if pc < rep {
-                        rep = pc;
-                        k_rep = k;
+                    if pc < *rep {
+                        *rep = pc;
+                        perm_of[c as usize] = k;
                     }
                 }
-                rep_of[c as usize] = rep;
-                perm_of[c as usize] = k_rep;
             }
+        }
+        // An outer flop deal already has ample parallel work. Coarsen
+        // nested river splits and keep its bare runouts local.
+        let showdown = node.street == 2 && self.action_free_runout(node);
+        let grain = if node.street == 1 {
+            1
+        } else if dealt.len > 0 {
+            if showdown {
+                52
+            } else {
+                8
+            }
+        } else if self.turn_sweep() == Sweep::Local {
+            52
         } else {
-            for &c in cards {
-                rep_of[c as usize] = c;
-            }
-        }
-        let mut reps_arr = [0u8; 52];
-        let mut nreps = 0usize;
-        for &c in cards {
-            if rep_of[c as usize] == c {
-                reps_arr[nreps] = c;
-                nreps += 1;
-            }
-        }
-        let reps = &reps_arr[..nreps];
-
-        // Parallelize when children start betting rounds or a two-street runout
-        // (turn -> river chance chain); single-street river runouts stay serial.
-        let parallel = cards
-            .first()
-            .map(|&c| {
-                let child = self.spot.tree.children[node.children_start as usize + c as usize];
-                matches!(self.node(child).kind, KIND_ACTION | KIND_CHANCE)
-            })
-            .unwrap_or(false);
-
-        // Keep all representatives in card order. Each worker writes a
-        // disjoint row. A suit twin reads that row through its permutation.
-        let mut values = Buf::for_overwrite(nreps * nh);
+            4
+        };
         let blocked = spot.blocked_hands();
-        let run_child = |(dst, &c): (&mut [f32], &u8)| {
-            let child = self.child_of(node, c as usize);
-            dst.fill(0.0);
-            // Sorted final-board lists omit blocked hands on both sides.
-            if self.node(child).kind == KIND_TERM_SHOWDOWN {
-                recurse(self, child, reach_p, reach_o, dealt.push(c), dst);
-                return;
-            }
-
-            let mine = &blocked[p][c as usize];
-            let other = &blocked[1 - p][c as usize];
-            let mut rp = Buf::for_overwrite(nh);
-            rp.copy_from_slice(reach_p);
-            for &i in mine {
-                rp[i as usize] = 0.0;
-            }
-            // RNR can carry two opponent ranges back to back.
-            let mut ro = Buf::for_overwrite(reach_o.len());
-            ro.copy_from_slice(reach_o);
-            if nh_o > 0 {
+        crate::scratch::deal_rows(
+            &rep_of,
+            &perm_of,
+            &spot.hand_perm[p],
+            grain,
+            out,
+            |c, dst| {
+                let child = self.child_of(node, c as usize);
+                // Sorted final-board lists omit blocked hands on both sides.
+                if showdown {
+                    recurse(self, child, reach_p, reach_o, dealt.push(c), dst);
+                    return;
+                }
+                // Read-only traversals pass an empty reach_p. RNR passes two
+                // opponent ranges back to back.
+                let mut buf = Buf::for_overwrite(reach_p.len() + reach_o.len());
+                let (rp, ro) = buf.split_at_mut(reach_p.len());
+                let mine = &blocked[p][c as usize];
+                if !rp.is_empty() {
+                    rp.copy_from_slice(reach_p);
+                    for &i in mine {
+                        rp[i as usize] = 0.0;
+                    }
+                }
+                ro.copy_from_slice(reach_o);
+                let other = &blocked[1 - p][c as usize];
                 for block in ro.chunks_mut(nh_o) {
                     for &i in other {
                         block[i as usize] = 0.0;
                     }
                 }
-            }
-            recurse(self, child, &rp, &ro, dealt.push(c), dst);
-            for &i in mine {
-                dst[i as usize] = 0.0;
-            }
-        };
-        if parallel {
-            values
-                .par_chunks_mut(nh)
-                .zip(reps.par_iter())
-                .for_each(run_child);
-        } else {
-            values.chunks_mut(nh).zip(reps).for_each(run_child);
-        }
-
-        let mut by_card = [None; 52];
-        for (&c, row) in reps.iter().zip(values.chunks_exact(nh)) {
-            by_card[c as usize] = Some(row);
-        }
-        for &c in cards {
-            let rep = rep_of[c as usize];
-            let row = by_card[rep as usize].expect("orbit rep traversed");
-            if c == rep {
-                for (sum, &v) in out.iter_mut().zip(row) {
-                    *sum += v;
+                recurse(self, child, rp, ro, dealt.push(c), dst);
+                for &i in mine {
+                    dst[i as usize] = 0.0;
                 }
-            } else {
-                let perm = &spot.hand_perm[p][perm_of[c as usize]];
-                for (sum, &i) in out.iter_mut().zip(perm) {
-                    *sum += row[i as usize];
-                }
-            }
-        }
+            },
+        );
         let inv = 1.0 / divisor;
         for x in out.iter_mut() {
             *x *= inv;
@@ -1261,16 +1257,30 @@ impl Solver {
         let nh = self.spot.hands[node.player as usize].len();
         let na = node.num_children as usize;
         let even = 1.0 / na as f32;
-        let rows = sigma.chunks_exact_mut(sigma.len() / na);
         match store {
             Store::F32(b) => {
                 let sums = unsafe { b.slice(node.data_offset, na * nh) };
+                if na == 2 && sigma.len() == 2 * nh {
+                    let (a, b) = sums.split_at(nh);
+                    let (sa, sb) = sigma.split_at_mut(nh);
+                    let sb = &mut sb[..nh];
+                    let b = &b[..nh];
+                    for i in 0..nh {
+                        let x = a[i].max(0.0) as f64;
+                        let y = b[i].max(0.0) as f64;
+                        let sum = x + y;
+                        sa[i] = if sum > 1e-12 { (x / sum) as f32 } else { 0.5 };
+                        sb[i] = if sum > 1e-12 { (y / sum) as f32 } else { 0.5 };
+                    }
+                    return;
+                }
                 let mut all = vec![0f64; nh];
                 for sums in sums.chunks_exact(nh) {
                     for (all, x) in all.iter_mut().zip(sums) {
                         *all += x.max(0.0) as f64;
                     }
                 }
+                let rows = sigma.chunks_exact_mut(sigma.len() / na);
                 for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
                     for ((out, x), &all) in row.iter_mut().zip(sums).zip(&all) {
                         let share = (x.max(0.0) as f64 / all) as f32;
@@ -1281,12 +1291,16 @@ impl Solver {
             // Normalization cancels the scale: average directly on quants.
             Store::U16 { q, .. } => {
                 let sums = unsafe { q.slice(node.data_offset, na * nh) };
+                if na == 2 && sigma.len() == 2 * nh {
+                    return match_two(sums, nh, sigma, 0.0);
+                }
                 let mut all = vec![0i32; nh];
                 for sums in sums.chunks_exact(nh) {
                     for (all, &x) in all.iter_mut().zip(sums) {
                         *all += x as i32;
                     }
                 }
+                let rows = sigma.chunks_exact_mut(sigma.len() / na);
                 for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
                     for ((out, &x), &all) in row.iter_mut().zip(sums).zip(&all) {
                         let share = x as f32 * (1.0 / all as f32);
@@ -1574,6 +1588,39 @@ impl Solver {
     }
 }
 
+/// Independent lanes remove the loop-carried dependency from a scalar max.
+/// Only maxima are regrouped. Sums always use the original order.
+#[inline]
+fn block_max(values: &[f32], measure: impl Fn(f32) -> f32) -> f32 {
+    let mut peaks = [0f32; 8];
+    let (blocks, tail) = values.as_chunks::<8>();
+    for block in blocks {
+        for i in 0..8 {
+            peaks[i] = peaks[i].max(measure(block[i]));
+        }
+    }
+    let top = peaks.into_iter().fold(0.0, f32::max);
+    tail.iter().copied().map(measure).fold(top, f32::max)
+}
+
+/// Two actions need no scratch or tail block. The two positive i16s sum
+/// exactly in f32; both stores still multiply by the rounded reciprocal.
+#[inline]
+fn match_two<T: Copy + Into<f32>>(src: &[T], nh: usize, sigma: &mut [f32], least: f32) {
+    let (a, b) = src.split_at(nh);
+    let (sa, sb) = sigma.split_at_mut(nh);
+    let b = &b[..nh];
+    let sb = &mut sb[..nh];
+    for i in 0..nh {
+        let x = a[i].into().max(0.0);
+        let y = b[i].into().max(0.0);
+        let sum = x + y;
+        let inv = 1.0 / sum;
+        sa[i] = if sum > least { x * inv } else { 0.5 };
+        sb[i] = if sum > least { y * inv } else { 0.5 };
+    }
+}
+
 /// Hands regret matching works on at a time. It goes action by action over a
 /// block of hands, which compiles to vector code; hand by hand it does not.
 /// Each hand's sum still adds its actions in order, so no bit changes.
@@ -1584,6 +1631,9 @@ const MATCH_BLOCK: usize = 64;
 pub fn regret_match(regrets: &[f32], na: usize, nh: usize, sigma: &mut [f32]) {
     debug_assert_eq!(regrets.len(), na * nh);
     debug_assert_eq!(sigma.len(), na * nh);
+    if na == 2 {
+        return match_two(regrets, nh, sigma, 1e-12);
+    }
     let u = 1.0 / na as f32;
     for start in (0..nh).step_by(MATCH_BLOCK) {
         let w = MATCH_BLOCK.min(nh - start);
@@ -1611,6 +1661,9 @@ pub fn regret_match(regrets: &[f32], na: usize, nh: usize, sigma: &mut [f32]) {
 pub fn regret_match_q(q: &[i16], na: usize, nh: usize, sigma: &mut [f32]) {
     debug_assert_eq!(q.len(), na * nh);
     debug_assert_eq!(sigma.len(), na * nh);
+    if na == 2 {
+        return match_two(q, nh, sigma, 0.0);
+    }
     let u = 1.0 / na as f32;
     for start in (0..nh).step_by(MATCH_BLOCK) {
         let w = MATCH_BLOCK.min(nh - start);
