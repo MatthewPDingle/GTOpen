@@ -3,7 +3,7 @@
 // node tools/test_setup_follows.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fourDeadCards } from '../web/js/four_players.js';
+import { fourDeadCards, enableFourEngine } from '../web/js/four_players.js';
 import { spotPlayerCount, isMultiway } from '../web/js/api.js';
 import { allinThresholdPercent } from '../web/js/threshold.js';
 import { seatMenus } from '../web/js/seat_sizes.js';
@@ -26,7 +26,7 @@ const three = (more = {}) => ({
 async function load({ open = null, last = {}, broken = false, named = true }) {
   const did = [], n = spotPlayerCount(open);
   const page = {
-    $: () => ({ classList: { toggle() {} } }), serverLevel: 54, hasFourPlayers: () => true, serverKeepsPositions: named,
+    $: () => ({ classList: { toggle() {} }, closest: () => ({ classList: { toggle() {} } }) }), serverLevel: 54, hasFourPlayers: () => true, hasFourGpu: () => false, enableFourEngine, serverKeepsPositions: named,
     api: { detectSpot: async () => (open ? n : 2), status: async () => (open ? { tree: {}, spot_request: open } : { state: 'idle' }) },
     lastPlayers: 2, setupPlayers: 2, setSetupPlayers: count => { page.setupPlayers = count; },
     lastSpot: last[2] || null, lastSpot3: last[3] || null, lastSpot4: last[4] || null, spotPlayerCount, isMultiway, fourDeadCards, allinThresholdPercent, seatMenus,

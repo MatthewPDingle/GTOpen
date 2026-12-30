@@ -169,6 +169,13 @@ async fn estimate_compression_and_caps_preserve_live_spot() {
     .await;
     let before = wait_for(&r, |s| s["iteration"].as_u64().unwrap() > 0).await;
     assert_eq!(before["state"], "running");
+    // Starting Auto sets the engine fields. The tree itself must still
+    // match the build, and rejections must preserve the entire live view.
+    let mut running = built;
+    for key in ["gpu_available", "gpu_fits", "gpu", "gpu_note"] {
+        running[key] = before[key].clone();
+    }
+    assert_eq!(before["tree"], running);
     assert_eq!(
         send(&tiny, "/api/mw4/estimate", req.clone()).await["fits_memory"],
         false
@@ -195,7 +202,7 @@ async fn estimate_compression_and_caps_preserve_live_spot() {
     }
     let after = read(&r, "/api/mw4/status").await;
     assert_eq!(after["state"], "running");
-    assert_eq!(after["tree"], built);
+    assert_eq!(after["tree"], before["tree"]);
     assert!(after["iteration"].as_u64() >= before["iteration"].as_u64());
     send(&r, "/api/mw4/stop", json!({})).await;
     close().await;
@@ -235,7 +242,7 @@ async fn solve_converges_and_four_seats_match_the_node_and_exploit() {
     }
     bad(&r, "/api/mw4/node", json!({"path":actions(&[90])})).await;
     bad(&r, "/api/mw4/exploit", json!({"path":[],"exploiter":4})).await;
-    bad(&r, "/api/mw4/solve", json!({"engine":"gpu"})).await;
+    bad(&r, "/api/mw4/solve", json!({"engine":"unknown"})).await;
     bad(&r, "/api/mw4/solve", json!({"algorithm":"wrong"})).await;
     bad(&r, "/api/mw4/solve", json!({"target_exploit_pct":-1})).await;
     send(
@@ -428,14 +435,25 @@ async fn a_part_of_a_round_nobody_measured_is_saved_without_an_accuracy() {
     send(&r, "/api/mw4/solve", json!({"max_iterations":2})).await;
     wait_for(&r, |s| s["state"] == "done").await;
     let name = format!("4p-part-of-round-{}", std::process::id());
-    let _cleanup = Files(vec![saves_dir().join(format!("{name}.gto4"))]);
-    for part in [false, true] {
-        multiway4_api::left_in_a_round(part);
-        send(&r, "/api/mw4/save", json!({"name":name})).await;
+    let interrupted = format!("{name}-partial");
+    let _cleanup = Files(vec![
+        saves_dir().join(format!("{name}.gto4")),
+        saves_dir().join(format!("{interrupted}.gto4")),
+    ]);
+    send(&r, "/api/mw4/save", json!({"name":name})).await;
+    for reason in [None, Some("download interrupted")] {
         send(&r, "/api/mw4/load", json!({"name":name})).await;
+        multiway4_api::left_in_a_round(reason);
+        let before = read(&r, "/api/mw4/status").await;
+        assert_eq!(before["partial_round"], true);
+        assert_eq!(before["error"], reason.unwrap_or_default());
+        assert_eq!(before["history"].as_array().unwrap().len(), 1);
+        send(&r, "/api/mw4/save", json!({"name":interrupted})).await;
+        send(&r, "/api/mw4/load", json!({"name":interrupted})).await;
         let st = read(&r, "/api/mw4/status").await;
         assert_eq!(st["iteration"], 2);
-        assert_eq!(st["history"].as_array().unwrap().len(), !part as usize);
+        assert!(st["history"].as_array().unwrap().is_empty());
+        assert_eq!(st["error"], "");
     }
     close().await;
 }
@@ -1153,5 +1171,450 @@ async fn stale_tmp_does_not_block_save_and_corrupt_measured_is_rejected() {
         err.contains("corrupt measurement"),
         "expected corrupt measurement rejection, got: {err}"
     );
+    close().await;
+}
+
+#[tokio::test]
+async fn gpu_refusal_preserves_trained_spot_and_auto_falls_back() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let app = Arc::new(AppState::default());
+    let r = routes(&app, 1_000_000, 256.);
+    let small = multiway4_api::routes_with_budgets(1_000_000, 256., 0).with_state(app.clone());
+    let quote = send(&r, "/api/mw4/estimate", river()).await;
+    let built = send(&r, "/api/mw4/spot", river()).await;
+    let ready = read(&r, "/api/mw4/status").await;
+    for reply in [&quote, &built, &ready] {
+        assert!(reply["gpu_available"].is_boolean());
+        assert_eq!(reply["gpu"], false);
+        assert_eq!(reply["gpu_note"], "");
+        assert!(reply["gpu_mb"].as_f64().unwrap() > 0.);
+        assert_eq!(reply["gpu_mb"], quote["gpu_mb"]);
+        #[cfg(not(feature = "gpu"))]
+        assert_eq!(reply["gpu_available"], false);
+    }
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"engine":"cpu","max_iterations":3,"target_exploit_pct":0}),
+    )
+    .await;
+    let done = wait_for(&r, |st| st["state"] == "done").await;
+    assert_eq!(done["gpu"], false);
+    assert_eq!(done["gpu_note"], "");
+    let root = json!({"path":[]});
+    send(
+        &r,
+        "/api/mw4/lock",
+        json!({"path":[], "mode":{"kind":"freeze"}}),
+    )
+    .await;
+    let before = read(&r, "/api/mw4/status").await;
+    let node = send(&r, "/api/mw4/node", root.clone()).await;
+    assert!(before["gpu_mb"].as_f64() > done["gpu_mb"].as_f64());
+    let err = bad(
+        &small,
+        "/api/mw4/solve",
+        json!({"engine":"gpu","algorithm":"pcfr+"}),
+    )
+    .await;
+    assert!(err.contains("GPU"), "{err}");
+    if built["gpu_available"] == true {
+        assert!(err.contains("GPU memory"), "{err}");
+    }
+    #[cfg(not(feature = "gpu"))]
+    assert!(
+        err.contains("NVIDIA") && !err.contains("--features"),
+        "{err}"
+    );
+    assert_eq!(before, read(&r, "/api/mw4/status").await);
+    assert_eq!(node, send(&r, "/api/mw4/node", root).await);
+
+    for more in [
+        json!({"max_iterations":1}),
+        json!({"engine":"auto","max_iterations":1}),
+    ] {
+        send(&small, "/api/mw4/solve", more).await;
+        let st = wait_for(&r, |s| s["state"] == "done").await;
+        assert_eq!(st["gpu"], false);
+        assert_eq!(st["gpu_fits"], false);
+        assert_eq!(
+            st["gpu_note"].as_str().unwrap().contains("CPU"),
+            built["gpu_available"] == true
+        );
+        assert!(!st["gpu_note"].as_str().unwrap().contains("--features"));
+        assert_eq!(st["tree"]["gpu_note"], st["gpu_note"]);
+        assert_eq!(st["lock_count"], 1);
+        assert_eq!(st["algorithm"], "dcfr");
+    }
+    let st = read(&r, "/api/mw4/status").await;
+    assert_eq!(st["iteration"], done["iteration"].as_u64().unwrap() + 2);
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn auto_uses_a_warm_card_for_a_wide_river() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    // The page asks for status on startup. A source build can compile
+    // while the player is still in Setup, before any explicit GPU run.
+    let start = Instant::now();
+    let empty = read(&r, "/api/mw4/status").await;
+    assert_eq!(empty["gpu_available"], true);
+    let status = start.elapsed();
+    let mut spot = river();
+    spot["ranges"] = json!(["22+,AK,AQ", "22+,AK,AQ", "22+,AK,AQ", "22+,AK,AQ"]);
+    let setup = Instant::now();
+    let built = send(&r, "/api/mw4/spot", spot).await;
+    assert_eq!(built["gpu_fits"], true);
+    let setup = setup.elapsed();
+    // A cold checkout should be usable immediately. A later test in
+    // the same process, or a cached driver image, may already be warm.
+    let first = Instant::now();
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"engine":"auto", "max_iterations":10, "target_exploit_pct":0}),
+    )
+    .await;
+    let accepted = first.elapsed();
+    let done = wait_for(&r, |st| st["state"] == "done").await;
+    assert_eq!(done["iteration"], 10);
+    if done["gpu"] == true {
+        assert_eq!(done["gpu_note"], "");
+    } else {
+        assert_eq!(done["gpu"], false);
+        assert_eq!(done["gpu_note"], "Using the CPU while the GPU gets ready.");
+    }
+    eprintln!(
+        "four-player status {status:?}, setup {setup:?}, first Auto accepted in {accepted:?}, done in {:?}, gpu {}",
+        first.elapsed(),
+        done["gpu"]
+    );
+    while let Some(reason) = solver::multiway4::gpu::auto_cpu_reason(false) {
+        assert!(start.elapsed() < Duration::from_secs(90), "{reason}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    eprintln!("four-player ready by {:?}", start.elapsed());
+    for (i, engine) in ["auto", "gpu", "auto"].into_iter().enumerate() {
+        let warm = Instant::now();
+        send(
+            &r,
+            "/api/mw4/solve",
+            json!({
+                "engine":engine, "max_iterations":10, "target_exploit_pct":0
+            }),
+        )
+        .await;
+        let accepted = warm.elapsed();
+        let done = wait_for(&r, |st| st["state"] == "done").await;
+        eprintln!(
+            "four-player warm {engine} accepted in {accepted:?}, done in {:?}",
+            warm.elapsed()
+        );
+        assert_eq!(done["iteration"], 10 * (i + 2));
+        assert_eq!(done["gpu"], true, "{done}");
+        assert_eq!(done["gpu_note"], "");
+    }
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn gpu_auto_explicit_and_cpu_resume_match_browse_and_exploit_after_lock_edits() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    let built = send(&r, "/api/mw4/spot", river()).await;
+    assert_eq!(built["gpu_available"], true);
+    assert_eq!(built["gpu_fits"], true);
+    let freeze = json!({"path":[], "mode":{"kind":"freeze"}});
+    let range = json!({"path":[], "mode":{"kind":"range","freqs":[3,1]}});
+    let hands =
+        json!({"path":[], "mode":{"kind":"hands","edits":[{"combo":"AcAd","freqs":[0,1]}]}});
+    let mut total = 0;
+    for (op, body, engine) in [
+        ("lock", freeze, "auto"),
+        ("lock", range, "gpu"),
+        ("lock", hands, "gpu"),
+        ("locks/undo", json!({}), "gpu"),
+        ("locks/redo", json!({}), "gpu"),
+        ("unlock", json!({"path":[]}), "gpu"),
+        ("locks/undo", json!({}), "cpu"),
+        ("locks/clear", json!({}), "gpu"),
+    ] {
+        send(&r, &format!("/api/mw4/{op}"), body).await;
+        let root = json!({"path":[]});
+        let before = send(&r, "/api/mw4/node", root.clone()).await;
+        send(&r,"/api/mw4/solve", json!({"engine":engine, "max_iterations":2, "algorithm":"pcfr+", "target_exploit_pct":0})).await;
+        let st = wait_for(&r, |s| s["state"] == "done").await;
+        total += 2;
+        assert_eq!(st["iteration"], total);
+        assert_eq!(st["gpu"], engine == "gpu");
+        assert_eq!(st["tree"]["gpu"], st["gpu"]);
+        assert_eq!(st["tree"]["gpu_mb"], st["gpu_mb"]);
+        if engine == "auto" {
+            assert!(st["gpu_note"].as_str().unwrap().contains("small tree"));
+        } else {
+            assert_eq!(st["gpu_note"], "");
+        }
+        let after = send(&r, "/api/mw4/node", root).await;
+        if before["locked"] == true {
+            for (i, h) in before["players"][0]["hands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                assert_eq!(h["strategy"], after["players"][0]["hands"][i]["strategy"]);
+            }
+        }
+        for p in 0..4 {
+            let v = send(&r, "/api/mw4/exploit", json!({"path":[],"exploiter":p})).await;
+            let ev = v["avg_cur_ev"].as_f64().unwrap() - 5.;
+            let gain = v["avg_gain"].as_f64().unwrap();
+            assert!((ev - st["evs"][p].as_f64().unwrap()).abs() < 1e-5);
+            assert!((gain - st["gaps"][p].as_f64().unwrap()).abs() < 1e-5);
+        }
+    }
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+#[ignore = "run in a separate process with CUDA_VISIBLE_DEVICES=-1"]
+async fn no_visible_cuda_card_preserves_spot_and_explains_fallback() {
+    unavailable_gpu(false).await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+#[ignore = "run in a separate process with a visible card and SOLVER_GPU_MEM_MB=0"]
+async fn zero_vram_limit_preserves_spot_and_explains_fallback() {
+    unavailable_gpu(true).await;
+}
+
+#[cfg(feature = "gpu")]
+async fn unavailable_gpu(visible: bool) {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    let built = send(&r, "/api/mw4/spot", river()).await;
+    assert_eq!(built["gpu_available"], visible);
+    assert_eq!(built["gpu_fits"], false);
+    let st = read(&r, "/api/mw4/status").await;
+    let why = bad(&r, "/api/mw4/solve", json!({"engine":"gpu"})).await;
+    assert!(why.contains("GPU") && why.len() > 30, "{why}");
+    if visible {
+        assert!(why.contains("GPU memory"), "{why}");
+    }
+    assert_eq!(st, read(&r, "/api/mw4/status").await);
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"max_iterations":2,"target_exploit_pct":0}),
+    )
+    .await;
+    let resumed = wait_for(&r, |st| st["state"] == "done").await;
+    assert_eq!(resumed["iteration"], 2);
+    assert_eq!(resumed["gpu"], false);
+    if visible {
+        assert!(resumed["gpu_note"].as_str().unwrap().contains("CPU"));
+    } else {
+        assert_eq!(resumed["gpu_note"], "");
+    }
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn pko_browse_and_exploit_keep_fold_at_zero_after_gpu_training() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    let mut spot = river();
+    spot["stacks"] = json!([9, 3, 9, 6]);
+    spot["icm"] = json!({"payouts":[50,30,20],"others":[45.0],
+        "bounties":{"start":2.5,"seats":[2.5,5.,7.5,10.],"elsewhere":2.5,"paid":0.5}});
+    let mut values = vec![];
+    for engine in ["cpu", "gpu"] {
+        send(&r, "/api/mw4/spot", spot.clone()).await;
+        send(
+            &r,
+            "/api/mw4/solve",
+            json!({"engine":engine, "max_iterations":8, "target_exploit_pct":0.0}),
+        )
+        .await;
+        let st = wait_for(&r, |s| s["state"] == "done").await;
+        assert_eq!(st["gpu"], engine == "gpu");
+        let path = actions(&[1]); // SB jam, BB can fold or call for less
+        let view = send(&r, "/api/mw4/node", json!({"path":path})).await;
+        let br = send(&r, "/api/mw4/exploit", json!({"path":path,"exploiter":1})).await;
+        assert_eq!(view["actions"][0]["kind"], "fold");
+        assert_eq!(view["actions"][1]["kind"], "call");
+        let mut calls = vec![];
+        for (i, hand) in view["players"][1]["hands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let best = &br["hands"][i];
+            assert_eq!(hand["combo"], best["combo"]);
+            if hand["valid"].as_f64().unwrap() > 0. {
+                for row in [hand, best] {
+                    assert_eq!(row["evs"][0].as_f64(), Some(0.));
+                    calls.push(row["evs"][1].as_f64().unwrap());
+                }
+            }
+        }
+        assert!(calls.iter().any(|x| x.abs() > 0.01));
+        values.push(calls);
+    }
+    assert_eq!(values[0].len(), values[1].len());
+    for (x, y) in values[0].iter().zip(&values[1]) {
+        assert!((x - y).abs() < 1e-5, "CPU {x} GPU {y}");
+    }
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn gpu_checkpoint_continues_on_either_engine_with_the_same_four_seats() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 1_000_000, 256.);
+    send(&r, "/api/mw4/spot", river()).await;
+    let path = actions(&[0]);
+    send(
+        &r,
+        "/api/mw4/lock",
+        json!({"path":path,"mode":{"kind":"range","freqs":[2,1]},"label":"BB"}),
+    )
+    .await;
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"engine":"gpu","algorithm":"pcfr+","max_iterations":4,"target_exploit_pct":0.0}),
+    )
+    .await;
+    let trained = wait_for(&r, |s| s["state"] == "done").await;
+    assert_eq!(trained["gpu"], true);
+    let name = format!("4p cuda.{}", std::process::id());
+    let file = saves_dir().join(format!("{name}.gto4"));
+    let _cleanup = Files(vec![file.clone(), file.with_extension("gto4.tmp")]);
+    let save = json!({"name":name});
+    send(&r, "/api/mw4/save", save.clone()).await;
+    assert!(std::fs::read(&file).unwrap().starts_with(b"GTO4PF01"));
+    let mut samples = vec![];
+    for engine in ["cpu", "gpu"] {
+        send(&r, "/api/mw4/load", save.clone()).await;
+        let loaded = read(&r, "/api/mw4/status").await;
+        assert_eq!(loaded["iteration"], 4);
+        assert_eq!(loaded["lock_count"], 1);
+        assert_eq!(loaded["algorithm"], "pcfr+");
+        assert_eq!(loaded["gpu_note"], "");
+        send(
+            &r,
+            "/api/mw4/solve",
+            json!({"engine":engine,"max_iterations":3,"target_exploit_pct":0.0}),
+        )
+        .await;
+        let st = wait_for(&r, |s| s["state"] == "done").await;
+        assert_eq!(st["gpu"], engine == "gpu");
+        assert_eq!(st["iteration"], 7);
+        let mut sample = vec![st["exploit_pct"].as_f64().unwrap()];
+        for p in 0..4 {
+            sample.push(st["evs"][p].as_f64().unwrap());
+            sample.push(st["gaps"][p].as_f64().unwrap());
+            let v = send(&r, "/api/mw4/node", json!({"path":actions(&vec![0;p])})).await;
+            assert_eq!(v["locked"], p == 1);
+            for h in v["players"][p]["hands"].as_array().unwrap() {
+                sample.extend(
+                    h["strategy"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| x.as_f64().unwrap()),
+                );
+            }
+        }
+        samples.push(sample);
+    }
+    assert_eq!(samples[0].len(), samples[1].len());
+    for (x, y) in samples[0].iter().zip(&samples[1]) {
+        assert!((x - y).abs() < 1e-5, "CPU {x} GPU {y}");
+    }
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn gpu_stop_does_not_wait_for_a_browse_reader_between_rounds() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 2_000_000, 1024.);
+    send(&r, "/api/mw4/spot", river()).await;
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"engine":"gpu","max_iterations":10000,"check_every":10000,"target_exploit_pct":0.0}),
+    )
+    .await;
+    wait_for(&r, |s| s["iteration"].as_u64().unwrap() > 0).await;
+    multiway4_api::while_browsing(async {
+        let before = read(&r, "/api/mw4/status").await;
+        assert_eq!(before["state"], "running");
+        let now = Instant::now();
+        send(&r, "/api/mw4/stop", json!({})).await;
+        let latency = now.elapsed();
+        eprintln!("four-way GPU STOP with a Browse reader: {latency:?}");
+        assert!(latency < Duration::from_secs(2), "{latency:?}");
+        let stopped = read(&r, "/api/mw4/status").await;
+        assert_eq!(stopped["iteration"], before["iteration"]);
+        assert_eq!(stopped["state"], "stopped");
+        assert_eq!(stopped["error"], "");
+    })
+    .await;
+    close().await;
+}
+
+#[cfg(feature = "gpu")]
+#[tokio::test]
+async fn gpu_stop_during_a_flop_keeps_completed_rounds_without_waiting_for_a_full_check() {
+    let _guard = multiway_api::MW_TEST_LOCK.lock().await;
+    close().await;
+    let r = routes(&Arc::new(AppState::default()), 2_000_000, 1024.);
+    let mut req = river();
+    req["board"] = json!("Ks9d4c");
+    req["dead"] = json!("");
+    req["stacks"] = json!([10, 10, 10, 10]);
+    req["sizes"] = json!([{"bet":"a","raise":""},{"bet":"a","raise":""},{"bet":"a","raise":""}]);
+    let range = "TT+,AKs,AQs,KQs,76s,65s";
+    req["ranges"] = json!([range, range, range, range]);
+    send(&r, "/api/mw4/spot", req).await;
+    send(
+        &r,
+        "/api/mw4/solve",
+        json!({"engine":"gpu","max_iterations":10000,"check_every":10000,"target_exploit_pct":0.0}),
+    )
+    .await;
+    let st = wait_for(&r, |s| s["iteration"].as_u64().unwrap() > 0).await;
+    assert_eq!(st["state"], "running");
+    std::thread::sleep(Duration::from_millis(20));
+    let now = Instant::now();
+    send(&r, "/api/mw4/stop", json!({})).await;
+    let latency = now.elapsed();
+    let stopped = read(&r, "/api/mw4/status").await;
+    eprintln!("four-way GPU STOP after a completed flop round: {latency:?}");
+    // Leave room for polling, the in-flight kernel and readback. A
+    // redundant half-second accuracy sweep would fail this bound.
+    assert!(latency < Duration::from_millis(450), "{latency:?}");
+    assert_eq!(stopped["gpu"], true);
+    assert_eq!(stopped["state"], "stopped");
+    assert_eq!(stopped["error"], "");
+    assert!(stopped["iteration"].as_u64() >= st["iteration"].as_u64());
     close().await;
 }

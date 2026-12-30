@@ -1,14 +1,43 @@
-// Setup for the exact four-player CPU solver. Keep estimates separate from
+// Setup for the exact four-player solver. Keep estimates separate from
 // the status of the loaded solve. A draft can be too large while it runs.
 const smaller = 'Try a turn or river, shorter stacks or fewer bet and raise sizes.';
 const mb = n => n >= 1000 ? `${(n / 1000).toFixed(2)} GB`
   : n > 0 && n < 0.01 ? `${+(n * 1000).toFixed(1)} kB` : `${+n.toFixed(2)} MB`;
 
+// Use master's current level here. Matthew will set the release level at merge.
+export const FOUR_ENGINE_SERVER_LEVEL = 84;
+
+/** Older servers and machines without a supported card solve on the CPU quietly. */
+export function enableFourEngine(select, level, available = true) {
+  if (!select) return; // the tab can still have the previous Setup markup
+  select.disabled = !(level >= FOUR_ENGINE_SERVER_LEVEL && available);
+  select.closest?.('label')?.classList.toggle('hidden', select.disabled);
+}
+
+/** A CPU solve is ordinary on machines without a supported card. */
+export function fourComputeText(st) {
+  if (!st.solves) return '';
+  if (st.state === 'stopped') return st.gpu ? 'stopped on GPU' : 'stopped on CPU';
+  const running = st.state === 'running';
+  if (st.gpu) return running ? '⚡ computing on GPU' : '⚡ solved on GPU';
+  // An older server may send a build hint even when no card is available.
+  if ((st.gpu_available ?? st.tree?.gpu_available) && st.gpu_note) return st.gpu_note;
+  return running ? 'computing on CPU' : 'solved on CPU';
+}
+
+function graphicsMemory(info) {
+  // The run's fallback note already explains why this one uses the CPU.
+  // Stay quiet on machines without a supported NVIDIA card.
+  if (!(info.gpu_mb > 0) || info.gpu_note || !info.gpu_available) return '';
+  const need = mb(info.gpu_mb);
+  return info.gpu_fits === false ? ` · ${need} exceeds available GPU memory` : ` · ${need} of GPU memory`;
+}
+
 /** The tree that is open. The method PCFR+ takes more once it has started. */
 export function fourTreeText(info) {
   const size = mb(info.arena_mb + (info.tree_mb || 0));
   return `Current tree · ${info.action_nodes.toLocaleString()} decisions · hands ${info.hands.join('/')} · ` +
-    `about ${size} of memory`;
+    `about ${size} of memory` + graphicsMemory(info);
 }
 
 // Match the solver's card syntax. Leave invalid tokens visible for validation.
@@ -95,7 +124,7 @@ export function fourEstimateText(info, flop) {
     return `Too big for this computer: this ${flop ? 'flop' : 'spot'} needs about ${mb(total)} of memory (limit ${limit}). ${smaller}`;
   }
   const note = flop ? ' A flop can take a long time. Try a turn or river first.' : '';
-  return `Needs about ${mb(total)} of memory (limit ${limit}).${note}`;
+  return `Needs about ${mb(total)} of memory (limit ${limit})${graphicsMemory(info)}.${note}`;
 }
 
 /** One request at a time. When the draft changes mid-request, skip directly
@@ -159,6 +188,7 @@ export function renderFourResults(el, st, names) {
   if (!measured) return;
   const heading = document.createElement('div');
   heading.textContent = `Last check · iteration ${st.history.at(-1).iteration.toLocaleString()}`;
+  if (st.partial_round) heading.textContent += st.error ? ' · before the error' : ' · before STOP';
   const tournament = !!st.spot_request?.icm;
   heading.dataset.tip = tournament
     ? 'Values include tournament payouts and bounties, in chip equivalents.'

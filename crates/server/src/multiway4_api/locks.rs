@@ -347,7 +347,12 @@ impl LockBook {
 }
 
 fn edited(game: &Game, session: &Session) {
+    let mut plan = super::engine::Info::of(&game.solver, game.solver.algo);
     let mut st = lock_unpoisoned(&session.status);
+    // Editing a lock changes memory needs, but the last solve stays the same.
+    plan.gpu = st.device.gpu;
+    plan.gpu_note.clone_from(&st.device.gpu_note);
+    st.set_device(plan);
     st.lock_count = game.locks.len();
     st.locks_moved = true;
     st.invalidate_accuracy();

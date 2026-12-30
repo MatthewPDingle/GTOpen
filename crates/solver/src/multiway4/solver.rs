@@ -114,7 +114,7 @@ pub struct Mw4Solver {
     pub(super) pred: Option<Store>,
     pub(super) locks: HashMap<u32, Vec<f32>>,
     iso: bool,
-    dirty: bool,
+    pub(super) dirty: bool,
 }
 
 impl Mw4Solver {
@@ -716,6 +716,12 @@ impl Mw4Solver {
     /// Materialize all ordered runouts without requantizing compressed blocks.
     /// Queries can read through the suit maps even before this call.
     pub fn ensure_symmetric(&mut self) {
+        // A failed device download can mark even an unreduced tree dirty.
+        // Its suit-related boards are independent (e.g. asymmetric locks).
+        if !self.iso {
+            self.dirty = false;
+            return;
+        }
         if !self.dirty {
             return;
         }
