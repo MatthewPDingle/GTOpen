@@ -8,6 +8,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
 - Refresh the page to get this. Thanks to AV3RG, who wrote it (PR 615).
 
+## 1.126.16 - 2026-12-30
+
+- Linux with an AMD card: a copy of AMD's ROCm that you unpacked by hand now works with `HIP_PATH` alone. The start script handed it on only in part, so some copies could not be loaded and GTOpen solved on the processor, with the right answers but about five times slower. A normal install was never affected.
+- When AMD's software is there but cannot be loaded, the page now says what is wrong with it. It used to say that it was not found.
+- A sixth AMD card works, the first in a laptop: a Radeon RX 6800S with 8 GB.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to AV3RG, who found the cause (issue 483).
+
 ## 1.126.15 - 2026-12-30
 
 - EXPLOIT in Browse takes half as long with three players, with the same numbers: on a small flop 0.7 seconds instead of 1.4 on a computer with four threads.
