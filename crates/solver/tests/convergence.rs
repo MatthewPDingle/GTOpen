@@ -862,7 +862,11 @@ fn save_load_roundtrip_compressed() {
 /// with "trust the read" and PCFR+ that is every array there is.
 #[test]
 fn a_solve_goes_on_in_other_numbers() {
-    let spot = Arc::new(Spot::new(small_flop_config()).unwrap());
+    let config = SpotConfig {
+        board: "Th9h2c4s".to_string(),
+        ..small_flop_config()
+    };
+    let spot = Arc::new(Spot::new(config).unwrap());
     let mut s = Solver::with_storage(spot.clone(), Storage::Compressed);
     s.algo = Algorithm::PcfrPlus;
     (0..20).for_each(|_| s.iterate());
