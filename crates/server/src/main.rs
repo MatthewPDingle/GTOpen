@@ -1063,6 +1063,8 @@ impl SpotRequest {
                 icm: self.icm.clone(),
                 side_gains: self.side_gains.clone(),
                 seven_deuce: self.seven_deuce,
+                add_lines: Vec::new(),
+                remove_lines: Vec::new(),
             },
         })
     }
