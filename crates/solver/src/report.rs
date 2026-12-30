@@ -12,7 +12,11 @@
 //! everywhere: it is the probability the situation actually arises with the
 //! hand, and the only weighting under which EV_OOP + EV_IP = pot.
 
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::BTreeMap,
+    ops::{AddAssign, Range},
+    sync::OnceLock,
+};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -20,8 +24,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cards::{rank, suit, Card},
     cfr::Solver,
-    game::Dealt,
-    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
+    game::{Dealt, HandInfo, Spot},
+    query::ActionView,
+    store::Store,
+    tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
 };
 
 // ---------------------------------------------------------------------------
@@ -103,222 +109,232 @@ pub fn turn_kinds(flop: &[Card], card: Card) -> [bool; 6] {
     ]
 }
 
-fn has_straight(rank_mask: u32) -> bool {
-    let m = (rank_mask << 1) | ((rank_mask >> 12) & 1); // ace low
-    let mut run = 0;
-    for i in 0..14 {
-        if m & (1 << i) != 0 {
-            run += 1;
-            if run >= 5 {
-                return true;
-            }
-        } else {
-            run = 0;
+/// Where a kind of hand stands in `MADE` or `DRAW`, found while compiling.
+const fn place(kinds: &[&str], kind: &str) -> u8 {
+    let kind = kind.as_bytes();
+    let mut at = 0;
+    loop {
+        let name = kinds[at].as_bytes();
+        let mut same = name.len() == kind.len();
+        let mut i = 0;
+        while same && i < kind.len() {
+            same = name[i] == kind[i];
+            i += 1;
+        }
+        if same {
+            return at as u8;
+        }
+        at += 1;
+    }
+}
+
+/// `ranks` (a bit each) shifted up by one, with the ace below the deuce too.
+fn with_low_ace(ranks: u32) -> u32 {
+    (ranks << 1) | ((ranks >> 12) & 1)
+}
+
+fn has_straight(ranks: u32) -> bool {
+    let m = with_low_ace(ranks);
+    m & (m >> 1) & (m >> 2) & (m >> 3) & (m >> 4) != 0
+}
+
+/// The ranks that make a straight of `ranks`, which has none yet.
+fn straight_outs(ranks: u32) -> u32 {
+    let m = with_low_ace(ranks);
+    let [a, b, c, d, e] = [m, m >> 1, m >> 2, m >> 3, m >> 4];
+    // the runs of five, by their lowest rank, that have all but one of theirs
+    let all_but = [
+        b & c & d & e,
+        a & c & d & e,
+        a & b & d & e,
+        a & b & c & e,
+        a & b & c & d,
+    ];
+    let outs = all_but
+        .into_iter()
+        .enumerate()
+        .fold(0, |outs, (missing, runs)| outs | (runs & 0x3ff) << missing);
+    (outs >> 1) | ((outs & 1) << 12)
+}
+
+/// What `classify` asks of a board, worked out once for all the hands on it.
+struct BoardRanks {
+    cards: usize,
+    /// How many cards there are of each rank and of each suit.
+    of_rank: [u8; 13],
+    of_suit: [u8; 4],
+    /// The ranks there are, a bit each: in all, of each suit, and those there
+    /// are 0, 1, 2, 3 or 4 cards of.
+    ranks: u32,
+    in_suit: [u32; 4],
+    times: [u32; 5],
+    /// The highest rank (0 without a card), and how many of the board's ranks
+    /// are higher than each.
+    top: usize,
+    above: [u8; 13],
+    /// The ranks that make a straight of the board alone.
+    outs: u32,
+}
+
+impl BoardRanks {
+    fn new(board: &[Card]) -> Self {
+        let (mut of_rank, mut of_suit) = ([0u8; 13], [0u8; 4]);
+        let (mut ranks, mut in_suit) = (0u32, [0u32; 4]);
+        for &c in board {
+            of_rank[rank(c) as usize] += 1;
+            of_suit[suit(c) as usize] += 1;
+            ranks |= 1 << rank(c);
+            in_suit[suit(c) as usize] |= 1 << rank(c);
+        }
+        let with = |n: u8| (0..13).fold(0, |m, r| m | ((of_rank[r] == n) as u32) << r);
+        BoardRanks {
+            cards: board.len(),
+            of_rank,
+            of_suit,
+            ranks,
+            in_suit,
+            times: [0, 1, 2, 3, 4].map(with),
+            top: ranks.checked_ilog2().unwrap_or(0) as usize,
+            above: std::array::from_fn(|r| (ranks >> r >> 1).count_ones() as u8),
+            outs: straight_outs(ranks),
         }
     }
-    false
+
+    /// `classify` on this board.
+    fn classify(&self, c1: Card, c2: Card) -> (u8, u8) {
+        const SF: u8 = place(&MADE, "sf");
+        const QUADS: u8 = place(&MADE, "quads");
+        const BOAT: u8 = place(&MADE, "boat");
+        const FLUSH: u8 = place(&MADE, "flush");
+        const STRAIGHT: u8 = place(&MADE, "straight");
+        const SET: u8 = place(&MADE, "set");
+        const TRIPS: u8 = place(&MADE, "trips");
+        const TWO_PAIR: u8 = place(&MADE, "two_pair");
+        const OVERPAIR: u8 = place(&MADE, "overpair");
+        const UNDERPAIR: u8 = place(&MADE, "underpair");
+        const PAIRS: [u8; 4] = [
+            place(&MADE, "top_pair"),
+            place(&MADE, "second_pair"),
+            place(&MADE, "third_pair"),
+            place(&MADE, "weak_pair"),
+        ];
+        const ACE_HIGH: u8 = place(&MADE, "ace_high");
+        const KING_HIGH: u8 = place(&MADE, "king_high");
+        const NO_MADE: u8 = place(&MADE, "no_made");
+        const COMBO: u8 = place(&DRAW, "combo");
+        const NUT_FD: u8 = place(&DRAW, "nut_fd");
+        const FD: u8 = place(&DRAW, "fd");
+        const OESD: u8 = place(&DRAW, "oesd");
+        const GUTSHOT: u8 = place(&DRAW, "gutshot");
+        const BDFD2: u8 = place(&DRAW, "bdfd2");
+        const BDFD1: u8 = place(&DRAW, "bdfd1");
+        const NO_DRAW: u8 = place(&DRAW, "no_draw");
+
+        let hr = [rank(c1) as usize, rank(c2) as usize];
+        let hs = [suit(c1) as usize, suit(c2) as usize];
+        let pocket = hr[0] == hr[1];
+        let hole = 1u32 << hr[0] | 1 << hr[1];
+        let ranks = self.ranks | hole;
+        // the ranks there are `n` cards of with the hand's: only the hand's own
+        // two differ from the board's
+        let count = hr.map(|r| self.of_rank[r] as usize + 1 + pocket as usize);
+        let times = |n: usize| {
+            let own = |k: usize| ((count[k] == n) as u32) << hr[k];
+            self.times[n] & !hole | own(0) | own(1)
+        };
+        let of_hole = |s: usize| (hs[0] == s) as u8 + (hs[1] == s) as u8;
+        let in_suit = |s: usize| self.of_suit[s] + of_hole(s);
+        // the ranks of suit `s`, the hand's too
+        let ranks_in = |s: usize| {
+            let own = |k: usize| ((hs[k] == s) as u32) << hr[k];
+            self.in_suit[s] | own(0) | own(1)
+        };
+
+        let flush = (0..4).rev().find(|&s| in_suit(s) >= 5);
+        let (trips, pairs) = (times(3), times(2));
+        let made = if flush.is_some_and(|s| has_straight(ranks_in(s))) {
+            SF
+        } else if times(4) != 0 {
+            QUADS
+        } else if trips != 0 && (trips.count_ones() > 1 || pairs != 0) {
+            BOAT
+        } else if flush.is_some() {
+            FLUSH
+        } else if has_straight(ranks) {
+            STRAIGHT
+        } else if trips != 0 && self.of_rank[trips.ilog2() as usize] < 3 {
+            if pocket {
+                SET
+            } else {
+                TRIPS
+            }
+        } else {
+            // pairs the hand has a card in (the board's own are everyone's)
+            let own = pairs & hole & (self.times[0] | self.times[1]);
+            if own.count_ones() >= 2 {
+                TWO_PAIR
+            } else if pocket && self.of_rank[hr[0]] == 0 {
+                if hr[0] > self.top {
+                    OVERPAIR
+                } else {
+                    UNDERPAIR
+                }
+            } else if own != 0 {
+                PAIRS[self.above[own.ilog2() as usize].min(3) as usize]
+            } else {
+                match hr[0].max(hr[1]) {
+                    12 => ACE_HIGH,
+                    11 => KING_HIGH,
+                    _ => NO_MADE,
+                }
+            }
+        };
+        if self.cards >= 5 || made <= STRAIGHT {
+            return (made, NO_DRAW);
+        }
+
+        let fd = (0..4).rev().find(|&s| in_suit(s) == 4 && of_hole(s) > 0);
+        // those of the board alone are everyone's
+        let outs = (straight_outs(ranks) & !self.outs).count_ones();
+        let draw = match (fd, outs) {
+            (Some(_), 1..) => COMBO,
+            (Some(s), 0) => {
+                // the highest card of the suit that is not on the board
+                let best = (!self.in_suit[s] & 0x1fff).ilog2() as usize;
+                if (0..2).any(|k| hs[k] == s && hr[k] == best) {
+                    NUT_FD
+                } else {
+                    FD
+                }
+            }
+            (None, 2..) => OESD,
+            (None, 1) => GUTSHOT,
+            (None, 0) if self.cards == 3 => {
+                let backdoor = |n: u8| (0..4).any(|s| in_suit(s) == 3 && of_hole(s) == n);
+                if backdoor(2) {
+                    BDFD2
+                } else if backdoor(1) {
+                    BDFD1
+                } else {
+                    NO_DRAW
+                }
+            }
+            (None, 0) => NO_DRAW,
+        };
+        (made, draw)
+    }
 }
 
 /// (made, draw) category indices of a hand on `board` (all cards dealt so
 /// far). Exactly classify.js's rules.
 pub fn classify(board: &[Card], c1: Card, c2: Card) -> (u8, u8) {
-    let hr = [rank(c1) as usize, rank(c2) as usize];
-    let hs = [suit(c1), suit(c2)];
-    let pocket = hr[0] == hr[1];
-    let mut all: Vec<Card> = board.to_vec();
-    all.push(c1);
-    all.push(c2);
-
-    let mut cnt_all = [0u8; 13];
-    let mut cnt_board = [0u8; 13];
-    let (mut mask_all, mut mask_board) = (0u32, 0u32);
-    for &c in board {
-        cnt_board[rank(c) as usize] += 1;
-        mask_board |= 1 << rank(c);
-    }
-    for &c in &all {
-        cnt_all[rank(c) as usize] += 1;
-        mask_all |= 1 << rank(c);
-    }
-    let mut suit_all = [0u8; 4];
-    for &c in &all {
-        suit_all[suit(c) as usize] += 1;
-    }
-    let board_top = board.iter().map(|&c| rank(c) as usize).max().unwrap_or(0);
-    // distinct board ranks, descending
-    let mut board_ranks: Vec<usize> = board.iter().map(|&c| rank(c) as usize).collect();
-    board_ranks.sort_unstable_by(|a, b| b.cmp(a));
-    board_ranks.dedup();
-
-    let mut made: Option<&str> = None;
-    let mut flush_suit: i32 = -1;
-    for (s, &n) in suit_all.iter().enumerate() {
-        if n >= 5 {
-            flush_suit = s as i32;
-        }
-    }
-    if flush_suit >= 0 {
-        let mut sf_mask = 0u32;
-        for &c in &all {
-            if suit(c) as i32 == flush_suit {
-                sf_mask |= 1 << rank(c);
-            }
-        }
-        if has_straight(sf_mask) {
-            made = Some("sf");
-        }
-    }
-    let quad = cnt_all.iter().position(|&n| n == 4);
-    let mut trip_ranks: Vec<usize> = Vec::new();
-    let mut pair_ranks: Vec<usize> = Vec::new();
-    for r in (0..13).rev() {
-        if cnt_all[r] == 3 {
-            trip_ranks.push(r);
-        }
-        if cnt_all[r] == 2 {
-            pair_ranks.push(r);
-        }
-    }
-    if made.is_none() && quad.is_some() {
-        made = Some("quads");
-    }
-    if made.is_none() && !trip_ranks.is_empty() && (trip_ranks.len() > 1 || !pair_ranks.is_empty())
-    {
-        made = Some("boat");
-    }
-    if made.is_none() && flush_suit >= 0 {
-        made = Some("flush");
-    }
-    if made.is_none() && has_straight(mask_all) {
-        made = Some("straight");
-    }
-    if made.is_none() && !trip_ranks.is_empty() {
-        let r = trip_ranks[0];
-        if cnt_board[r] < 3 {
-            made = Some(if pocket && hr[0] == r { "set" } else { "trips" });
-        }
-    }
-    if made.is_none() {
-        let hole_pairs: Vec<usize> = pair_ranks
-            .iter()
-            .copied()
-            .filter(|&r| (hr[0] == r || hr[1] == r) && cnt_board[r] < 2)
-            .collect();
-        if hole_pairs.len() >= 2 {
-            made = Some("two_pair");
-        } else if hole_pairs.len() == 1 || (pocket && cnt_board[hr[0]] == 0) {
-            if pocket {
-                made = Some(if hr[0] > board_top {
-                    "overpair"
-                } else {
-                    "underpair"
-                });
-            } else {
-                let r = hole_pairs[0];
-                let pos = board_ranks.iter().position(|&x| x == r);
-                made = Some(match pos {
-                    Some(0) => "top_pair",
-                    Some(1) => "second_pair",
-                    Some(2) => "third_pair",
-                    _ => "weak_pair",
-                });
-            }
-        }
-    }
-    let made = made.unwrap_or_else(|| {
-        let hi = hr[0].max(hr[1]);
-        if hi == 12 {
-            "ace_high"
-        } else if hi == 11 {
-            "king_high"
-        } else {
-            "no_made"
-        }
-    });
-
-    let mut draw = "no_draw";
-    if board.len() < 5 {
-        let strong = matches!(made, "sf" | "quads" | "boat" | "flush" | "straight");
-        let mut fd_suit: i32 = -1;
-        for s in 0..4u8 {
-            let hole_of = (hs[0] == s) as u8 + (hs[1] == s) as u8;
-            if suit_all[s as usize] == 4 && hole_of >= 1 {
-                fd_suit = s as i32;
-            }
-        }
-        let mut outs = 0;
-        if !strong && made != "straight" {
-            for r in 0..13 {
-                let with_r = mask_all | (1 << r);
-                let board_with_r = mask_board | (1 << r);
-                if has_straight(with_r) && !has_straight(board_with_r) {
-                    outs += 1;
-                }
-            }
-        }
-        let nut_fd = if fd_suit < 0 {
-            false
-        } else {
-            let fs = fd_suit as u8;
-            let mut res = false;
-            for r in (0..13).rev() {
-                let on_board = board
-                    .iter()
-                    .any(|&c| suit(c) == fs && rank(c) as usize == r);
-                if on_board {
-                    continue;
-                }
-                res = (hs[0] == fs && hr[0] == r) || (hs[1] == fs && hr[1] == r);
-                break;
-            }
-            res
-        };
-        if strong {
-            draw = "no_draw";
-        } else if fd_suit >= 0 && outs >= 1 {
-            draw = "combo";
-        } else if nut_fd {
-            draw = "nut_fd";
-        } else if fd_suit >= 0 {
-            draw = "fd";
-        } else if outs >= 2 {
-            draw = "oesd";
-        } else if outs == 1 {
-            draw = "gutshot";
-        } else if board.len() == 3 {
-            for s in 0..4u8 {
-                let hole_of = (hs[0] == s) as u8 + (hs[1] == s) as u8;
-                if suit_all[s as usize] == 3 && hole_of == 2 {
-                    draw = "bdfd2";
-                    break;
-                }
-                if suit_all[s as usize] == 3 && hole_of == 1 {
-                    draw = "bdfd1";
-                }
-            }
-        }
-    }
-    let mi = MADE.iter().position(|&m| m == made).unwrap() as u8;
-    let di = DRAW.iter().position(|&d| d == draw).unwrap() as u8;
-    (mi, di)
+    BoardRanks::new(board).classify(c1, c2)
 }
 
 fn eqa_bucket(eq: f32) -> usize {
-    if eq >= 0.9 {
-        0
-    } else if eq >= 0.8 {
-        1
-    } else if eq >= 0.7 {
-        2
-    } else if eq >= 0.6 {
-        3
-    } else if eq >= 0.5 {
-        4
-    } else if eq >= 0.25 {
-        5
-    } else {
-        6
-    }
+    let below = |least: f32| (eq < least) as usize;
+    // (added up and not branched on: which one it is is hard to guess)
+    [0.9, 0.8, 0.7, 0.6, 0.5, 0.25].map(below).iter().sum()
 }
 
 // ---------------------------------------------------------------------------
@@ -403,336 +419,441 @@ pub struct TurnStat {
 }
 
 // ---------------------------------------------------------------------------
-// Accumulators (pooled over cards for turn/river shapes), for `N` players:
-// the three-player board is read by `multiway::report`
+// The lines of a board and their sums (pooled over cards for turn/river
+// shapes), for `N` players: the three-player board is read by
+// `multiway::report`
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Default)]
-struct Acc1 {
-    w: f64,
-    wev: f64,
-    weq: f64,
-    fsum: Vec<f64>,
+/// A node of either tree, as far as the lines go.
+pub(crate) struct Look<const N: usize> {
+    pub(crate) kind: u8,
+    pub(crate) player: u8,
+    pub(crate) street: u8,
+    pub(crate) pot: f64,
+    pub(crate) actions: Vec<ActionView>,
+    /// Who has folded (three players only).
+    pub(crate) out: [bool; N],
+    /// What comes after each action, or after any one card.
+    pub(crate) next: Vec<u32>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct PAcc {
-    pub(crate) out: bool,
-    w: f64,
-    wev: f64,
-    weq: f64,
-    has_eq: bool,
-    cats: Option<[Vec<Acc1>; 3]>,
+/// The nodes after one, whose entries in its tree start `children`: one for
+/// each action, or for a card one that stands for all.
+pub(crate) fn after(kind: u8, actions: u8, children: &[u32]) -> Vec<u32> {
+    match kind {
+        KIND_ACTION => children[..actions as usize].to_vec(),
+        KIND_CHANCE => {
+            let first = children.iter().copied().find(|&n| n != SENTINEL);
+            first.into_iter().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
-#[derive(Clone)]
-struct TurnAcc<const N: usize> {
-    cards: u32,
-    fsum: Vec<f64>,
-    fw: f64,
-    w: [f64; N],
-    wev: [f64; N],
-    weq: [f64; N],
+/// A node as it is on every card it is reached on: which cards came changes
+/// nothing about the betting after them.
+pub(crate) struct Step {
+    /// The node on the first of the cards.
+    node: u32,
+    pub(crate) kind: u8,
+    player: usize,
+    pub(crate) actions: usize,
+    /// Its line, where it is recorded.
+    pub(crate) line: Option<usize>,
+    /// The step after its first action (those after the others follow), or
+    /// after a card.
+    pub(crate) next: usize,
+    /// Where the sums are of its line, then of all the lines after it.
+    sums: Range<usize>,
 }
 
-#[derive(Clone)]
-pub(crate) struct LineAcc<const N: usize> {
-    kind: &'static str,
-    street: u8,
-    pot: f64,
-    actor: Option<u8>,
-    actions: Vec<String>,
-    kinds: Vec<String>,
-    fsum: Vec<f64>,
-    fw: f64,
-    pub(crate) players: [PAcc; N],
-    /// Indexed like `TURN_KINDS`; empty where turn cards are not split.
-    turns: Vec<TurnAcc<N>>,
+/// One line of the report: what `LineSummary` says of it but the numbers.
+pub(crate) struct Line<const N: usize> {
+    key: String,
+    look: Look<N>,
+    /// Whether it keeps equities and kinds of hands.
+    pub(crate) full: bool,
+    /// Whether it is split by what the turn card did.
+    pub(crate) split: bool,
+    /// Where its sums start among those of all the lines.
+    at: usize,
 }
 
-/// One player at a node, for `LineAcc::note`.
+/// The lines of a tree.
+///
+/// Their sums are one long list of numbers, where those after an action or a
+/// card are together: so a card's share is added to the others' in one go, and
+/// threads can work on the sums after several actions. A line has a row of sums
+/// for each player, the same rows again for each kind of turn card (after how
+/// many there were), and a row for each player's kinds of hands.
+pub(crate) struct Lines<const N: usize> {
+    pub(crate) steps: Vec<Step>,
+    pub(crate) lines: Vec<Line<N>>,
+    /// How many sums there are.
+    pub(crate) len: usize,
+}
+
+impl<const N: usize> Lines<N> {
+    /// Those of the tree `look` looks at, on a board of so many `cards`.
+    pub(crate) fn new(cards: usize, look: &dyn Fn(u32) -> Look<N>) -> Self {
+        let mut lines = Lines {
+            steps: Vec::new(),
+            lines: Vec::new(),
+            len: 0,
+        };
+        lines.round(0, "", cards == 3, look);
+        lines.place(0);
+        lines
+    }
+
+    /// Adds the betting round that starts at the node `root`, then what comes
+    /// after it. Keys use `a<i>` per action and `c` per card.
+    fn round(&mut self, root: u32, key: &str, flop: bool, look: &dyn Fn(u32) -> Look<N>) {
+        let then = |key: &str, step: String| match key {
+            "" => step,
+            key => format!("{key},{step}"),
+        };
+        let first = self.steps.len();
+        // with each node its key and how many actions into the street it sits
+        let mut nodes = vec![(root, key.to_string(), 0)];
+        let mut deals = Vec::new();
+        for k in 0.. {
+            let Some((node, key, depth)) = nodes.get(k).cloned() else {
+                break;
+            };
+            let look = look(node);
+            let next = first + nodes.len();
+            if look.kind == KIND_ACTION {
+                let next = look.next.iter().enumerate();
+                nodes.extend(next.map(|(a, &n)| (n, then(&key, format!("a{a}")), depth + 1)));
+            } else if look.kind == KIND_CHANCE {
+                deals.push((first + k, look.next[0], then(&key, "c".into())));
+            }
+            // a chance node's `street` is the one being dealt INTO; the actions
+            // that led to it were on the previous street, whose cap applies
+            let street = (look.street as usize)
+                .saturating_sub((look.kind == KIND_CHANCE) as usize)
+                .min(2);
+            let full = look.kind == KIND_ACTION && depth <= FULL_DEPTH[street];
+            let line = (depth <= RECORD_DEPTH[street]).then_some(self.lines.len());
+            self.steps.push(Step {
+                node,
+                kind: look.kind,
+                player: look.player as usize,
+                actions: look.actions.len(),
+                line,
+                next,
+                sums: 0..0,
+            });
+            if line.is_some() {
+                self.lines.push(Line {
+                    key,
+                    split: full && flop && look.street == 1,
+                    full,
+                    look,
+                    at: 0,
+                });
+            }
+        }
+        for (step, root, key) in deals {
+            self.steps[step].next = self.steps.len();
+            self.round(root, &key, flop, look);
+        }
+    }
+
+    /// Gives the line of step `k` its place among the sums, then those after it.
+    fn place(&mut self, k: usize) {
+        let from = self.len;
+        let Step {
+            line, kind, next, ..
+        } = self.steps[k];
+        if let Some(line) = line {
+            self.lines[line].at = from;
+            self.len += self.lines[line].len();
+        }
+        let after = match kind {
+            KIND_ACTION => self.steps[k].actions,
+            kind => (kind == KIND_CHANCE) as usize,
+        };
+        (next..next + after).for_each(|k| self.place(k));
+        self.steps[k].sums = from..self.len;
+    }
+
+    /// The step after each action of `step`, with its part of the `sums` after
+    /// it.
+    pub(crate) fn split<'a>(
+        &'a self,
+        step: &Step,
+        mut sums: &'a mut [f64],
+    ) -> impl Iterator<Item = (usize, &'a mut [f64])> {
+        (step.next..step.next + step.actions).map(move |k| {
+            let part = sums.split_off_mut(..self.steps[k].sums.len());
+            (k, part.expect("sums for each step"))
+        })
+    }
+
+    /// The report: the lines with their `sums`.
+    pub(crate) fn finish(self, sums: &[f64], chip_ev: bool) -> BTreeMap<String, LineSummary> {
+        let line = |line: Line<N>| {
+            let summary = line.finish(&sums[line.at..][..line.len()], chip_ev);
+            (line.key, summary)
+        };
+        self.lines.into_iter().map(line).collect()
+    }
+}
+
+/// Adds each number to its sum.
+pub(crate) fn add<T: Copy + AddAssign>(sums: &mut [T], more: &[T]) {
+    for (sum, &x) in sums.iter_mut().zip(more) {
+        *sum += x;
+    }
+}
+
+/// A row for the longest menu there can be.
+const LONGEST: usize = 260;
+/// The kinds a hand counts under, one after the other.
+const KINDS: usize = MADE.len() + DRAW.len() + EQA.len();
+
+/// One player at a node, for `Line::note`: a number per hand.
 pub(crate) struct Seat<'a> {
     pub(crate) reach: &'a [f32],
-    /// Per hand, the opponents' mass it can meet.
+    /// The opponents' mass it can meet.
     pub(crate) valid: &'a [f64],
-    /// A hand's EV, as Browse shows it; asked where the hand can be here.
-    pub(crate) ev: &'a dyn Fn(usize) -> f64,
+    /// Its EV, as Browse shows it, and its equity, where the node keeps that:
+    /// any number for a hand that cannot be here.
+    pub(crate) ev: &'a [f64],
     pub(crate) eq: Option<&'a [f32]>,
-    /// (made, draw) per hand, where the node keeps hand classes.
+    /// (made, draw), where the node keeps hand classes.
     pub(crate) cats: Option<&'a [(u8, u8)]>,
+    /// The strategy (action-major), for the player to act.
+    pub(crate) plays: Option<&'a [f32]>,
 }
 
-impl<const N: usize> LineAcc<N> {
-    pub(crate) fn new(kind: &'static str, street: u8, pot: f64) -> Self {
-        LineAcc {
-            kind,
-            street,
-            pot,
-            actor: None,
-            actions: Vec::new(),
-            kinds: Vec::new(),
-            fsum: Vec::new(),
-            fw: 0.0,
-            players: std::array::from_fn(|_| PAcc::default()),
-            turns: Vec::new(),
+/// Hands are noted this many at a time.
+const EIGHT: usize = 8;
+
+/// The eight numbers of `row` from hand `i` on: zeros past its end.
+#[inline(always)]
+fn eight<T: Copy + Default>(row: &[T], i: usize) -> [T; EIGHT] {
+    let row = &row[i..];
+    row.first_chunk().copied().unwrap_or_else(|| {
+        let mut last = [T::default(); EIGHT];
+        last[..row.len()].copy_from_slice(row);
+        last
+    })
+}
+
+impl<const N: usize> Line<N> {
+    /// Actions of player `p` here.
+    fn acts(&self, p: usize) -> usize {
+        let acts = self.look.kind == KIND_ACTION && self.look.player as usize == p;
+        if acts {
+            self.look.actions.len()
+        } else {
+            0
         }
     }
 
-    pub(crate) fn deciding(mut self, actor: u8, actions: Vec<String>, kinds: Vec<String>) -> Self {
-        self.actor = Some(actor);
-        self.fsum = vec![0.0; actions.len()];
-        self.actions = actions;
-        self.kinds = kinds;
-        self
+    /// The length of player `p`'s rows of sums. Each hand counts by its pair
+    /// mass: a row has the sum of the mass itself, of the EV, of the equity and
+    /// of how often the player takes each action.
+    fn row(&self, p: usize) -> usize {
+        match 3 + self.acts(p) {
+            ..=4 => 4,
+            5..=8 => 8,
+            9..=16 => 16,
+            17..=32 => 32,
+            33..=64 => 64,
+            _ => LONGEST,
+        }
     }
 
-    /// Adds player `p`'s range; `play` is the strategy (action-major) and its
-    /// number of actions, for the player to act.
-    pub(crate) fn note(&mut self, p: usize, seat: &Seat, play: Option<(&[f32], usize)>) {
+    /// Player `p`'s row among `rows`.
+    fn of<'a>(&self, rows: &'a [f64], p: usize) -> &'a [f64] {
+        &rows[self.before(p)..][..self.row(p)]
+    }
+
+    /// The length of the rows of the players before `p`.
+    fn before(&self, p: usize) -> usize {
+        (0..p).map(|p| self.row(p)).sum()
+    }
+
+    /// Where the rows of player `p`'s kinds of hands start.
+    fn kinds(&self, p: usize) -> usize {
+        let turns = self.split as usize * TURN_KINDS.len() * (1 + self.before(N));
+        self.before(N) + turns + self.full as usize * KINDS * self.before(p)
+    }
+
+    /// How many sums it has. Where the hand is over there are none.
+    pub(crate) fn len(&self) -> usize {
+        match self.look.kind {
+            KIND_ACTION | KIND_CHANCE => self.kinds(N),
+            _ => 0,
+        }
+    }
+
+    /// Adds player `p`'s range to the line's `sums`.
+    pub(crate) fn note(&self, sums: &mut [f64], p: usize, seat: &Seat) {
+        match self.row(p) {
+            4 => self.add_hands::<4>(sums, p, seat),
+            8 => self.add_hands::<8>(sums, p, seat),
+            16 => self.add_hands::<16>(sums, p, seat),
+            32 => self.add_hands::<32>(sums, p, seat),
+            64 => self.add_hands::<64>(sums, p, seat),
+            _ => self.add_hands::<LONGEST>(sums, p, seat),
+        }
+    }
+
+    fn add_hands<const ROW: usize>(&self, sums: &mut [f64], p: usize, seat: &Seat) {
         let nh = seat.reach.len();
-        let na = play.map_or(0, |(_, na)| na);
-        let freq = |a: usize, i: usize| play.map_or(0.0, |(sigma, _)| sigma[a * nh + i] as f64);
-        let pa = &mut self.players[p];
-        pa.has_eq = seat.eq.is_some();
-        if seat.cats.is_some() {
-            let blank = |n: usize| -> Vec<Acc1> {
-                (0..n)
-                    .map(|_| Acc1 {
-                        fsum: vec![0.0; na],
-                        ..Default::default()
-                    })
-                    .collect()
-            };
-            pa.cats = Some([blank(MADE.len()), blank(DRAW.len()), blank(EQA.len())]);
-        }
-        for i in 0..nh {
-            if seat.valid[i] <= 1e-9 || seat.reach[i] <= 0.0 {
+        let (rows, kinds) = sums.split_at_mut(self.kinds(p));
+        let total = rows[self.before(p)..]
+            .first_chunk_mut::<ROW>()
+            .expect("a row");
+        let (kinds, _) = kinds.as_chunks_mut::<ROW>();
+        let mut all = *total;
+        for i in (0..nh).step_by(EIGHT) {
+            let (valid, ev) = (eight(seat.valid, i), eight(seat.ev, i));
+            let reach = eight(seat.reach, i).map(f64::from);
+            // the mass; none for a hand that is not here, which then adds zeros
+            let here = |j: usize| (valid[j] > 1e-9) & (reach[j] > 0.0);
+            let mass = |j: usize| if here(j) { reach[j] * valid[j] } else { 0.0 };
+            let w: [f64; EIGHT] = std::array::from_fn(mass);
+            let mut of = [[0f64; EIGHT]; ROW];
+            of[0] = w;
+            of[1] = std::array::from_fn(|j| if w[j] > 0.0 { w[j] * ev[j] } else { 0.0 });
+            let eq = seat.eq.map(|eq| eight(eq, i));
+            if let Some(eq) = eq {
+                let part = |j: usize| w[j] * eq[j] as f64;
+                of[2] = std::array::from_fn(|j| if eq[j].is_nan() { 0.0 } else { part(j) });
+            }
+            if let Some(plays) = seat.plays {
+                for (x, plays) in of[3..].iter_mut().zip(plays.chunks_exact(nh)) {
+                    let plays = eight(plays, i);
+                    *x = std::array::from_fn(|j| w[j] * plays[j] as f64);
+                }
+            }
+            for (all, of) in all.iter_mut().zip(&of) {
+                of.iter().for_each(|x| *all += x);
+            }
+            let Some(cats) = seat.cats else {
                 continue;
-            }
-            let w = seat.reach[i] as f64 * seat.valid[i];
-            let ev = (seat.ev)(i);
-            let e = seat.eq.map(|v| v[i]).filter(|x| !x.is_nan());
-            pa.w += w;
-            pa.wev += w * ev;
-            if let Some(e) = e {
-                pa.weq += w * e as f64;
-            }
-            if play.is_some() {
-                self.fw += w;
-                for (a, sum) in self.fsum.iter_mut().enumerate() {
-                    *sum += w * freq(a, i);
+            };
+            for j in (0..EIGHT).filter(|&j| w[j] > 0.0) {
+                let row = of.each_ref().map(|of| of[j]);
+                let (made, draw) = cats[i + j];
+                add_row(&mut kinds[made as usize], &row);
+                add_row(&mut kinds[MADE.len() + draw as usize], &row);
+                if let Some(e) = eq.map(|eq| eq[j]).filter(|e| !e.is_nan()) {
+                    add_row(&mut kinds[MADE.len() + DRAW.len() + eqa_bucket(e)], &row);
                 }
             }
-            if let (Some(c), Some(cats)) = (pa.cats.as_mut(), seat.cats) {
-                let (mi, di) = cats[i];
-                let slots = [Some(mi as usize), Some(di as usize), e.map(eqa_bucket)];
-                for (d, slot) in slots.into_iter().enumerate() {
-                    let Some(k) = slot else { continue };
-                    let a1 = &mut c[d][k];
-                    a1.w += w;
-                    a1.wev += w * ev;
-                    if let Some(e) = e {
-                        a1.weq += w * e as f64;
-                    }
-                    for (a, sum) in a1.fsum.iter_mut().enumerate() {
-                        *sum += w * freq(a, i);
-                    }
-                }
+        }
+        *total = all;
+    }
+
+    /// The line's sums, so far those of one turn `card`, again under each
+    /// thing the card did to the `flop` (`TURN_KINDS`).
+    pub(crate) fn split_turn(&self, sums: &mut [f64], flop: &[Card], card: Card) {
+        let (rows, turns) = sums.split_at_mut(self.before(N));
+        let turns = turns.chunks_exact_mut(1 + rows.len());
+        for (is, turn) in turn_kinds(flop, card).into_iter().zip(turns) {
+            if is {
+                turn[0] = 1.0;
+                turn[1..].copy_from_slice(rows);
             }
         }
     }
 
-    /// The node's numbers again under each thing the turn `card` did to the
-    /// `flop` (`TURN_KINDS`).
-    pub(crate) fn split_turn(&mut self, flop: &[Card], card: Card) {
-        let of = |f: fn(&PAcc) -> f64| std::array::from_fn(|p| f(&self.players[p]));
-        let one = TurnAcc {
-            cards: 1,
-            fsum: self.fsum.clone(),
-            fw: self.fw,
-            w: of(|p| p.w),
-            wev: of(|p| p.wev),
-            weq: of(|p| p.weq),
+    fn finish(&self, sums: &[f64], chip_ev: bool) -> LineSummary {
+        // The least equity that gets an EQR. Three players' lines read as Browse
+        // does (`rangeStats` in web/js/range_compare.js), two keep their own.
+        let least_eq = if N == 2 { 0.02 } else { 1e-9 };
+        let mean = |row: &[f64], k: usize| if row[0] > 1e-12 { row[k] / row[0] } else { 0.0 };
+        let freqs = |row: &[f64], p: usize| -> Vec<f32> {
+            (0..self.acts(p)).map(|a| r4(mean(row, 3 + a))).collect()
         };
-        let none = TurnAcc {
-            cards: 0,
-            fsum: Vec::new(),
-            fw: 0.0,
-            w: [0.0; N],
-            wev: [0.0; N],
-            weq: [0.0; N],
-        };
-        self.turns = turn_kinds(flop, card)
-            .iter()
-            .map(|&on| if on { one.clone() } else { none.clone() })
-            .collect();
-    }
-}
-
-fn merge_acc1(a: &mut Acc1, b: &Acc1) {
-    a.w += b.w;
-    a.wev += b.wev;
-    a.weq += b.weq;
-    if a.fsum.len() < b.fsum.len() {
-        a.fsum.resize(b.fsum.len(), 0.0);
-    }
-    for (x, y) in a.fsum.iter_mut().zip(&b.fsum) {
-        *x += y;
-    }
-}
-
-fn merge_line<const N: usize>(a: &mut LineAcc<N>, b: &LineAcc<N>) {
-    for (x, y) in a.fsum.iter_mut().zip(&b.fsum) {
-        *x += y;
-    }
-    a.fw += b.fw;
-    if a.turns.is_empty() {
-        a.turns = b.turns.clone();
-    } else {
-        for (x, y) in a.turns.iter_mut().zip(&b.turns) {
-            x.cards += y.cards;
-            x.fw += y.fw;
-            if x.fsum.len() < y.fsum.len() {
-                x.fsum.resize(y.fsum.len(), 0.0);
-            }
-            for (f, g) in x.fsum.iter_mut().zip(&y.fsum) {
-                *f += g;
-            }
-            for p in 0..N {
-                x.w[p] += y.w[p];
-                x.wev[p] += y.wev[p];
-                x.weq[p] += y.weq[p];
-            }
-        }
-    }
-    for p in 0..N {
-        let (pa, pb) = (&mut a.players[p], &b.players[p]);
-        pa.out |= pb.out;
-        pa.w += pb.w;
-        pa.wev += pb.wev;
-        pa.weq += pb.weq;
-        pa.has_eq |= pb.has_eq;
-        match (&mut pa.cats, &pb.cats) {
-            (Some(ca), Some(cb)) => {
-                for d in 0..3 {
-                    for (x, y) in ca[d].iter_mut().zip(&cb[d]) {
-                        merge_acc1(x, y);
-                    }
+        let Look { kind, out, pot, .. } = self.look;
+        let over = !matches!(kind, KIND_ACTION | KIND_CHANCE);
+        let players = (0..if over { 0 } else { N }).map(|p| {
+            let row = self.of(sums, p);
+            let (ev, full) = (mean(row, 1), self.full && !out[p]);
+            let eq = (full && row[0] > 1e-12).then(|| mean(row, 2));
+            let eqr = eq
+                .filter(|&e| chip_ev && e > least_eq)
+                .map(|e| ev / (pot * e));
+            let cats = full.then(|| {
+                let mut kinds = sums[self.kinds(p)..].chunks_exact(self.row(p));
+                let mut next = |n: usize| -> Vec<CatStat> {
+                    let stat = |row: &[f64]| CatStat {
+                        w: r4(row[0]),
+                        ev: r4(mean(row, 1)),
+                        eq: r4(mean(row, 2)),
+                        freqs: freqs(row, p),
+                    };
+                    kinds.by_ref().take(n).map(stat).collect()
+                };
+                CatBreakdown {
+                    made: next(MADE.len()),
+                    draw: next(DRAW.len()),
+                    eqa: next(EQA.len()),
                 }
+            });
+            PlayerStat {
+                w: r4(row[0]),
+                ev: r4(ev),
+                eq: eq.map(r4),
+                eqr: eqr.map(r4),
+                cats,
+                out: out[p],
             }
-            (None, Some(cb)) => pa.cats = Some(cb.clone()),
-            _ => {}
+        });
+        let actor = (kind == KIND_ACTION).then_some(self.look.player);
+        let turns = sums.get(self.before(N)..).unwrap_or_default();
+        let turns = turns.chunks_exact(1 + self.before(N));
+        let turns = turns.take(self.split as usize * TURN_KINDS.len());
+        LineSummary {
+            kind: ["action", "chance", "terminal_fold", "terminal_showdown"][kind as usize].into(),
+            street: self.look.street,
+            pot,
+            actor,
+            actions: self.look.actions.iter().map(|a| a.label.clone()).collect(),
+            kinds: self.look.actions.iter().map(|a| a.kind.clone()).collect(),
+            freqs: actor.map_or(Vec::new(), |p| freqs(self.of(sums, p as usize), p as usize)),
+            players: players.collect(),
+            why: None,
+            turns: turns
+                .map(|turn| {
+                    let of = |k: usize| {
+                        (0..N)
+                            .map(|p| r4(mean(self.of(&turn[1..], p), k)))
+                            .collect()
+                    };
+                    let actor = actor.filter(|_| turn[0] > 0.0);
+                    TurnStat {
+                        cards: turn[0] as u32,
+                        w: (0..N).map(|p| r4(self.of(&turn[1..], p)[0])).collect(),
+                        ev: of(1),
+                        eq: of(2),
+                        freqs: actor.map_or(Vec::new(), |p| {
+                            freqs(self.of(&turn[1..], p as usize), p as usize)
+                        }),
+                    }
+                })
+                .collect(),
         }
     }
 }
 
-pub(crate) fn merge_into<const N: usize>(
-    into: &mut BTreeMap<String, LineAcc<N>>,
-    key: &str,
-    line: LineAcc<N>,
-) {
-    match into.get_mut(key) {
-        Some(a) => merge_line(a, &line),
-        None => {
-            into.insert(key.to_string(), line);
-        }
-    }
-}
-
-pub(crate) fn merge_maps<const N: usize>(
-    into: &mut BTreeMap<String, LineAcc<N>>,
-    from: BTreeMap<String, LineAcc<N>>,
-) {
-    for (k, v) in from {
-        merge_into(into, &k, v);
+#[inline(always)]
+fn add_row<const ROW: usize>(sums: &mut [f64; ROW], row: &[f64; ROW]) {
+    for (sum, x) in sums.iter_mut().zip(row) {
+        *sum += x;
     }
 }
 
 fn r4(x: f64) -> f32 {
     ((x * 1e4).round() / 1e4) as f32
-}
-
-pub(crate) fn finish<const N: usize>(acc: LineAcc<N>, chip_ev: bool) -> LineSummary {
-    // The least equity that gets an EQR. Three players' lines read as Browse
-    // does (`rangeStats` in web/js/range_compare.js), two keep their own.
-    let least_eq = if N == 2 { 0.02 } else { 1e-9 };
-    let players = if acc.kind == "action" || acc.kind == "chance" {
-        acc.players
-            .iter()
-            .map(|pa| {
-                let ev = if pa.w > 1e-12 { pa.wev / pa.w } else { 0.0 };
-                let eq = if pa.has_eq && pa.w > 1e-12 {
-                    Some(pa.weq / pa.w)
-                } else {
-                    None
-                };
-                let eqr = eq
-                    .filter(|&e| chip_ev && e > least_eq)
-                    .map(|e| ev / (acc.pot * e));
-                let cats = pa.cats.as_ref().map(|c| {
-                    let conv = |v: &Vec<Acc1>| -> Vec<CatStat> {
-                        v.iter()
-                            .map(|a| CatStat {
-                                w: r4(a.w),
-                                ev: if a.w > 1e-12 { r4(a.wev / a.w) } else { 0.0 },
-                                eq: if a.w > 1e-12 { r4(a.weq / a.w) } else { 0.0 },
-                                freqs: a
-                                    .fsum
-                                    .iter()
-                                    .map(|&f| if a.w > 1e-12 { r4(f / a.w) } else { 0.0 })
-                                    .collect(),
-                            })
-                            .collect()
-                    };
-                    CatBreakdown {
-                        made: conv(&c[0]),
-                        draw: conv(&c[1]),
-                        eqa: conv(&c[2]),
-                    }
-                });
-                PlayerStat {
-                    w: r4(pa.w),
-                    ev: r4(ev),
-                    eq: eq.map(r4),
-                    eqr: eqr.map(r4),
-                    cats,
-                    out: pa.out,
-                }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    LineSummary {
-        kind: acc.kind.to_string(),
-        street: acc.street,
-        pot: acc.pot,
-        actor: acc.actor,
-        actions: acc.actions,
-        kinds: acc.kinds,
-        freqs: acc
-            .fsum
-            .iter()
-            .map(|&f| if acc.fw > 1e-12 { r4(f / acc.fw) } else { 0.0 })
-            .collect(),
-        players,
-        why: None,
-        turns: acc
-            .turns
-            .iter()
-            .map(|t| {
-                let mean = |sum: f64, w: f64| if w > 1e-12 { r4(sum / w) } else { 0.0 };
-                let means = |sum: &[f64; N]| (0..N).map(|p| mean(sum[p], t.w[p])).collect();
-                TurnStat {
-                    cards: t.cards,
-                    w: t.w.iter().map(|&w| r4(w)).collect(),
-                    ev: means(&t.wev),
-                    eq: means(&t.weq),
-                    freqs: t.fsum.iter().map(|&f| mean(f, t.fw)).collect(),
-                }
-            })
-            .collect(),
-    }
 }
 
 /// Which nodes are written, by street and by how many actions into the
@@ -744,9 +865,838 @@ pub(crate) fn finish<const N: usize>(acc: LineAcc<N>, chip_ev: bool) -> LineSumm
 pub(crate) const RECORD_DEPTH: [u8; 3] = [255, 255, 1];
 pub(crate) const FULL_DEPTH: [u8; 3] = [255, 1, 0];
 
-/// Per-hand (made, draw) categories on one board, for both players.
-struct BoardCats {
-    cats: [Vec<(u8, u8)>; 2],
+/// Each player's hands' (made, draw) categories on a board.
+type BoardCats<const N: usize> = [Vec<(u8, u8)>; N];
+
+/// Every hand's categories, by the cards dealt. A board recurs under many
+/// betting lines, and the categories depend on its cards alone.
+pub(crate) struct Cats<'a, const N: usize> {
+    board: &'a [Card],
+    hands: &'a [Vec<HandInfo>; N],
+    kept: Vec<OnceLock<BoardCats<N>>>,
+}
+
+impl<'a, const N: usize> Cats<'a, N> {
+    pub(crate) fn new(board: &'a [Card], hands: &'a [Vec<HandInfo>; N]) -> Self {
+        let boards = match board.len() {
+            3 => 53 + 52 * 52,
+            4 => 53,
+            _ => 1,
+        };
+        Cats {
+            board,
+            hands,
+            kept: (0..boards).map(|_| OnceLock::new()).collect(),
+        }
+    }
+
+    pub(crate) fn on(&self, dealt: &[Card]) -> &BoardCats<N> {
+        let key = match *dealt {
+            [] => 0,
+            [c] => 1 + c as usize,
+            [a, b, ..] => 53 + a.min(b) as usize * 52 + a.max(b) as usize,
+        };
+        self.kept[key].get_or_init(|| {
+            let board = BoardRanks::new(&[self.board, dealt].concat());
+            let of = |hands: &Vec<HandInfo>| {
+                let hands = hands.iter();
+                hands.map(|h| board.classify(h.c1, h.c2)).collect()
+            };
+            self.hands.each_ref().map(of)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walk over a two-player board
+//
+// It goes a betting round at a time: down, how much of each hand gets to each
+// step; then up, what it is worth there. So all of a round's reaches are known
+// before any is compared, and a board's hands are gone through once for several
+// of them (`compare`). Every sum still adds the same numbers in the same order
+// as the solver's own functions (and a zero where a tie pays nothing, which
+// they leave out), so nothing changes in the last digit. Whoever changes a sum
+// there (showdowns, folds, equities, average strategies) changes it here too:
+// `tests/report_plain.rs` compares the two.
+// ---------------------------------------------------------------------------
+
+/// How many reaches are compared at a time.
+const LANES: usize = 8;
+
+/// Calls a method of a `Walk` with as many lanes as `n` reaches need.
+macro_rules! in_lanes {
+    ($n:expr, $walk:ident.$method:ident($($arg:expr),*)) => {
+        match $n {
+            1 => $walk.$method::<1>($($arg),*),
+            2..=4 => $walk.$method::<4>($($arg),*),
+            _ => $walk.$method::<LANES>($($arg),*),
+        }
+    };
+}
+
+/// `L` reaches of the other player side by side, as far as they are added up:
+/// in all, and with each card. (64 slots, as in `game::Held`, need no bounds
+/// checks. The whole is apart, so that it can stay in registers.)
+type With<const L: usize> = [[f64; L]; 64];
+
+#[inline(always)]
+fn hold<const L: usize>(all: &mut [f64; L], with: &mut With<L>, h: &HandInfo, reach: &[f32; L]) {
+    let reach = reach.map(f64::from);
+    add_row(all, &reach);
+    add_row(&mut with[(h.c1 & 63) as usize], &reach);
+    add_row(&mut with[(h.c2 & 63) as usize], &reach);
+}
+
+/// The reach left once `h` blocks both its cards.
+#[inline(always)]
+fn beside<const L: usize>(all: &[f64; L], with: &With<L>, h: &HandInfo) -> [f64; L] {
+    let (a, b) = (&with[(h.c1 & 63) as usize], &with[(h.c2 & 63) as usize]);
+    std::array::from_fn(|l| all[l] - a[l] - b[l])
+}
+
+/// Each hand's plays (action-major) as shares of all it was kept with, or even
+/// ones where that is nothing.
+fn shares<T: Copy + Default>(
+    kept: &[T],
+    hands: usize,
+    plays: &mut [f32],
+    number: impl Fn(T) -> f64,
+    share: impl Fn(f64, f64) -> f32,
+) {
+    let even = 1.0 / (kept.len() / hands) as f32;
+    for i in (0..hands).step_by(EIGHT) {
+        let mut all = [0f64; EIGHT];
+        for row in kept.chunks_exact(hands) {
+            add_row(&mut all, &eight(row, i).map(&number));
+        }
+        for (row, to) in kept.chunks_exact(hands).zip(plays.chunks_exact_mut(hands)) {
+            let x = eight(row, i).map(&number);
+            let of = |j: usize| {
+                if all[j] > 1e-12 {
+                    share(x[j], all[j])
+                } else {
+                    even
+                }
+            };
+            let got: [f32; EIGHT] = std::array::from_fn(of);
+            let to = &mut to[i..];
+            let n = to.len().min(EIGHT);
+            to[..n].copy_from_slice(&got[..n]);
+        }
+    }
+}
+
+/// Row `k` of a table with rows of `n` numbers.
+fn row<T>(table: &[T], n: usize, k: usize) -> &[T] {
+    &table[k * n..][..n]
+}
+
+fn row_mut<T>(table: &mut [T], n: usize, k: usize) -> &mut [T] {
+    &mut table[k * n..][..n]
+}
+
+/// Room for `n` times `L` numbers, blank.
+fn blank<const L: usize, T: Copy + Default>(room: &mut Vec<T>, n: usize) -> &mut [[T; L]] {
+    room.clear();
+    room.resize(n * L, T::default());
+    room.as_chunks_mut().0
+}
+
+/// `L` rows of a table with a row per reach, hand by hand, and zeros after the
+/// last hand.
+fn across<'a, const L: usize>(
+    room: &'a mut Vec<f32>,
+    table: &[f32],
+    hands: usize,
+    rows: impl Iterator<Item = usize>,
+) -> &'a [[f32; L]] {
+    let out = blank(room, hands + 1);
+    for (l, k) in rows.enumerate() {
+        for (to, &x) in out.iter_mut().zip(row(table, hands, k)) {
+            to[l] = x;
+        }
+    }
+    out
+}
+
+/// A question to a full board: what each hand makes at a showdown against one
+/// of the other player's reaches.
+struct Ask {
+    /// Which reach.
+    reach: usize,
+    /// What a win, a loss and a split pot pay.
+    pays: [f64; 3],
+    /// The step it is for. `None`: it is the hand's equity.
+    step: Option<usize>,
+}
+
+/// A betting round, as it is on every card.
+struct Round {
+    /// Its first step; the others follow.
+    first: usize,
+    /// By step, which of each player's reaches gets there. A player has one
+    /// where the round starts and one more after each of their actions.
+    reach: Vec<[usize; 2]>,
+    reaches: [usize; 2],
+    /// By player: which reaches of the other player the mass beside each hand
+    /// is asked of, and which the equity against.
+    beside: [Vec<usize>; 2],
+    against: [Vec<usize>; 2],
+    /// The folds, with what each player gets for the mass beside a hand.
+    folds: Vec<(usize, [f64; 2])>,
+    /// What is asked of a full board, by player.
+    asks: [Vec<Ask>; 2],
+    /// The steps before a card, with the round after it.
+    deals: Vec<(usize, usize)>,
+    /// Where the sums of its lines, and of those after it, start.
+    at: usize,
+}
+
+/// Room for several reaches side by side.
+#[derive(Default)]
+struct Lanes {
+    /// The other player's reaches, by hand.
+    theirs: Vec<f32>,
+    /// By hand, what `compare` keeps of its way up; the mass in `beside`.
+    lower: Vec<f64>,
+    /// By hand, the values at showdowns.
+    made: Vec<f32>,
+}
+
+/// What a round is worked out in, kept for the next one.
+#[derive(Default)]
+struct Work {
+    /// By player: a row per reach, how much of each hand it holds.
+    reach: [Vec<f32>; 2],
+    /// By player: a row per reach but the first, how often each hand plays the
+    /// action that leads to it.
+    plays: [Vec<f32>; 2],
+    /// By player: a row per reach of the other player, `Solver::valid_opp_sum`
+    /// and `Solver::equity`, for those that are asked.
+    beside: [Vec<f64>; 2],
+    equity: [Vec<f32>; 2],
+    /// By player: a row per step, the counterfactual values there.
+    values: [Vec<f32>; 2],
+    lanes: Lanes,
+    /// A row of EVs, as Browse shows them.
+    shown: Vec<f64>,
+    /// The sums of one card.
+    sums: Vec<f64>,
+}
+
+impl Work {
+    /// For the round now and those after it: three at most.
+    fn new() -> [Work; 3] {
+        Default::default()
+    }
+}
+
+struct Walk<'a> {
+    solver: &'a Solver,
+    spot: &'a Spot,
+    /// How many hands each player has.
+    nh: [usize; 2],
+    lines: Lines<2>,
+    rounds: Vec<Round>,
+    cats: Cats<'a, 2>,
+    /// By player: the other's hand of the very same cards, which these take off
+    /// twice: its number, or one past the last.
+    same: [Vec<u32>; 2],
+}
+
+impl<'a> Walk<'a> {
+    fn new(solver: &'a Solver) -> Self {
+        let spot = &*solver.spot;
+        let look = |i: u32| {
+            let node = &spot.tree.nodes[i as usize];
+            let children = &spot.tree.children[node.children_start as usize..];
+            Look {
+                kind: node.kind,
+                player: node.player,
+                street: node.street,
+                pot: node.put[0] + node.put[1],
+                actions: solver.action_views(i),
+                out: [false; 2],
+                next: after(node.kind, node.num_children, children),
+            }
+        };
+        let mut walk = Walk {
+            solver,
+            spot,
+            nh: spot.hands.each_ref().map(Vec::len),
+            lines: Lines::new(spot.board.len(), &look),
+            rounds: Vec::new(),
+            cats: Cats::new(&spot.board, &spot.hands),
+            same: [0, 1].map(|p: usize| {
+                let none = spot.hands[1 - p].len() as u32;
+                spot.same_combo[p].iter().map(|&j| j.min(none)).collect()
+            }),
+        };
+        walk.round(0);
+        walk
+    }
+
+    /// Adds the round that starts at step `first`, then those after it. Its
+    /// place in `rounds`.
+    fn round(&mut self, first: usize) -> usize {
+        let steps = &self.lines.steps[first..];
+        let mut round = Round {
+            first,
+            reach: vec![[0; 2]],
+            reaches: [1; 2],
+            beside: Default::default(),
+            against: Default::default(),
+            folds: Vec::new(),
+            asks: Default::default(),
+            deals: Vec::new(),
+            at: steps[0].sums.start,
+        };
+        for (k, step) in steps.iter().enumerate() {
+            let Some(&reach) = round.reach.get(k) else {
+                break;
+            };
+            let node = &self.spot.tree.nodes[step.node as usize];
+            match step.kind {
+                KIND_ACTION => {
+                    for _ in 0..step.actions {
+                        let mut reach = reach;
+                        reach[step.player] = round.reaches[step.player];
+                        round.reaches[step.player] += 1;
+                        round.reach.push(reach);
+                    }
+                }
+                KIND_CHANCE => round.deals.push((k, 0)),
+                // (`prized` works these out)
+                _ if self.spot.prize.is_some() => (),
+                KIND_TERM_FOLD => {
+                    let amount = |p| self.spot.fold_payoff(step.node, node, p) as f64;
+                    round.folds.push((k, [amount(0), amount(1)]));
+                }
+                _ => {
+                    for p in 0..2 {
+                        let pays = self.spot.showdown_payoffs(step.node, node, p);
+                        round.asks[p].push(Ask {
+                            reach: reach[1 - p],
+                            pays: [pays.0, pays.1, pays.2].map(f64::from),
+                            step: Some(k),
+                        });
+                    }
+                }
+            }
+            let decides = matches!(step.kind, KIND_ACTION | KIND_CHANCE) && step.line.is_some();
+            let full = step.line.is_some_and(|line| self.lines.lines[line].full);
+            for p in 0..2 {
+                let other = reach[1 - p];
+                if (decides || step.kind == KIND_TERM_FOLD) && !round.beside[p].contains(&other) {
+                    round.beside[p].push(other);
+                }
+                if full && !round.against[p].contains(&other) {
+                    round.against[p].push(other);
+                }
+            }
+        }
+        let river = self.spot.tree.nodes[steps[0].node as usize].street == 2;
+        if river && steps[0].kind != KIND_CHANCE {
+            for p in 0..2 {
+                let against = &round.against[p];
+                assert!(against.len() < 2, "`settle` works out one equity");
+                round.asks[p].extend(against.iter().map(|&reach| Ask {
+                    reach,
+                    pays: [1.0, 0.0, 0.5],
+                    step: None,
+                }));
+            }
+        }
+        let place = self.rounds.len();
+        self.rounds.push(round);
+        for d in 0..self.rounds[place].deals.len() {
+            let step = &self.lines.steps[first + self.rounds[place].deals[d].0];
+            self.rounds[place].deals[d].1 = self.round(step.next);
+        }
+        place
+    }
+
+    /// Works out round `r` where it starts at the node `root` on the cards
+    /// `dealt`: both players' counterfactual values under the average
+    /// strategies, which it leaves in the first rows of `values`, and the
+    /// `sums` of its lines and of those after it. The first rows of `reach`
+    /// say how much of each hand gets there.
+    fn play(&self, r: usize, root: u32, dealt: Dealt, sums: &mut [f64], work: &mut [Work]) {
+        let round = &self.rounds[r];
+        let (now, later) = work.split_first_mut().expect("a round for each street");
+        self.down(round, root, now);
+        self.ends(round, &dealt, now);
+        self.deals(round, root, dealt, sums, now, later);
+        self.up(round, dealt, sums, now);
+    }
+
+    /// The steps of a round.
+    fn steps(&self, round: &Round) -> &[Step] {
+        &self.lines.steps[round.first..][..round.reach.len()]
+    }
+
+    /// How often each hand takes each action, and how much of it gets to each
+    /// step.
+    fn down(&self, round: &Round, root: u32, work: &mut Work) {
+        let steps = self.steps(round);
+        for p in 0..2 {
+            let (n, theirs) = (self.nh[p], round.reaches[1 - p]);
+            work.reach[p].resize(round.reaches[p] * n, 0.0);
+            work.plays[p].resize((round.reaches[p] - 1) * n, 0.0);
+            work.beside[p].resize(theirs * n, 0.0);
+            work.equity[p].resize(theirs * n, 0.0);
+            work.values[p].clear();
+            work.values[p].resize(steps.len() * n, 0.0);
+        }
+        for (step, from) in steps.iter().zip(&round.reach) {
+            if step.kind != KIND_ACTION {
+                continue;
+            }
+            // the nodes of a round follow each other alike on every card
+            let (idx, q) = (root + (step.node - steps[0].node), step.player);
+            let (node, n) = (&self.spot.tree.nodes[idx as usize], self.nh[q]);
+            assert!(
+                (node.kind, node.num_children as usize) == (KIND_ACTION, step.actions),
+                "the betting depends on the cards"
+            );
+            let first = round.reach[step.next - round.first][q];
+            let plays = &mut work.plays[q][(first - 1) * n..][..step.actions * n];
+            self.plays(idx, node, plays);
+            let (before, after) = work.reach[q].split_at_mut(first * n);
+            let here = row(before, n, from[q]);
+            for (to, plays) in after.chunks_exact_mut(n).zip(plays.chunks_exact(n)) {
+                for ((to, &x), &s) in to.iter_mut().zip(here).zip(plays) {
+                    *to = x * s;
+                }
+            }
+        }
+    }
+
+    /// The mass beside each hand, and the values where the hand ends in the
+    /// round; on the river the equities too.
+    fn ends(&self, round: &Round, dealt: &Dealt, work: &mut Work) {
+        let Work {
+            reach,
+            beside,
+            equity,
+            values,
+            lanes,
+            ..
+        } = work;
+        for p in 0..2 {
+            let (n, theirs) = (self.nh[p], &reach[1 - p]);
+            for rows in round.beside[p].chunks(LANES) {
+                let to = &mut beside[p];
+                in_lanes!(rows.len(), self.beside(p, rows, theirs, to, lanes));
+            }
+            for &(k, pays) in &round.folds {
+                let valid = row(&beside[p], n, round.reach[k][1 - p]);
+                for (to, valid) in row_mut(&mut values[p], n, k).iter_mut().zip(valid) {
+                    *to = (pays[p] * valid) as f32;
+                }
+            }
+            for asks in round.asks[p].chunks(LANES) {
+                let to = (&mut values[p][..], &mut equity[p][..]);
+                in_lanes!(asks.len(), self.settle(p, asks, theirs, dealt, to, lanes));
+            }
+            if self.spot.prize.is_some() {
+                self.prized(p, round, dealt, theirs, &mut values[p]);
+            }
+        }
+    }
+
+    /// Player `p`'s values where the hand ends with a prize for 7-2 to win: the
+    /// solver's own functions add it.
+    fn prized(&self, p: usize, round: &Round, dealt: &Dealt, reach: &[f32], values: &mut [f32]) {
+        let spot = self.spot;
+        for (k, step) in self.steps(round).iter().enumerate() {
+            let (idx, node) = (step.node, &spot.tree.nodes[step.node as usize]);
+            let reach = row(reach, self.nh[1 - p], round.reach[k][1 - p]);
+            let to = row_mut(values, self.nh[p], k);
+            match step.kind {
+                KIND_TERM_FOLD => spot.fold_values(idx, node, p, reach, to),
+                KIND_TERM_SHOWDOWN => spot.showdown_values(idx, node, dealt, p, reach, to),
+                _ => (),
+            }
+        }
+    }
+
+    /// What follows on each card: the values before it, and the `sums` of the
+    /// lines after it. The equities before the river go along.
+    fn deals(
+        &self,
+        round: &Round,
+        root: u32,
+        dealt: Dealt,
+        sums: &mut [f64],
+        now: &mut Work,
+        later: &mut [Work],
+    ) {
+        let (spot, steps, nh) = (self.spot, self.steps(round), self.nh);
+        let Work {
+            reach,
+            equity,
+            values,
+            sums: part,
+            ..
+        } = now;
+        let here = |k: usize| [0, 1].map(|p| row(&reach[p], nh[p], round.reach[k][p]));
+        let cards = |k: usize| self.cards(root + (steps[k].node - steps[0].node), dealt);
+        let after = |k: usize| {
+            let Range { start, end } = self.lines.steps[steps[k].next].sums;
+            start - round.at..end - round.at
+        };
+        let before_river = spot.board.len() + dealt.len as usize != 5;
+        let asked: Vec<(usize, &[usize])> = (0..2)
+            .filter(|_| before_river)
+            .flat_map(|p| round.against[p].chunks(LANES).map(move |rows| (p, rows)))
+            .collect();
+        let equities = |&(p, rows): &(usize, &[usize])| -> Vec<f32> {
+            in_lanes!(rows.len(), self.equities(p, rows, &reach[1 - p], dealt))
+        };
+        let got: Vec<Vec<f32>>;
+        if dealt.len == 0 {
+            // the only place that is spread over the threads: there are enough
+            // cards after the lines of the first round
+            let follow = |&(k, next): &(usize, usize)| {
+                let one = |work: &mut [Work; 3], &(card, child): &(Card, u32)| {
+                    let mut sums = vec![0f64; after(k).len()];
+                    self.deal(next, child, here(k), dealt, card, &mut sums, work);
+                    (work[0].values.clone(), sums)
+                };
+                let parts: Vec<_> = cards(k).par_iter().map_init(Work::new, one).collect();
+                let mut all = (nh.map(|n| vec![0f32; n]), vec![0f64; after(k).len()]);
+                for (values, sums) in &parts {
+                    (0..2).for_each(|p| add(&mut all.0[p], &values[p]));
+                    add(&mut all.1, sums);
+                }
+                all
+            };
+            let pooled: Vec<_>;
+            (pooled, got) = rayon::join(
+                || round.deals.par_iter().map(follow).collect(),
+                || asked.par_iter().map(equities).collect(),
+            );
+            for (&(k, _), (after_all, part)) in round.deals.iter().zip(&pooled) {
+                (0..2).for_each(|p| add(row_mut(&mut values[p], nh[p], k), &after_all[p]));
+                add(&mut sums[after(k)], part);
+            }
+        } else {
+            for &(k, next) in &round.deals {
+                for (card, child) in cards(k) {
+                    part.clear();
+                    part.resize(after(k).len(), 0.0);
+                    self.deal(next, child, here(k), dealt, card, part, later);
+                    let after_it = &later[0].values;
+                    (0..2).for_each(|p| add(row_mut(&mut values[p], nh[p], k), &after_it[p]));
+                    add(&mut sums[after(k)], part);
+                }
+            }
+            got = asked.iter().map(equities).collect();
+        }
+        for &(k, _) in &round.deals {
+            let inv = 1.0 / (46 - spot.tree.nodes[steps[k].node as usize].street as i32) as f32;
+            for p in 0..2 {
+                let to = row_mut(&mut values[p], nh[p], k);
+                to.iter_mut().for_each(|x| *x *= inv);
+            }
+        }
+        for (&(p, rows), got) in asked.iter().zip(&got) {
+            for (&k, got) in rows.iter().zip(got.chunks_exact(nh[p])) {
+                row_mut(&mut equity[p], nh[p], k).copy_from_slice(got);
+            }
+        }
+    }
+
+    /// What the hands are worth at each step, and the `sums` of the round's
+    /// lines.
+    ///
+    /// As in Browse, display EV normalizes by valid mass and subtracts the
+    /// value of giving up the pot.
+    fn up(&self, round: &Round, dealt: Dealt, sums: &mut [f64], work: &mut Work) {
+        let nh = self.nh;
+        let dealt = &dealt.cards[..dealt.len as usize];
+        for (k, step) in self.steps(round).iter().enumerate().rev() {
+            let (q, reach) = (step.player, round.reach[k]);
+            let mut played = None;
+            if step.kind == KIND_ACTION {
+                let next = step.next - round.first;
+                let first = round.reach[next][q] - 1;
+                let plays = &work.plays[q][first * nh[q]..][..step.actions * nh[q]];
+                played = Some(plays);
+                for p in 0..2 {
+                    let (to, from) = work.values[p].split_at_mut(next * nh[p]);
+                    let to = row_mut(to, nh[p], k);
+                    let from = from.chunks_exact(nh[p]).take(step.actions);
+                    if p == q {
+                        for (from, plays) in from.zip(plays.chunks_exact(nh[p])) {
+                            for ((x, &y), &s) in to.iter_mut().zip(from).zip(plays) {
+                                *x += s * y;
+                            }
+                        }
+                    } else {
+                        from.for_each(|from| add(to, from));
+                    }
+                }
+            }
+            let Some(line) = step.line.map(|line| &self.lines.lines[line]) else {
+                continue;
+            };
+            if line.len() == 0 {
+                continue;
+            }
+            let sums = &mut sums[line.at - round.at..][..line.len()];
+            let cats = line.full.then(|| self.cats.on(dealt));
+            for p in 0..2 {
+                let (mine, theirs) = (reach[p], reach[1 - p]);
+                let valid = row(&work.beside[p], nh[p], theirs);
+                let reach = row(&work.reach[1 - p], nh[1 - p], theirs);
+                let display = self.solver.display_ev(step.node, p, reach);
+                let values = row(&work.values[p], nh[p], k).iter().zip(valid);
+                let shown = values.enumerate();
+                work.shown.clear();
+                work.shown
+                    .extend(shown.map(|(i, (&v, &mass))| display(v, i, mass)));
+                let seat = Seat {
+                    reach: row(&work.reach[p], nh[p], mine),
+                    valid,
+                    ev: &work.shown,
+                    eq: line.full.then(|| row(&work.equity[p], nh[p], theirs)),
+                    cats: cats.map(|cats| &cats[p][..]),
+                    plays: played.filter(|_| p == q),
+                };
+                line.note(sums, p, &seat);
+            }
+            if line.split {
+                line.split_turn(sums, &self.spot.board, dealt[0]);
+            }
+        }
+    }
+
+    /// `Solver::average_strategy_into`, eight hands at a time.
+    fn plays(&self, idx: u32, node: &Node, plays: &mut [f32]) {
+        let hands = plays.len() / node.num_children as usize;
+        // (old saves have rows for a lone action too: that is always taken)
+        let rows = node.num_children > 1 && node.has_data();
+        let solved = rows && !self.solver.locks.contains_key(&idx);
+        let at = node.data_offset as usize;
+        match &self.solver.strat[node.player as usize] {
+            Store::F32(kept) if solved => {
+                let kept = &kept.as_slice()[at..][..plays.len()];
+                let number = |x: f32| x.max(0.0) as f64;
+                shares(kept, hands, plays, number, |x, all| (x / all) as f32);
+            }
+            Store::U16 { q, .. } if solved => {
+                let kept = &q.as_slice()[at..][..plays.len()];
+                shares(kept, hands, plays, f64::from, |x, all| {
+                    x as f32 * (1.0 / all as f32)
+                });
+            }
+            _ => self.solver.average_strategy_into(idx, node, plays),
+        }
+    }
+
+    /// The cards that can come at a node, each with the node after it.
+    fn cards(&self, node: u32, dealt: Dealt) -> Vec<(Card, u32)> {
+        let tree = &self.spot.tree;
+        let next = &tree.children[tree.nodes[node as usize].children_start as usize..][..52];
+        let cards = (0..52u8).zip(next.iter().copied());
+        cards
+            .filter(|&(c, next)| next != SENTINEL && !dealt.contains(c))
+            .collect()
+    }
+
+    /// Plays round `r` at the node `root` after one more `card`, which leaves
+    /// this much of each player's hands.
+    #[allow(clippy::too_many_arguments)]
+    fn deal(
+        &self,
+        r: usize,
+        root: u32,
+        reach: [&[f32]; 2],
+        dealt: Dealt,
+        card: Card,
+        sums: &mut [f64],
+        work: &mut [Work],
+    ) {
+        let holding = self.spot.blocked_hands();
+        for p in 0..2 {
+            let to = &mut work[0].reach[p];
+            to.clear();
+            to.extend_from_slice(reach[p]);
+            for &i in &holding[p][card as usize] {
+                to[i as usize] = 0.0;
+            }
+        }
+        self.play(r, root, dealt.push(card), sums, work);
+        // a hand holding the dealt card does not exist on this runout: its
+        // value here is zero (as in chance_node)
+        for p in 0..2 {
+            let values = &mut work[0].values[p];
+            values.truncate(reach[p].len());
+            for &i in &holding[p][card as usize] {
+                values[i as usize] = 0.0;
+            }
+        }
+    }
+
+    /// `Solver::valid_opp_sum` of player `p` for some of the other's reaches.
+    fn beside<const L: usize>(
+        &self,
+        p: usize,
+        rows: &[usize],
+        reach: &[f32],
+        to: &mut [f64],
+        lanes: &mut Lanes,
+    ) {
+        let [hands, theirs] = [p, 1 - p].map(|p| &self.spot.hands[p]);
+        let reach = across::<L>(&mut lanes.theirs, reach, theirs.len(), rows.iter().copied());
+        let (mut all, mut with) = ([0f64; L], [[0f64; L]; 64]);
+        for (h, reach) in theirs.iter().zip(reach) {
+            hold(&mut all, &mut with, h, reach);
+        }
+        let valid = blank::<L, f64>(&mut lanes.lower, hands.len());
+        for ((valid, h), &same) in valid.iter_mut().zip(hands).zip(&self.same[p]) {
+            *valid = beside(&all, &with, h);
+            add_row(valid, &reach[same as usize].map(f64::from));
+        }
+        for (l, row) in rows.iter().enumerate() {
+            let to = &mut to[row * hands.len()..][..hands.len()];
+            to.iter_mut()
+                .zip(&*valid)
+                .for_each(|(to, valid)| *to = valid[l]);
+        }
+    }
+
+    /// Tells `each` for every hand player `p` can hold on a full board, and for
+    /// `L` reaches of the other player: how much of it the hand beats, how much
+    /// beats the hand, and how much there is.
+    fn compare<const L: usize>(
+        &self,
+        p: usize,
+        dealt: &Dealt,
+        reach: &[[f32; L]],
+        lower: &mut [[f64; L]],
+        mut each: impl FnMut(usize, &[f64; L], &[f64; L], &[f64; L]),
+    ) {
+        let [hands, theirs] = [p, 1 - p].map(|p| &self.spot.hands[p][..]);
+        let sorted = &self.spot.river.get(dealt).sorted;
+        let [mine, opps] = [p, 1 - p].map(|p| &sorted[p][..]);
+        // up from the weakest hand, then down from the strongest
+        let (mut all, mut with) = ([0f64; L], [[0f64; L]; 64]);
+        let mut k = 0;
+        for (&(strength, i), lower) in mine.iter().zip(&mut *lower) {
+            while k < opps.len() && opps[k].0 < strength {
+                let j = opps[k].1 as usize;
+                hold(&mut all, &mut with, &theirs[j], &reach[j]);
+                k += 1;
+            }
+            *lower = beside(&all, &with, &hands[i as usize]);
+        }
+        for &(_, j) in &opps[k..] {
+            hold(&mut all, &mut with, &theirs[j as usize], &reach[j as usize]);
+        }
+        let (mut above, mut above_with) = ([0f64; L], [[0f64; L]; 64]);
+        let mut k = opps.len();
+        for (&(strength, i), lower) in mine.iter().zip(&*lower).rev() {
+            while k > 0 && opps[k - 1].0 > strength {
+                k -= 1;
+                let j = opps[k].1 as usize;
+                hold(&mut above, &mut above_with, &theirs[j], &reach[j]);
+            }
+            let (i, h) = (i as usize, &hands[i as usize]);
+            let mut valid = beside(&all, &with, h);
+            add_row(&mut valid, &reach[self.same[p][i] as usize].map(f64::from));
+            each(i, lower, &beside(&above, &above_with, h), &valid);
+        }
+    }
+
+    /// What player `p`'s hands make on a full board: `showdown_cfv` for the
+    /// steps, and `Solver::equity`, which is asked once at most.
+    fn settle<const L: usize>(
+        &self,
+        p: usize,
+        asks: &[Ask],
+        reach: &[f32],
+        dealt: &Dealt,
+        (values, equity): (&mut [f32], &mut [f32]),
+        lanes: &mut Lanes,
+    ) {
+        let (n, theirs) = (self.nh[p], self.nh[1 - p]);
+        let rows = asks.iter().map(|ask| ask.reach);
+        let reach = across::<L>(&mut lanes.theirs, reach, theirs, rows);
+        let lower = blank(&mut lanes.lower, n);
+        let made = blank::<L, f32>(&mut lanes.made, n);
+        let pays = |k: usize| std::array::from_fn(|l| asks.get(l).map_or(0.0, |a| a.pays[k]));
+        let [win, lose, tie]: [[f64; L]; 3] = [pays(0), pays(1), pays(2)];
+        let mut share = asks.iter().position(|ask| ask.step.is_none()).map(|l| {
+            let row = &mut equity[asks[l].reach * n..][..n];
+            row.fill(f32::NAN);
+            (l, row)
+        });
+        self.compare::<L>(p, dealt, reach, lower, |i, lo, hi, valid| {
+            let sum: [f64; L] = std::array::from_fn(|l| {
+                win[l] * lo[l] + lose[l] * hi[l] + tie[l] * (valid[l] - lo[l] - hi[l])
+            });
+            made[i] = sum.map(|x| x as f32);
+            if let Some((l, share)) = &mut share {
+                if valid[*l] > 1e-12 {
+                    share[i] = (sum[*l] / valid[*l]) as f32;
+                }
+            }
+        });
+        for (l, ask) in asks.iter().enumerate() {
+            if let Some(k) = ask.step {
+                let to = row_mut(values, n, k).iter_mut();
+                to.zip(&*made).for_each(|(to, made)| *to = made[l]);
+            }
+        }
+    }
+
+    /// `Solver::equity` of player `p` against some of the other's reaches where
+    /// cards are still to come, a row each.
+    fn equities<const L: usize>(
+        &self,
+        p: usize,
+        rows: &[usize],
+        reach: &[f32],
+        dealt: Dealt,
+    ) -> Vec<f32> {
+        let (spot, nh) = (self.spot, self.spot.hands[p].len());
+        let (mut theirs, mut lower) = (Vec::new(), vec![[0f64; L]; nh]);
+        let others = spot.hands[1 - p].len();
+        let theirs = across::<L>(&mut theirs, reach, others, rows.iter().copied());
+        // won, tied and all the reach a hand met, over the boards
+        let mut met = vec![[[0f64; L]; 3]; nh];
+        let mut board = |runout: Dealt| {
+            self.compare::<L>(p, &runout, theirs, &mut lower, |i, lo, hi, valid| {
+                let tied = std::array::from_fn(|l| valid[l] - lo[l] - hi[l]);
+                let [win, tie, all] = &mut met[i];
+                add_row(win, lo);
+                add_row(tie, &tied);
+                add_row(all, valid);
+            });
+        };
+        let free = |&c: &Card| spot.board_mask & (1 << c) == 0 && !dealt.contains(c);
+        if spot.board.len() + dealt.len as usize == 4 {
+            (0..52).filter(free).for_each(|c| board(dealt.push(c)));
+        } else {
+            for t in (0..52).filter(free) {
+                for r in (t + 1..52).filter(free) {
+                    board(dealt.push(t).push(r));
+                }
+            }
+        }
+        let mut out = vec![f32::NAN; rows.len() * nh];
+        for (l, out) in out.chunks_exact_mut(nh).enumerate() {
+            for (out, [win, tie, all]) in out.iter_mut().zip(&met) {
+                if all[l] > 1e-12 {
+                    *out = ((win[l] + 0.5 * tie[l]) / all[l]) as f32;
+                }
+            }
+        }
+        out
+    }
 }
 
 impl Solver {
@@ -754,280 +1704,12 @@ impl Solver {
     /// module docs). Call `ensure_symmetric()` first so every card branch —
     /// not only the orbit representatives — carries its strategy.
     pub fn report_lines(&self) -> BTreeMap<String, LineSummary> {
-        let spot = &*self.spot;
-        let reach: [Vec<f32>; 2] = [spot.weights[0].clone(), spot.weights[1].clone()];
-        // A board recurs under many betting lines. Categories depend only
-        // on its cards and the fixed ranges, not on reaches or strategies.
-        let slots = match spot.board.len() {
-            3 => 53 + 52 * 52,
-            4 => 53,
-            _ => 1,
-        };
-        let cache: Vec<OnceLock<BoardCats>> = (0..slots).map(|_| OnceLock::new()).collect();
-        let cats = self.cached_board_cats(&cache, Dealt::default());
-        let mut out = BTreeMap::new();
-        self.sweep(
-            0,
-            [&reach[0], &reach[1]],
-            Dealt::default(),
-            "",
-            0,
-            cats,
-            &cache,
-            &mut out,
-        );
-        let chip_ev = spot.tree.config.chip_ev();
-        out.into_iter()
-            .map(|(k, v)| (k, finish(v, chip_ev)))
-            .collect()
-    }
-
-    fn board_cats(&self, dealt: Dealt) -> BoardCats {
-        let spot = &*self.spot;
-        let mut board: Vec<Card> = spot.board.clone();
-        for &c in dealt.cards.iter().take(dealt.len as usize) {
-            board.push(c);
-        }
-        let cats = [0usize, 1].map(|p| {
-            spot.hands[p]
-                .iter()
-                .map(|h| classify(&board, h.c1, h.c2))
-                .collect()
-        });
-        BoardCats { cats }
-    }
-
-    fn cached_board_cats<'a>(
-        &self,
-        cache: &'a [OnceLock<BoardCats>],
-        dealt: Dealt,
-    ) -> &'a BoardCats {
-        let key = match dealt.len {
-            0 => 0,
-            1 => 1 + dealt.cards[0] as usize,
-            _ => {
-                53 + dealt.cards[0].min(dealt.cards[1]) as usize * 52
-                    + dealt.cards[0].max(dealt.cards[1]) as usize
-            }
-        };
-        cache[key].get_or_init(|| self.board_cats(dealt))
-    }
-
-    /// Both players' counterfactual values below `node_idx` under the average
-    /// strategies, recording summaries on the way. As in Browse, display EV
-    /// normalizes by valid mass and subtracts the value of giving up the pot.
-    /// Line keys use `a<i>` per action step and `c` per chance step.
-    #[allow(clippy::too_many_arguments)]
-    fn sweep(
-        &self,
-        node_idx: u32,
-        reach: [&[f32]; 2],
-        dealt: Dealt,
-        key: &str,
-        since_chance: u8,
-        cats: &BoardCats,
-        cache: &[OnceLock<BoardCats>],
-        out: &mut BTreeMap<String, LineAcc<2>>,
-    ) -> [Vec<f32>; 2] {
-        let spot = &*self.spot;
-        let node = &spot.tree.nodes[node_idx as usize];
-        let nh = [spot.hands[0].len(), spot.hands[1].len()];
-        // a chance node's `street` is the one being dealt INTO; the actions
-        // that led to it were on the previous street, whose cap applies
-        let street = if node.kind == KIND_CHANCE {
-            (node.street as usize).saturating_sub(1)
-        } else {
-            node.street as usize
-        };
-        let record = since_chance <= RECORD_DEPTH[street.min(2)];
-        let full = since_chance <= FULL_DEPTH[street.min(2)];
-        let pot = node.put[0] + node.put[1];
-
-        match node.kind {
-            KIND_TERM_FOLD | KIND_TERM_SHOWDOWN => {
-                let mut cfv = [vec![0f32; nh[0]], vec![0f32; nh[1]]];
-                for p in 0..2 {
-                    if node.kind == KIND_TERM_FOLD {
-                        spot.fold_values(node_idx, node, p, reach[1 - p], &mut cfv[p]);
-                    } else {
-                        spot.showdown_values(node_idx, node, &dealt, p, reach[1 - p], &mut cfv[p]);
-                    }
-                }
-                if record {
-                    let kind = if node.kind == KIND_TERM_FOLD {
-                        "terminal_fold"
-                    } else {
-                        "terminal_showdown"
-                    };
-                    out.entry(key.to_string())
-                        .or_insert_with(|| LineAcc::new(kind, node.street, pot));
-                }
-                cfv
-            }
-            KIND_CHANCE => {
-                let divisor = (46 - node.street as i32) as f32;
-                let mut cards: Vec<Card> = Vec::new();
-                for c in 0..52u8 {
-                    if spot.tree.children[node.children_start as usize + c as usize] != SENTINEL
-                        && !dealt.contains(c)
-                    {
-                        cards.push(c);
-                    }
-                }
-                let child_key = format!("{key}{}c", if key.is_empty() { "" } else { "," });
-                let run = |&c: &Card| -> ([Vec<f32>; 2], BTreeMap<String, LineAcc<2>>) {
-                    let child = spot.tree.children[node.children_start as usize + c as usize];
-                    let cm = 1u64 << c;
-                    let r: [Vec<f32>; 2] = [0usize, 1].map(|p| {
-                        spot.hands[p]
-                            .iter()
-                            .zip(reach[p])
-                            .map(|(h, &x)| if h.mask & cm != 0 { 0.0 } else { x })
-                            .collect()
-                    });
-                    let d2 = dealt.push(c);
-                    let bc = self.cached_board_cats(cache, d2);
-                    let mut local = BTreeMap::new();
-                    let mut cfv = self.sweep(
-                        child,
-                        [&r[0], &r[1]],
-                        d2,
-                        &child_key,
-                        0,
-                        bc,
-                        cache,
-                        &mut local,
-                    );
-                    // a hand holding the dealt card does not exist on this
-                    // runout: its value here is zero (as in chance_node)
-                    for p in 0..2 {
-                        for (i, h) in spot.hands[p].iter().enumerate() {
-                            if h.mask & cm != 0 {
-                                cfv[p][i] = 0.0;
-                            }
-                        }
-                    }
-                    (cfv, local)
-                };
-                // parallel when the children open a betting round (the same
-                // rule as the CFR traversal); bare runouts stay sequential
-                let parallel = cards.first().is_some_and(|&c| {
-                    let child = spot.tree.children[node.children_start as usize + c as usize];
-                    spot.tree.nodes[child as usize].kind == KIND_ACTION
-                });
-                type LineCfv = ([Vec<f32>; 2], BTreeMap<String, LineAcc<2>>);
-                let results: Vec<LineCfv> = if parallel {
-                    cards.par_iter().map(run).collect()
-                } else {
-                    cards.iter().map(run).collect()
-                };
-                let mut cfv = [vec![0f32; nh[0]], vec![0f32; nh[1]]];
-                for (ccfv, local) in results {
-                    for p in 0..2 {
-                        for i in 0..nh[p] {
-                            cfv[p][i] += ccfv[p][i];
-                        }
-                    }
-                    merge_maps(out, local);
-                }
-                let inv = 1.0 / divisor;
-                for pv in cfv.iter_mut() {
-                    for x in pv.iter_mut() {
-                        *x *= inv;
-                    }
-                }
-                if record {
-                    // EV going INTO the street, for the ribbon
-                    let mut acc = LineAcc::new("chance", node.street, pot);
-                    for p in 0..2 {
-                        let valid = self.valid_opp_sum(p, reach[1 - p]);
-                        let display = self.display_ev(node_idx, p, reach[1 - p]);
-                        acc.note(
-                            p,
-                            &Seat {
-                                reach: reach[p],
-                                valid: &valid,
-                                ev: &|i| display(cfv[p][i], i, valid[i]),
-                                eq: None,
-                                cats: None,
-                            },
-                            None,
-                        );
-                    }
-                    merge_into(out, key, acc);
-                }
-                cfv
-            }
-            KIND_ACTION => {
-                let q = node.player as usize;
-                let o = 1 - q;
-                let na = node.num_children as usize;
-                let sigma = self.average_strategy(node_idx, node);
-                let mut cfv = [vec![0f32; nh[0]], vec![0f32; nh[1]]];
-                let mut rq = vec![0f32; nh[q]];
-                for a in 0..na {
-                    let sig = &sigma[a * nh[q]..(a + 1) * nh[q]];
-                    for i in 0..nh[q] {
-                        rq[i] = reach[q][i] * sig[i];
-                    }
-                    let child = spot.tree.children[node.children_start as usize + a];
-                    let child_key = format!("{key}{}a{a}", if key.is_empty() { "" } else { "," });
-                    let child_reach: [&[f32]; 2] = if q == 0 {
-                        [rq.as_slice(), reach[1]]
-                    } else {
-                        [reach[0], rq.as_slice()]
-                    };
-                    let ccfv = self.sweep(
-                        child,
-                        child_reach,
-                        dealt,
-                        &child_key,
-                        since_chance + 1,
-                        cats,
-                        cache,
-                        out,
-                    );
-                    for i in 0..nh[q] {
-                        cfv[q][i] += sig[i] * ccfv[q][i];
-                    }
-                    for i in 0..nh[o] {
-                        cfv[o][i] += ccfv[o][i];
-                    }
-                }
-                if record {
-                    let views = self.action_views(node_idx);
-                    let mut acc = LineAcc::new("action", node.street, pot).deciding(
-                        node.player,
-                        views.iter().map(|v| v.label.clone()).collect(),
-                        views.iter().map(|v| v.kind.clone()).collect(),
-                    );
-                    for p in 0..2 {
-                        let valid = self.valid_opp_sum(p, reach[1 - p]);
-                        let display = self.display_ev(node_idx, p, reach[1 - p]);
-                        let eq = full.then(|| self.equity(p, reach[1 - p], dealt));
-                        acc.note(
-                            p,
-                            &Seat {
-                                reach: reach[p],
-                                valid: &valid,
-                                ev: &|i| display(cfv[p][i], i, valid[i]),
-                                eq: eq.as_deref(),
-                                cats: full.then_some(&cats.cats[p][..]),
-                            },
-                            (p == q).then_some((&sigma[..], na)),
-                        );
-                    }
-                    // a flop board's turn decision: the same numbers again
-                    // under each thing this turn card did to the flop
-                    if full && node.street == 1 && dealt.len == 1 && spot.board.len() == 3 {
-                        acc.split_turn(&spot.board, dealt.cards[0]);
-                    }
-                    merge_into(out, key, acc);
-                }
-                cfv
-            }
-            _ => unreachable!(),
-        }
+        let walk = Walk::new(self);
+        let mut sums = vec![0f64; walk.lines.len];
+        let mut work = Work::new();
+        work[0].reach = self.spot.weights.clone();
+        walk.play(0, 0, Dealt::default(), &mut sums, &mut work);
+        walk.lines.finish(&sums, self.spot.tree.config.chip_ev())
     }
 }
 
