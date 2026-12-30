@@ -53,7 +53,7 @@ use std::{
     collections::HashMap,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, OnceLock,
+        Arc,
     },
 };
 
@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     equity::{TieTable, NUM_CLASSES},
-    multiway::{CoupledDeck, QUAD_T, QUAD_W, SAMPLES},
+    multiway::CoupledDeck,
     reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 pub use crate::icm::bounty::Bounties;
@@ -1083,7 +1083,7 @@ struct Ranges {
     /// Every class's share of a pot against this seat alone.
     alone: [[f64; NUM_CLASSES]; 9],
     alone_known: u16,
-    /// What `dists` add up to in the shared deck ([`DeckSums`]), 250 KB for a seat
+    /// What `dists` add up to in the deck (`CoupledDeck::add_up`), 250 KB for a seat
     /// that has met two others in a pot.
     sums: [Vec<f32>; 9],
     sums_known: u16,
@@ -1185,7 +1185,7 @@ impl<'a> LazyRanges<'a> {
 
     /// `showdown_shares` against these seats, which all have a hand, in a pot that
     /// `deck` prices.
-    fn deck_shares(&mut self, deck: &DeckSums, seats: &[usize]) -> [f64; NUM_CLASSES] {
+    fn deck_shares(&mut self, deck: &CoupledDeck, seats: &[usize]) -> [f64; NUM_CLASSES] {
         for &q in seats {
             if self.last.sums_known & (1 << q) == 0 {
                 deck.add_up(&self.last.dists[q], &mut self.last.sums[q]);
@@ -1196,184 +1196,19 @@ impl<'a> LazyRanges<'a> {
         for (to, &q) in sums.iter_mut().zip(seats) {
             *to = &self.last.sums[q];
         }
-        deck.equities(&sums[..seats.len()])
+        deck.equities_from(&sums[..seats.len()])
     }
 }
 
-/// Particles of the shared deck that are gone through side by side.
-const LANES: usize = 8;
-/// Room for a particle's groups, in whole eights.
-const GROUPS: usize = NUM_CLASSES.next_multiple_of(8);
-
-/// The shared deck (multiway.rs) for ranges that come back. More than half of its
-/// work is to add up every opponent's range in every particle, from the weakest
-/// class to the strongest; here the caller keeps those sums. A pot's shares come
-/// out as `CoupledDeck::equities` gives them, to the last bit.
-struct DeckSums {
-    deck: Arc<CoupledDeck>,
-    blocks: Vec<DeckBlock>,
-    /// How many sums a range has.
-    len: usize,
-}
-
-/// `LANES` particles. Classes that tie in a particle are one group.
-struct DeckBlock {
-    /// The classes from the weakest up.
-    order: [[u8; LANES]; NUM_CLASSES],
-    /// Each class's group, counted from the weakest.
-    group: [[u8; LANES]; NUM_CLASSES],
-    /// The place in `order` of each group's last class. Past the last group
-    /// the last place again.
-    ends: [[u8; GROUPS]; LANES],
-    /// Groups of each particle, in whole eights, and where its sums start.
-    groups: [usize; LANES],
-    start: [usize; LANES],
-}
-
-impl DeckSums {
-    fn shared() -> &'static Self {
-        static DECK: OnceLock<DeckSums> = OnceLock::new();
-        DECK.get_or_init(|| Self::new(CoupledDeck::shared()))
+/// The deck, when it prices a pot against so many `opponents` and a range's sums are
+/// worth keeping: with three at the table hardly a range comes back, and to add one
+/// up costs more than to go through it once.
+fn kept_deck(s: &PreflopSolver, opponents: usize) -> Option<&CoupledDeck> {
+    if s.n < 4 || opponents < 2 || (opponents == 2 && s.three_way.is_some()) {
+        return None;
     }
-
-    /// The deck, when it prices a pot against so many `opponents` and sums are worth
-    /// keeping: with three at the table hardly a range comes back, and to add one up
-    /// costs more than to go through it once.
-    fn pricing(s: &PreflopSolver, opponents: usize) -> Option<&'static Self> {
-        if s.n < 4 || opponents < 2 || (opponents == 2 && s.three_way.is_some()) {
-            return None;
-        }
-        let deck = Self::shared();
-        let its = Arc::ptr_eq(s.multiway.as_ref()?, &deck.deck);
-        its.then_some(deck)
-    }
-
-    fn new(deck: Arc<CoupledDeck>) -> Self {
-        let mut len = 0;
-        let mut blocks = Vec::with_capacity(SAMPLES / LANES);
-        for b in 0..SAMPLES / LANES {
-            let mut block = DeckBlock {
-                order: [[0; LANES]; NUM_CLASSES],
-                group: [[0; LANES]; NUM_CLASSES],
-                ends: [[NUM_CLASSES as u8 - 1; GROUPS]; LANES],
-                groups: [0; LANES],
-                start: [0; LANES],
-            };
-            for l in 0..LANES {
-                let base = (b * LANES + l) * NUM_CLASSES;
-                let mut groups = 0;
-                for i in 0..NUM_CLASSES {
-                    let h = deck.order[base + i] as usize;
-                    block.order[i][l] = h as u8;
-                    block.group[h][l] = groups as u8;
-                    if deck.upper[base + h] as usize == i + 1 {
-                        block.ends[l][groups] = i as u8;
-                        groups += 1;
-                    }
-                }
-                block.groups[l] = groups.next_multiple_of(8);
-                block.start[l] = len;
-                len += block.groups[l] + 1;
-            }
-            blocks.push(block);
-        }
-        Self { deck, blocks, len }
-    }
-
-    /// What `range` adds up to: for every particle a 0, then its weight up to the
-    /// end of each group.
-    fn add_up(&self, range: &[f32; NUM_CLASSES], sums: &mut Vec<f32>) {
-        sums.resize(self.len, 0.0);
-        let mut weights = [0f32; 256];
-        weights[..NUM_CLASSES].copy_from_slice(range);
-        let mut below = [[0f32; LANES]; 256];
-        for block in &self.blocks {
-            let mut sum = [0f32; LANES];
-            for (order, below) in block.order.iter().zip(&mut below) {
-                for (sum, &class) in sum.iter_mut().zip(order) {
-                    *sum += weights[class as usize];
-                }
-                *below = sum;
-            }
-            for l in 0..LANES {
-                let to = &mut sums[block.start[l] + 1..][..block.groups[l]];
-                for (to, &end) in to.iter_mut().zip(&block.ends[l]) {
-                    *to = below[end as usize][l];
-                }
-            }
-        }
-    }
-
-    /// `CoupledDeck::equities` against two to eight ranges with these sums.
-    fn equities(&self, sums: &[&[f32]]) -> [f64; NUM_CLASSES] {
-        use super::multiway::{QUAD_T2, QUAD_T3, QUAD_T4, QUAD_W2, QUAD_W3, QUAD_W4};
-        match sums.len() {
-            2 => self.walk(sums, |less: [f32; 2], upto: [f32; 2]| {
-                0.25 * (less[0] + upto[0]) * (less[1] + upto[1])
-                    + (1.0 / 12.0) * (upto[0] - less[0]) * (upto[1] - less[1])
-            }),
-            3 => self.walk(sums, rule::<3, 2>(QUAD_T2, QUAD_W2)),
-            4 => self.walk(sums, rule::<4, 3>(QUAD_T3, QUAD_W3)),
-            5 => self.walk(sums, rule::<5, 3>(QUAD_T3, QUAD_W3)),
-            6 => self.walk(sums, rule::<6, 4>(QUAD_T4, QUAD_W4)),
-            7 => self.walk(sums, rule::<7, 4>(QUAD_T4, QUAD_W4)),
-            8 => self.walk(sums, rule::<8, 5>(QUAD_T, QUAD_W)),
-            n => panic!("{n} opponents in one pot"),
-        }
-    }
-
-    /// `share` is a class's part of the pot in one particle, from each opponent's
-    /// weight below it (`less`) and up to it with its ties (`upto`).
-    #[inline(always)]
-    fn walk<const N: usize>(
-        &self,
-        sums: &[&[f32]],
-        share: impl Fn([f32; N], [f32; N]) -> f32,
-    ) -> [f64; NUM_CLASSES] {
-        let sums: [&[f32]; N] = std::array::from_fn(|q| &sums[q][..self.len]);
-        let mut out = [0f64; NUM_CLASSES];
-        let mut shares = [[0f32; 256]; LANES];
-        for block in &self.blocks {
-            for (l, shares) in shares.iter_mut().enumerate() {
-                let groups = block.groups[l].min(GROUPS);
-                let its = sums.map(|sums| &sums[block.start[l]..][..groups + 1]);
-                for (g, to) in shares[..groups].iter_mut().enumerate() {
-                    *to = share(
-                        std::array::from_fn(|q| its[q][g]),
-                        std::array::from_fn(|q| its[q][g + 1]),
-                    );
-                }
-            }
-            for (out, group) in out.iter_mut().zip(&block.group) {
-                let group = u64::from_le_bytes(*group);
-                let v = |l: usize| shares[l][(group >> (8 * l)) as usize & 255];
-                let (a, b) = ((v(0) + v(1)) + (v(2) + v(3)), (v(4) + v(5)) + (v(6) + v(7)));
-                *out += (a + b) as f64;
-            }
-        }
-        out.map(|x| x / SAMPLES as f64)
-    }
-}
-
-/// The integral of product(less + t * equal) by a Gauss rule, in the steps of
-/// multiway.rs: it splits a tied pot.
-#[inline(always)]
-fn rule<const N: usize, const Q: usize>(
-    points: [f64; Q],
-    weights: [f64; Q],
-) -> impl Fn([f32; N], [f32; N]) -> f32 {
-    let (points, weights) = (points.map(|t| t as f32), weights.map(|w| w as f32));
-    move |less, upto| {
-        let mut sum = 0.0;
-        for (t, w) in points.iter().zip(weights) {
-            let mut product = w;
-            for (less, upto) in less.iter().zip(upto) {
-                product *= less + t * (upto - less);
-            }
-            sum += product;
-        }
-        sum
-    }
+    let shared = CoupledDeck::the_shared();
+    Arc::ptr_eq(s.multiway.as_ref()?, shared).then_some(shared)
 }
 
 impl PreflopSolver {
@@ -1471,7 +1306,7 @@ impl PreflopSolver {
         ranges: &mut LazyRanges<'_>,
     ) -> Option<[f32; NUM_CLASSES]> {
         let nd = &self.nodes[node];
-        let deck = DeckSums::pricing(self, nd.live.count_ones() as usize - 1)?;
+        let deck = kept_deck(self, nd.live.count_ones() as usize - 1)?;
         let mut seats = [0usize; 9];
         let mut count = 0;
         for q in (0..self.n).filter(|&q| q != p && nd.live & (1 << q) != 0) {
@@ -1642,7 +1477,7 @@ impl PreflopSolver {
                         &ranges.last.alone[q]
                     }
                     _ => {
-                        several = match DeckSums::pricing(self, n_opp) {
+                        several = match kept_deck(self, n_opp) {
                             Some(deck) => ranges.deck_shares(deck, opp_seats),
                             None => {
                                 let mut opponents: [&[f32]; 9] = [&[]; 9];
@@ -2044,7 +1879,7 @@ mod same_bits {
 
     #[test]
     fn a_pot_priced_with_kept_sums_is_the_deck_s() {
-        let (deck, kept) = (CoupledDeck::shared(), DeckSums::shared());
+        let deck = CoupledDeck::shared();
         let mut dice = Dice(0x0dd0_0dd0_0dd0_0dd0);
         // (what a seat had before is written over)
         let mut sums = vec![Vec::new(); 8];
@@ -2054,12 +1889,12 @@ mod same_bits {
                     .map(|q| dice.range([1, 3, 30, 150, 2000][(q + round) % 5]))
                     .collect();
                 for (range, sums) in ranges.iter().zip(&mut sums) {
-                    kept.add_up(range.as_slice().try_into().unwrap(), sums);
+                    deck.add_up(range.as_slice().try_into().unwrap(), sums);
                 }
                 let its: Vec<&[f32]> = sums[..n].iter().map(|x| &x[..]).collect();
                 let bits = |x: [f64; NUM_CLASSES]| x.map(f64::to_bits);
                 assert_eq!(
-                    bits(kept.equities(&its)),
+                    bits(deck.equities_from(&its)),
                     bits(deck.equities(&ranges)),
                     "{n}"
                 );
