@@ -248,12 +248,17 @@ hands by hand.
   the others still do. Not with ICM, where it matters who wins the chips.
 - The accuracy check prices the best response and the average strategy in one
   walk per player (`EvalMode::Both`).
-- Threads share out the cards of a chance node and nothing smaller, so a river
-  spot runs on one. With two players the bets of a turn are shared out too, and
-  `Sweep` in `scratch.rs` limits the threads by the size of the spot: 4 for a
-  small turn, 16 for the others, all of them for a flop. On a 5950X with 16
-  threads (31 Dec 2026) turns took 11 to 26% less time than with a limit of 8;
-  32 threads were no faster than 16.
+- Threads share out big action branches near the top of a walk (bounded so
+  nested splits stay shallow) as well as the cards of a chance node, so wide
+  rivers and turns use more than one core while small spots stay on at most four
+  threads. Those four are a pool of their own (`FEW`), also on a small processor:
+  among the threads of a big flop that solved beside it, a river waited up to a
+  second for its turn.
+- With two players the cards and the bets of a turn are shared out, and a river
+  runs on one thread. `Sweep` in `scratch.rs` limits the threads by the size of
+  the spot: 4 for a small turn, 16 for the others, all of them for a flop. On a
+  5950X with 16 threads (31 Dec 2026) turns took 11 to 26% less time than with a
+  limit of 8; 32 threads were no faster than 16.
 
 `multiway_bench` on an M1 Max with the spots in `bench/multiway/`, billions of
 cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
