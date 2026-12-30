@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.15 - 2026-12-30
+
+- EXPLOIT in Browse takes half as long with three players, with the same numbers: on a small flop 0.7 seconds instead of 1.4 on a computer with four threads.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose idea it is (PR 618).
+
 ## 1.126.14 - 2026-12-30
 
 - Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.

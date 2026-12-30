@@ -841,6 +841,23 @@ impl MwSolver {
         out
     }
 
+    /// `node_values` of `p`'s best response and of its average strategy, in one
+    /// walk.
+    pub(super) fn best_and_solved_values(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach: [&[f32]; NP],
+        dealt: Dealt,
+    ) -> [Vec<f32>; 2] {
+        let nh = self.spot.hands[p].len();
+        let mut best = vec![0f32; EvalMode::Both.rows() * nh];
+        let exit = Exit::when(&|| false);
+        self.eval_into::<f64>(node_idx, p, reach, dealt, EvalMode::Both, &exit, &mut best);
+        let solved = best.split_off(nh);
+        [best, solved]
+    }
+
     /// Root EVs and best-response gaps for all three players, in chips.
     pub fn exploitability(&self) -> ([f64; NP], [f64; NP]) {
         self.exploitability_until(&|| false).unwrap()
