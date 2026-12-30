@@ -415,7 +415,18 @@
         <div class="pfl-nodehead"><h1 id="rep-title"></h1></div>
         <div id="rep-context"></div>
         <div class="rep-settings-line">
-        <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
+        <div id="rep-csv-tools" class="hidden">
+          <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
+          <details id="rep-csv-more">
+            <summary class="btn ghost xs" aria-label="More CSV formats" data-tip="More CSV formats">▾</summary>
+            <div class="rep-csv-menu">
+              <button type="button" id="rep-csv-combos" class="btn ghost xs" aria-describedby="rep-combo-note">COMBOS AS CSV</button>
+              <span id="rep-combo-note"></span>
+              <button type="button" id="rep-csv-pio" class="btn ghost xs" aria-describedby="rep-pio-note">PIO-STYLE CSV</button>
+              <span id="rep-pio-note"></span>
+            </div>
+          </details>
+        </div>
         <details class="rep-settings"><summary>Report settings</summary>
         <div id="rep-subtitle" class="mono dim" style="font-size:10px;margin-bottom:6px"></div>
         </details>
