@@ -376,7 +376,8 @@ fn follow(spot: &Mw4Spot, indices: &[usize]) -> usize {
 #[test]
 fn four_levels_uncalled_excess_capped_and_uncapped_rake() {
     // First player bets 10, two short calls to 6 and 3, deep stack folds.
-    // 20 + 9 + 6 contested, the fourth layer of 4 is returned.
+    // 20 + 9 for all three left and 6 for two of them are contested, the
+    // fourth layer of 4 is returned.
     for cap in [0.0, 1.25] {
         let mut cfg = spot_config("2c4d7h9sJc", ["AhAd", "KsKh", "QcQd", "TcTh"], "50", "");
         cfg.tree.stacks = [20.0, 6.0, 3.0, 23.0];
@@ -388,7 +389,8 @@ fn four_levels_uncalled_excess_capped_and_uncapped_rake() {
         let idx = follow(&s, &[1, 1, 1, 0]);
         assert_eq!(s.tree.nodes[idx].put, [15.0, 11.0, 8.0, 5.0]);
         let table = s.payoffs.tables[idx].as_ref().unwrap();
-        assert_eq!(table.pots.len(), 3);
+        let contenders: Vec<_> = table.pots.iter().map(|pot| pot.eligible).collect();
+        assert_eq!(contenders, [0b0111, 0b0011]);
         assert_eq!(table.base[0], -11.0);
         let mut v = [0.0];
         eval::terminal_cfv(&s, idx, 0, 0, s.reach(), &mut v).unwrap();

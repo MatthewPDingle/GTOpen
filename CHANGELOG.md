@@ -2,12 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.130.3 - 2026-12-31
+## 1.130.4 - 2026-12-31
 
 - Preflop Lab, PioSOLVER folder: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
 - Some folders look the same inside a set and at its top, like `BTN`. The window then asks you to pick the bigger folder, if there is one. Picking the top folder always worked, and still does.
 - It also reads a few more names, like `RFI/BTN_fold.txt`.
 - Refresh the page to get this.
+
+## 1.130.3 - 2026-12-31
+
+- Cash solves with four players after the flop are 1.2 to 1.5 times faster on the processor. After a fold to a bet GTOpen worked out the same pot twice, and now it does so once. The answers are the same. Tournament solves and very small ranges take as long as before.
+- Browse opens four-player decisions faster too. On a computer with four threads, the first decision of a wide turn takes 1.4 seconds instead of 2.5, and that of a river 0.02 instead of 0.1.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 634 led to it.
 
 ## 1.130.2 - 2026-12-31
 

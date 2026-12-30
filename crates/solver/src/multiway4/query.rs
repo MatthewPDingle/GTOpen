@@ -15,6 +15,7 @@ use crate::{
     },
     tree::Action,
 };
+use rayon::prelude::*;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -244,7 +245,8 @@ impl Mw4Solver {
                 actions: vec![],
             };
         }
-        let mut actions: Vec<_> = node.actions.iter().map(|&(_, i)| value(i)).collect();
+        let children = node.actions.par_iter();
+        let mut actions: Vec<_> = children.map(|&(_, i)| value(i)).collect();
         if prizes {
             // What the others do after p folds depends on the cards p holds,
             // so a fold has its own price for each hand.
@@ -326,10 +328,12 @@ impl Mw4Solver {
         let node = &spot.tree.nodes[l.idx];
         let (node_type, player, actions, locked) = self.describe(&l);
         let live = std::array::from_fn(|i| node.live & (1 << i) != 0);
-        let players = std::array::from_fn(|p| {
-            let v = self.prices(&l, p, &exit);
+        let player_view = |p| {
+            let (v, eq) = rayon::join(
+                || self.prices(&l, p, &exit),
+                || eval::equity(spot, l.board, node.live, p, l.weights(), &exit),
+            );
             let nh = v.valid.len();
-            let eq = eval::equity(spot, l.board, node.live, p, l.weights(), &exit);
             let sigma = (node.kind == Kind::Action(p)).then(|| self.average(l.idx, l.board));
             let hands = spot.hands[p]
                 .iter()
@@ -352,7 +356,9 @@ impl Mw4Solver {
                 })
                 .collect();
             PlayerView { hands }
-        });
+        };
+        // A river has no cards left to share among the threads, its seats do.
+        let players: Vec<_> = (0..NP).into_par_iter().map(player_view).collect();
         if exit.left() {
             return Ok(None);
         }
@@ -362,7 +368,7 @@ impl Mw4Solver {
             actions,
             live,
             locked,
-            players,
+            players: players.try_into().unwrap(),
             street: node.street,
             pot: node.put.iter().sum(),
             put: node.put,
