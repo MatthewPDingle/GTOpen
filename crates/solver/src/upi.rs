@@ -547,10 +547,9 @@ fn work_per_round(total: u64, board: &[Card], suit_perms: &[[u8; 4]]) -> u64 {
 }
 
 /// The least work that pays for the graphics card in auto mode, in strategy
-/// entries: a node on average, a round and the whole solve.
+/// entries: a round and the whole solve.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 struct CardPays {
-    node: u64,
     round: u64,
     solve: u64,
 }
@@ -561,18 +560,15 @@ struct CardPays {
 /// 590 ms CPU vs 244 ms cold / 80 ms warm GPU).
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 const CARD_PAYS_2: CardPays = CardPays {
-    node: 0,
     round: 500_000,
     solve: 20_000_000,
 };
 
 /// Three players' showdowns take more work a hand, so the card pays off on
-/// smaller trees, but not for a few hands at a time: with 20 hands each (20
-/// entries a node) a Tesla T4 took twice as long over a flop as 8 threads, with
-/// 50 (51) as long, with 200 (176) half as long.
+/// smaller trees, and with few hands too: over a flop a Tesla T4 took 0.6 of the
+/// time of 8 threads with 20 hands each, 0.4 with 50 and 0.3 with 200.
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 const CARD_PAYS_3: CardPays = CardPays {
-    node: 40,
     round: 100_000,
     solve: 2_000_000,
 };
@@ -582,7 +578,7 @@ const CARD_PAYS_3: CardPays = CardPays {
 fn worth_gpu<S: HostSolver>(solver: &S, goal: &Goal) -> bool {
     let least = S::CARD_PAYS;
     // symmetry only takes work away: a small spot needs no counting of it
-    let small = solver.entries() < least.round.max(least.node * solver.nodes());
+    let small = solver.entries() < least.round;
     if small || goal.time.is_some_and(|d| d < GPU_MIN_TIME) {
         return false;
     }
@@ -629,8 +625,6 @@ trait HostSolver: Sized {
     /// After a change of locks the averages answer the game before it
     /// (`warm.rs`): start them anew.
     fn follow_locks(&mut self);
-    #[cfg_attr(not(feature = "card"), allow(dead_code))]
-    fn nodes(&self) -> u64;
     /// Strategy entries of the whole tree.
     #[cfg_attr(not(feature = "card"), allow(dead_code))]
     fn entries(&self) -> u64;
@@ -676,9 +670,6 @@ macro_rules! host_solver {
                 if self.locks_moved() {
                     self.restart_after_locks(self.iteration);
                 }
-            }
-            fn nodes(&self) -> u64 {
-                self.spot.tree.nodes.len() as u64
             }
             fn entries(&self) -> u64 {
                 self.spot.tree.data_size.iter().sum()

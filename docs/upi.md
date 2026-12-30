@@ -5,8 +5,8 @@ language that can start a program can build a tree, solve it and read it. The
 commands follow PioSOLVER's text interface (UPI). It solves spots for two or
 three players from the flop, turn or river on. In a build for a graphics card
 it uses the card by itself when there is one, the tree fits and the card is
-usually faster than the processor; small spots, three players with few hands
-each, two-player `pcfr+` and trees that do not fit stay on the processor.
+faster than the processor; small spots, two-player `pcfr+` and trees that do
+not fit stay on the processor.
 
 ```bash
 cargo build --release -p solver                  # CPU only: target/release/solve-cli
