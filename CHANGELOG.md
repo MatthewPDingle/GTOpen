@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.15 - 2026-12-30
+
+- Linux with an AMD card: a copy of AMD's ROCm that you unpacked by hand now works with `HIP_PATH` alone. The start script handed it on only in part, so some copies could not be loaded and GTOpen solved on the processor, with the right answers but about five times slower. A normal install was never affected.
+- When AMD's software is there but cannot be loaded, the page now says what is wrong with it. It used to say that it was not found.
+- A sixth AMD card works, the first in a laptop: a Radeon RX 6800S with 8 GB.
+- This arrives the next time you start GTOpen with `./start.sh`. Thanks to AV3RG, who found the cause (issue 483).
+
 ## 1.126.14 - 2026-12-30
 
 - Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.
