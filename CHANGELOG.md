@@ -9,6 +9,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - PIO-STYLE CSV has a line per flop in the column order of PioViewer's report, for sheets and scripts made for that. It works at every decision on the flop, on older reports too.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 628).
 
+## 1.127.2 - 2026-12-30
+
+- Preflop Lab: who may limp and who may cold call is now set by clicking the seats, which are always in view. A lit seat may. The tick box in front is everyone or nobody, so limps from the small blind only are one or two clicks. A dash marks a seat that has no such choice, and its tip says why.
+- The two lines sit right under the raise settings. They replace the two lists at the bottom of the form.
+- Your scenarios and saved games open as before. Refresh the page to get it.
+
 ## 1.127.1 - 2026-12-30
 
 - Preflop Lab: one tidy row between the action strip and the hand grid, exactly as wide as the grid. On the left: Strategy or EV, and how far to trust the numbers. On the right: **node locking** and **copy range**.

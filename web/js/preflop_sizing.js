@@ -131,7 +131,7 @@ export function createPositionSizing(els, positionsFor, changed) {
     multOop.placeholder = main.threeOop || 'same'; laterOop.placeholder = main.fourOop || 'same';
     limper.placeholder = '0';
     // no limps, no limpers: the box has nothing to change
-    limper.disabled = els.limps.value === 'none';
+    limper.disabled = !els.limps.checked && !els.limps.indeterminate;
     limperLabel.classList.toggle('pfl-off', limper.disabled);
   }
   function render() {
