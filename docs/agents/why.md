@@ -96,22 +96,24 @@ first); only the newest request is worked on, one in flight ends with a
 409 if the iteration, the locks or the loaded spot change, and the last eight
 answers are kept. Three players have a split of their own
 ([below](#three-players)). HOW IT IS WORKED OUT (2026-12-17, the
-user asked for speed): not one EV traversal per piece for all the player's
-hands (`traverse_reply`, the plain way: hundreds of walks of the whole tree
-on a flop, minutes), but the tree walked the other way round, up to 32 of the
-PLAYER'S hands at a time against every opponent hand at once
-(`traverse_reply_against` in `best_response.rs`; `reasons_step` takes a range
-of the player's hands, `ReasonsPlan::turn` says how many to give it at a
-time). A hand with a written-down best reply takes one action at each of its
-decisions, so it is only carried down that line, and the other player's
-strategy at a node is read once for all the hands carried there. Same
-numbers, about a fiftieth of the work: a wide single-raised flop (360 hands
-against 472) took 179 s the plain way and 3.3 s this way on 4 cloud threads,
-every gain and part equal to six decimals. The rows are summed in f64 on
-purpose: a row adds thousands of wins and losses that mostly cancel, and in
-f32 it drifted in the fourth digit. `tests/reasons.rs` keeps the plain way
-(`split_piece_by_piece`) and holds the two together on turns, rivers and
-flops with and without suit symmetry; keep that test when touching either.
+user asked for speed; tightened further with `reasons_walk` in `reasons.rs`):
+not one EV traversal per piece for all the player's hands (`traverse_reply`,
+the plain way: hundreds of walks of the whole tree on a flop, minutes), but
+the tree walked the other way round — `reasons_walk` in `reasons.rs` reads
+the tree in bounded `Script` windows across all of the player's hands in the
+turn at once (instead of 32-hand chunks in `traverse_reply_against`), reusing
+a cached `Ready` table per `ReasonsPlan` so single-hand lookups
+(`reasons_one`, `/api/why/against`) avoid allocating full accumulators.
+`reasons_step` takes a range of the player's hands and `ReasonsPlan::turn`
+says how many to give it at a time. A hand with a written-down best reply
+takes one action at each of its decisions, so it is only carried down that
+line, and the other player's strategy at a node is read once for all the
+hands carried there. The rows are summed in f64 on purpose: a row adds
+thousands of wins and losses that mostly cancel, and in f32 it drifted in the
+fourth digit. `tests/reasons.rs` keeps the plain way (`split_piece_by_piece`)
+and `tests/reasons_perf.rs` holds `reasons_walk` bit-for-bit against
+`traverse_ends_against` on turns, rivers and flops with and without suit
+symmetry; keep both tests when touching either.
 What is still slow is a RANGE BET: the private copy has to be solved first
 (next sentences), and that is a solve, not a split. The page's words, hand-type lines
 and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw
