@@ -528,6 +528,7 @@ impl Mw4Solver {
         out
     }
 
+    #[cfg(test)]
     pub(super) fn measure(
         &self,
         idx: usize,

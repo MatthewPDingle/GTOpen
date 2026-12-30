@@ -7,7 +7,10 @@ use super::{
     tree::{Kind, NP},
 };
 use crate::{
-    cards::{card_from_str, card_mask, card_to_string, combo_to_string, parse_cards},
+    cards::{
+        card_from_str, card_mask, card_to_string, parse_cards, rank, suit, Card, RANK_CHARS,
+        SUIT_CHARS,
+    },
     exit::Exit,
     query::{
         normalize_freqs, rake_to_target, ActionView, ExploitHandView, ExploitView, HandView,
@@ -15,6 +18,7 @@ use crate::{
     },
     tree::Action,
 };
+use rayon::prelude::*;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -47,11 +51,23 @@ impl Line {
     }
 }
 
+#[derive(Default)]
 struct Prices {
+    sigma: Option<crate::scratch::Buf>,
     valid: Vec<f64>,
-    /// EV and BR rows, measured from giving up the pot as in Browse.
+    /// EV and, for Exploit, BR, measured from giving up the pot.
     rows: Vec<f64>,
     actions: Vec<Vec<f64>>,
+}
+
+// One allocation per hand, in the same high-card order as combo_to_string.
+fn combo(c1: Card, c2: Card) -> String {
+    let mut name = String::with_capacity(4);
+    for c in [c1.max(c2), c1.min(c2)] {
+        name.push(RANK_CHARS[rank(c) as usize]);
+        name.push(SUIT_CHARS[suit(c) as usize]);
+    }
+    name
 }
 
 /// Scale the existing mix first. When pure hands make that target
@@ -108,14 +124,352 @@ impl Prices {
     }
 }
 
+// An empty row is zero. A normal Browse read needs just one EV row per
+// live seat. Exploit needs both EV and BR, but only for the chosen seat.
+type Rows = [Vec<f64>; NP];
+
+#[derive(Clone, Copy)]
+struct Read<'a> {
+    solver: &'a Mw4Solver,
+    exit: &'a Exit<'a>,
+    board: usize,
+    reach: eval::Reach<'a>,
+    seats: u8,
+    br: bool,
+    // Split the early betting decisions too, in particular on a river
+    // where there are no cards left to distribute among workers.
+    splits: u32,
+    // A card dealt on the way to the selected node has no worker of
+    // its own. Only count deals inside this query.
+    inside_deal: bool,
+}
+
+fn mix(out: &mut [f64], values: &[f64], sigma: &[f32], free: bool) {
+    let n = sigma.len();
+    let (ev, br) = out.split_at_mut(n);
+    for ((x, &s), &v) in ev.iter_mut().zip(sigma).zip(values) {
+        *x += f64::from(s) * v;
+    }
+    for ((x, &s), &v) in br.iter_mut().zip(sigma).zip(&values[n..]) {
+        if free {
+            *x = x.max(v);
+        } else {
+            *x += f64::from(s) * v;
+        }
+    }
+}
+
+impl Read<'_> {
+    // Sequential siblings share the allocation, never its contents.
+    fn clear(self, out: &mut Rows) {
+        for (p, row) in out.iter_mut().enumerate() {
+            row.clear();
+            if self.seats & (1 << p) != 0 {
+                row.resize(
+                    self.solver.spot.hands[p].len() * (1 + usize::from(self.br)),
+                    0.,
+                );
+            }
+        }
+    }
+
+    fn mirror(self, p: usize, row: &mut [f64]) {
+        if self.solver.uses_isomorphism() {
+            if let Some(m) = &self.solver.spot.boards[self.board].mirrors {
+                for part in row.chunks_exact_mut(m[p].len()) {
+                    for (i, &j) in m[p].iter().enumerate() {
+                        part[i] = part[j];
+                    }
+                }
+            }
+        }
+    }
+
+    // Collect by deal index. Both the order of addition and when a suit
+    // permutation is applied matter for the last bits. Check-down equity
+    // counts actual runouts, even when the strategy uses representatives.
+    fn deals(self, child: Option<usize>, out: &mut Rows) {
+        let spot = &self.solver.spot;
+        let (child, both) = match child {
+            Some(i) => match spot.tree.nodes[i].kind {
+                Kind::Chance(j) => (Some(j), true),
+                _ => (Some(i), false),
+            },
+            None => (None, true),
+        };
+        let iso = child.is_some() && self.solver.uses_isomorphism();
+        let (deals, denom) = spot.deals(self.board, both);
+        let price = |i: usize, rows: &mut Rows| {
+            let d = &deals[i];
+            if (iso && d.rep != i) || self.exit.now() {
+                return;
+            }
+            let sub = Read {
+                board: d.board,
+                splits: 0,
+                inside_deal: true,
+                ..self
+            };
+            if let Some(idx) = child {
+                sub.walk(idx, None, rows);
+            } else {
+                *rows = sub.equity();
+            }
+        };
+        let add = |out: &mut Rows, i: usize, values: &Rows| {
+            let d = &deals[i];
+            for (p, (dst, src)) in out.iter_mut().zip(values).enumerate() {
+                if !iso || d.rep == i {
+                    for (v, x) in dst.iter_mut().zip(src) {
+                        *v += x;
+                    }
+                } else if !src.is_empty() {
+                    let perm = &spot.group[d.perm].hands[p];
+                    for (to, from) in dst
+                        .chunks_exact_mut(perm.len())
+                        .zip(src.chunks_exact(perm.len()))
+                    {
+                        for (v, &j) in to.iter_mut().zip(perm) {
+                            *v += from[j];
+                        }
+                    }
+                }
+            }
+        };
+        // One task per turn already supplies a full pool of workers.
+        // Consume its rivers in order without keeping every row alive.
+        let twins = iso && spot.boards[self.board].mirrors.is_some();
+        if self.inside_deal && !twins {
+            let mut rows = Rows::default();
+            for i in 0..deals.len() {
+                price(i, &mut rows);
+                if self.exit.left() {
+                    return;
+                }
+                add(out, i, &rows);
+            }
+        } else {
+            // Bound scratch on all-in flops with wide ranges. A suit twin
+            // can still refer to any earlier representative.
+            let batch = if twins || deals.len() <= 52 {
+                deals.len()
+            } else {
+                // Keep up to 2 MiB of values per batch. Short ranges can
+                // price all runouts without repeated barriers.
+                (1 << 18) / out.iter().map(Vec::len).sum::<usize>()
+            };
+            for start in (0..deals.len()).step_by(batch) {
+                let end = (start + batch).min(deals.len());
+                let results: Vec<Rows> = (start..end)
+                    .into_par_iter()
+                    .map(|i| {
+                        let mut rows = Rows::default();
+                        price(i, &mut rows);
+                        rows
+                    })
+                    .collect();
+                if self.exit.left() {
+                    return;
+                }
+                for (i, d) in deals[start..end].iter().enumerate() {
+                    let rep = if twins { d.rep } else { i };
+                    add(out, start + i, &results[rep]);
+                }
+            }
+        }
+        for x in out.iter_mut().flatten() {
+            *x /= denom;
+        }
+    }
+
+    fn equity(self) -> Rows {
+        let mut out = Rows::default();
+        if self.exit.left() {
+            return out;
+        }
+        self.clear(&mut out);
+        let spot = &self.solver.spot;
+        if spot.boards[self.board].next.is_empty() {
+            eval::pot_rows(spot, self.board, self.reach, self.seats, None, &mut out);
+        } else {
+            self.deals(None, &mut out);
+        }
+        out
+    }
+
+    fn action(self, idx: usize, p: usize, mut top: Option<&mut Prices>, out: &mut Rows) {
+        let solver = self.solver;
+        let spot = &solver.spot;
+        let node = &spot.tree.nodes[idx];
+        let cash = spot.config.tree.icm.is_none();
+        let sigma = solver.average(idx, self.board);
+        let n = spot.hands[p].len();
+
+        let free = self.br
+            && !out[p].is_empty()
+            && !solver.locks.contains_key(&solver.lock_id(idx, self.board));
+        if free {
+            out[p][n..].fill(f64::NEG_INFINITY);
+        }
+        let mass = (cash && !out[p].is_empty() && top.is_none()).then(|| {
+            let mut m = eval::compatible_mass_unchecked(spot, self.board, p, self.reach);
+            self.mirror(p, &mut m);
+            m
+        });
+        // Hero's own reach is absent from its counterfactual values.
+        // A zero-frequency action therefore still has a price for its actor.
+        let visit = |a: usize, next: &mut Vec<f64>, values: &mut Rows| {
+            let mut sub = Read {
+                splits: self.splits.saturating_sub(1),
+                ..self
+            };
+            if self.seats != 1 << p && node.actions.len() > 1 {
+                next.clear();
+                let sig = &sigma[a * n..][..n];
+                next.extend(
+                    self.reach[p]
+                        .iter()
+                        .zip(sig)
+                        .map(|(w, s)| w * f64::from(*s)),
+                );
+                if next.iter().all(|&x| x == 0.) {
+                    sub.seats &= 1 << p;
+                }
+                sub.reach[p] = next;
+            }
+            sub.walk(node.actions[a].1, None, values);
+        };
+        let mut add = |a: usize, values: &mut Rows| {
+            if self.exit.left() {
+                return;
+            }
+            for (q, (dst, src)) in out.iter_mut().zip(values).enumerate() {
+                if dst.is_empty() {
+                    continue;
+                }
+                if q != p {
+                    for (v, x) in dst.iter_mut().zip(src) {
+                        *v += *x;
+                    }
+                    continue;
+                }
+                // A chip fold has no future receipts.
+                if src.is_empty() {
+                    src.resize(dst.len(), 0.);
+                }
+                if let Some(prices) = top.as_deref_mut() {
+                    prices.actions.push(std::mem::take(src));
+                    continue;
+                }
+                if let Some(m) = &mass {
+                    let cost = spot.tree.nodes[node.actions[a].1].put[p] - node.put[p];
+                    for row in src.chunks_exact_mut(n) {
+                        for (x, w) in row.iter_mut().zip(m) {
+                            *x -= cost * w;
+                        }
+                    }
+                }
+                mix(dst, src, &sigma[a * n..][..n], free);
+            }
+        };
+        if self.splits > 0 && node.actions.len() > 1 {
+            let mut parts: Vec<_> = (0..node.actions.len())
+                .into_par_iter()
+                .map(|a| {
+                    let mut values = Rows::default();
+                    visit(a, &mut vec![], &mut values);
+                    values
+                })
+                .collect();
+            for (a, v) in parts.iter_mut().enumerate() {
+                add(a, v);
+            }
+        } else {
+            let mut values = Rows::default();
+            let mut next = Vec::new();
+            for a in 0..node.actions.len() {
+                visit(a, &mut next, &mut values);
+                if self.exit.left() {
+                    return;
+                }
+                add(a, &mut values);
+            }
+        }
+        if let Some(prices) = top {
+            prices.sigma = Some(sigma);
+        }
+    }
+
+    fn walk(mut self, idx: usize, top: Option<&mut Prices>, out: &mut Rows) {
+        let solver = self.solver;
+        let spot = &solver.spot;
+        let node = &spot.tree.nodes[idx];
+        let cash = spot.config.tree.icm.is_none();
+        if cash {
+            self.seats &= node.live;
+        }
+        if self.exit.now() || self.seats == 0 {
+            *out = Rows::default();
+            return;
+        }
+        if let Kind::Action(_) = node.kind {
+            if node.actions.len() == 1 && top.is_none() {
+                return self.walk(node.actions[0].1, None, out);
+            }
+        }
+        self.clear(out);
+        match node.kind {
+            Kind::Fold | Kind::Showdown => {
+                if cash {
+                    eval::pot_rows(spot, self.board, self.reach, self.seats, Some(idx), out);
+                }
+                for (p, row) in out.iter_mut().enumerate() {
+                    if row.is_empty() {
+                        continue;
+                    }
+                    let n = spot.hands[p].len();
+                    if !cash {
+                        eval::terminal_cfv_unchecked(
+                            spot,
+                            idx,
+                            self.board,
+                            p,
+                            self.reach,
+                            &mut row[..n],
+                        );
+                    }
+                    if self.br {
+                        row.copy_within(..n, n);
+                    }
+                }
+            }
+            Kind::Chance(child) => self.deals(Some(child), out),
+            Kind::Action(p) => self.action(idx, p, top, out),
+        }
+        for (p, row) in out.iter_mut().enumerate() {
+            self.mirror(p, row);
+        }
+    }
+}
+
 impl Mw4Solver {
     fn line(&self, path: &[PathStep]) -> Result<Line, String> {
+        self.follow(path, true)
+    }
+
+    // Looking up a lock only needs the public node and board. Avoid
+    // cloning the four ranges or decoding every intervening strategy.
+    fn follow(&self, path: &[PathStep], track_reach: bool) -> Result<Line, String> {
         let spot = &self.spot;
         let mut line = Line {
             idx: 0,
             board: 0,
             rivals: 0,
-            reach: spot.weights.clone(),
+            reach: if track_reach {
+                spot.weights.clone()
+            } else {
+                Default::default()
+            },
         };
         let mut before = 0;
         for (i, step) in path.iter().enumerate() {
@@ -127,10 +481,12 @@ impl Mw4Solver {
                         .actions
                         .get(*index)
                         .ok_or_else(|| format!("invalid action at step {i}"))?;
-                    let sigma = self.average(line.idx, line.board);
-                    let start = *index * line.reach[p].len();
-                    for (w, x) in line.reach[p].iter_mut().zip(&sigma[start..]) {
-                        *w *= f64::from(*x);
+                    if track_reach {
+                        let sigma = self.average(line.idx, line.board);
+                        let start = *index * line.reach[p].len();
+                        for (w, x) in line.reach[p].iter_mut().zip(&sigma[start..]) {
+                            *w *= f64::from(*x);
+                        }
                     }
                     line.idx = child;
                 }
@@ -212,72 +568,89 @@ impl Mw4Solver {
         valid.iter().map(|v| lost * v).collect()
     }
 
-    /// Not to be used once `exit` was taken.
-    fn prices(&self, l: &Line, p: usize, exit: &Exit<'_>) -> Prices {
+    fn prices(&self, l: &Line, br: Option<usize>, exit: &Exit<'_>) -> ([Prices; NP], Rows) {
         let spot = &self.spot;
         let node = &spot.tree.nodes[l.idx];
-        let valid = eval::compatible_mass_unchecked(spot, l.board, p, l.weights());
-        let nh = valid.len();
         let prizes = spot.config.tree.icm.is_some();
-        let value = |child: usize| {
-            let mut rows = self.measure(child, l.board, p, l.weights(), exit);
-            // Chips: both rows become the share of the pot at this node.
-            // Prizes: they stay the change since the root until below.
-            if !prizes {
-                let shift = node.put[p] - spot.tree.nodes[child].put[p];
-                for row in rows.chunks_exact_mut(nh) {
-                    for (v, w) in row.iter_mut().zip(&valid) {
-                        *v += shift * w;
+        let seats = br.map_or(node.live, |p| 1 << p);
+        let read = Read {
+            solver: self,
+            exit,
+            board: l.board,
+            reach: l.weights(),
+            seats,
+            br: br.is_some(),
+            splits: rayon::current_num_threads().ilog2() + 4,
+            inside_deal: false,
+        };
+        let mut prices: [Prices; NP] = Default::default();
+        let top = match node.kind {
+            Kind::Action(p) if seats & (1 << p) != 0 => Some(&mut prices[p]),
+            _ => None,
+        };
+        let mut values = Rows::default();
+        let visit = || read.walk(l.idx, top, &mut values);
+        let equity = if br.is_some() {
+            visit();
+            Rows::default()
+        } else if node.street == 2 && matches!(node.kind, Kind::Fold | Kind::Showdown) {
+            visit();
+            read.equity()
+        } else {
+            rayon::join(visit, || read.equity()).1
+        };
+        for (p, (v, rows)) in prices.iter_mut().zip(values).enumerate() {
+            if exit.left() || br.is_some_and(|q| p != q) {
+                continue;
+            }
+            v.valid = eval::compatible_mass_unchecked(spot, l.board, p, l.weights());
+            let nh = v.valid.len();
+            v.rows = rows;
+            if seats & (1 << p) == 0 {
+                continue;
+            }
+            let Some(sigma) = &v.sigma else {
+                // In Exploit the selected player may already have folded.
+                if v.rows.is_empty() {
+                    v.rows.resize(2 * nh, 0.);
+                }
+                if prizes {
+                    from_giving_up(&mut v.rows, &self.fold_row(l, p, &v.valid));
+                } else {
+                    // The zero shift at a non-acting seat also clears -0.
+                    for x in &mut v.rows {
+                        *x += 0.;
+                    }
+                }
+                continue;
+            };
+            // At the selected decision Browse charges the actual (unmirrored)
+            // mass, or the value of the fold *before* mixing the actions.
+            if prizes {
+                let fold = node.actions.iter().position(|(a, _)| *a == Action::Fold);
+                let zero = match fold {
+                    Some(a) => v.actions[a][..nh].to_vec(),
+                    None => self.fold_row(l, p, &v.valid),
+                };
+                for action in &mut v.actions {
+                    from_giving_up(action, &zero);
+                }
+            } else {
+                for (action, &(_, child)) in v.actions.iter_mut().zip(&node.actions) {
+                    let shift = node.put[p] - spot.tree.nodes[child].put[p];
+                    for row in action.chunks_exact_mut(nh) {
+                        for (x, w) in row.iter_mut().zip(&v.valid) {
+                            *x += shift * w;
+                        }
                     }
                 }
             }
-            rows
-        };
-        if node.kind != Kind::Action(p) {
-            let mut rows = value(l.idx);
-            if prizes {
-                from_giving_up(&mut rows, &self.fold_row(l, p, &valid));
-            }
-            return Prices {
-                rows,
-                valid,
-                actions: vec![],
-            };
-        }
-        let mut actions: Vec<_> = node.actions.iter().map(|&(_, i)| value(i)).collect();
-        if prizes {
-            // What the others do after p folds depends on the cards p holds,
-            // so a fold has its own price for each hand.
-            let fold = node.actions.iter().position(|(a, _)| *a == Action::Fold);
-            let zero = match fold {
-                Some(a) => actions[a][..nh].to_vec(),
-                None => self.fold_row(l, p, &valid),
-            };
-            for rows in &mut actions {
-                from_giving_up(rows, &zero);
+            let free = br.is_some() && !self.locks.contains_key(&self.lock_id(l.idx, l.board));
+            for (a, s) in v.actions.iter().zip(sigma.chunks_exact(nh)) {
+                mix(&mut v.rows, a, s, free);
             }
         }
-        let sigma = self.average(l.idx, l.board);
-        let locked = self.locks.contains_key(&self.lock_id(l.idx, l.board));
-        let mut rows = vec![0.0; 2 * nh];
-        if !locked {
-            rows[nh..].fill(f64::NEG_INFINITY);
-        }
-        for (v, s) in actions.iter().zip(sigma.chunks_exact(nh)) {
-            for i in 0..nh {
-                rows[i] += s[i] as f64 * v[i];
-                if locked {
-                    rows[nh + i] += s[i] as f64 * v[nh + i];
-                } else {
-                    rows[nh + i] = rows[nh + i].max(v[nh + i]);
-                }
-            }
-        }
-        Prices {
-            valid,
-            rows,
-            actions,
-        }
+        (prices, equity)
     }
 
     /// Full-precision valid masses along a public path, in root combo order.
@@ -303,7 +676,7 @@ impl Mw4Solver {
 
     /// The play locked at this decision, one row per action.
     pub fn lock_at(&self, path: &[PathStep]) -> Result<Option<&[f32]>, String> {
-        let l = self.line(path)?;
+        let l = self.follow(path, false)?;
         let lock = self.locks.get(&self.lock_id(l.idx, l.board));
         Ok(lock.map(Vec::as_slice))
     }
@@ -312,8 +685,9 @@ impl Mw4Solver {
         Ok(self.node_view_until(path, &|| false)?.unwrap())
     }
 
-    /// `node_view`, or None when `quit` said so before it was done. Early on
-    /// a flop it prices the whole tree, which can take as long as a round.
+    /// `node_view`, or None when `quit` said so before it was done. Polls
+    /// `quit` at decisions as well as chance deals (including rivers). Early
+    /// on a flop it prices the whole tree, which can take as long as a round.
     pub fn node_view_until(
         &self,
         path: &[PathStep],
@@ -321,28 +695,35 @@ impl Mw4Solver {
     ) -> Result<Option<Mw4NodeView>, String> {
         let exit = Exit::when(quit);
         let l = self.line(path)?;
+        if exit.now() {
+            return Ok(None);
+        }
         let spot = &self.spot;
         let b = &spot.boards[l.board];
         let node = &spot.tree.nodes[l.idx];
         let (node_type, player, actions, locked) = self.describe(&l);
         let live = std::array::from_fn(|i| node.live & (1 << i) != 0);
+        let (prices, equity) = self.prices(&l, None, &exit);
+        if exit.now() {
+            return Ok(None);
+        }
         let players = std::array::from_fn(|p| {
-            let v = self.prices(&l, p, &exit);
+            let v = &prices[p];
             let nh = v.valid.len();
-            let eq = eval::equity(spot, l.board, node.live, p, l.weights(), &exit);
-            let sigma = (node.kind == Kind::Action(p)).then(|| self.average(l.idx, l.board));
+            let eq = &equity[p];
+            let sigma = &v.sigma;
             let hands = spot.hands[p]
                 .iter()
                 .enumerate()
                 .map(|(i, h)| HandView {
                     c1: h.c1,
                     c2: h.c2,
-                    combo: combo_to_string(h.c1, h.c2),
+                    combo: combo(h.c1, h.c2),
                     weight: h.weight,
                     reach: l.reach[p][i] as f32,
                     valid: v.valid[i] as f32,
                     eq: (live[p] && v.valid[i] > 0.0).then(|| (eq[i] / v.valid[i]) as f32),
-                    ev: v.get(&v.rows, i, false).filter(|_| live[p]),
+                    ev: live[p].then(|| v.get(&v.rows, i, false)).flatten(),
                     strategy: sigma
                         .as_ref()
                         .map(|s| s[i..].iter().step_by(nh).copied().collect()),
@@ -353,9 +734,6 @@ impl Mw4Solver {
                 .collect();
             PlayerView { hands }
         });
-        if exit.left() {
-            return Ok(None);
-        }
         Ok(Some(Mw4NodeView {
             node_type,
             player,
@@ -394,8 +772,12 @@ impl Mw4Solver {
         }
         let l = self.line(path)?;
         let exit = Exit::when(quit);
-        let v = self.prices(&l, p, &exit);
-        if exit.left() {
+        if exit.now() {
+            return Ok(None);
+        }
+        let (prices, _) = self.prices(&l, Some(p), &exit);
+        let v = &prices[p];
+        if exit.now() {
             return Ok(None);
         }
         let (node_type, player, actions, locked) = self.describe(&l);
@@ -408,13 +790,9 @@ impl Mw4Solver {
             .map(|(i, h)| {
                 let cur_ev = v.get(&v.rows, i, false);
                 let br_ev = v.get(&v.rows, i, true);
-                let br_strategy = (!v.actions.is_empty()).then(|| {
+                let br_strategy = v.sigma.as_ref().map(|sigma| {
                     if locked {
-                        return self.locks[&self.lock_id(l.idx, l.board)][i..]
-                            .iter()
-                            .step_by(nh)
-                            .copied()
-                            .collect();
+                        return sigma[i..].iter().step_by(nh).copied().collect();
                     }
                     let best = |a: &Vec<f64>| a[nh + i] == v.rows[nh + i];
                     let ties = v.actions.iter().filter(|a| best(a)).count();
@@ -430,7 +808,7 @@ impl Mw4Solver {
                 ExploitHandView {
                     c1: h.c1,
                     c2: h.c2,
-                    combo: combo_to_string(h.c1, h.c2),
+                    combo: combo(h.c1, h.c2),
                     weight: h.weight,
                     reach: l.reach[p][i] as f32,
                     valid: v.valid[i] as f32,
@@ -461,17 +839,16 @@ impl Mw4Solver {
     /// Locks are local to the specified public line and bind every hand
     /// at the node. Expand suit twins first: even a one-combo edit is legal.
     pub fn lock_node(&mut self, path: &[PathStep], mode: LockMode) -> Result<(), String> {
-        let l = self.line(path)?;
+        let l = self.follow(path, matches!(mode, LockMode::Range { .. }))?;
         let node = &self.spot.tree.nodes[l.idx];
         let Kind::Action(p) = node.kind else {
             return Err("expected a decision".into());
         };
         let (na, nh) = (node.actions.len(), self.spot.hands[p].len());
-        let mut sigma = self.solved(l.idx, l.board);
-        match mode {
-            LockMode::Freeze => {}
+        let sigma = match mode {
+            LockMode::Freeze => self.solved(l.idx, l.board),
             LockMode::Hands { edits } => {
-                sigma = self.average(l.idx, l.board);
+                let mut sigma = self.average(l.idx, l.board);
                 for e in edits {
                     let combo = parse_cards(&e.combo)?;
                     if combo.len() != 2 {
@@ -486,6 +863,7 @@ impl Mw4Solver {
                         sigma[a * nh + i] = x;
                     }
                 }
+                sigma
             }
             LockMode::Range { freqs } => {
                 let target = normalize_freqs(&freqs, na)?;
@@ -496,12 +874,14 @@ impl Mw4Solver {
                     return Err("no range reaches this decision".into());
                 }
                 let weights: Vec<_> = weighted.map(|w| (w / peak) as f32).collect();
+                let mut sigma = self.solved(l.idx, l.board);
                 range_lock(&mut sigma, &weights, &target);
+                sigma
             }
             LockMode::Fit { .. } => {
                 return Err("four-player locks support Freeze, Range and Hands".into())
             }
-        }
+        };
         self.set_use_isomorphism(false)?;
         self.locks
             .insert(self.lock_id(l.idx, l.board), sigma.to_vec());
@@ -509,7 +889,7 @@ impl Mw4Solver {
     }
 
     pub fn unlock_node(&mut self, path: &[PathStep]) -> Result<bool, String> {
-        let l = self.line(path)?;
+        let l = self.follow(path, false)?;
         if !matches!(self.spot.tree.nodes[l.idx].kind, Kind::Action(_)) {
             return Err("expected a decision".into());
         }

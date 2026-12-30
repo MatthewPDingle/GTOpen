@@ -24,7 +24,6 @@ use super::{
     payoff::{Pot, Prizes, WinnerValues},
     tree::{Kind, NP},
 };
-use crate::exit::Exit;
 use std::cell::RefCell;
 
 /// One probability per root hand in each seat, in `Mw4Spot::hands` order.
@@ -118,6 +117,58 @@ impl<'a, const N: usize, F: Four> Sweep<'a, N, F> {
     }
 }
 
+// A betting round often adds a second layer with exactly the same
+// contenders. Reuse the blocker calculation, but multiply and add each
+// payment in the original order, including all samples on a tie.
+trait Receipts {
+    fn pay(&mut self, i: usize, first: f64, split: bool, more: impl FnOnce(f64) -> f64);
+    fn four<F: Four>(&mut self, four: F, hs: &[Hand], sum: F::V, scale: f64, weight: f64);
+}
+
+impl Receipts for [f64] {
+    #[inline(always)]
+    fn pay(&mut self, i: usize, first: f64, _: bool, _: impl FnOnce(f64) -> f64) {
+        self[i] += first;
+    }
+    #[inline(always)]
+    fn four<F: Four>(&mut self, four: F, hs: &[Hand], sum: F::V, scale: f64, weight: f64) {
+        let mut each = [0.0; 4];
+        four.store(sum * four.all(scale * weight), &mut each);
+        for (h, sum) in hs.iter().zip(each) {
+            self[h.index as usize] += sum;
+        }
+    }
+}
+
+struct TwoLayers<'a> {
+    row: &'a mut [f64],
+    second: f64,
+    deferred: &'a mut Vec<(usize, f64)>,
+}
+
+impl Receipts for TwoLayers<'_> {
+    #[inline(always)]
+    fn pay(&mut self, i: usize, first: f64, split: bool, more: impl FnOnce(f64) -> f64) {
+        self.row[i] += first;
+        let next = more(self.second);
+        if split {
+            self.deferred.push((i, next));
+        } else {
+            self.row[i] += next;
+        }
+    }
+    #[inline(always)]
+    fn four<F: Four>(&mut self, four: F, hs: &[Hand], sum: F::V, scale: f64, weight: f64) {
+        let mut each = [0.0; 4];
+        four.store(sum, &mut each);
+        for (h, v) in hs.iter().zip(each) {
+            self.pay(h.index as usize, v * (scale * weight), weight != 1., |s| {
+                v * (s * weight)
+            });
+        }
+    }
+}
+
 impl Scratch {
     fn new() -> Self {
         Self {
@@ -131,6 +182,7 @@ impl Scratch {
     // Each term contains exactly one weight per opponent. Lift an entire
     // range by a power of two if even one half-weight could be subnormal,
     // then undo the product of those factors only after pricing the pot.
+    // Skip the traverser, or pass NP to gather all four ranges for a batch.
     fn prepare(&mut self, hands: &Hands, p: usize, reach: Reach<'_>) -> Option<f64> {
         let mut undo = 1.;
         for i in 0..NP {
@@ -182,7 +234,7 @@ impl Scratch {
         eligible: u8,
         scale: f64,
         base: f64,
-        out: &mut [f64],
+        out: &mut (impl Receipts + ?Sized),
     ) {
         #[cfg(target_arch = "x86_64")]
         if let Some(four) = Avx2::here() {
@@ -196,7 +248,7 @@ impl Scratch {
                 eligible: u8,
                 scale: f64,
                 base: f64,
-                out: &mut [f64],
+                out: &mut (impl Receipts + ?Sized),
             ) {
                 work.share_in(four, hero, p, eligible, scale, base, out);
             }
@@ -216,7 +268,7 @@ impl Scratch {
         eligible: u8,
         scale: f64,
         base: f64,
-        out: &mut [f64],
+        out: &mut (impl Receipts + ?Sized),
     ) {
         if (scale == 0.0 && base == 0.0) || hero.is_empty() {
             return;
@@ -245,15 +297,20 @@ impl Scratch {
                     if step != 1 && linear {
                         continue;
                     }
-                    let w = if linear {
-                        scale
-                    } else if step == 1 {
-                        scale * (4. / 6.)
-                    } else {
-                        scale / 6.
+                    let weight = |scale: f64| {
+                        if linear {
+                            scale
+                        } else if step == 1 {
+                            scale * (4. / 6.)
+                        } else {
+                            scale / 6.
+                        }
                     };
+                    let w = weight(scale);
                     sweep.mass.triples(four, group, |h, triples| {
-                        out[h.index as usize] += w * triples;
+                        out.pay(h.index as usize, w * triples, !linear, |s| {
+                            weight(s) * triples
+                        });
                     });
                 }
             }
@@ -300,11 +357,7 @@ impl Scratch {
                         let part = known.pairs(four, j, start + 4 * i) * four.all(o.weight);
                         sum = sum + if j < weak { part } else { part * four.all(0.5) };
                     }
-                    let mut each = [0.0; 4];
-                    four.store(sum * four.all(scale), &mut each);
-                    for (h, sum) in hs.iter().zip(each) {
-                        out[h.index as usize] += sum;
-                    }
+                    out.four(four, hs, sum, scale, 1.);
                 }
             }
             return;
@@ -362,7 +415,12 @@ impl Scratch {
                                 sum += mass * o.weight * if j < weak { 1.0 } else { tie };
                             }
                         }
-                        out[h.index as usize] += sum * (scale * weight);
+                        out.pay(
+                            h.index as usize,
+                            sum * (scale * weight),
+                            weight != 1.,
+                            |s| sum * (s * weight),
+                        );
                         continue;
                     }
                     let quad = Quad::new(hs);
@@ -374,11 +432,7 @@ impl Scratch {
                     for o in level {
                         sum = sum + beside.pairs(&o.hand) * four.all(o.weight) * four.all(tie);
                     }
-                    let mut each = [0.0; 4];
-                    four.store(sum * four.all(scale * weight), &mut each);
-                    for (h, sum) in hs.iter().zip(each) {
-                        out[h.index as usize] += sum;
-                    }
+                    out.four(four, hs, sum, scale, weight);
                 }
             }
         }
@@ -794,48 +848,96 @@ pub(super) fn gross(
     );
 }
 
-/// Check-down equity in the main pot, including every compatible runout.
-pub(super) fn equity(
+/// Gross cash receipts at a terminal, or check-down shares of a unit
+/// main pot at a river (no terminal). Each requested row starts at zero.
+/// A single seat (Exploit) doesn't need to gather its own reach at all.
+pub(super) fn pot_rows(
     spot: &Mw4Spot,
     board: usize,
-    live: u8,
-    p: usize,
     reach: Reach<'_>,
-    exit: &Exit<'_>,
-) -> Vec<f64> {
-    let b = &spot.boards[board];
-    let mut result = vec![0.0; spot.hands[p].len()];
-    if live & (1 << p) == 0 {
-        return result;
-    }
-    if b.next.is_empty() {
-        chips(
-            &b.hands,
-            p,
-            reach,
-            0.0,
-            &[Pot {
-                amount: 1.0,
-                eligible: live,
-            }],
-            &mut result,
-        );
+    seats: u8,
+    terminal: Option<usize>,
+    rows: &mut [Vec<f64>; NP],
+) {
+    let hands = &spot.boards[board].hands;
+    let unit = [Pot {
+        amount: 1.,
+        eligible: seats,
+    }];
+    let (base, pots) = match terminal {
+        Some(idx) => {
+            let table = spot.payoffs.tables[idx].as_ref().unwrap();
+            let put = spot.tree.nodes[idx].put;
+            (
+                std::array::from_fn(|p| table.base[p] + put[p]),
+                &table.pots[..],
+            )
+        }
+        None => ([0.; NP], &unit[..]),
+    };
+    let skip = if seats.is_power_of_two() {
+        seats.trailing_zeros() as usize
     } else {
-        let (deals, denom) = spot.deals(board, true);
-        for d in deals {
-            if exit.now() {
-                break;
+        NP
+    };
+    // Refunds and uncontested layers need the individual base in chips.
+    // Empty and lifted ranges, too, need a separate check for each hero.
+    let contested = base == [0.; NP]
+        && pots
+            .iter()
+            .all(|pot| pot.eligible.count_ones() > 1 && pot.amount > 0.);
+    let priced = contested
+        && WORK.with_borrow_mut(|work| {
+            if work.prepare(hands, skip, reach) != Some(1.) {
+                return false;
             }
-            let sub = equity(spot, d.board, live, p, reach, exit);
-            for (x, y) in result.iter_mut().zip(sub) {
-                *x += y;
+            let mut deferred = Vec::new();
+            for (p, row) in rows.iter_mut().enumerate() {
+                if row.is_empty() {
+                    continue;
+                }
+                let row = &mut row[..spot.hands[p].len()];
+                let mut left = pots;
+                while let Some((pot, rest)) = left.split_first() {
+                    left = rest;
+                    if pot.eligible & (1 << p) == 0 {
+                        continue;
+                    }
+                    if let Some((second, tail)) = rest
+                        .split_first()
+                        .filter(|(next, _)| next.eligible == pot.eligible)
+                    {
+                        let mut layers = TwoLayers {
+                            row,
+                            second: second.amount,
+                            deferred: &mut deferred,
+                        };
+                        work.share(&hands[p], p, pot.eligible, pot.amount, 0., &mut layers);
+                        for (i, v) in deferred.drain(..) {
+                            row[i] += v;
+                        }
+                        left = tail;
+                    } else {
+                        work.share(&hands[p], p, pot.eligible, pot.amount, 0., row);
+                    }
+                }
             }
-        }
-        for x in &mut result {
-            *x /= denom;
+            true
+        });
+    if !priced {
+        for (p, row) in rows.iter_mut().enumerate() {
+            if !row.is_empty() {
+                chips(
+                    hands,
+                    p,
+                    reach,
+                    base[p],
+                    pots,
+                    &mut row[..spot.hands[p].len()],
+                );
+            }
         }
     }
-    result
 }
 
 #[cfg(test)]
@@ -900,8 +1002,10 @@ mod tests {
                     match (strongest, plain) {
                         (true, true) => work.winners_in(Plain, hero, p, live, &wins, &mut out),
                         (true, false) => work.winners(hero, p, live, &wins, &mut out),
-                        (false, true) => work.share_in(Plain, hero, p, live, scale, base, &mut out),
-                        (false, false) => work.share(hero, p, live, scale, base, &mut out),
+                        (false, true) => {
+                            work.share_in(Plain, hero, p, live, scale, base, &mut out[..])
+                        }
+                        (false, false) => work.share(hero, p, live, scale, base, &mut out[..]),
                     }
                 }
                 out.into_iter().map(f64::to_bits).collect::<Vec<_>>()
