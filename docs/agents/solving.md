@@ -550,7 +550,9 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 - Only a 16-bit store can be solved in smaller numbers, so a flop of a report or
   of My Hands that does not fit beside other programs gets one (`beside_others`
   in the server). The open spot, kept in full numbers since its last solve, goes
-  back to one when the card no longer takes it whole (`needs_16_bits`).
+  back to one when the card no longer takes it whole (`needs_16_bits`). Never
+  without a card, and not for good when the card refuses that too: the processor
+  goes on from the full numbers, or a player model moves the wrong hands.
 - What is free need not be in one stretch, and `hipMalloc` on Windows wants each
   block in one: with 14.5 GB free there was room for 16 blocks of 512 MB, or for
   three of 2 GB. A block without a stretch lies in the computer's memory, and no

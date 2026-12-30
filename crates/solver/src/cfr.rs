@@ -525,20 +525,20 @@ impl Solver {
     }
 
     /// Goes on from here with its numbers kept in `storage`, with all it has
-    /// learned (16 bits round it). For a moment both are held: the memory of the
-    /// old arrays goes back during the next round.
-    pub fn keep_in(&mut self, storage: Storage) {
+    /// learned (16 bits round it). What it had comes back, for `swap_arenas`:
+    /// both are held until that is dropped. None: they were kept so already.
+    pub fn keep_in(&mut self, storage: Storage) -> Option<Arenas> {
         if storage == self.storage {
-            return;
+            return None;
         }
         let new = |store, p, signed| converted(&self.spot, store, storage, p, signed);
         let [r0, r1] = &self.regrets;
         let [s0, s1] = &self.strat;
-        self.swap_arenas(Arenas {
+        Some(self.swap_arenas(Arenas {
             storage,
             regrets: [new(r0, 0, true), new(r1, 1, true)],
             strat: [new(s0, 0, false), new(s1, 1, false)],
-        });
+        }))
     }
 
     /// Puts `arenas`, made for this spot, in the place of its own, which come
