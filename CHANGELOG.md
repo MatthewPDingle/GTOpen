@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.127.0 - 2026-12-30
+## 1.128.0 - 2026-12-30
 
 - Preflop Lab: games where nobody posts a blind and everyone pays the same ante (a boot). Set the small and the big blind to 0 and the ante to what everyone pays. The seat after the button acts first and may check, and a flop can come without a bet. For 3 to 9 players.
 - The ante is paid on top of the stack, as before: for a table where everyone sits down with 100 and pays 1 of it, set the stack to 99.
 - Refresh the page to get this. Thanks to AV3RG, who wrote it (PR 615).
+
+## 1.127.0 - 2026-12-30
+
+- For people who write scripts: the text commands of the command-line tool can now set single bets, in trees for two players. `add_line` gives a player a bet at one decision only, `remove_line` takes one away, and `clear_lines` starts over. The amounts are chips put in since the start, as in PioSOLVER. Without these commands nothing changes: the same trees, answers and saves.
+- If `remove_line` finds no such bet, `build_tree` says so, so a mistyped amount does not go unnoticed.
+- A save with such bets opens in the app like any other: Browse, WHY, solving on and SAVE keep them. The line under the SOLVE button says that a script set some of the bets, because SETUP cannot show them and a rebuild leaves them out. GTOpen before this version cannot open such a save.
+- On a graphics card, a time limit in a script (`go 10 seconds`) now counts from when the card is ready to solve. Very short limits used to end before the first round.
+- The manual is docs/upi.md. The note in the app arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 617).
 
 ## 1.126.16 - 2026-12-30
 

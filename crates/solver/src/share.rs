@@ -254,6 +254,7 @@ impl OwnTree {
             || tree.side_gains.is_some()
             || tree.seven_deuce.is_some()
             || tree.carry_aggressor_through_checks == Some(true)
+            || tree.has_lines()
         {
             return None;
         }
@@ -328,6 +329,8 @@ impl OwnTree {
             icm: None,
             side_gains: None,
             seven_deuce: None,
+            add_lines: Vec::new(),
+            remove_lines: Vec::new(),
         }
     }
 
@@ -756,10 +759,13 @@ mod tests {
             serde_json::to_string(&back).unwrap(),
             serde_json::to_string(&tree).unwrap()
         );
-        // a tree of an old save's shape cannot be described by sizes alone
+        // a tree of an old save's shape or custom betting lines cannot be described by sizes alone
         let mut old = cfg.tree.clone();
         old.carry_aggressor_through_checks = Some(true);
         assert!(OwnTree::of(&old).is_none());
+        let mut lined = cfg.tree.clone();
+        lined.add_lines = vec![vec![5.0]];
+        assert!(OwnTree::of(&lined).is_none());
     }
 
     #[test]
