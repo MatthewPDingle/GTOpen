@@ -2,6 +2,36 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.125.0 - 2026-12-30
+
+- For people who write scripts: the text commands of the command-line tool now solve three players too. `set_players 3` switches, the seats are OOP, MID and IP, and each can have its own stack, bet sizes and locks. Saves go both ways between a script and the app.
+- It uses your graphics card by itself where that is usually faster. The manual is docs/upi.md. The tool is not in the installers: build it as the manual says.
+- Nothing in the app itself changes, so there is nothing to refresh or restart. Thanks to Atatapupu, who built it (pull request 568).
+
+## 1.124.6 - 2026-12-30
+
+- Three-player solves on the processor give the right numbers with player models on. On a computer without a graphics card Browse could show values up to a third of the pot off, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it, which takes twice what Setup shows and no more time.
+- Without that much memory the solve is kept as before, and its values with models on stay rough. Fewer bet sizes, a later street or a graphics card help.
+- A three-player spot that you put models on before this version: build and solve it again, then put the models on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.124.5 - 2026-12-30
+
+- Two-player solves on a graphics card are faster, with the same answers to the last digit. On the older NVIDIA card we tested, turns take about a quarter less time (with very wide ranges about half), rivers about 15% less and most flops 5 to 20% less.
+- A solve that GTOpen packs into smaller numbers, because the graphics card is short of memory, gains little.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 572).
+
+## 1.124.4 - 2026-12-30
+
+- Three-player solves on NVIDIA graphics cards take about half the time they did, with the same answers.
+- Two-player solves that GTOpen packs into smaller numbers, because the graphics card is short of memory, take about 8% less time.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who built it (pull request 573).
+
+## 1.124.3 - 2026-12-30
+
+- Flop reports finish a little sooner: a report on eight single-raised flops took 26 seconds instead of 28 on an RTX 5090. Writing down each solved flop is 3.5 to 6 times faster with two players and 10 to 20% faster with three, but most of a report's time is solving. The answers are the same to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 580).
+
 ## 1.124.2 - 2026-12-30
 
 - A big three-player solve on the graphics card could take up to four times the memory that Setup shows, and on a computer without that much the whole app could close and lose the solve. It now takes at most twice as much, and only where there is room. Elsewhere it solves in smaller numbers and stays at about what Setup shows.
