@@ -2,11 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.124.1 - 2026-12-30
+## 1.124.2 - 2026-12-30
 
 - A big three-player solve on the graphics card could take up to four times the memory that Setup shows, and on a computer without that much the whole app could close and lose the solve. It now takes at most twice as much, and only where there is room. Elsewhere it solves in smaller numbers and stays at about what Setup shows.
 - PCFR+ takes half as much memory again. With three players the app now says so when it does not fit, as it already does with two and four.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.124.1 - 2026-12-30
+
+- The Windows installer gets smaller again: from the next weekly release it should be about 31 MB (1.106.0 was 111 MB). NVIDIA's compiler no longer comes with it. The small programs that run on the graphics card are now made when the installer is built.
+- The installed GTOpen should work with older NVIDIA drivers on every card up to the RTX 40 series: from early 2024 on, where it used to take one from 2025. An RTX 50 card needs one from 2025 as before. If your card was left out because of its driver, tell us how it goes.
+- The first solve after you open the installed GTOpen starts a little sooner.
+- If the installed GTOpen's files for the card are missing or damaged, it says so and what helps: installing it again.
+- SHARE SOLVES works on Windows computers without an NVIDIA card. It used to leave out every flop there as too big for the card, without a word.
+- Thanks to gag0712, who built it (pull request 564).
 
 ## 1.124.0 - 2026-12-30
 

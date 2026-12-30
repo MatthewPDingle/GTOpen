@@ -14,7 +14,6 @@ import re
 import shutil
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -61,6 +60,38 @@ def copy_shipped_files(to):
         shutil.copy2(REPO / name, to / name)
 
 
+# NVIDIA's compilers for what a card runs, from PyPI, and the card families
+# each compiles for: cards of a family use the newest file that is not newer
+# than themselves. The older compiler says the same as the newest one for the
+# cards both know, in a form that drivers from 2024 take; the cards
+# from 120 on (RTX 50 series) need the newer one. 50 is for the GTX 750 and
+# 900 series, 61 for the GTX 10 series, 75 for the GTX 16 and the RTX 20 to 40
+# series. See docs/agents/releases.md.
+NVRTC = [
+    ('12.4.127', 'a961b2f1d5f17b14867c619ceb99ef6fcec12e46612711bcec78eb05068a60ec', (50, 61, 75)),
+    ('12.8.93', '7a4b6b2904850fe78e0bd179c4b655c404d4bb799ef03ddc60804247099ae909', (120,)),
+]
+
+
+def card_programs(server, to):
+    """What an NVIDIA card runs, compiled. A player then needs the card's driver
+    and nothing else, and no file of NVIDIA's is in the package."""
+    for number, sha256, families in NVRTC:
+        compiler = OUT / f'nvrtc-{number}'
+        library = compiler / 'nvidia/cuda_nvrtc/bin'
+        if not library.is_dir():
+            wanted = OUT / f'nvrtc-{number}.txt'
+            wanted.write_text(f'nvidia-cuda-nvrtc-cu12=={number} --hash=sha256:{sha256}\n')
+            run(sys.executable, '-m', 'pip', 'install', '--no-deps', '--only-binary', ':all:',
+                '--require-hashes', '--target', compiler, '-r', wanted)
+        env = dict(os.environ, PATH=os.pathsep.join([str(library), os.environ['PATH']]))
+        run(server, '--write-card-programs', to, *families, env=env)
+        for family in families:
+            made = list(to.glob(f'compute_{family}-*.ptx'))
+            if not made or not all(f'V{number}' in f.read_text() for f in made):
+                sys.exit(f'the card programs for {family} are not from nvrtc {number}')
+
+
 def windows():
     target = "x86_64-pc-windows-msvc"
     # without this flag Windows needs Microsoft's Visual C++ package installed
@@ -74,15 +105,7 @@ def windows():
     shutil.copy2(plain / "gto-server.exe", FILES / "gto-server-old-processors.exe")
     shutil.copy2(plain / "GTOpen.exe", FILES / "GTOpen.exe")
 
-    run(sys.executable, "-m", "pip", "download", "--no-deps", "--only-binary=:all:", "--platform", "win_amd64",
-        "--require-hashes", "-r", HERE / "nvrtc.txt", "-d", OUT / "nvrtc")
-    with zipfile.ZipFile(next((OUT / "nvrtc").glob("*.whl"))) as wheel:
-        for name in wheel.namelist():
-            file = name.rsplit("/", 1)[-1]
-            if file.endswith(".dll") and ".alt." not in file:
-                (FILES / file).write_bytes(wheel.read(name))
-            elif file == "License.txt":
-                (FILES / "NVIDIA-license.txt").write_bytes(wheel.read(name))
+    card_programs(FILES / "gto-server-old-processors.exe", FILES / "cache/card-programs")
 
     setup = shutil.which("iscc") or r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     run(setup, "/Qp", f"/DVersion={version()}", f"/DFiles={FILES}", f"/O{OUT}", HERE / "windows.iss")

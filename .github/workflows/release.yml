@@ -62,8 +62,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: solver, what: "-p solver --lib --bins" }
-          - { part: whole solves, what: "-p solver --test '*'" }
+          # (not --test '*': that stops at a test that wants a feature, such as hip_apart)
+          - { part: solver, what: "-p solver --tests" }
           - { part: server, what: "--workspace --exclude solver" }
     runs-on: ubuntu-latest
     timeout-minutes: 120

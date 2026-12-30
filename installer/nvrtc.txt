@@ -1,8 +1,0 @@
-# NVIDIA's runtime compiler, which GTOpen's graphics card code needs beside the
-# driver. NVIDIA lets an app bring it along (its License.txt, Attachment A; the
-# file goes into the installer too).
-#
-# 12.8 is the oldest one that knows the RTX 50 cards, and the older it is, the
-# older the drivers it works with: this one asks for driver 570 (January 2025).
-nvidia-cuda-nvrtc-cu12==12.8.93 \
-    --hash=sha256:7a4b6b2904850fe78e0bd179c4b655c404d4bb799ef03ddc60804247099ae909
