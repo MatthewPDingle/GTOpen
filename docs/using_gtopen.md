@@ -19,7 +19,7 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ### Open a PioSOLVER range folder
 
-Choose **PioSOLVER folder…** under **Ranges from**. Pick a folder or drop it in the window. Check which files GTOpen recognized and why it skipped any others, then press **OPEN RANGES**. You can switch back to your solve at any time. The folder stays open in this tab until you reload.
+Choose **PioSOLVER folder…** under **Ranges from**. Pick the top folder of your ranges or drop it in the window. A folder from inside a set, like `vs_3bet`, does not tell GTOpen what happened before it. Check which files GTOpen recognized and why it skipped any others, then press **OPEN RANGES**. You can switch back to your solve at any time. The folder stays open in this tab until you reload.
 
 Give each action its own `.txt` file. Put the hands in it as you would in Setup, like `AA,KK:0.5,AKs:0.75`. Name the files by the line of play.
 
