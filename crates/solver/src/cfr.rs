@@ -660,11 +660,11 @@ impl Solver {
         free: bool,
     ) {
         if let Some(lock) = self.lock_view(node_idx, free) {
-            let nh = lock.len() / node.num_children as usize;
-            let rows = sigma.chunks_exact_mut(sigma.len() / node.num_children as usize);
-            for (row, lock) in rows.zip(lock.chunks_exact(nh)) {
-                row[..nh].copy_from_slice(lock);
-            }
+            sigma.copy_from_slice(lock);
+            return;
+        }
+        if node.num_children == 1 || !node.has_data() {
+            sigma.fill(1.0);
             return;
         }
         let p = node.player as usize;
