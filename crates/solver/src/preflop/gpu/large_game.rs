@@ -1228,7 +1228,6 @@ pub(super) fn run_average<S: Steps>(plan: &Plan, steps: &mut S, np: usize) -> Re
 
 struct OnDevice<'a> {
     gpu: &'a mut PreflopGpu,
-    prizes: &'a mut Prizes,
     stash: &'a mut CudaSlice<f32>,
     /// The net `leaves` runs; only a refresh has one.
     refresh: Option<Refresh>,
@@ -1248,13 +1247,10 @@ impl Steps for OnDevice<'_> {
         self.gpu.lg_eq_cache(&chunk.eq, which)
     }
     fn icm_project(&mut self, chunk: &Chunk) -> Result<(), String> {
-        if let Prizes::Icm(icm) = self.prizes {
-            icm.project(self.gpu, chunk)?;
-        }
-        Ok(())
+        self.gpu.icm_project(chunk.index, None)
     }
     fn terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String> {
-        self.gpu.lg_terminals(chunk, p, gate, self.prizes)
+        self.gpu.lg_terminals(chunk, p, gate)
     }
     fn leaves(&mut self, chunk: &Chunk) -> Result<(), String> {
         let (leaf, leaf3) = (chunk.leaf, chunk.leaf3);
@@ -1325,6 +1321,12 @@ impl Plan {
         }
     }
 
+    /// The terminals of each part, by their place in `Lists::terms`.
+    pub(super) fn term_ranges(&self) -> Vec<std::ops::Range<usize>> {
+        let range = |c: &Chunk| c.terms.0 as usize..(c.terms.0 + c.terms.1) as usize;
+        self.chunks.iter().map(range).collect()
+    }
+
     /// Every part's heads-up cache and multiway slot tables, one after
     /// another (each part reads its own slice).
     pub(super) fn take_slot_tables(&mut self, np: usize) -> (EquityCachePlan, EquityCachePlan) {
@@ -1344,515 +1346,6 @@ impl Plan {
     }
 }
 
-/// Whole-tree prize passes would read other parts' reused reach blocks
-/// and add corrections to reused value slots. Keep the immutable columns
-/// resident and give the existing kernels views of the current part only.
-enum Prizes {
-    Chips,
-    Icm(Box<Payouts>),
-    Seven(Box<Seven>),
-}
-
-fn prize_module(
-    gpu: &PreflopGpu,
-    arch: &'static str,
-    seven: bool,
-) -> Result<Arc<crate::device::driver::CudaModule>, String> {
-    use crate::device::nvrtc;
-    static PTX: [std::sync::OnceLock<Result<nvrtc::Ptx, String>>; 2] =
-        [const { std::sync::OnceLock::new() }; 2];
-    let ptx = PTX[seven as usize]
-        .get_or_init(|| {
-            let source = if seven {
-                include_str!("seven_deuce.cu")
-            } else {
-                icm::kernels(false)
-            };
-            nvrtc::compile_ptx_with_opts(
-                source,
-                nvrtc::CompileOptions {
-                    arch: Some(arch),
-                    ..Default::default()
-                },
-            )
-            .map_err(e)
-        })
-        .clone()?;
-    gpu._ctx.load_module(ptx).map_err(e)
-}
-
-/// The precompiled ICM tables of `gpu/icm.rs`, sliced per part so every
-/// kernel only reads the live reach blocks of the current part. Pair odds
-/// are worked out once per part into `d_odds` (reused across parts) without
-/// caching inner sums across reused blocks.
-struct Payouts {
-    project: CudaFunction,
-    prepare: CudaFunction,
-    split: CudaFunction,
-    d_order: CudaSlice<u32>,
-    d_program: CudaSlice<u32>,
-    d_step_start: CudaSlice<u32>,
-    d_steps: CudaSlice<u32>,
-    d_kinds: CudaSlice<i32>,
-    d_sp_base: CudaSlice<u32>,
-    d_way_start: CudaSlice<u32>,
-    d_values: CudaSlice<f32>,
-    d_weight: CudaSlice<f32>,
-    d_pot: CudaSlice<f32>,
-    d_gross: CudaSlice<f32>,
-    d_commit: CudaSlice<f32>,
-    d_wins: CudaSlice<f32>,
-    d_pair_start: CudaSlice<u32>,
-    d_pairs: CudaSlice<u32>,
-    d_tie: CudaSlice<u32>,
-    d_seconds: CudaSlice<u32>,
-    d_odds: CudaSlice<f32>,
-    d_keys: CudaSlice<u32>,
-    d_from: CudaSlice<u32>,
-    d_list: CudaSlice<u32>,
-    order_starts: Vec<usize>,
-    key_spans: Vec<std::ops::Range<usize>>,
-    sec_spans: Vec<std::ops::Range<usize>>,
-    split_count: u32,
-    d_split_terms: CudaSlice<u32>,
-    split_spans: Vec<std::ops::Range<usize>>,
-    d_split: CudaSlice<f32>,
-    d_bal: CudaSlice<f32>,
-    d_ties: CudaSlice<f32>,
-    d_deals: CudaSlice<f32>,
-    d_tied: CudaSlice<f32>,
-}
-
-impl Payouts {
-    #[cfg(test)]
-    fn uploaded(&self) -> usize {
-        let whole = [
-            &self.d_order,
-            &self.d_program,
-            &self.d_step_start,
-            &self.d_steps,
-            &self.d_sp_base,
-            &self.d_way_start,
-            &self.d_pair_start,
-            &self.d_pairs,
-            &self.d_tie,
-            &self.d_seconds,
-            &self.d_keys,
-            &self.d_from,
-            &self.d_list,
-            &self.d_split_terms,
-        ];
-        let real = [
-            &self.d_values,
-            &self.d_weight,
-            &self.d_pot,
-            &self.d_gross,
-            &self.d_commit,
-            &self.d_wins,
-            &self.d_odds,
-            &self.d_split,
-            &self.d_bal,
-            &self.d_ties,
-            &self.d_deals,
-            &self.d_tied,
-        ];
-        let numbers = whole.iter().map(|d| d.len()).sum::<usize>()
-            + real.iter().map(|d| d.len()).sum::<usize>()
-            + self.d_kinds.len();
-        numbers * 4
-    }
-
-    fn new(
-        gpu: &PreflopGpu,
-        s: &PreflopSolver,
-        plan: &Plan,
-        sources: &[u32],
-        arch: &'static str,
-        sp: &SidePots,
-        flat: crate::preflop::icm::IcmFlat,
-    ) -> Result<Self, String> {
-        if plan.reach_blocks > icm::NONE as usize / 2 {
-            return Err("too many ranges to number in 32 bits; solving on CPU".into());
-        }
-        let module = prize_module(gpu, arch, false)?;
-        // Merge the two sorted side-pot runs with the ordered ICM list.
-        let mut next = [0, sp.coupled];
-        let mut sp_base = vec![0u32; flat.nodes.len()];
-        for (t, &nd) in flat.nodes.iter().enumerate() {
-            if flat.kinds[t] == 2 {
-                let i = &mut next[usize::from(!coupled_terminal(s, &s.nodes[nd as usize]))];
-                if sp.terms.get(*i) != Some(&nd) {
-                    return Err("ICM side pots are not in terminal order".into());
-                }
-                sp_base[t] = sp.start[*i];
-                *i += 1;
-            }
-        }
-        let mut ranges = Vec::with_capacity(plan.chunks.len());
-        let mut order_starts = Vec::with_capacity(plan.chunks.len());
-        let mut order_at = 0usize;
-        for c in &plan.chunks {
-            let (at, count) = (c.terms.0 as usize, c.terms.1 as usize);
-            ranges.push(at..at + count);
-            order_starts.push(order_at);
-            order_at += count * s.n;
-        }
-        let work = icm::Work::for_ranges(s, &flat, &ranges)?;
-        debug_assert!(
-            (work.steps.all.len() + work.steps.start.len()) * 4 <= (4 << 20),
-            "ICM steps table exceeded the 4 MB budget in IcmGpu::bytes"
-        );
-        let (way_start, values) = icm::pack_values(s, &flat);
-
-        // Pair plans are built per part so reused reach blocks never alias
-        // across parts, while `d_odds` only holds the largest part's pairs.
-        let mut pair_start = Vec::with_capacity(flat.nodes.len());
-        let mut pairs = Vec::new();
-        let mut tie = Vec::with_capacity(flat.nodes.len());
-        let mut seconds = Vec::new();
-        let mut lists = icm::Lists::default();
-        let mut key_spans = Vec::with_capacity(plan.chunks.len());
-        let mut sec_spans = Vec::with_capacity(plan.chunks.len());
-        let mut max_chunk_pairs = 0usize;
-        for range in &ranges {
-            let cp = icm::PairPlan::new_range(s, &flat, sources, range.clone());
-            let pair_base = pairs.len() as u32;
-            pair_start.extend(cp.start.iter().map(|&x| x + pair_base));
-            pairs.extend_from_slice(&cp.pairs);
-            tie.extend_from_slice(&cp.tie);
-            let sec_start = seconds.len();
-            seconds.extend_from_slice(&cp.seconds);
-            sec_spans.push(sec_start..seconds.len());
-            max_chunk_pairs = max_chunk_pairs.max(cp.seconds.len());
-            key_spans.push(lists.push_all(&cp));
-        }
-        lists.finish();
-
-        let (mut ties, mut deals, mut tied) = (vec![0f32], vec![0f32], vec![0f32]);
-        let mut split_terms = Vec::new();
-        let mut split_spans = vec![0..0; plan.chunks.len() * s.n];
-        if !flat.split_terms.is_empty() {
-            let (n, chance) = (NUM_CLASSES, &crate::preflop::equity::TieTable::standard().t);
-            let weights = s
-                .cfg
-                .card_removal
-                .then(crate::preflop::removal::weights_by_opponent);
-            let deal = |j: usize, h: usize| weights.map_or(1.0, |w| w[j * n + h]);
-            ties = icm::padded(|h, j| chance[j * n + h]);
-            deals = icm::padded(deal);
-            tied = icm::padded(|j, h| chance[j * n + h] * deal(j, h));
-            for (ci, range) in ranges.iter().enumerate() {
-                let (sa, sn) = range_in(&flat.split_terms, range.start, range.end);
-                let chunk_splits = &flat.split_terms[sa as usize..(sa + sn) as usize];
-                for p in 0..s.n {
-                    let start = split_terms.len();
-                    split_terms.extend(chunk_splits.iter().copied().filter(|&t| {
-                        let live = s.nodes[flat.nodes[t as usize] as usize].live;
-                        live & (1 << p) != 0 && flat.split[t as usize * s.n + p] != 0.
-                    }));
-                    split_spans[ci * s.n + p] = start..split_terms.len();
-                }
-            }
-        }
-        let u = |x: &[u32]| {
-            gpu.stream
-                .clone_htod(if x.is_empty() { &[0u32][..] } else { x })
-                .map_err(e)
-        };
-        let f = |x: &[f32]| {
-            gpu.stream
-                .clone_htod(if x.is_empty() { &[0f32][..] } else { x })
-                .map_err(e)
-        };
-        Ok(Self {
-            project: module.load_function("pf_icm_project").map_err(e)?,
-            prepare: module.load_function("pf_icm_prepare").map_err(e)?,
-            split: module.load_function("pf_icm_split").map_err(e)?,
-            d_order: u(&work.order)?,
-            d_program: u(&work.program)?,
-            d_step_start: u(&work.steps.start)?,
-            d_steps: u(&work.steps.all)?,
-            d_kinds: gpu
-                .stream
-                .clone_htod(if flat.kinds.is_empty() {
-                    &[0i32][..]
-                } else {
-                    &flat.kinds
-                })
-                .map_err(e)?,
-            d_sp_base: u(&sp_base)?,
-            d_way_start: u(&way_start)?,
-            d_values: f(&values)?,
-            d_weight: f(&flat.weight)?,
-            d_pot: f(&flat.pot)?,
-            d_gross: f(&flat.gross)?,
-            d_commit: f(&flat.commit)?,
-            d_wins: f(&flat.wins)?,
-            d_pair_start: u(&pair_start)?,
-            d_pairs: u(&pairs)?,
-            d_tie: u(&tie)?,
-            d_seconds: u(&seconds)?,
-            d_odds: gpu.stream.alloc_zeros(max_chunk_pairs.max(1)).map_err(e)?,
-            d_keys: u(&lists.keys)?,
-            d_from: u(&lists.from)?,
-            d_list: u(&lists.list)?,
-            order_starts,
-            key_spans,
-            sec_spans,
-            split_count: flat.split_terms.len() as u32,
-            d_split_terms: u(&split_terms)?,
-            split_spans,
-            d_split: f(&flat.split)?,
-            d_bal: f(&icm::padded(|h, j| flat.bal[j * NUM_CLASSES + h]))?,
-            d_ties: f(&ties)?,
-            d_deals: f(&deals)?,
-            d_tied: f(&tied)?,
-        })
-    }
-
-    fn project(&mut self, g: &mut PreflopGpu, c: &Chunk) -> Result<(), String> {
-        let span = self.key_spans[c.index].clone();
-        if span.is_empty() {
-            return Ok(());
-        }
-        let sec = self.sec_spans[c.index].clone();
-        let count = span.len() as i32;
-        let keys = self.d_keys.slice(span.clone());
-        let from = self.d_from.slice(span.start..span.end + 1);
-        let seconds = self.d_seconds.slice(sec);
-        unsafe {
-            g.stream
-                .launch_builder(&self.project)
-                .arg(&count)
-                .arg(&keys)
-                .arg(&from)
-                .arg(&self.d_list)
-                .arg(&seconds)
-                .arg(&self.d_bal)
-                .arg(&self.d_ties)
-                .arg(&g.d_reach)
-                .arg(&g.d_reach_mass)
-                .arg(&mut self.d_odds)
-                .launch(LaunchConfig {
-                    grid_dim: (span.len().div_ceil(icm::RANGES) as u32, 1, 1),
-                    block_dim: (192, 1, 1),
-                    shared_mem_bytes: 0,
-                })
-                .map_err(e)?;
-        }
-        Ok(())
-    }
-
-    fn prepare(&self, g: &mut PreflopGpu, p: i32, c: &Chunk) -> Result<(), String> {
-        let count = c.terms.1;
-        if count == 0 {
-            return Ok(());
-        }
-        let first = self.order_starts[c.index] + p as usize * count as usize;
-        let order = self.d_order.slice(first..first + count as usize);
-        let program = self.d_program.slice(first..first + count as usize);
-        let count_i = count as i32;
-        let has_split = i32::from(self.split_count > 0);
-        unsafe {
-            g.stream
-                .launch_builder(&self.prepare)
-                .arg(&count_i)
-                .arg(&p)
-                .arg(&g.np)
-                .arg(&order)
-                .arg(&program)
-                .arg(&self.d_step_start)
-                .arg(&self.d_steps)
-                .arg(&g.d_terms)
-                .arg(&self.d_kinds)
-                .arg(&self.d_sp_base)
-                .arg(&self.d_way_start)
-                .arg(&self.d_values)
-                .arg(&g.d_live)
-                .arg(&g.d_reach_src)
-                .arg(&g.d_reach_mass)
-                .arg(&self.d_weight)
-                .arg(&self.d_pot)
-                .arg(&self.d_commit)
-                .arg(&self.d_wins)
-                .arg(&has_split)
-                .arg(&self.d_split)
-                .arg(&self.d_gross)
-                .arg(&self.d_pair_start)
-                .arg(&self.d_pairs)
-                .arg(&self.d_tie)
-                .arg(&self.d_odds)
-                .arg(&mut g.d_pots)
-                .arg(&mut g.d_potg)
-                .arg(&mut g.d_inv)
-                .arg(&mut g.d_sp_amount)
-                .launch(LaunchConfig {
-                    grid_dim: (count.div_ceil(128), 1, 1),
-                    block_dim: (128, 1, 1),
-                    shared_mem_bytes: 0,
-                })
-                .map_err(e)?;
-        }
-        Ok(())
-    }
-
-    fn split(&self, g: &mut PreflopGpu, p: i32, c: &Chunk) -> Result<(), String> {
-        let span = self.split_spans[c.index * g.np as usize + p as usize].clone();
-        if span.is_empty() {
-            return Ok(());
-        }
-        let count = span.len() as i32;
-        let terms = self.d_split_terms.slice(span.clone());
-        unsafe {
-            g.stream
-                .launch_builder(&self.split)
-                .arg(&terms)
-                .arg(&count)
-                .arg(&p)
-                .arg(&g.np)
-                .arg(&g.d_terms)
-                .arg(&self.d_split)
-                .arg(&g.d_live)
-                .arg(&self.d_deals)
-                .arg(&self.d_tied)
-                .arg(&g.d_reach_src)
-                .arg(&g.d_reach)
-                .arg(&g.d_reach_mass)
-                .arg(&g.d_val_slot)
-                .arg(&mut g.d_val)
-                .launch(LaunchConfig {
-                    grid_dim: (span.len().div_ceil(icm::RANGES) as u32, 1, 1),
-                    block_dim: (192, 1, 1),
-                    shared_mem_bytes: 0,
-                })
-                .map_err(e)?;
-        }
-        Ok(())
-    }
-}
-
-/// Seven-deuce is the card-dependent side game. The prize kernel reads
-/// global correction offsets, including the three-player net's high bit.
-struct Seven {
-    prize: CudaFunction,
-    amount: f32,
-    classes: CudaSlice<i32>,
-    beats: CudaSlice<f32>,
-    weight: CudaSlice<f32>,
-    nodes: CudaSlice<u32>,
-    decided: CudaSlice<i32>,
-    live: CudaSlice<u32>,
-    payers: CudaSlice<u32>,
-    corr_at: CudaSlice<u32>,
-    gain: CudaSlice<f32>,
-    pot: CudaSlice<f32>,
-    play: CudaSlice<f32>,
-}
-
-impl Seven {
-    fn new(gpu: &PreflopGpu, s: &PreflopSolver, arch: &'static str) -> Result<Self, String> {
-        let game = s.seven_deuce.as_ref().ok_or("seven-deuce game missing")?;
-        let module = prize_module(gpu, arch, true)?;
-        let weight = if s.cfg.card_removal {
-            let w = crate::preflop::removal::weights();
-            game.classes
-                .iter()
-                .flat_map(|&k| &w[k * NUM_CLASSES..(k + 1) * NUM_CLASSES])
-                .copied()
-                .collect()
-        } else {
-            vec![1.; game.classes.len() * NUM_CLASSES]
-        };
-        let corr = |node, q| {
-            s.leaf_correction_start(node, q)
-                .map(|x| x as u32)
-                .or_else(|| {
-                    s.leaf3_correction_start(node, q)
-                        .map(|x| x as u32 | (1 << 31))
-                })
-                .unwrap_or(u32::MAX)
-        };
-        let stakes = &game.stakes;
-        let u = |x: Vec<u32>| gpu.stream.clone_htod(&x).map_err(e);
-        let i = |x: Vec<i32>| gpu.stream.clone_htod(&x).map_err(e);
-        let f = |x: Vec<f32>| gpu.stream.clone_htod(&x).map_err(e);
-        Ok(Self {
-            prize: module.load_function("pf_seven_deuce").map_err(e)?,
-            amount: game.amount,
-            classes: i(game.classes.iter().map(|&x| x as i32).collect())?,
-            beats: gpu.stream.clone_htod(&game.beats).map_err(e)?,
-            weight: f(weight)?,
-            nodes: u(stakes.iter().map(|x| x.node).collect())?,
-            decided: i(stakes.iter().map(|x| x.decided as i32).collect())?,
-            live: u(stakes.iter().map(|x| x.live).collect())?,
-            payers: u(stakes.iter().map(|x| x.payers).collect())?,
-            corr_at: u(stakes
-                .iter()
-                .flat_map(|x| (0..s.n).map(move |q| corr(x.node as usize, q)))
-                .collect())?,
-            gain: f(stakes.iter().map(|x| x.gain).collect())?,
-            pot: f(stakes
-                .iter()
-                .map(|x| s.nodes[x.node as usize].pot as f32)
-                .collect())?,
-            play: f(stakes
-                .iter()
-                .flat_map(|x| [x.flop.lift, x.flop.learned, x.flop.extra, x.flop.slope])
-                .collect())?,
-        })
-    }
-
-    fn add(&self, g: &mut PreflopGpu, p: i32, c: &Chunk) -> Result<(), String> {
-        let (at, count) = c.seven;
-        if count == 0 {
-            return Ok(());
-        }
-        let (a, b) = (at as usize, (at + count) as usize);
-        let np = g.np as usize;
-        let rank = g
-            .removal
-            .as_ref()
-            .map_or(&g.d_reach_mass, |r| &r.d_rank_mass);
-        let corr3 = g.leaf3.as_ref().map_or(&g.d_leaf_corr, |l| &l.d_corr);
-        unsafe {
-            g.stream
-                .launch_builder(&self.prize)
-                .arg(&count)
-                .arg(&p)
-                .arg(&g.np)
-                .arg(&self.amount)
-                .arg(&(self.classes.len() as i32))
-                .arg(&i32::from(g.removal.is_some()))
-                .arg(&self.classes)
-                .arg(&self.beats)
-                .arg(&self.weight)
-                .arg(&self.nodes.slice(a..b))
-                .arg(&self.decided.slice(a..b))
-                .arg(&self.live.slice(a..b))
-                .arg(&self.payers.slice(a..b))
-                .arg(&self.corr_at.slice(a * np..b * np))
-                .arg(&g.d_leaf_corr)
-                .arg(corr3)
-                .arg(&self.gain.slice(a..b))
-                .arg(&self.pot.slice(a..b))
-                .arg(&self.play.slice(4 * a..4 * b))
-                .arg(&g.d_inv)
-                .arg(&g.d_reach_src)
-                .arg(&g.d_reach)
-                .arg(&g.d_reach_mass)
-                .arg(rank)
-                .arg(&g.d_val_slot)
-                .arg(&mut g.d_val)
-                .launch(LaunchConfig {
-                    block_dim: (192, 1, 1),
-                    ..PreflopGpu::cfg(count)
-                })
-                .map_err(e)?;
-        }
-        Ok(())
-    }
-}
-
 /// What a large-game engine keeps beside the normal plan's buffers.
 pub(super) struct Device {
     /// The cut: spans, per-part ranges and slot-table offsets. Its big
@@ -1861,7 +1354,6 @@ pub(super) struct Device {
     pub(super) fit: Fit,
     /// The parts' root values per evaluation pass: [2 x seat + pass][root][class].
     d_stash: CudaSlice<f32>,
-    prizes: Prizes,
     /// Constrained best response for locks and for a modelled seat's free role.
     best: Vec<i32>,
 }
@@ -1936,35 +1428,7 @@ impl PreflopGpu {
 }
 
 impl Device {
-    pub(super) fn new(
-        gpu: &PreflopGpu,
-        selected: Selected,
-        s: &PreflopSolver,
-        arch: &'static str,
-        sp: &SidePots,
-        sources: &[u32],
-    ) -> Result<Self, String> {
-        let prizes = if let Some(icm) = &s.icm {
-            let flat = icm
-                .flat(s)
-                .ok_or("an ICM terminal has more than eight pots")?;
-            if flat.nodes != selected.lists.terms {
-                return Err("ICM terminals are not in tree order".into());
-            }
-            Prizes::Icm(Box::new(Payouts::new(
-                gpu,
-                s,
-                &selected.plan,
-                sources,
-                arch,
-                sp,
-                flat,
-            )?))
-        } else if s.seven_deuce.as_ref().is_some_and(|g| !g.stakes.is_empty()) {
-            Prizes::Seven(Box::new(Seven::new(gpu, s, arch)?))
-        } else {
-            Prizes::Chips
-        };
+    pub(super) fn new(gpu: &PreflopGpu, selected: Selected) -> Result<Self, String> {
         let roots = (selected.plan.frontier.1 as usize).max(1);
         let d_stash = gpu
             .stream
@@ -1974,7 +1438,6 @@ impl Device {
             plan: selected.plan,
             fit: selected.fit,
             d_stash,
-            prizes,
             best: (0..gpu.np as usize)
                 .map(|p| {
                     if gpu.constrained_br[p]
@@ -2044,7 +1507,7 @@ impl PreflopGpu {
             false,
             None,
             false,
-            WholeTree::Plain,
+            WholeTree::default(),
             Some(Selected { plan, fit, lists }),
         )
     }
@@ -2086,7 +1549,6 @@ impl PreflopGpu {
         let mut large = self.large.take().ok_or("large-game state missing")?;
         let mut steps = OnDevice {
             gpu: self,
-            prizes: &mut large.prizes,
             stash: &mut large.d_stash,
             refresh: None,
         };
@@ -2284,21 +1746,13 @@ impl PreflopGpu {
     /// `terminals_masked` for one part's terminals, in the same order:
     /// payout coefficients, ordinary and side pots, split correction,
     /// multiway, three-player net, seven-deuce, blockers' rescale.
-    fn lg_terminals(
-        &mut self,
-        chunk: &Chunk,
-        p: i32,
-        gate: i32,
-        prizes: &Prizes,
-    ) -> Result<(), String> {
+    fn lg_terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String> {
         let nc = NUM_CLASSES;
         let (t0, tn) = (chunk.terms.0 as usize, chunk.terms.1 as usize);
         if tn == 0 {
             return Ok(());
         }
-        if let Prizes::Icm(icm) = prizes {
-            icm.prepare(self, p, chunk)?;
-        }
+        self.icm_prepare(p, chunk.index)?;
         let terms = self.d_terms.slice(t0..t0 + tn);
         let tcount = tn as i32;
         let eq_slots = self
@@ -2441,14 +1895,10 @@ impl PreflopGpu {
                     .map_err(e)?;
             }
         }
-        if let Prizes::Icm(icm) = prizes {
-            icm.split(self, p, chunk)?;
-        }
+        self.icm_split(p, chunk.index)?;
         self.lg_multiway(chunk, p, gate)?;
         self.leaf3_terminals_in(p, chunk.leaf3.0 as usize, chunk.leaf3.1 as usize)?;
-        if let Prizes::Seven(seven) = prizes {
-            seven.add(self, p, chunk)?;
-        }
+        self.seven_deuce_terminals_in(p, chunk.seven.0, chunk.seven.1)?;
         if let Some(r) = &self.removal {
             let terms = self.d_terms.slice(t0..t0 + tn);
             unsafe {
@@ -2751,284 +2201,6 @@ impl PreflopGpu {
 }
 
 #[cfg(test)]
-mod tests;
-
+mod prize_tests;
 #[cfg(test)]
-mod prize_tests {
-    use super::*;
-    use crate::preflop::{
-        equity::EquityTable, BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS,
-    };
-    use serde_json::json;
-
-    const CASES: [&str; 8] = [
-        "icm",
-        "pko",
-        "squid",
-        "seven",
-        "unequal",
-        "icm+unequal",
-        "dial",
-        "icm+unequal+dial",
-    ];
-
-    fn game(case: &str) -> PreflopSolver {
-        static TABLE: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
-        let mut cfg: PreflopConfig = serde_json::from_value(json!({
-            "positions":["CO","BTN","SB","BB"],"posts":[0,0,0.5,1],"stack":30,
-            "limp":true,"open_raises":[2.25],"raise_mults":[2.7],"max_raises":3,
-            "add_allin":true,"card_removal":case != "squid","realization":"leafnet",
-            "leaf_net":"v4","leaf_net_3p":"v1"
-        }))
-        .unwrap();
-        if case.contains("unequal") || matches!(case, "pko" | "squid" | "seven") {
-            // A short SB can leave side pots even heads up.
-            let sb = if case == "icm+unequal" { 0.75 } else { 18.0 };
-            cfg.stacks = Some(vec![30., 8., sb, 30.]);
-        }
-        if case.starts_with("icm") || case == "pko" {
-            let mut prizes = json!({"payouts":[50,30,20]});
-            if case == "pko" {
-                prizes["bounties"] = json!({"seats":[5,2,6,8],"elsewhere":0,"paid":0.5});
-            }
-            cfg.icm = Some(serde_json::from_value(prizes).unwrap());
-            cfg.leaf_net_icm = Some("v1".into());
-        }
-        cfg.side_game = match case {
-            "squid" => {
-                serde_json::from_value(json!({"kind":"squid","amount":2,"held":[0,2,0,1]})).unwrap()
-            }
-            "seven" => serde_json::from_value(json!({"kind":"seven_deuce","amount":1})).unwrap(),
-            _ => None,
-        };
-        let eq = TABLE.get_or_init(|| Arc::new(EquityTable::build(300)));
-        let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();
-        s.set_leaf_schedule(u32::MAX, Some(0.3));
-        if case.contains("dial") {
-            let mut profiles = vec![None; s.n];
-            for q in [1, 3] {
-                let policy: BucketPolicy = serde_json::from_value(json!({
-                    "call":vec![0.1 * q as f32;NUM_CLASSES],"raise":vec![0.3;NUM_CLASSES],
-                    "jam":vec![0.1;NUM_CLASSES],"raise_size":"max"
-                }))
-                .unwrap();
-                profiles[q] = Some(SeatProfile {
-                    name: format!("seat {q}"),
-                    buckets: vec![Some(policy); NUM_BUCKETS],
-                    vs_raise_bands: None,
-                    limp_defense: None,
-                    postflop: None,
-                    response: None,
-                });
-            }
-            s.set_table(vec![false; s.n], profiles).unwrap();
-            // Hero mode freezes the unprofiled seat at its table average.
-            s.iterate();
-            s.set_hero(Some(0)).unwrap();
-            s.set_trust(Some(0.6)).unwrap();
-            assert_eq!(s.trust_seats(), [1, 3]);
-        }
-        s
-    }
-
-    #[test]
-    fn prize_tables_and_free_arenas_fit_before_allocating() {
-        for case in CASES {
-            let s = game(case);
-            let lists = Lists::build(&s).unwrap();
-            let plan = Plan::build(&s, &lists, 16).unwrap();
-            let fixed = plan.fixed_bytes(&s, &lists).unwrap();
-            let least = fixed + plan.least_cdf_bytes(&lists);
-            assert!(
-                plan.fit(&s, &lists, least - 1, None).unwrap().is_none(),
-                "{case}"
-            );
-            let fit = plan.fit(&s, &lists, least, None).unwrap().unwrap();
-            assert_eq!(fit.need_bytes, least, "{case}");
-            let paid = s.pays_beyond_chips();
-            assert_eq!(lists.prize_bytes > 0, paid);
-            assert!(
-                lists.prize_bytes >= icm::IcmGpu::bytes(&s) + seven_deuce::SevenDeuceGpu::bytes(&s)
-            );
-            assert_eq!(plan.sp_terms_max > 0, s.cfg.unequal_stacks(), "{case}");
-            assert!(case != "icm+unequal" || lists.sp.count > lists.sp.coupled);
-            for i in [0, 1] {
-                let count = plan
-                    .chunks
-                    .iter()
-                    .map(|c| c.sp[i].1 as usize)
-                    .sum::<usize>();
-                assert_eq!(
-                    count,
-                    [lists.sp.coupled, lists.sp.count - lists.sp.coupled][i]
-                );
-            }
-            assert_eq!(rnr::bytes(&s) > 0, case.contains("dial"));
-            assert!(fixed >= plan.tree_bytes(&s, &lists).unwrap() + rnr::bytes(&s));
-            let report = large_plan_report(&s, 4000);
-            assert_eq!(report["supported"], true, "{case}");
-            assert!(report["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|r| r["fit"].is_object()));
-            let estimate = crate::preflop::estimate_tree(&s.cfg).unwrap();
-            if case == "pko" {
-                let mut counts = vec![0; 1 << s.n];
-                multiway_prices(&s.cfg, crate::preflop::root_state(&s.cfg, s.n), &mut counts);
-                for nd in s.nodes.iter().filter(|nd| coupled_terminal(&s, nd)) {
-                    counts[nd.live as usize] -= 1;
-                }
-                assert!(counts.iter().all(|&k| k == 0));
-                assert_eq!(winner_bound(&s.cfg, 0b1111), 8);
-            }
-            let before = large_need_of(&s.cfg, &estimate);
-            assert!(
-                before.is_finite() && before >= large_tree_need_mb(&s),
-                "{case}"
-            );
-        }
-        // Side games (Squid / StandUp / SeatPrize) allocate split-pot tables too;
-        // verify large_need_of never underestimates large_tree_need_mb on a
-        // HU-heavy 9-max Squid tree without ICM.
-        let sq9: PreflopConfig = serde_json::from_value(json!({
-            "positions": ["UTG","UTG1","LJ","HJ","CO","BTN","SB","BB","STR"],
-            "posts": [0,0,0,0,0,0,0.5,1,2], "stack": 30,
-            "limp": false, "open_raises": [4.5], "raise_mults": [2.5], "max_raises": 4,
-            "add_allin": true, "card_removal": false, "realization": "raw",
-            "call_only_seats": [0,1,2,3,4,5,6],
-            "side_game": {"kind": "squid", "amount": 2, "held": [0,1,0,2,0,1,0,0,1]}
-        }))
-        .unwrap();
-        let sq9_est = crate::preflop::estimate_tree(&sq9).unwrap();
-        let sq9_solver = PreflopSolver::new(sq9, Arc::new(EquityTable::build(300))).unwrap();
-        let before = large_need_of(&sq9_solver.cfg, &sq9_est);
-        let after = large_tree_need_mb(&sq9_solver);
-        assert!(
-            before.is_finite() && before >= after,
-            "9-max squid estimate {before} < built {after}"
-        );
-    }
-
-    mod on_the_card {
-        use super::*;
-
-        fn bits(g: &PreflopGpu, d: &CudaSlice<f32>) -> Vec<u32> {
-            g.stream
-                .clone_dtoh(d)
-                .unwrap()
-                .into_iter()
-                .map(f32::to_bits)
-                .collect()
-        }
-
-        fn refresh(g: &mut PreflopGpu, s: &mut PreflopSolver, it: u32) {
-            let on_card = s.rnr_active().is_none();
-            assert_eq!(g.refresh_leaf_on_gpu(s, it).unwrap(), on_card);
-            assert_eq!(g.refresh_leaf3_on_gpu(s, it).unwrap(), on_card);
-            if !on_card {
-                g.sync_to_cpu(s).unwrap();
-                s.iteration = it;
-                s.refresh_leaf_values().unwrap();
-                s.refresh_leaf3_values().unwrap();
-                g.upload_leaf_corr(s).unwrap();
-                g.upload_leaf3_corr(s).unwrap();
-            }
-        }
-
-        fn check(g: &mut PreflopGpu) -> Vec<u64> {
-            let (gaps, mut evs) = g.gaps_and_evs().unwrap();
-            evs.extend(gaps);
-            if let Some(readout) = g.trust_readout() {
-                let r = readout.unwrap();
-                assert_eq!((r.hero, r.seats), (0, vec![1, 3]));
-                evs.extend([
-                    r.trust,
-                    r.hero_ev_vs_read,
-                    r.hero_ev_vs_mixture,
-                    r.hero_ev_vs_adapting,
-                ]);
-            }
-            assert!(evs.iter().all(|v| v.is_finite()));
-            evs.into_iter().map(f64::to_bits).collect()
-        }
-
-        #[test]
-        fn prizes_sides_and_dial_match_every_bit() {
-            for case in CASES {
-                let mut a = game(case);
-                let mut b = game(case);
-                let mut normal = PreflopGpu::new(&a, 4000).unwrap();
-                if a.cfg.icm.is_some() {
-                    assert!(normal.icm.as_ref().unwrap().split_count > 0);
-                    assert!(a.leaf_payout_net().is_some());
-                }
-                let mut large =
-                    PreflopGpu::new_large_pinned(&b, 4000, Some(16), Some(normal.layout()))
-                        .unwrap();
-                if let Some(Prizes::Icm(payouts)) = large.large.as_ref().map(|d| &d.prizes) {
-                    let lists = Lists::build(&b).unwrap();
-                    let bound = large.large.as_ref().unwrap().plan.prize_bytes(&b, &lists);
-                    assert!(
-                        payouts.uploaded() <= bound,
-                        "{case}: uploaded {} > bound {bound}",
-                        payouts.uploaded()
-                    );
-                }
-                assert_eq!(large.layout(), normal.layout());
-                assert_eq!(large.rnr.is_some(), case.contains("dial"));
-                assert!(large.large_game().unwrap().chunks > 1);
-                if case == "pko" {
-                    for g in [&mut normal, &mut large] {
-                        g.learn_on_samples(&a, LEARN_SAMPLES, LEARN_SEED).unwrap();
-                    }
-                }
-                let (mut i, mut j) = (a.iteration, b.iteration);
-                for round in 1..=4 {
-                    if case == "pko" && round == 3 {
-                        normal.set_rotating(false).unwrap();
-                        large.set_rotating(false).unwrap();
-                    }
-                    let at = format!("{case}, round {round}");
-                    assert!(normal.try_iterate_counter(&mut i, None).unwrap());
-                    assert!(large.try_iterate_counter(&mut j, None).unwrap());
-                    if round % 2 == 0 {
-                        refresh(&mut normal, &mut a, i);
-                        refresh(&mut large, &mut b, j);
-                    }
-                    assert_eq!(check(&mut large), check(&mut normal), "{at}");
-                    let state = |g: &PreflopGpu| {
-                        [
-                            bits(g, &g.d_regrets),
-                            bits(g, &g.d_strat),
-                            bits(g, &g.d_eval_roots),
-                            bits(g, &g.d_leaf_corr),
-                            bits(g, g.leaf3.as_ref().unwrap().corrections()),
-                        ]
-                    };
-                    for (k, (x, y)) in state(&normal).into_iter().zip(state(&large)).enumerate() {
-                        assert_eq!(x.len(), y.len());
-                        let diff = x.iter().zip(&y).position(|(a, b)| a != b);
-                        assert_eq!(diff, None, "{at}, buffer {k}");
-                        if round >= 2 && k >= 3 {
-                            assert!(x.iter().any(|&v| f32::from_bits(v) != 0.), "{at}, net {k}");
-                        }
-                    }
-                }
-            }
-        }
-
-        #[test]
-        fn auto_uses_parts_for_a_tight_tournament_with_reads() {
-            let s = game("icm+unequal+dial");
-            let budget = large_need_mb(&s).ceil() as u64;
-            assert!(PreflopGpu::new(&s, budget).is_err());
-            let (mut g, choice) = PreflopGpu::new_throughput(&s, budget).unwrap();
-            assert_eq!(choice.mode, "large_game");
-            assert!(g.large_game().unwrap().need_mb <= budget as f64);
-            let mut iteration = s.iteration;
-            assert!(g.try_iterate_counter(&mut iteration, None).unwrap());
-            assert_eq!(check(&mut g).len(), 2 * s.n + 4);
-        }
-    }
-}
+mod tests;

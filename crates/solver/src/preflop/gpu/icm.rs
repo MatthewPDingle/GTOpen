@@ -20,7 +20,7 @@ const PAIRS: usize = 8;
 /// Row length of the 169 x 169 tables on the card (`ICM_ROW`).
 pub(super) const ROW: usize = 192;
 /// No range, or no pair (`ICM_NONE`).
-pub(super) const NONE: u32 = u32::MAX;
+const NONE: u32 = u32::MAX;
 /// Room of a thread of `pf_icm_prepare` for seats' products and the sums of them
 /// (`ICM_KEPT`).
 const KEPT: usize = 28;
@@ -36,12 +36,34 @@ pub(super) fn kernels(project: bool) -> &'static str {
     }
 }
 
+/// The terminals the kernels take at a time: all of them, or in large-game
+/// mode those of one part of the tree. Later parts write over the ranges of
+/// earlier ones, so each has its own pairs and work lists.
+struct Part {
+    count: u32,
+    /// Where its terminals start in `d_order`, `count` for each traverser.
+    order: usize,
+    /// Its work lists: every pair, then those that change with a seat.
+    pairs: Vec<Range<usize>>,
+    seconds: Range<usize>,
+    /// Its split all-ins, for each traverser.
+    splits: Vec<Range<usize>>,
+}
+
+/// How the kernels go through the terminals.
+pub(super) enum Cut {
+    /// All at once. With `spare` bytes to spare the inner sums of the odds are kept.
+    Whole { spare: usize },
+    /// A part of the tree at a time, by its terminals.
+    Parts(Vec<Range<usize>>),
+}
+
 pub(super) struct IcmGpu {
     f_project: CudaFunction,
     f_prepare: CudaFunction,
     f_split: CudaFunction,
-    count: u32,
-    /// The terminals, `count` for each traverser.
+    parts: Vec<Part>,
+    /// The terminals, for each part and in it for each traverser.
     d_order: CudaSlice<u32>,
     d_program: CudaSlice<u32>,
     /// What the terminals have in common to be done ([`Steps`]).
@@ -71,7 +93,6 @@ pub(super) struct IcmGpu {
     d_keys: CudaSlice<u32>,
     d_from: CudaSlice<u32>,
     d_list: CudaSlice<u32>,
-    spans: Vec<Range<usize>>,
     /// With memory to spare: `Lists::slots`, and the inner sums of every first range.
     kept: Option<(CudaSlice<u32>, CudaSlice<f32>)>,
     /// All-ins between two players with a non-zero split-pot correction
@@ -79,7 +100,6 @@ pub(super) struct IcmGpu {
     pub(super) split_count: u32,
     /// Those each seat is in with something to gain or lose by a split.
     d_split_terms: CudaSlice<u32>,
-    split_spans: Vec<Range<usize>>,
     d_split: CudaSlice<f32>,
     /// Heads-up chances, the chance of a split, the blockers' weights and the
     /// last two multiplied, in rows of `ROW` by the class that is summed over.
@@ -94,15 +114,15 @@ pub(super) struct IcmGpu {
 /// What a pair comes to depends on the two reach blocks alone, so one number
 /// serves all the terminals and traversers that ask for it. The range of the
 /// lower seat goes first: that settles the order of the additions.
-pub(super) struct PairPlan {
+struct PairPlan {
     /// Where terminal t's pairs start in `pairs`: those of its live seats in
     /// the order (first, second), (first, third) ... (second, third) ...
-    pub(super) start: Vec<u32>,
-    pub(super) pairs: Vec<u32>,
+    start: Vec<u32>,
+    pairs: Vec<u32>,
     /// The pair whose chance of a split terminal t's folded seats ask for.
-    pub(super) tie: Vec<u32>,
+    tie: Vec<u32>,
     /// The reach block of each pair's second range, and the seat it is of.
-    pub(super) seconds: Vec<u32>,
+    seconds: Vec<u32>,
     second_seats: Vec<usize>,
     /// The first ranges: the key (its reach block * 2, + 1 for the chance of a
     /// split), the seat it is of and its pairs. Those for a split come last.
@@ -111,16 +131,9 @@ pub(super) struct PairPlan {
 }
 
 impl PairPlan {
-    fn new(s: &PreflopSolver, flat: &IcmFlat, sources: &[u32]) -> Self {
-        Self::new_range(s, flat, sources, 0..flat.nodes.len())
-    }
-
-    pub(super) fn new_range(
-        s: &PreflopSolver,
-        flat: &IcmFlat,
-        sources: &[u32],
-        range: Range<usize>,
-    ) -> Self {
+    /// The plan of the terminals `range`, whose places in `start` and `tie`
+    /// count from its first one.
+    fn new(s: &PreflopSolver, flat: &IcmFlat, sources: &[u32], range: Range<usize>) -> Self {
         // The question (split?, first range, second range), who holds the two
         // and where the number of the pair goes.
         let mut asked: Vec<(u64, [usize; 2], usize)> = Vec::new();
@@ -185,18 +198,18 @@ impl PairPlan {
     }
 }
 
-/// What `pf_icm_project` has to work out, one list after another: `spans[0]` has
-/// all the pairs, `spans[q + 1]` those that change with seat q's ranges.
+/// What `pf_icm_project` has to work out, one list after another. [`Lists::add`]
+/// gives the lists of a part: the first has all its pairs, list q + 1 those that
+/// change with seat q's ranges.
 ///
 /// Entry e is a first range `keys[e]` and the pairs `list[from[e]..from[e + 1]]`
 /// of it. `RANGES` entries in a row go to a block, which reads one table for all
 /// of them; `NONE` fills up.
 #[derive(Default)]
-pub(super) struct Lists {
-    spans: Vec<Range<usize>>,
-    pub(super) keys: Vec<u32>,
-    pub(super) from: Vec<u32>,
-    pub(super) list: Vec<u32>,
+struct Lists {
+    keys: Vec<u32>,
+    from: Vec<u32>,
+    list: Vec<u32>,
     /// Where the inner sums of the first range are kept. A pair whose second
     /// range alone has changed reads them (all of a block's entries, or none of
     /// them); the first entry of a range that has changed itself writes them.
@@ -207,10 +220,13 @@ impl Lists {
     const READ: u32 = 1 << 31;
     const WRITE: u32 = 1 << 30;
 
-    fn new(plan: &PairPlan, keep: bool) -> Self {
-        let mut lists = Self::default();
-        for moved in std::iter::once(None).chain((0..plan.seats).map(Some)) {
-            let begin = lists.keys.len();
+    /// The lists of `plan`. Without `by_seat` only the first, for a part whose
+    /// ranges are worked out anew each time.
+    fn add(&mut self, plan: &PairPlan, keep: bool, by_seat: bool) -> Vec<Range<usize>> {
+        let seats = if by_seat { plan.seats } else { 0 };
+        let mut spans = Vec::with_capacity(seats + 1);
+        for moved in std::iter::once(None).chain((0..seats).map(Some)) {
+            let begin = self.keys.len();
             let mut last = None;
             for read in [false, true] {
                 for (slot, (key, seat, its)) in plan.firsts.iter().enumerate() {
@@ -225,44 +241,23 @@ impl Lists {
                     // what the entries of a block have in common: the table, or none
                     let kind = Some((read, !read && key & 1 != 0));
                     if !mine.is_empty() && kind != last {
-                        lists.fill_up(begin);
+                        self.fill_up(begin);
                         last = kind;
                     }
                     for (i, some) in mine.chunks(PAIRS).enumerate() {
                         let first = if i == 0 { Self::WRITE } else { 0 };
                         let how = if read { Self::READ } else { first };
-                        lists.push(*key, slot as u32 | how, some);
+                        self.push(*key, slot as u32 | how, some);
                     }
                 }
             }
-            lists.spans.push(begin..lists.keys.len());
+            spans.push(begin..self.keys.len());
         }
-        lists.from.push(lists.list.len() as u32);
-        lists
+        spans
     }
 
-    /// Append one uncached work list covering every pair of `plan`.
-    pub(super) fn push_all(&mut self, plan: &PairPlan) -> Range<usize> {
-        let begin = self.keys.len();
-        let mut last = None;
-        for (key, _, its) in &plan.firsts {
-            if its.is_empty() {
-                continue;
-            }
-            let kind = Some(key & 1 != 0);
-            if kind != last {
-                self.fill_up(begin);
-                last = kind;
-            }
-            let mine: Vec<u32> = its.clone().map(|i| i as u32).collect();
-            for some in mine.chunks(PAIRS) {
-                self.push(*key, 0, some);
-            }
-        }
-        begin..self.keys.len()
-    }
-
-    pub(super) fn finish(&mut self) {
+    /// The end of the last entry, once all the parts are in.
+    fn finish(&mut self) {
         self.from.push(self.list.len() as u32);
     }
 
@@ -287,9 +282,9 @@ impl Lists {
 /// hand can end are gone through once here and not by every thread. The order
 /// of the additions and multiplications is that of `icm_v` in preflop/icm.rs.
 #[derive(Default)]
-pub(super) struct Steps {
-    pub(super) start: Vec<u32>,
-    pub(super) all: Vec<u32>,
+struct Steps {
+    start: Vec<u32>,
+    all: Vec<u32>,
 }
 
 /// Seats go by their place among the live ones. The pots by who is in them, and
@@ -453,23 +448,16 @@ fn places(live: u32, mask: u32) -> u32 {
 /// That hangs on who is in which pot and on the traverser's own place there. A
 /// warp's threads wait for each other wherever they take different steps, so
 /// the longest programs go first and equal ones together.
-pub(super) struct Work {
-    /// The terminals, all of them for each traverser, and the program of each.
-    pub(super) order: Vec<u32>,
-    pub(super) program: Vec<u32>,
-    pub(super) steps: Steps,
+struct Work {
+    /// The terminals of each range, all of them for each traverser, and the
+    /// program of each.
+    order: Vec<u32>,
+    program: Vec<u32>,
+    steps: Steps,
 }
 
 impl Work {
-    fn new(s: &PreflopSolver, flat: &IcmFlat) -> Result<Self, String> {
-        Self::for_ranges(s, flat, &[0..flat.nodes.len()])
-    }
-
-    pub(super) fn for_ranges(
-        s: &PreflopSolver,
-        flat: &IcmFlat,
-        ranges: &[Range<usize>],
-    ) -> Result<Self, String> {
+    fn new(s: &PreflopSolver, flat: &IcmFlat, ranges: &[Range<usize>]) -> Result<Self, String> {
         let mut steps = Steps::default();
         let mut shapes = HashMap::new();
         let mut programs = HashMap::new();
@@ -536,7 +524,7 @@ impl Work {
 }
 
 /// A 169 x 169 table in the kernels' rows: `at(row, column)`, summed over rows.
-pub(super) fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
     let mut table = vec![0f32; NUM_CLASSES * ROW];
     for (r, row) in table.as_chunks_mut::<ROW>().0.iter_mut().enumerate() {
         for (c, x) in row[..NUM_CLASSES].iter_mut().enumerate() {
@@ -547,7 +535,7 @@ pub(super) fn padded(at: impl Fn(usize, usize) -> f32) -> Vec<f32> {
 }
 
 /// Pack every terminal's main-pot and stack-off outcome prizes into one flat array.
-pub(super) fn pack_values(s: &PreflopSolver, flat: &IcmFlat) -> (Vec<u32>, Vec<f32>) {
+fn pack_values(s: &PreflopSolver, flat: &IcmFlat) -> (Vec<u32>, Vec<f32>) {
     let count = flat.nodes.len();
     let (mut way_start, mut values) = (Vec::with_capacity(count), Vec::new());
     for t in 0..count {
@@ -598,7 +586,7 @@ impl IcmGpu {
 
     /// What they take in fact.
     #[cfg(test)]
-    fn uploaded(&self) -> usize {
+    pub(super) fn uploaded(&self) -> usize {
         let whole = [
             &self.d_order,
             &self.d_program,
@@ -637,8 +625,7 @@ impl IcmGpu {
     }
 
     /// `sp` is the side-pot list as uploaded, so each side-pot terminal knows
-    /// where its amounts start; `sources` has every node's reach blocks. With
-    /// `spare` bytes to spare the inner sums of the odds are kept.
+    /// where its amounts start; `sources` has every node's reach blocks.
     pub(super) fn new(
         ctx: &Arc<CudaContext>,
         stream: &Arc<CudaStream>,
@@ -646,7 +633,7 @@ impl IcmGpu {
         arch: &'static str,
         sp: &SidePots,
         sources: &[u32],
-        spare: usize,
+        cut: Cut,
     ) -> Result<Option<Self>, String> {
         let Some(tables) = s.icm.as_ref() else {
             return Ok(None);
@@ -654,8 +641,7 @@ impl IcmGpu {
         let flat = tables
             .flat(s)
             .ok_or("an ICM terminal has more than eight pots")?;
-        let blocks = s.nodes.len() + s.n - 1;
-        if blocks > NONE as usize / 2 {
+        if sources.iter().any(|&block| block > NONE / 2) {
             return Err("too many ranges to number in 32 bits; solving on CPU".into());
         }
         let mut sp_pos = HashMap::new();
@@ -672,16 +658,76 @@ impl IcmGpu {
                 0
             });
         }
-        let plan = PairPlan::new(s, &flat, sources);
-        let work = Work::new(s, &flat)?;
+        let count = flat.nodes.len();
+        let (ranges, spare) = match cut {
+            Cut::Whole { spare } => (std::iter::once(0..count).collect(), Some(spare)),
+            Cut::Parts(ranges) => (ranges, None),
+        };
+        let next = |at: usize, r: &Range<usize>| (r.start == at).then_some(r.end);
+        if ranges.iter().try_fold(0, next) != Some(count) || !flat.nodes.is_sorted() {
+            return Err("ICM terminals are not in tree order".into());
+        }
+        let work = Work::new(s, &flat, &ranges)?;
         debug_assert!(
             (work.steps.all.len() + work.steps.start.len()) * 4 <= (4 << 20),
             "ICM steps table exceeded the 4 MB budget in IcmGpu::bytes"
         );
-        let count = flat.nodes.len();
         let (way_start, values) = pack_values(s, &flat);
-        let sums = Self::room(stream, &plan, spare);
-        let lists = Lists::new(&plan, sums.is_some());
+        // Tables of 169 x 169 that only a game with split terms reads.
+        let (mut ties, mut deals, mut tied) = (vec![0f32], vec![0f32], vec![0f32]);
+        if !flat.split_terms.is_empty() {
+            let (n, chance) = (NUM_CLASSES, &crate::preflop::equity::TieTable::standard().t);
+            let weights = s
+                .cfg
+                .card_removal
+                .then(crate::preflop::removal::weights_by_opponent);
+            let deal = |j: usize, h: usize| weights.map_or(1.0, |w| w[j * n + h]);
+            ties = padded(|h, j| chance[j * n + h]);
+            deals = padded(deal);
+            tied = padded(|j, h| chance[j * n + h] * deal(j, h));
+        }
+        let (mut sums, mut lists, mut split_terms) = (None, Lists::default(), Vec::new());
+        let (mut pair_start, mut pairs, mut tie) = (
+            Vec::with_capacity(count),
+            Vec::new(),
+            Vec::with_capacity(count),
+        );
+        let (mut seconds, mut most_pairs) = (Vec::new(), 0);
+        let mut parts = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let plan = PairPlan::new(s, &flat, sources, range.clone());
+            if let Some(spare) = spare {
+                sums = Self::room(stream, &plan, spare);
+            }
+            most_pairs = most_pairs.max(plan.seconds.len());
+            let splits = |p: usize| {
+                let start = split_terms.len();
+                let its = flat
+                    .split_terms
+                    .partition_point(|&t| (t as usize) < range.start)
+                    ..flat
+                        .split_terms
+                        .partition_point(|&t| (t as usize) < range.end);
+                split_terms.extend(flat.split_terms[its].iter().copied().filter(|&t| {
+                    let live = s.nodes[flat.nodes[t as usize] as usize].live;
+                    live & (1 << p) != 0 && flat.split[t as usize * s.n + p] != 0.
+                }));
+                start..split_terms.len()
+            };
+            parts.push(Part {
+                count: range.len() as u32,
+                order: range.start * s.n,
+                pairs: lists.add(&plan, sums.is_some(), spare.is_some()),
+                seconds: seconds.len()..seconds.len() + plan.seconds.len(),
+                splits: (0..s.n).map(splits).collect(),
+            });
+            let before = pairs.len() as u32;
+            pair_start.extend(plan.start.iter().map(|at| before + at));
+            pairs.extend(plan.pairs);
+            tie.extend(plan.tie);
+            seconds.extend(plan.seconds);
+        }
+        lists.finish();
         static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
             [const { std::sync::OnceLock::new() }; 2];
         let ptx = PTX[sums.is_some() as usize]
@@ -701,28 +747,6 @@ impl IcmGpu {
         let nonempty_f = |v: &[f32]| if v.is_empty() { vec![0f32] } else { v.to_vec() };
         let upload = |v: &[u32]| stream.clone_htod(&nonempty(v)).map_err(e);
         let upload_f = |v: &[f32]| stream.clone_htod(&nonempty_f(v)).map_err(e);
-        // Tables of 169 x 169 that only a game with split terms reads.
-        let (mut ties, mut deals, mut tied) = (vec![0f32], vec![0f32], vec![0f32]);
-        let (mut split_terms, mut split_spans) = (Vec::new(), vec![0..0; s.n]);
-        if !flat.split_terms.is_empty() {
-            let (n, chance) = (NUM_CLASSES, &crate::preflop::equity::TieTable::standard().t);
-            let weights = s
-                .cfg
-                .card_removal
-                .then(crate::preflop::removal::weights_by_opponent);
-            let deal = |j: usize, h: usize| weights.map_or(1.0, |w| w[j * n + h]);
-            ties = padded(|h, j| chance[j * n + h]);
-            deals = padded(deal);
-            tied = padded(|j, h| chance[j * n + h] * deal(j, h));
-            for (p, span) in split_spans.iter_mut().enumerate() {
-                span.start = split_terms.len();
-                split_terms.extend(flat.split_terms.iter().copied().filter(|&t| {
-                    let live = s.nodes[flat.nodes[t as usize] as usize].live;
-                    live & (1 << p) != 0 && flat.split[t as usize * s.n + p] != 0.
-                }));
-                span.end = split_terms.len();
-            }
-        }
         let kept = match sums {
             Some(sums) => Some((upload(&lists.slots)?, sums)),
             None => None,
@@ -730,28 +754,26 @@ impl IcmGpu {
         Ok(Some(Self {
             f_project: module.load_function("pf_icm_project").map_err(e)?,
             #[cfg(test)]
-            pair_count: plan.seconds.len(),
-            d_pair_start: upload(&plan.start)?,
-            d_pairs: upload(&plan.pairs)?,
-            d_tie: upload(&plan.tie)?,
-            d_seconds: upload(&plan.seconds)?,
-            d_odds: stream.alloc_zeros(plan.seconds.len().max(1)).map_err(e)?,
+            pair_count: seconds.len(),
+            d_pair_start: upload(&pair_start)?,
+            d_pairs: upload(&pairs)?,
+            d_tie: upload(&tie)?,
+            d_seconds: upload(&seconds)?,
+            d_odds: stream.alloc_zeros(most_pairs.max(1)).map_err(e)?,
             d_keys: upload(&lists.keys)?,
             d_from: upload(&lists.from)?,
             d_list: upload(&lists.list)?,
-            spans: lists.spans,
             kept,
             f_split: module.load_function("pf_icm_split").map_err(e)?,
             split_count: flat.split_terms.len() as u32,
             d_split_terms: upload(&split_terms)?,
-            split_spans,
             d_split: upload_f(&flat.split)?,
             d_bal: upload_f(&padded(|h, j| flat.bal[j * NUM_CLASSES + h]))?,
             d_ties: upload_f(&ties)?,
             d_deals: upload_f(&deals)?,
             d_tied: upload_f(&tied)?,
             f_prepare: module.load_function("pf_icm_prepare").map_err(e)?,
-            count: count as u32,
+            parts,
             d_order: upload(&work.order)?,
             d_program: upload(&work.program)?,
             d_step_start: upload(&work.steps.start)?,
@@ -802,8 +824,8 @@ impl PreflopGpu {
         }
         let mut place = HashMap::new();
         // what each list works out: first range, pair
-        let work: Vec<std::collections::HashSet<(u32, u32)>> = icm
-            .spans
+        let work: Vec<std::collections::HashSet<(u32, u32)>> = icm.parts[0]
+            .pairs
             .iter()
             .enumerate()
             .map(|(l, span)| {
@@ -904,10 +926,14 @@ impl PreflopGpu {
             .map_or(0, |(_, sums)| sums.len() / NUM_CLASSES)
     }
 
-    /// Work out the odds of the ranges against each other. Checks and the first
-    /// update of a round need every pair. Each later update only needs those
-    /// with a range of the seat that learned before it.
-    pub(super) fn icm_project(&mut self, changed: Option<usize>) -> Result<(), String> {
+    /// Work out the odds of a part's ranges against each other. Checks and the
+    /// first update of a round need every pair. Each later update only needs
+    /// those with a range of the seat that learned before it.
+    pub(super) fn icm_project(
+        &mut self,
+        part: usize,
+        changed: Option<usize>,
+    ) -> Result<(), String> {
         #[cfg(test)]
         if self.icm.is_some() {
             let kept = self.icm_rows() != 0;
@@ -916,13 +942,15 @@ impl PreflopGpu {
         let Some(icm) = &mut self.icm else {
             return Ok(());
         };
-        let span = icm.spans[changed.map_or(0, |q| q + 1)].clone();
+        let part = &icm.parts[part];
+        let span = part.pairs[changed.map_or(0, |q| q + 1)].clone();
         if span.is_empty() {
             return Ok(());
         }
         let count = span.len() as i32;
         let keys = icm.d_keys.slice(span.clone());
         let from = icm.d_from.slice(span.start..span.end + 1);
+        let seconds = icm.d_seconds.slice(part.seconds.clone());
         let mut kept = (icm.kept.as_mut()).map(|(slots, sums)| (slots.slice(span.clone()), sums));
         unsafe {
             let mut project = self.stream.launch_builder(&icm.f_project);
@@ -931,7 +959,7 @@ impl PreflopGpu {
                 .arg(&keys)
                 .arg(&from)
                 .arg(&icm.d_list)
-                .arg(&icm.d_seconds)
+                .arg(&seconds)
                 .arg(&icm.d_bal)
                 .arg(&icm.d_ties);
             if let Some((slots, sums)) = &mut kept {
@@ -951,16 +979,17 @@ impl PreflopGpu {
         Ok(())
     }
 
-    /// Point traverser p's terminal money at its ICM coefficients.
-    pub(super) fn icm_prepare(&mut self, p: i32) -> Result<(), String> {
+    /// Point traverser p's money at a part's terminals at its ICM coefficients.
+    pub(super) fn icm_prepare(&mut self, p: i32, part: usize) -> Result<(), String> {
         let Some(icm) = &self.icm else { return Ok(()) };
-        if icm.count == 0 {
+        let part = &icm.parts[part];
+        if part.count == 0 {
             return Ok(());
         }
-        let count = icm.count as i32;
-        let first = p as usize * icm.count as usize;
-        let order = icm.d_order.slice(first..first + icm.count as usize);
-        let program = icm.d_program.slice(first..first + icm.count as usize);
+        let count = part.count as i32;
+        let first = part.order + p as usize * part.count as usize;
+        let order = icm.d_order.slice(first..first + part.count as usize);
+        let program = icm.d_program.slice(first..first + part.count as usize);
         let has_split = (icm.split_count > 0) as i32;
         unsafe {
             self.stream
@@ -996,7 +1025,7 @@ impl PreflopGpu {
                 .arg(&mut self.d_inv)
                 .arg(&mut self.d_sp_amount)
                 .launch(LaunchConfig {
-                    grid_dim: (icm.count.div_ceil(128), 1, 1),
+                    grid_dim: (part.count.div_ceil(128), 1, 1),
                     block_dim: (128, 1, 1),
                     shared_mem_bytes: 0,
                 })
@@ -1005,12 +1034,12 @@ impl PreflopGpu {
         Ok(())
     }
 
-    /// Add what split all-ins are worth to traverser p, when split-pot
+    /// Add what a part's split all-ins are worth to traverser p, when split-pot
     /// corrections are active. Runs after the showdown kernels, before
     /// blockers rescale.
-    pub(super) fn icm_split(&mut self, p: i32) -> Result<(), String> {
+    pub(super) fn icm_split(&mut self, p: i32, part: usize) -> Result<(), String> {
         let Some(icm) = &self.icm else { return Ok(()) };
-        let span = icm.split_spans[p as usize].clone();
+        let span = icm.parts[part].splits[p as usize].clone();
         if span.is_empty() {
             return Ok(());
         }
@@ -1346,7 +1375,7 @@ mod same_bits {
         ] {
             stream.memcpy_htod(from, to).unwrap();
         }
-        g.icm_prepare(p as i32).unwrap();
+        g.icm_prepare(p as i32, 0).unwrap();
         plain.prepared(&sides.collect(), p, &mut want);
         agree("pot", p, get(&g.d_pots), &want[0]);
         agree("pot before rake", p, get(&g.d_potg), &want[1]);
@@ -1357,7 +1386,7 @@ mod same_bits {
         let before = get(&g.d_val);
         let mut after = before.clone();
         plain.split(&stream.clone_dtoh(&g.d_val_slot).unwrap(), p, &mut after);
-        g.icm_split(p as i32).unwrap();
+        g.icm_split(p as i32, 0).unwrap();
         agree("value", p, get(&g.d_val), &after);
         written + before.iter().zip(&after).filter(|(a, b)| a != b).count()
     }
@@ -1474,13 +1503,13 @@ mod same_bits {
                 let mut compared = 0;
                 for p in 0..s.n {
                     g.down(0, p as i32).unwrap();
-                    g.icm_project(p.checked_sub(1)).unwrap();
+                    g.icm_project(0, p.checked_sub(1)).unwrap();
                     compared += compare(&mut g, &s, p);
                     g.terminals_prepared(p as i32, 1).unwrap();
                     g.up(p as i32, 0).unwrap();
                 }
                 g.down(1, -1).unwrap();
-                g.icm_project(None).unwrap();
+                g.icm_project(0, None).unwrap();
                 for p in 0..s.n {
                     compared += compare(&mut g, &s, p);
                 }
@@ -1495,7 +1524,7 @@ mod same_bits {
                 for _ in 0..s.n {
                     let [q, p] = [(); 2].map(|_| (dice() * s.n as f32) as usize);
                     deal_anew(&mut g, &s, q, &mut dice);
-                    g.icm_project(Some(q)).unwrap();
+                    g.icm_project(0, Some(q)).unwrap();
                     compared += compare(&mut g, &s, p);
                 }
                 eprintln!("game {i}, rows kept {}: {compared} numbers", g.icm_rows());

@@ -1554,7 +1554,8 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
 /// memory has cut to smaller batches, or that has no room for the heads-up
 /// cache, loses more the bigger the game. From timings on an RTX 5090 of ten
 /// games of 205,000 to 5.8M nodes, with the whole card and with limits of
-/// 1,500 to 8,200 MB (examples/preflop_layouts.rs).
+/// 1,500 to 8,200 MB (examples/preflop_layouts.rs). Games with prizes or
+/// different stacks gain as much (six of 217,000 to 944,000 nodes on a T4).
 fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
     let parts_from = match mw_batch {
         32.. if !hu_cache_left_out => 2_000_000,
@@ -1568,11 +1569,13 @@ fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> 
     })
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum WholeTree {
-    Plain,
-    Pack,
-    OrParts,
+/// How to build a plan for the tree in one piece.
+#[derive(Clone, Copy, Default)]
+struct WholeTree {
+    /// Leave the side pots' tables to the packing that follows.
+    pack: bool,
+    /// Decline where the parts are faster (`slower_than_parts`).
+    or_parts: bool,
 }
 
 impl PreflopGpu {
@@ -1678,29 +1681,15 @@ impl PreflopGpu {
             unrolled,
             _cohort_limit_mb,
             _narrow,
-            WholeTree::Plain,
+            WholeTree::default(),
             None,
         )
     }
 
-    /// The ordinary plan before packing. Only games supported in parts
-    /// round the batch down and decline a slow plan in one piece.
-    fn before_packing(s: &PreflopSolver, budget_mb: u64, or_parts: bool) -> Result<Self, String> {
+    /// The ordinary plan before packing, or without it.
+    fn before_packing(s: &PreflopSolver, budget_mb: u64, whole: WholeTree) -> Result<Self, String> {
         Self::construct(
-            s,
-            budget_mb,
-            true,
-            false,
-            false,
-            false,
-            None,
-            false,
-            if or_parts {
-                WholeTree::OrParts
-            } else {
-                WholeTree::Pack
-            },
-            None,
+            s, budget_mb, true, false, false, false, None, false, whole, None,
         )
     }
 
@@ -1719,7 +1708,7 @@ impl PreflopGpu {
         whole: WholeTree,
         mut large: Option<large_game::Selected>,
     ) -> Result<Self, String> {
-        let or_parts = whole == WholeTree::OrParts;
+        let or_parts = whole.or_parts;
         if large.is_some() && (cohorts || unrolled || _narrow) {
             return Err("large-game mode uses the normal plan's kernels".into());
         }
@@ -2010,16 +1999,18 @@ impl PreflopGpu {
             .filter(|_| !tw_terms.is_empty() || sp.count > 0);
         // Preserve the module and allocation order of the normal engine.
         // Only a side-pot candidate needs to wait for the batch and net fit.
-        let load_icm = |spare| icm::IcmGpu::new(&ctx, &stream, s, arch, &sp, &reach_src, spare);
+        let parts = large.as_ref().map(|l| l.plan.term_ranges());
+        let load_icm = |spare| {
+            let cut = parts
+                .clone()
+                .map_or(icm::Cut::Whole { spare }, icm::Cut::Parts);
+            icm::IcmGpu::new(&ctx, &stream, s, arch, &sp, &reach_src, cut)
+        };
         let large_sides = large.is_some() && sp.coupled != 0;
-        let ordinary = if large.is_some() {
-            // The whole-tree ICM engine would read the reused blocks of
-            // other parts. Only the current part's tables are launched below.
-            Some((load_module(large_sides)?, None))
-        } else if whole == WholeTree::Pack && sp.count != 0 {
+        let ordinary = if large.is_none() && whole.pack && sp.count != 0 {
             None
         } else {
-            Some((load_module(false)?, load_icm(0)?))
+            Some((load_module(large_sides)?, load_icm(0)?))
         };
         if let Some(t) = tw_table {
             need += (2 * t.arrays().0.len() * 4 + tw_terms.len() * 4) as f64 / 1e6;
@@ -2234,11 +2225,7 @@ impl PreflopGpu {
         };
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
         let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
-        let seven_deuce_gpu = if large.is_none() {
-            seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?
-        } else {
-            None
-        };
+        let seven_deuce_gpu = seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?;
         let cprob: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
 
         let arena_len = s.arena_len;
@@ -2720,9 +2707,7 @@ impl PreflopGpu {
         let gpu = match large {
             Some(selected) => {
                 let mut gpu = gpu;
-                gpu.large = Some(Box::new(large_game::Device::new(
-                    &gpu, selected, s, arch, &sp, &reach_src,
-                )?));
+                gpu.large = Some(Box::new(large_game::Device::new(&gpu, selected)?));
                 gpu.pack_large(s)?;
                 gpu
             }
@@ -2852,7 +2837,7 @@ impl PreflopGpu {
             return self.large_sweep(p, mode);
         }
         self.down(mode, p)?;
-        self.icm_project(previous)?;
+        self.icm_project(0, previous)?;
         self.terminals_prepared(p, 1)?;
         self.up(p, mode)?;
         #[cfg(feature = "preflop-research")]
@@ -3082,7 +3067,7 @@ impl PreflopGpu {
             debug_assert_eq!(gate, 0);
             return self.large_role_terminals(p as usize);
         }
-        self.icm_project(None)?;
+        self.icm_project(0, None)?;
         self.terminals_prepared(p, gate)
     }
 
@@ -3091,9 +3076,9 @@ impl PreflopGpu {
         if self.icm.is_some() {
             self.phase_mark("icm_prepare", p)?;
         }
-        self.icm_prepare(p)?;
+        self.icm_prepare(p, 0)?;
         self.ordinary_terminals(p)?;
-        self.icm_split(p)?;
+        self.icm_split(p, 0)?;
         #[cfg(feature = "preflop-research")]
         self.learned_terminals(p)?;
         #[cfg(feature = "preflop-research")]
@@ -3797,7 +3782,7 @@ impl PreflopGpu {
             return self.queue_cohort_evaluation();
         }
         // All seats in this check read the same average-strategy reaches.
-        self.icm_project(None)?;
+        self.icm_project(0, None)?;
         for p in 0..self.np {
             // Average reaches are typically dense: avoid mask atomics here.
             self.terminals_prepared(p, 0)?;

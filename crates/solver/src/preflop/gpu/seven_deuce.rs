@@ -118,9 +118,21 @@ impl PreflopGpu {
     /// Add what the prize is worth to traverser p at every terminal. Runs
     /// after the kernels that price chips, before blockers rescale.
     pub(super) fn seven_deuce_terminals(&mut self, p: i32) -> Result<(), String> {
-        let Some(g) = &self.seven_deuce else {
+        let count = self.seven_deuce.as_ref().map_or(0, |g| g.count);
+        self.seven_deuce_terminals_in(p, 0, count)
+    }
+
+    /// The same for `count` terminals of the prize's list from `first` on.
+    pub(super) fn seven_deuce_terminals_in(
+        &mut self,
+        p: i32,
+        first: u32,
+        count: u32,
+    ) -> Result<(), String> {
+        let Some(g) = self.seven_deuce.as_ref().filter(|_| count != 0) else {
             return Ok(());
         };
+        let (np, some) = (self.np as usize, first as usize..(first + count) as usize);
         let blockers = self.removal.is_some() as i32;
         // without blockers nothing reads the masses per rank: any buffer will do
         let rank_mass = match &self.removal {
@@ -135,7 +147,7 @@ impl PreflopGpu {
         unsafe {
             self.stream
                 .launch_builder(&g.f_prize)
-                .arg(&g.count)
+                .arg(&count)
                 .arg(&p)
                 .arg(&self.np)
                 .arg(&g.amount)
@@ -144,16 +156,16 @@ impl PreflopGpu {
                 .arg(&g.d_classes)
                 .arg(&g.d_beats)
                 .arg(&g.d_weight)
-                .arg(&g.d_nodes)
-                .arg(&g.d_decided)
-                .arg(&g.d_live)
-                .arg(&g.d_payers)
-                .arg(&g.d_corr_at)
+                .arg(&g.d_nodes.slice(some.clone()))
+                .arg(&g.d_decided.slice(some.clone()))
+                .arg(&g.d_live.slice(some.clone()))
+                .arg(&g.d_payers.slice(some.clone()))
+                .arg(&g.d_corr_at.slice(some.start * np..some.end * np))
                 .arg(&self.d_leaf_corr)
                 .arg(corr3)
-                .arg(&g.d_gain)
-                .arg(&g.d_pot)
-                .arg(&g.d_play)
+                .arg(&g.d_gain.slice(some.clone()))
+                .arg(&g.d_pot.slice(some.clone()))
+                .arg(&g.d_play.slice(4 * some.start..4 * some.end))
                 .arg(&self.d_inv)
                 .arg(&self.d_reach_src)
                 .arg(&self.d_reach)
@@ -162,7 +174,7 @@ impl PreflopGpu {
                 .arg(&self.d_val_slot)
                 .arg(&mut self.d_val)
                 .launch(LaunchConfig {
-                    grid_dim: (g.count, 1, 1),
+                    grid_dim: (count, 1, 1),
                     block_dim: (192, 1, 1),
                     shared_mem_bytes: 0,
                 })

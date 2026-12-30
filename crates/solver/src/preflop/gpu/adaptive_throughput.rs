@@ -87,50 +87,6 @@ impl PreflopGpu {
         s: &PreflopSolver,
         budget_mb: u64,
     ) -> Result<(Self, ThroughputSelection), String> {
-        // The shared-evaluation plan cannot vary the payoffs or the seat
-        // roles per pass. Keep the existing whole-tree choices when they
-        // fit, and fall back to the same arithmetic in parts.
-        let normal = if s.pays_beyond_chips() {
-            Some("ICM games and side games use the normal GPU plan")
-        } else if s.rnr_active().is_some() {
-            Some("the trust dial uses the normal GPU plan")
-        } else {
-            None
-        };
-        if let Some(reason) = normal {
-            // The packed sample tables read the same money as the plain ones,
-            // so a game with payouts or a side game takes them too.
-            let whole = if s.rnr_active().is_none() {
-                Self::packed(s, budget_mb, false)
-            } else {
-                Self::new(s, budget_mb).map(|g| (g, None))
-            };
-            let (g, static_error) = match whole {
-                Ok(pair) => pair,
-                Err(why) => {
-                    #[cfg(feature = "rocm")]
-                    if crate::hip::lost() {
-                        return Err(why);
-                    }
-                    // Keep the primary context alive while `in_parts` acquires it.
-                    let _probe = match CudaContext::new(0) {
-                        Ok(ctx) => ctx,
-                        Err(_) => return Err(why),
-                    };
-                    return Self::in_parts(s, budget_mb, why);
-                }
-            };
-            let selection = ThroughputSelection {
-                mode: "normal_gpu",
-                configured_budget_mb: budget_mb,
-                cohort_limit_mb: None,
-                fallback_reason: Some(reason.into()),
-                narrow_offsets: false,
-                static_cdf: g.static_cdf.is_some(),
-                static_cdf_fallback_reason: static_error,
-            };
-            return Ok((g, selection));
-        }
         // Keep the primary context alive while the selected constructor acquires it.
         // Dropping the probe first tears it down and repeats CUDA initialization.
         let probe = CudaContext::new(0);
@@ -170,11 +126,8 @@ impl PreflopGpu {
         free: Result<usize, String>,
         card: bool,
     ) -> Result<(Self, ThroughputSelection), String> {
-        // Only the original chip-EV trees were timed for slower_than_parts.
-        // Unequal stacks keep the packed side-pot plan while it fits.
-        let parts = card
-            && large_game::supported(s).is_ok()
-            && !s.nodes.iter().any(|nd| !nd.side_pots.is_empty());
+        // The trust dial was not timed in parts: it goes there only for room.
+        let parts = card && large_game::supported(s).is_ok() && s.rnr_active().is_none();
         let whole = match Self::adaptive_with_offsets(s, budget_mb, free.clone(), true, parts) {
             Err(whole) if card => whole,
             other => return other,
@@ -228,18 +181,13 @@ impl PreflopGpu {
         budget_mb: u64,
         or_parts: bool,
     ) -> Result<(Self, Option<String>), String> {
-        let again = || {
-            if or_parts {
-                Self::before_packing(s, budget_mb, true)
-            } else {
-                Self::new(s, budget_mb)
-            }
-        };
+        let build = |pack| Self::before_packing(s, budget_mb, WholeTree { pack, or_parts });
+        let again = || build(false);
         // A side-pot plan can fail while allocating shared ICM rows or
         // loading its specialized program, before promote() even runs.
-        let g = match Self::before_packing(s, budget_mb, or_parts) {
+        let g = match build(true) {
             Ok(g) => g,
-            Err(error) if !or_parts && s.nodes.iter().any(|nd| !nd.side_pots.is_empty()) => {
+            Err(error) if s.nodes.iter().any(|nd| !nd.side_pots.is_empty()) => {
                 return Ok((again()?, Some(error)));
             }
             Err(error) => return Err(error),
@@ -293,7 +241,9 @@ impl PreflopGpu {
     }
 
     /// The whole tree at once: shared evaluation, else the normal plan (with
-    /// `or_parts`, declining the whole tree when the parts are faster).
+    /// `or_parts`, declining the whole tree when the parts are faster). Shared
+    /// evaluation cannot vary the payoffs or the seat roles per pass, so games
+    /// with prizes or the trust dial start with the normal plan.
     fn adaptive_with_offsets(
         s: &PreflopSolver,
         budget_mb: u64,
@@ -308,6 +258,32 @@ impl PreflopGpu {
                 Ok((Self::new(s, budget_mb)?, None))
             }
         };
+        let reason = if s.pays_beyond_chips() {
+            Some("ICM games and side games use the normal GPU plan")
+        } else if s.rnr_active().is_some() {
+            Some("the trust dial uses the normal GPU plan")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            // The packed sample tables read the same money as the plain ones,
+            // so a game with payouts or a side game takes them too.
+            let (g, static_error) = if s.rnr_active().is_none() {
+                normal()?
+            } else {
+                (Self::new(s, budget_mb)?, None)
+            };
+            let selection = ThroughputSelection {
+                mode: "normal_gpu",
+                configured_budget_mb: budget_mb,
+                cohort_limit_mb: None,
+                fallback_reason: Some(reason.into()),
+                narrow_offsets: false,
+                static_cdf: g.static_cdf.is_some(),
+                static_cdf_fallback_reason: static_error,
+            };
+            return Ok((g, selection));
+        }
         let mut static_error = None;
         let ((g, error), mut report) = choose(
             budget_mb,
