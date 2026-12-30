@@ -60,10 +60,14 @@ const HEADROOM: u64 = 512 << 20;
 /// Most actions a node may have on compressed arenas (kernel register array).
 const MAX_ACTIONS_Q: usize = 16;
 
-pub(crate) const KERNELS: &str = include_str!("kernels.cu");
+pub(crate) const KERNELS: &str = concat!(include_str!("kernels.cu"), "\n", include_str!("ends.cu"));
 /// The same for solves in small numbers.
-pub(crate) const SMALL_KERNELS: &str =
-    concat!("#define SMALL_NUMBERS 1\n", include_str!("kernels.cu"));
+pub(crate) const SMALL_KERNELS: &str = concat!(
+    "#define SMALL_NUMBERS 1\n",
+    include_str!("kernels.cu"),
+    "\n",
+    include_str!("ends.cu")
+);
 
 /// Pushes every argument (bound to a local so it outlives the launch) and
 /// launches `$f` on `$stream`.
@@ -1089,6 +1093,9 @@ impl Plan {
                 levels: Vec::new(),
             };
             for l in 0..num_levels[s] {
+                by[s][l][3].sort_unstable_by_key(|&du| {
+                    term.node_river[layout.nodes[du as usize] as usize]
+                });
                 let mut spans = [Span::default(); 4];
                 for (k, out) in lists.iter_mut().enumerate() {
                     spans[k] = Span {
@@ -1155,20 +1162,17 @@ impl Plan {
             let ev = spot.river.entries[key]
                 .as_deref()
                 .ok_or("river eval missing")?;
-            // The showdowns only compare strengths. An AMD card's kernel holds
-            // them in 16 bits (hip/three.cu), so it gets their classes.
-            let classes = crate::device::is_amd().then(|| ev.class_pair());
-            rank_pair.extend_from_slice(classes.as_deref().unwrap_or(&ev.rank_pair));
+            // The showdowns only compare strengths. `ShowLayout::Table` holds
+            // them in 16 bits (ends.cu), so give it their classes.
+            let classes = ev.class_pair();
+            rank_pair.extend_from_slice(&classes);
             for k in 0..NP {
                 srt_off[k].push(srt_str[k].len() as u32);
                 let list = &ev.sorted[k];
                 max_sorted[k] = max_sorted[k].max(list.len());
                 let mut by_card: Vec<Vec<u32>> = vec![Vec::new(); 52];
-                for (pos, &(s, i)) in list.iter().enumerate() {
-                    srt_str[k].push(match &classes {
-                        Some(_) => ev.places[k][pos].class.into(),
-                        None => s,
-                    });
+                for (pos, &(_, i)) in list.iter().enumerate() {
+                    srt_str[k].push(ev.places[k][pos].class.into());
                     srt_idx[k].push(i as u32);
                     let h = &spot.hands[k][i as usize];
                     by_card[h.c1 as usize].push(pos as u32);
@@ -1552,37 +1556,25 @@ impl<'a> Start<'a> {
 /// How the showdowns use the shared memory of a block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ShowLayout {
-    /// `mw_up_show` with copies of the rank table and the card lists.
-    Fast,
-    /// `mw_up_show` reads those where they lie. Same numbers, slower reads: for
-    /// cards that give a block less than `Fast` asks for on wide ranges (64 KB on
-    /// NVIDIA's 20-series, where up to 80 KB is asked).
-    Lean,
-    /// `amd_up_show` (hip/three.cu), which only AMD cards have. Same numbers: a
-    /// round of a turn took the RX 9070 XT 13 ms with it, 29 with `Lean` and 42
-    /// with `Fast`. `Lean` is for ranges it has no room for.
+    /// `mw_quick_show` (ends.cu): its look-up tables lie in the block's shared
+    /// memory, up to 84 KB of it on the widest ranges.
     Table,
+    /// `mw_up_show`, which reads what it can from the card's memory. Same
+    /// numbers, slower, at most 54 KB: for ranges the card has no room for in
+    /// `Table` (AMD's cards and NVIDIA's 20-series give a block 64 KB).
+    Lean,
 }
 
 impl ShowLayout {
-    /// What this make of card is fastest with.
-    fn best() -> ShowLayout {
-        match crate::device::is_amd() {
-            true => ShowLayout::Table,
-            false => ShowLayout::Fast,
-        }
-    }
-
     /// The kernel for this card and these ranges, ready to be launched.
     fn load(
         module: &Arc<CudaModule>,
         max_sorted: &[usize; NP],
         lean: bool,
     ) -> Result<(CudaFunction, ShowLayout), String> {
-        let best = ShowLayout::best();
         if !lean {
-            if let Ok(f) = best.kernel(module, max_sorted) {
-                return Ok((f, best));
+            if let Ok(f) = ShowLayout::Table.kernel(module, max_sorted) {
+                return Ok((f, ShowLayout::Table));
             }
         }
         let f = ShowLayout::Lean.kernel(module, max_sorted)?;
@@ -1597,8 +1589,8 @@ impl ShowLayout {
     ) -> Result<CudaFunction, String> {
         let f = module
             .load_function(match self {
-                ShowLayout::Fast | ShowLayout::Lean => "mw_up_show",
-                ShowLayout::Table => "amd_up_show",
+                ShowLayout::Lean => "mw_up_show",
+                ShowLayout::Table => "mw_quick_show",
             })
             .map_err(e)?;
         // Always opt in: the kernel's static shared memory counts toward the
@@ -1618,7 +1610,6 @@ impl ShowLayout {
         let (q, r) = others(p);
         let (mq, mr) = (max_sorted[q], max_sorted[r]);
         match self {
-            ShowLayout::Fast => (3 * 2704 + 6 * mq + 5 * mr) * 4,
             ShowLayout::Lean => (2 * 2704 + 4 * mq + 3 * mr) * 4,
             ShowLayout::Table => {
                 let words = (mq / 32 + 1) + (mr / 32 + 1);
@@ -1630,11 +1621,10 @@ impl ShowLayout {
 }
 
 /// The kernel for pots that a fold decided, and the bytes of shared memory a
-/// block needs. AMD's cards have one of their own (hip/three.cu): the same
-/// numbers in about three quarters of the time.
-fn fold_kernel(module: &Arc<CudaModule>, amd: bool) -> Result<(CudaFunction, usize), String> {
-    let (name, shared) = match amd {
-        true => ("amd_up_fold", ((1378 + 52) * 2 + 3 * BLOCK as usize) * 4),
+/// block needs: the quick one of ends.cu, or the one it is checked against.
+fn fold_kernel(module: &Arc<CudaModule>, quick: bool) -> Result<(CudaFunction, usize), String> {
+    let (name, shared) = match quick {
+        true => ("mw_quick_fold", ((1378 + 52) * 2 + 3 * BLOCK as usize) * 4),
         false => ("mw_up_fold", 2 * 2704 * 4),
     };
     Ok((module.load_function(name).map_err(e)?, shared))
@@ -1906,7 +1896,7 @@ impl MwGpuSolver {
         let func = |name: &str| module.load_function(name).map_err(e);
         let lean = std::env::var("SOLVER_SHOW_LEAN").is_ok_and(|v| v == "1");
         let (f_up_show, show_layout) = ShowLayout::load(&module, &plan.max_sorted, lean)?;
-        let (f_up_fold, fold_shared) = fold_kernel(&module, crate::device::is_amd())?;
+        let (f_up_fold, fold_shared) = fold_kernel(&module, true)?;
         let f_icm_order = match spot.icm {
             Some(_) => {
                 let f = func("mw_icm_order")?;
@@ -2103,8 +2093,8 @@ impl MwGpuSolver {
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
                 .map(|t| (t + 31) / 32 * 32)
-                // (`amd_up_show` adds up wrong in a block of 32)
-                .filter(|&t| (if crate::device::is_amd() { 64 } else { 32 }..=256).contains(&t)),
+                // (`mw_quick_show` adds up wrong in a block of 32)
+                .filter(|&t| (64..=256).contains(&t)),
             bufs,
             locks,
             lock_labels,
@@ -2509,7 +2499,6 @@ impl MwGpuSolver {
                             nh_q,
                             nh_r,
                             nh_max,
-                            (self.show_layout == ShowLayout::Lean) as i32,
                         ]
                     )
                 })?;
@@ -3537,7 +3526,7 @@ mod tests {
     #[cfg(feature = "gpu")]
     #[test]
     fn kernels_compile() {
-        for source in [include_str!("kernels.cu"), SMALL_KERNELS] {
+        for source in [KERNELS, SMALL_KERNELS] {
             cudarc::nvrtc::compile_ptx_with_opts(
                 source,
                 cudarc::nvrtc::CompileOptions {
@@ -3902,8 +3891,8 @@ mod tests {
         far
     }
 
-    /// AMD's own kernels give the same values as those they stand in for, and
-    /// the showdowns the same in every layout: on narrow ranges and on wide ones,
+    /// The quick kernels of ends.cu give the same values as those they stand in
+    /// for: on narrow ranges and on wide ones,
     /// with full reaches and with thinned ones. Compared is what each player
     /// learns alone from the same start: after more than that two solves are
     /// apart anyway, because sums that come in another order decide which regrets
@@ -3919,7 +3908,6 @@ mod tests {
         let many = "22+,A2s+,A2o+,K2s+,K6o+,Q2s+,Q8o+,J6s+,T6s+,96s+";
         wide.ranges = [many, most, R1].map(String::from);
         cases.push(Arc::new(MwSpot::new(wide).unwrap()));
-        let amd = crate::device::is_amd();
         for (ci, sp) in cases.into_iter().enumerate() {
             let full = random_strategies(&sp, 100 + ci as u64);
             let options = opts(Storage::F32, None);
@@ -3929,7 +3917,7 @@ mod tests {
             drop(g);
             let starts = [(&full, "full"), (&thinned, "thinned")];
             for (start, reaches, p) in (0..NP).flat_map(|p| starts.map(|(s, r)| (s, r, p))) {
-                let ways = [(false, ShowLayout::Lean), (amd, ShowLayout::best())];
+                let ways = [(false, ShowLayout::Lean), (true, ShowLayout::Table)];
                 let [(usual, x), (other, y)] = ways.map(|(own, layout)| {
                     let mut g = MwGpuSolver::from_solver_with(start, &options).unwrap();
                     (g.f_up_fold, g.fold_shared) = fold_kernel(&g._module, own).unwrap();
@@ -4569,7 +4557,10 @@ mod tests {
         let algo = Algorithm::Dcfr;
         let layout = Layout::build(&sp, true, None).unwrap();
         let rivers = terminals(&sp, &layout).river_keys.len();
-        let never = MwGpuOptions::default();
+        let never = MwGpuOptions {
+            small: SmallNumbers::Never,
+            ..Default::default()
+        };
         let to_fit = MwGpuOptions {
             small: SmallNumbers::ToFit,
             ..Default::default()
