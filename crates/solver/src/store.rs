@@ -345,6 +345,21 @@ fn round_unbiased(value: f32, uniform: f32) -> f32 {
     floor + f32::from(uniform < value - floor)
 }
 
+/// 1.5 x 2^23: has no fractional bits left, so adding it rounds ties to
+/// even and puts the signed integer directly in the low bits.
+const WHOLE: f32 = 12_582_912.0;
+
+/// The stochastic round has already selected an integer. Saturate as
+/// Rust's casts do, including NaN -> 0 (e.g. zero times an overflowing
+/// scale). Throughout this interval WHOLE + q is exact, with q in its
+/// low 16 bits. This also vectorizes for short unsigned strategy rows.
+#[inline]
+fn rounded_code(value: f32, uniform: f32, min: f32, max: f32) -> u32 {
+    let q = round_unbiased(value, uniform);
+    let q = if q.is_nan() { 0.0 } else { q.clamp(min, max) };
+    (WHOLE + q).to_bits()
+}
+
 /// Unbiased traversal-time quantization retains updates smaller than half a
 /// quantization step in expectation, instead of dropping them every iteration.
 /// Save/load and GPU transfers retain the deterministic roundtrip encoders.
@@ -359,11 +374,9 @@ pub fn quantize_i16_unbiased(src: &[f32], max: f32, dst: &mut [i16], seed: u64) 
     // permutations and preserves the suit symmetry used by the traversal.
     let uniform = rounding_uniform(seed);
     for (d, &v) in dst.iter_mut().zip(src.iter()) {
-        // By way of i32 and without branches, so that it compiles to vector
-        // code; the clamp is what `as i16` does.
-        let q = (round_unbiased(v * k, uniform) as i32).clamp(-32768, 32767);
+        let q = rounded_code(v * k, uniform, -32768.0, 32767.0) as i16;
         let q = if v == max { 32767 } else { q };
-        *d = if v == -max { -32767 } else { q } as i16;
+        *d = if v == -max { -32767 } else { q };
     }
     max
 }
@@ -377,11 +390,8 @@ pub fn quantize_u16_unbiased(src: &[f32], max: f32, dst: &mut [u16], seed: u64) 
     let k = 65535.0 / max;
     let uniform = rounding_uniform(seed);
     for (d, &v) in dst.iter_mut().zip(src.iter()) {
-        *d = if v == max {
-            65535
-        } else {
-            round_unbiased(v.max(0.0) * k, uniform) as u16
-        };
+        let q = rounded_code(v.max(0.0) * k, uniform, 0.0, 65535.0) as u16;
+        *d = if v == max { 65535 } else { q };
     }
     max
 }
@@ -389,9 +399,6 @@ pub fn quantize_u16_unbiased(src: &[f32], max: f32, dst: &mut [u16], seed: u64) 
 /// Quantize `src` into i16, returning the scale (block max |v|).
 #[inline]
 pub fn encode_i16(src: &[f32], dst: &mut [i16]) -> f32 {
-    /// 1.5 x 2^23: has no fractional bits left, so adding it rounds ties to
-    /// even and puts the signed integer directly in the low bits.
-    const WHOLE: f32 = 12_582_912.0;
     // (without a sign, bits are in the order of the numbers)
     let max = src.iter().fold(0, |m: u32, v| m.max(v.abs().to_bits()));
     let max = f32::from_bits(max);
@@ -513,7 +520,7 @@ mod tests {
         }
     }
 
-    /// The vector form of the i16 rounding gives what the plain one did.
+    /// Vector rounding must match the original saturating casts.
     #[test]
     fn traversal_rounding_in_vectors_is_the_plain_one() {
         let mut k = 5u32;
@@ -527,15 +534,23 @@ mod tests {
             let mut src: Vec<f32> = (0..len)
                 .map(|_| size * (2.0 * next() - 1.0) * 10f32.powf(-6.0 * next()))
                 .collect();
-            let max = src.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let max = match seed {
+                0 => f32::from_bits(1),
+                1 => f32::MIN_POSITIVE,
+                2 => f32::MAX,
+                _ => src.iter().fold(0f32, |m, v| m.max(v.abs())),
+            };
             src.extend([0.0, -0.0, max, -max, f32::NAN]);
             // beyond the block's maximum, which `as i16` pins to the ends
             src.extend([max * 2.0, max * -2.0, f32::INFINITY, f32::NEG_INFINITY]);
             let mut got = vec![0i16; src.len()];
+            let mut unsigned = vec![0u16; src.len()];
             quantize_i16_unbiased(&src, max, &mut got, seed);
+            quantize_u16_unbiased(&src, max, &mut unsigned, seed);
             let scale = 32767.0 / max;
+            let unsigned_scale = 65535.0 / max;
             let uniform = rounding_uniform(seed);
-            for (&v, &got) in src.iter().zip(&got) {
+            for ((&v, &got), &code) in src.iter().zip(&got).zip(&unsigned) {
                 let want = if v == max {
                     32767
                 } else if v == -max {
@@ -544,6 +559,12 @@ mod tests {
                     round_unbiased(v * scale, uniform) as i16
                 };
                 assert_eq!(got, want, "{v} of {max}, seed {seed}");
+                let want = if v == max {
+                    65535
+                } else {
+                    round_unbiased(v.max(0.0) * unsigned_scale, uniform) as u16
+                };
+                assert_eq!(code, want, "{v} of {max}, seed {seed}");
             }
         }
     }

@@ -254,6 +254,11 @@ hands by hand.
   threads. Those four are a pool of their own (`FEW`), also on a small processor:
   among the threads of a big flop that solved beside it, a river waited up to a
   second for its turn.
+- With two players the cards and the bets of a turn are shared out, and a river
+  runs on one thread. `Sweep` in `scratch.rs` limits the threads by the size of
+  the spot: 4 for a small turn, 16 for the others, all of them for a flop. On a
+  5950X with 16 threads (31 Dec 2026) turns took 11 to 26% less time than with a
+  limit of 8; 32 threads were no faster than 16.
 
 `multiway_bench` on an M1 Max with the spots in `bench/multiway/`, billions of
 cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
