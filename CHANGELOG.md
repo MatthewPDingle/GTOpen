@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.7 - 2026-12-30
+
+- Four players: solves are faster on the processor, with the same answers to the last digit. In our tests rivers and turns took 30 to 50% less time, and tournament spots with side pots take about a third as long as before. Macs and very old PCs gain less.
+- Browse reads four-player spots in about half the time.
+- Four-player tournament spots with a large field open sooner.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 601).
+
 ## 1.126.6 - 2026-12-30
 
 - Three players: if the graphics card fails while its answer is copied back, you keep the solve you had. Until now that could wipe a saved solve that you had opened and were solving further, though not the save itself. We know of nobody it happened to.
