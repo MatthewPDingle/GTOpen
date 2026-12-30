@@ -2,6 +2,43 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.7 - 2026-12-30
+
+- Four players: solves are faster on the processor, with the same answers to the last digit. In our tests rivers and turns took 30 to 50% less time, and tournament spots with side pots take about a third as long as before. Macs and very old PCs gain less.
+- Browse reads four-player spots in about half the time.
+- Four-player tournament spots with a large field open sooner.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 601).
+
+## 1.126.6 - 2026-12-30
+
+- Three players: if the graphics card fails while its answer is copied back, you keep the solve you had. Until now that could wipe a saved solve that you had opened and were solving further, though not the save itself. We know of nobody it happened to.
+- After such a failure the page no longer shows the accuracy from before it. Press SOLVE to go on, and it is measured again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.126.5 - 2026-12-30
+
+- WHY is about two and a half times faster on flops with two players, and the chart in a hand's popup comes up sooner too. The answers are exactly the same as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 599).
+
+## 1.126.4 - 2026-12-30
+
+- A spot you edit and build again is ready to solve a little sooner: on a big flop, picking up from the earlier answer takes about half as long as before (around 0.15 seconds less). Big flops on a graphics card save about as much. The answers are the same to the last digit.
+- "Exact 3-way equity" in the Preflop Lab: the table that GTOpen makes once, for the first game built with it, takes about half as long to make.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 598).
+
+## 1.126.3 - 2026-12-30
+
+- Three-player solves on a graphics card check their accuracy nearly twice as fast, with the same answers. On the older NVIDIA card we tested, turns and flops take about 5 to 12% less time in all.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who built it (pull request 591).
+
+## 1.126.2 - 2026-12-30
+
+- Two-player solves give the right numbers with player models on. Browse could be off by up to a tenth of the pot, and by more or less depending on how closely the spot had been solved, because GTOpen rounded away what a hand hardly ever does, and a model goes by that. It now keeps such a solve in full where there is memory for it. That takes twice what Setup shows before the solve, and no more time: on the processor solves are even a little faster for it.
+- Reports, size comparisons and My Hands do the same on a computer without a graphics card. With a card that takes the whole flop they already did.
+- Where memory is short a solve is kept as before, and its values with models on stay rough. Fewer bet sizes or a later street help.
+- A spot that you put a model on before this version: build and solve it again, then put the model on.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.126.1 - 2026-12-30
 
 - Reports: the keys of the WHY colours look like the one under Browse's hand grid now. In a flop report's WHY view and in the "kind of bet" grids of a turn or river report, each colour has a line of its own, with its name and what it means lined up in columns.

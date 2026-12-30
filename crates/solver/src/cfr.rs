@@ -257,6 +257,16 @@ impl Default for RunOptions {
     }
 }
 
+/// A new array of player `p`: regrets or predictions (`signed`), or sums.
+fn new_store(spot: &Spot, storage: Storage, p: usize, signed: bool) -> Store {
+    let len = spot.tree.data_size[p];
+    match storage {
+        Storage::F32 => Store::f32(len),
+        Storage::Compressed if signed => Store::i16(len, spot.tree.nodes.len()),
+        Storage::Compressed => Store::u16(len, spot.tree.nodes.len()),
+    }
+}
+
 impl Solver {
     /// One externally reached continuation sweep for an integrated research game.
     /// Returns unnormalized counterfactual values BEFORE this player's updates.
@@ -306,21 +316,12 @@ impl Solver {
     }
 
     pub fn with_storage(spot: Arc<Spot>, storage: Storage) -> Solver {
-        let num_nodes = spot.tree.nodes.len();
-        let ds = spot.tree.data_size;
-        let signed = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, num_nodes),
-        };
-        let unsigned = |len: u64| match storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::u16(len, num_nodes),
-        };
+        let new = |p, signed| new_store(&spot, storage, p, signed);
         Solver {
+            regrets: [new(0, true), new(1, true)],
+            strat: [new(0, false), new(1, false)],
             spot,
             storage,
-            regrets: [signed(ds[0]), signed(ds[1])],
-            strat: [unsigned(ds[0]), unsigned(ds[1])],
             preds: None,
             iteration: 0,
             algo: Algorithm::Dcfr,
@@ -478,13 +479,45 @@ impl Solver {
         if self.preds.is_some() {
             return;
         }
-        let num_nodes = self.spot.tree.nodes.len();
-        let ds = self.spot.tree.data_size;
-        let mk = |len: u64| match self.storage {
-            Storage::F32 => Store::f32(len),
-            Storage::Compressed => Store::i16(len, num_nodes),
+        let new = |p| new_store(&self.spot, self.storage, p, true);
+        self.preds = Some(Box::new([new(0), new(1)]));
+    }
+
+    /// Goes on from here with its numbers kept in `storage`, with all it has
+    /// learned (16 bits round it). For a moment both are held: the memory of the
+    /// old arrays goes back during the next round.
+    pub fn keep_in(&mut self, storage: Storage) {
+        if storage == self.storage {
+            return;
+        }
+        let spot = self.spot.clone();
+        let change = |store: &mut Store, p: usize, signed: bool| {
+            let new = new_store(&spot, storage, p, signed);
+            let nodes = spot.tree.nodes.par_iter().enumerate();
+            let blocks = nodes
+                .filter(|(_, n)| n.has_data() && n.player as usize == p)
+                .map(|(i, n)| {
+                    let len = n.num_children as usize * spot.hands[p].len();
+                    (i as u32, n.data_offset, len)
+                });
+            new.take_over(store, blocks);
+            *store = new;
         };
-        self.preds = Some(Box::new([mk(ds[0]), mk(ds[1])]));
+        for p in 0..2 {
+            change(&mut self.regrets[p], p, true);
+            change(&mut self.strat[p], p, false);
+            if let Some(preds) = &mut self.preds {
+                change(&mut preds[p], p, true);
+            }
+        }
+        if let Some(free) = self.free_arenas.as_deref_mut() {
+            change(&mut free.regrets, free.villain, true);
+            change(&mut free.strat, free.villain, false);
+            if let Some(preds) = &mut free.preds {
+                change(preds, free.villain, true);
+            }
+        }
+        self.storage = storage;
     }
 
     pub fn iterate(&mut self) {
@@ -1150,11 +1183,11 @@ impl Solver {
         free: bool,
     ) {
         if let Some(lock) = self.lock_view(node_idx, free) {
-            sigma.copy_from_slice(lock);
-            return;
-        }
-        if node.num_children == 1 || !node.has_data() {
-            sigma.fill(1.0);
+            let nh = lock.len() / node.num_children as usize;
+            let rows = sigma.chunks_exact_mut(sigma.len() / node.num_children as usize);
+            for (row, lock) in rows.zip(lock.chunks_exact(nh)) {
+                row[..nh].copy_from_slice(lock);
+            }
             return;
         }
         let p = node.player as usize;
@@ -1168,53 +1201,48 @@ impl Solver {
         self.strategy_from(&self.strat[node.player as usize], node, sigma)
     }
 
-    /// Normalized cumulative strategy of `node` from the strategy arena `store`.
+    /// Normalized cumulative strategy of `node` from the strategy arena `store`,
+    /// a row per action. A row of `sigma` may be longer than the hands: what is
+    /// past them means nothing. (Action by action, so the processor takes many
+    /// hands of a row at a time.)
     pub(crate) fn strategy_from(&self, store: &Store, node: &Node, sigma: &mut [f32]) {
         if node.num_children == 1 || !node.has_data() {
             sigma.fill(1.0);
             return;
         }
-        let p = node.player as usize;
-        let nh = self.spot.hands[p].len();
+        let nh = self.spot.hands[node.player as usize].len();
         let na = node.num_children as usize;
+        let even = 1.0 / na as f32;
+        let rows = sigma.chunks_exact_mut(sigma.len() / na);
         match store {
             Store::F32(b) => {
-                let strat = unsafe { b.slice(node.data_offset, na * nh) };
-                for i in 0..nh {
-                    let mut sum = 0f64;
-                    for a in 0..na {
-                        sum += strat[a * nh + i].max(0.0) as f64;
+                let sums = unsafe { b.slice(node.data_offset, na * nh) };
+                let mut all = vec![0f64; nh];
+                for sums in sums.chunks_exact(nh) {
+                    for (all, x) in all.iter_mut().zip(sums) {
+                        *all += x.max(0.0) as f64;
                     }
-                    if sum > 1e-12 {
-                        for a in 0..na {
-                            sigma[a * nh + i] = (strat[a * nh + i].max(0.0) as f64 / sum) as f32;
-                        }
-                    } else {
-                        let u = 1.0 / na as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = u;
-                        }
+                }
+                for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
+                    for ((out, x), &all) in row.iter_mut().zip(sums).zip(&all) {
+                        let share = (x.max(0.0) as f64 / all) as f32;
+                        *out = if all > 1e-12 { share } else { even };
                     }
                 }
             }
             // Normalization cancels the scale: average directly on quants.
             Store::U16 { q, .. } => {
-                let qs = unsafe { q.slice(node.data_offset, na * nh) };
-                for i in 0..nh {
-                    let mut sum = 0u32;
-                    for a in 0..na {
-                        sum += qs[a * nh + i] as u32;
+                let sums = unsafe { q.slice(node.data_offset, na * nh) };
+                let mut all = vec![0i32; nh];
+                for sums in sums.chunks_exact(nh) {
+                    for (all, &x) in all.iter_mut().zip(sums) {
+                        *all += x as i32;
                     }
-                    if sum > 0 {
-                        let inv = 1.0 / sum as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = qs[a * nh + i] as f32 * inv;
-                        }
-                    } else {
-                        let u = 1.0 / na as f32;
-                        for a in 0..na {
-                            sigma[a * nh + i] = u;
-                        }
+                }
+                for (row, sums) in rows.zip(sums.chunks_exact(nh)) {
+                    for ((out, &x), &all) in row.iter_mut().zip(sums).zip(&all) {
+                        let share = x as f32 * (1.0 / all as f32);
+                        *out = if all > 0 { share } else { even };
                     }
                 }
             }

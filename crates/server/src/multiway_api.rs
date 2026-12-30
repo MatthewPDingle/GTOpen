@@ -156,8 +156,8 @@ pub struct MwStatus {
     pub solves: u32,
     /// True when locks changed since the last completed solve step.
     pub locks_moved: bool,
-    /// STOP left a round in the middle, or a copy from the card broke off, and no
-    /// check has measured since what that part of it changed.
+    /// STOP left a round in the middle, and no check has measured since what that
+    /// part of it changed.
     #[serde(skip)]
     part_of_round: bool,
     /// Counts the changes of the locks and player models of this spot, so what
@@ -200,6 +200,15 @@ impl MwStatus {
         let last = self.history.last()?;
         let same = last.iteration == solver.iteration && !self.part_of_round;
         (same && !solver.locks_moved()).then_some(last.exploit_pct)
+    }
+
+    /// What was measured says nothing about the strategies there are now.
+    fn forget_accuracy(&mut self) {
+        self.history.clear();
+        self.exploit_pct = 0.0;
+        self.shown_pct = None;
+        self.gaps = [0.0; NP];
+        self.evs = [0.0; NP];
     }
 }
 
@@ -1136,7 +1145,8 @@ fn copy_back(
     show_memory(&s, status, sess_gen);
     drop(s);
     if copied.is_err() {
-        with_status_gen(status, sess_gen, |st| st.part_of_round = true);
+        // parts of it may be of this round now, the rest of the last copy
+        with_status_gen(status, sess_gen, MwStatus::forget_accuracy);
     }
     copied
 }
@@ -1294,11 +1304,7 @@ fn run(
                                     // adapted round completes in the loop below.
                                     with_status_gen(&status, sess_gen, |st| {
                                         st.iteration = g.iteration;
-                                        st.history.clear();
-                                        st.exploit_pct = 0.0;
-                                        st.shown_pct = None;
-                                        st.gaps = [0.0; NP];
-                                        st.evs = [0.0; NP];
+                                        st.forget_accuracy();
                                     });
                                     measured = false;
                                 }
@@ -1456,7 +1462,7 @@ fn on_cpu(
         // As fast as 16 bits here, and a player model put on later is only
         // right with full numbers: it goes by what a hand hardly ever does.
         if has_room(&s, s.algo, Storage::F32) {
-            s.keep_in_full();
+            s.keep_in(Storage::F32);
         }
         show_memory(&s, status, sess_gen);
         let cur = s.iteration;
@@ -1487,11 +1493,7 @@ fn on_cpu(
                 with_status_gen(status, sess_gen, |st| {
                     st.iteration = new_it;
                     if restarted {
-                        st.history.clear();
-                        st.exploit_pct = 0.0;
-                        st.shown_pct = None;
-                        st.gaps = [0.0; NP];
-                        st.evs = [0.0; NP];
+                        st.forget_accuracy();
                     }
                 });
                 new_it
@@ -1810,11 +1812,7 @@ fn sync_status_after_lock_edit(
     }
     st.locks_moved = s.locks_moved();
     if moved_changed || s.locks_moved() {
-        st.history.clear();
-        st.exploit_pct = 0.0;
-        st.shown_pct = None;
-        st.gaps = [0.0; NP];
-        st.evs = [0.0; NP];
+        st.forget_accuracy();
     }
     let base_vram = st.base_vram_bytes;
     let base_min = st.base_gpu_min_bytes;
@@ -3253,14 +3251,14 @@ mod first_pass_tests {
 }
 
 #[cfg(all(test, feature = "card"))]
-mod stop_after_a_copy_tests {
+mod card_copy_tests {
     use super::*;
-    use solver::{multiway::MwTreeConfig, tree::parse_sizes};
+    use solver::{
+        multiway::{gpu::MwGpuSolver, MwTreeConfig},
+        tree::parse_sizes,
+    };
 
-    /// STOP comes right after a round was copied for Browse. Where a round
-    /// takes a second and more, every one is.
-    #[test]
-    fn stop_right_after_a_copy_still_measures_the_accuracy() {
+    fn river() -> MwSolver {
         let bets = parse_sizes("66").unwrap();
         let spot = MwSpot::new(MwSpotConfig {
             board: "Ks9d4c7h2s".into(),
@@ -3269,8 +3267,33 @@ mod stop_after_a_copy_tests {
             seats: None,
         })
         .unwrap();
-        let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
-        let solver = Arc::new(Mutex::new(solver));
+        MwSolver::new(Arc::new(spot), Storage::Compressed)
+    }
+
+    /// The accuracy from before a copy that breaks off is not that of what it
+    /// leaves: the page shows none, and a save gets none.
+    #[test]
+    fn a_copy_that_breaks_off_takes_the_accuracy_with_it() {
+        let mut solver = river();
+        (0..10).for_each(|_| solver.iterate());
+        // (a copy into another spot fails, as one from a lost card does)
+        let card = MwGpuSolver::from_solver_with(&river(), &Default::default()).unwrap();
+        let status = Mutex::default();
+        record(&status, 0, &solver.progress(0.0), 0, false);
+        assert!(lock_unpoisoned(&status).measured(&solver).is_some());
+
+        let solver = Mutex::new(solver);
+        copy_back(&card, &solver, &status, 0).unwrap_err();
+        let (st, solver) = (lock_unpoisoned(&status), lock_unpoisoned(&solver));
+        assert_eq!((st.measured(&solver), st.shown_pct), (None, None));
+        assert_eq!((st.exploit_pct, st.history.len()), (0.0, 0));
+    }
+
+    /// STOP comes right after a round was copied for Browse. Where a round
+    /// takes a second and more, every one is.
+    #[test]
+    fn stop_right_after_a_copy_still_measures_the_accuracy() {
+        let solver = Arc::new(Mutex::new(river()));
         let status = Arc::new(Mutex::new(MwStatus::default()));
         let [stop, discard] = [(); 2].map(|_| Arc::new(AtomicBool::new(false)));
         let req = SolveRequest {

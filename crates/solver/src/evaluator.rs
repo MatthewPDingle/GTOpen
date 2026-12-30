@@ -18,160 +18,134 @@ pub const CAT_FULL_HOUSE: u32 = 6;
 pub const CAT_QUADS: u32 = 7;
 pub const CAT_STRAIGHT_FLUSH: u32 = 8;
 
-#[inline]
-fn make_value(cat: u32, ranks: &[u8]) -> u32 {
-    let mut v = cat;
-    for slot in 0..5 {
-        v = (v << 4) | ranks.get(slot).copied().unwrap_or(0) as u32;
-    }
-    v
-}
+/// Bits of the category in a value, above the five ranks.
+const CATEGORY: u32 = 20;
 
-/// Given a 13-bit rank mask, return the top rank of the best straight, if any.
-/// The wheel (A-5) returns rank 3 (the five).
-#[inline]
-fn straight_top(rank_mask: u16) -> Option<u8> {
+/// By 13-bit rank mask: the five highest ranks as they stand in a value
+/// (highest first, 0 where there are fewer) and above them, where a value has
+/// its category, the top rank of the best straight. The lowest straight is the
+/// wheel (A-5) with rank 3, the five, so 0 is none.
+static RANKS: [u32; 1 << 13] = {
+    let mut table = [0; 1 << 13];
+    let mut mask = 0;
+    while mask < table.len() {
+        table[mask] = straight_top(mask as u32) << CATEGORY | top_five(mask as u32);
+        mask += 1;
+    }
+    table
+};
+
+const fn straight_top(ranks: u32) -> u32 {
     // Shift ranks up by one and put the ace at bit 0 so the wheel is contiguous.
-    let m = ((rank_mask as u32) << 1) | ((rank_mask as u32 >> 12) & 1);
-    let mut run = 0u32;
-    let mut best: Option<u8> = None;
-    for i in 0..14 {
-        if m & (1 << i) != 0 {
-            run += 1;
-            if run >= 5 {
-                best = Some((i - 1) as u8);
-            }
-        } else {
-            run = 0;
-        }
+    let m = ranks << 1 | ranks >> 12;
+    let runs = m & m >> 1 & m >> 2 & m >> 3 & m >> 4;
+    if runs == 0 {
+        0
+    } else {
+        runs.ilog2() + 3
     }
-    best
 }
 
-/// Top `n` set bits of a rank mask, in descending order.
-#[inline]
-fn top_ranks(rank_mask: u16, n: usize, out: &mut [u8; 5]) -> usize {
-    let mut count = 0;
-    for r in (0..13).rev() {
-        if rank_mask & (1 << r) != 0 {
-            out[count] = r as u8;
-            count += 1;
-            if count == n {
-                break;
-            }
-        }
+const fn top_five(mut ranks: u32) -> u32 {
+    let mut out = 0;
+    let mut shift = 20;
+    while ranks != 0 && shift > 0 {
+        shift -= 4;
+        out |= ranks.ilog2() << shift;
+        ranks ^= 1 << ranks.ilog2();
     }
-    count
+    out
 }
+
+/// By card: its rank in the 13 bits of its suit, and above those of all four
+/// suits a one in the three bits that count the suit's cards. The sum over a
+/// hand (seven cards at most) holds everything there is to know about it.
+/// (64 places, so that a card masked with 63 needs no bounds check.)
+static CARDS: [u64; 64] = {
+    let mut table = [0; 64];
+    let mut c = 0;
+    while c < 52 {
+        let (rank, suit) = (c >> 2, c & 3);
+        table[c] = 1 << (13 * suit + rank) | 1 << (52 + 3 * suit);
+        c += 1;
+    }
+    table
+};
 
 /// Evaluate the best 5-card hand from 7 cards. Higher return value = stronger.
 /// Five or six cards (a hand on a flop or a turn, as the board lies) will do
-/// too, and compare with each other in the same way.
+/// too, and compare with each other in the same way. No card may come twice.
+#[inline]
 pub fn evaluate7(cards: &[Card]) -> u32 {
     debug_assert!((5..=7).contains(&cards.len()));
-    let mut suit_masks = [0u16; 4];
-    let mut rank_counts = [0u8; 13];
-    let mut rank_mask = 0u16;
-    for &c in cards {
-        let r = (c >> 2) as usize;
-        suit_masks[(c & 3) as usize] |= 1 << r;
-        rank_counts[r] += 1;
-        rank_mask |= 1 << r;
-    }
-
-    let mut flush_suit: Option<usize> = None;
-    for (s, &mask) in suit_masks.iter().enumerate() {
-        if mask.count_ones() >= 5 {
-            flush_suit = Some(s);
-            break; // at most one suit can have 5+ cards out of 7
+    #[cfg(debug_assertions)]
+    {
+        let mut seen = 0u64;
+        for &c in cards {
+            debug_assert!(c < 52, "card out of range: {c}");
+            let bit = 1u64 << c;
+            debug_assert!(seen & bit == 0, "duplicate card in evaluate7: {cards:?}");
+            seen |= bit;
         }
     }
+    const SUIT: u32 = (1 << 13) - 1;
+    const TWO_SUITS: u32 = (1 << 26) - 1;
+    let ranks = |mask: u32| RANKS[(mask & SUIT) as usize];
+    let highest = |mask: u32| 31 - (mask | 1).leading_zeros();
 
-    if let Some(s) = flush_suit {
-        if let Some(top) = straight_top(suit_masks[s]) {
-            return make_value(CAT_STRAIGHT_FLUSH, &[top]);
-        }
-    }
+    let hand: u64 = cards.iter().map(|&c| CARDS[(c & 63) as usize]).sum();
 
-    // Collect rank groups (descending rank order).
-    let mut quads: Option<u8> = None;
-    let mut trips: [u8; 2] = [0; 2];
-    let mut n_trips = 0;
-    let mut pairs: [u8; 3] = [0; 3];
-    let mut n_pairs = 0;
-    for r in (0..13).rev() {
-        match rank_counts[r] {
-            4 => quads = Some(r as u8),
-            3 => {
-                if n_trips < 2 {
-                    trips[n_trips] = r as u8;
-                    n_trips += 1;
-                }
-            }
-            2 if n_pairs < 3 => {
-                pairs[n_pairs] = r as u8;
-                n_pairs += 1;
-            }
-            _ => {}
-        }
-    }
-
-    if let Some(q) = quads {
-        let mut kick = [0u8; 5];
-        let kicker_mask = rank_mask & !(1 << q);
-        top_ranks(kicker_mask, 1, &mut kick);
-        return make_value(CAT_QUADS, &[q, kick[0]]);
-    }
-
-    if n_trips >= 1 {
-        // Full house: best trips + best remaining pair (which may be a second trips).
-        let t = trips[0];
-        let pair = if n_trips >= 2 {
-            Some(trips[1])
-        } else if n_pairs >= 1 {
-            Some(pairs[0])
+    // Five of a suit leave two cards at most, too few for quads or a full
+    // house, so nothing but a straight in the suit beats the flush.
+    let count = (hand >> 52) as u32;
+    let five = count & (count << 1 | count << 2) & 0b100_100_100_100;
+    if five != 0 {
+        let of_suit = ranks((hand >> (13 * (five.trailing_zeros() / 3))) as u32);
+        let straight = of_suit >> CATEGORY;
+        return if straight != 0 {
+            CAT_STRAIGHT_FLUSH << CATEGORY | straight << 16
         } else {
-            None
+            CAT_FLUSH << CATEGORY | of_suit
         };
-        if let Some(p) = pair {
-            return make_value(CAT_FULL_HOUSE, &[t, p]);
+    }
+
+    // The ranks there are, and those there are at least two, three and four of.
+    let (low, high) = (hand as u32 & TWO_SUITS, (hand >> 26) as u32 & TWO_SUITS);
+    let (either, both) = (low | high, low & high);
+    let (either2, both2) = (either >> 13, both >> 13);
+    let one = (either | either2) & SUIT;
+    let two = (both | both2 | either & either2) & SUIT;
+    let three = (both & either2 | both2 & either) & SUIT;
+    let four = both & both2 & SUIT;
+
+    // A straight takes five ranks. That too leaves no quads or full house.
+    let straight = ranks(one) >> CATEGORY;
+    if straight != 0 {
+        return CAT_STRAIGHT << CATEGORY | straight << 16;
+    }
+    if three != 0 {
+        if four != 0 {
+            let q = highest(four);
+            return CAT_QUADS << CATEGORY | q << 16 | highest(one ^ four) << 12;
         }
+        // Full house: best trips + best remaining pair (which may be a second
+        // trips).
+        let t = highest(three);
+        let pairs = two ^ 1 << t;
+        if pairs != 0 {
+            return CAT_FULL_HOUSE << CATEGORY | t << 16 | highest(pairs) << 12;
+        }
+        return CAT_TRIPS << CATEGORY | t << 16 | ranks(one ^ three) >> 12 << 8;
     }
 
-    if let Some(s) = flush_suit {
-        let mut tops = [0u8; 5];
-        top_ranks(suit_masks[s], 5, &mut tops);
-        return make_value(CAT_FLUSH, &tops);
-    }
-
-    if let Some(top) = straight_top(rank_mask) {
-        return make_value(CAT_STRAIGHT, &[top]);
-    }
-
-    if n_trips >= 1 {
-        let t = trips[0];
-        let mut kick = [0u8; 5];
-        top_ranks(rank_mask & !(1 << t), 2, &mut kick);
-        return make_value(CAT_TRIPS, &[t, kick[0], kick[1]]);
-    }
-
-    if n_pairs >= 2 {
-        let (p1, p2) = (pairs[0], pairs[1]);
-        let mut kick = [0u8; 5];
-        top_ranks(rank_mask & !(1 << p1) & !(1 << p2), 1, &mut kick);
-        return make_value(CAT_TWO_PAIR, &[p1, p2, kick[0]]);
-    }
-
-    if n_pairs == 1 {
-        let p = pairs[0];
-        let mut kick = [0u8; 5];
-        top_ranks(rank_mask & !(1 << p), 3, &mut kick);
-        return make_value(CAT_PAIR, &[p, kick[0], kick[1], kick[2]]);
-    }
-
-    let mut tops = [0u8; 5];
-    top_ranks(rank_mask, 5, &mut tops);
-    make_value(CAT_HIGH_CARD, &tops)
+    // Two pair, a pair or nothing, without asking which: every pair moves the
+    // kickers down by one rank and takes the place of two of them.
+    let first = highest(two);
+    let others = two & !(1 << first);
+    let second = highest(others);
+    let pairs = (two != 0) as u32 + (others != 0) as u32;
+    let kickers = one ^ (two & 1 << first) ^ (others & 1 << second);
+    pairs << CATEGORY | first << 16 | second << 12 | ranks(kickers) >> (8 * pairs) << (4 * pairs)
 }
 
 /// Category of an evaluated value (for display / tests).
@@ -365,10 +339,10 @@ mod tests {
     fn straight_top_works() {
         // exhaustive straight check against naive loop
         for mask in 0u16..(1 << 13) {
-            let got = straight_top(mask);
+            let got = Some(straight_top(mask as u32) as u8).filter(|&top| top > 0);
             let mut expected: Option<u8> = None;
-            // check straights ending at rank top (top >= 3)
-            for top in (3..13u8).rev() {
+            // check straights ending at rank top (top >= 4; wheel is checked below)
+            for top in (4..13u8).rev() {
                 let need: u16 = (0..5).map(|i| 1 << (top - i)).sum();
                 if mask & need == need {
                     expected = Some(top);
@@ -385,5 +359,14 @@ mod tests {
             assert_eq!(got, expected, "mask {mask:013b}");
         }
         let _ = card_from_str("As"); // silence unused import warning paths
+    }
+
+    #[test]
+    fn top_five_works() {
+        for mask in 0u32..(1 << 13) {
+            let mut ranks = (0..13).rev().filter(|r| mask >> r & 1 == 1);
+            let expected = (0..5).fold(0, |v, _| v << 4 | ranks.next().unwrap_or(0));
+            assert_eq!(top_five(mask), expected, "mask {mask:013b}");
+        }
     }
 }

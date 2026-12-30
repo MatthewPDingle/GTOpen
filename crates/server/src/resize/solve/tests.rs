@@ -273,7 +273,7 @@ fn device_of_finished_rows() {
             row.menu, row.gpu, row.ev, row.gap, row.bets.freqs
         );
         let compact_model = branch.about().2
-            && crate::batch_storage_policy() == crate::StoragePolicy::Fixed(Storage::Compressed);
+            && crate::storage_policy() == crate::StoragePolicy::Fixed(Storage::Compressed);
         assert_eq!(row.gpu, expect_gpu && !compact_model);
         assert!(row.ev.is_finite() && row.gap.is_finite());
         let g = job.kept[0].as_deref().unwrap();

@@ -164,6 +164,9 @@ private deals, with no rank buckets or sampling. It independently settles the
 PKO layers 32, 9 and 6 using the shared ICM pricer. Cash is a checked-through
 pot of 20. PKO uses the same starting pot and an all-in for 3/6/9/9 behind.
 
+These figures are from before the evaluator read four hands at a time and kept
+the masses of folded ranges (PR 601). It takes about half the time since.
+
 2026-12-27, Windows x86-64, i9-13900KF, rustc 1.100.0, GNU target, release with
 native CPU, 8 codegen units, LTO off. Measurements are wall time on a shared
 CPU at below-normal priority with four Rayon workers and a Windows

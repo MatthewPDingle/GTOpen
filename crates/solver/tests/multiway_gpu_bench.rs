@@ -173,6 +173,35 @@ fn bench_mw_profile() {
         t.elapsed().as_secs_f64() * 1e3 / 5.0
     );
 
+    // 1 warm + 1 capture + 3 graphed exploitability checks.
+    let _ = g.exploitability().unwrap();
+    let _ = g.exploitability().unwrap();
+    let t = Instant::now();
+    for _ in 0..3 {
+        let _ = g.exploitability().unwrap();
+    }
+    println!(
+        "exploitability ({}, graphed): {:.1} ms/check",
+        g.eval_mode_label(),
+        t.elapsed().as_secs_f64() * 1e3 / 3.0
+    );
+
+    // 1 sync-per-launch profiled exploitability check.
+    g.set_profiling(true);
+    let _ = g.exploitability().unwrap();
+    g.synchronize().unwrap();
+    let eprof = g.profile();
+    let etotal: f64 = eprof.iter().map(|x| x.1).sum();
+    println!("--- exploitability kernel profile (1 check, sync-per-launch) ---");
+    for (name, secs, launches) in eprof {
+        println!(
+            "{name:>14}: {:7.1} ms ({:4.1}%)  {:5} launches",
+            secs * 1e3,
+            secs / etotal * 100.0,
+            launches
+        );
+    }
+
     // 3 sync-per-launch profiled rounds for kernel proportions.
     g.set_profiling(true);
     for _ in 0..3 {

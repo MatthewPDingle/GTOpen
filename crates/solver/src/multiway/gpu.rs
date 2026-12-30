@@ -913,6 +913,8 @@ struct Plan {
     child_count: Option<Vec<u8>>,
     cfv_slot: Vec<u32>,
     cfv_slots: usize,
+    avg_cfv_slot: Vec<u32>,
+    avg_cfv_slots: usize,
     reach_slot: [Vec<u32>; NP],
     reach_slots: [usize; NP],
     coef: Vec<f32>,
@@ -993,6 +995,42 @@ impl Plan {
                 cfv_slot[d] = 2 * w + root_idx[d];
             } else if layout.level[orig_n as usize] % 2 == 1 {
                 cfv_slot[d] += w;
+            }
+        }
+
+        // avg_cfv slots (internal nodes only: terminals are read from `cfv`).
+        let mut avg_width: Vec<Vec<u32>> = num_levels.iter().map(|&l| vec![0u32; l]).collect();
+        let mut avg_cfv_slot = vec![0u32; gpu_nn];
+        let mut avg_root_idx = vec![u32::MAX; gpu_nn];
+        let mut avg_roots = 0u32;
+        for &orig_n in &layout.order {
+            let (n, d) = (orig_n as usize, on_card(orig_n) as usize);
+            if term.node_class[n] >= 0 {
+                continue;
+            }
+            let s = sweep_of(n);
+            let l = layout.level[n] as usize;
+            if s > 0 && l == 0 {
+                avg_root_idx[d] = avg_roots;
+                avg_roots += 1;
+            } else {
+                avg_cfv_slot[d] = avg_width[s][l];
+                avg_width[s][l] += 1;
+            }
+        }
+        let avg_w = avg_width
+            .iter()
+            .flat_map(|v| v.iter().copied())
+            .max()
+            .unwrap_or(0);
+        for (d, &orig_n) in layout.nodes.iter().enumerate() {
+            if term.node_class[orig_n as usize] >= 0 {
+                continue;
+            }
+            if avg_root_idx[d] != u32::MAX {
+                avg_cfv_slot[d] = 2 * avg_w + avg_root_idx[d];
+            } else if layout.level[orig_n as usize] % 2 == 1 {
+                avg_cfv_slot[d] += avg_w;
             }
         }
 
@@ -1210,6 +1248,8 @@ impl Plan {
             child_count,
             cfv_slot,
             cfv_slots: 2 * w as usize + roots as usize,
+            avg_cfv_slot,
+            avg_cfv_slots: 2 * avg_w as usize + avg_roots as usize,
             reach_slot,
             reach_slots,
             coef: term.coef,
@@ -1489,10 +1529,26 @@ fn upload<T: DeviceRepr + ValidAsZeroBits>(
 /// Suit isomorphism on the device.
 struct DevTwins {
     f_up_chance: CudaFunction,
+    f_up_chance_both: CudaFunction,
     /// Suit permutation per chance child (parallel to the children table).
     perm: CudaSlice<u8>,
     /// Each player's hands under every permutation, one after the other.
     hand_perm: [CudaSlice<u32>; NP],
+}
+
+/// Captured CUDA graphs for fused best-response + average-strategy evaluation.
+struct EvalGraphs {
+    down: CudaGraph,
+    parts: Vec<CudaGraph>,
+}
+
+/// Backing storage for `cfv_avg` during fused Both-mode exploitability.
+enum AvgCfv {
+    /// Dedicated buffer (when it fits inside `HEADROOM / 2`).
+    Own(CudaSlice<u32>, CudaSlice<f32>),
+    /// Zero-VRAM aliasing: reuses `bufs.reach[p]` during player p's eval sweep
+    /// and restores player p's reaches before p + 1.
+    AliasReach(CudaSlice<u32>),
 }
 
 /// The processor's part of a [`MwGpuSolver`] of a spot, worked out ahead.
@@ -1650,16 +1706,26 @@ pub struct MwGpuSolver {
     /// ICM spots only: corrections for the opponents' order.
     f_icm_order: Option<CudaFunction>,
     f_up_chance: CudaFunction,
+    f_up_chance_both: CudaFunction,
     f_up_action: CudaFunction,
+    f_up_action_both: CudaFunction,
     f_up_action_q: CudaFunction,
+    f_up_action_q_both: CudaFunction,
     f_scale: CudaFunction,
     sweeps: Vec<Sweep>,
     nh: [i32; NP],
     nh_max: i32,
+    /// Slots of the average's values, player p's of `nh[p]` floats each.
+    avg_cfv_slots: usize,
+    avg_cfv_slot_host: Vec<u32>,
+    root_is_terminal: bool,
     max_sorted: [usize; NP],
     show_threads: Option<u32>,
     show_layout: ShowLayout,
     bufs: Bufs,
+    /// Lazily initialized backing for fused Both-mode exploitability.
+    cfv_avg: Option<AvgCfv>,
+    cfv_avg_tried: bool,
     /// Node locks and metadata active on the device (mirrored back in `to_cpu`).
     locks: HashMap<u32, Vec<f32>>,
     lock_labels: HashMap<u32, String>,
@@ -1677,6 +1743,8 @@ pub struct MwGpuSolver {
     /// Reach buffers hold current-strategy reaches for every player.
     reach_current: bool,
     graphs: Option<Vec<CudaGraph>>,
+    eval_graphs: Option<EvalGraphs>,
+    eval_warmed: bool,
     /// Per-kernel wall time and launch count while profiling (no graphs).
     prof: Option<std::cell::RefCell<HashMap<&'static str, (f64, u64)>>>,
     /// What a solve with `clusters` leaves out.
@@ -1980,6 +2048,7 @@ impl MwGpuSolver {
                 };
                 Some(DevTwins {
                     f_up_chance: func("mw_up_chance_iso")?,
+                    f_up_chance_both: func("mw_up_chance_iso_both")?,
                     perm: stream.clone_htod(perm).map_err(e)?,
                     hand_perm: [up32(&flat(0))?, up32(&flat(1))?, up32(&flat(2))?],
                 })
@@ -2081,12 +2150,21 @@ impl MwGpuSolver {
                 Some(_) => "mw_up_chance_grouped",
                 None => "mw_up_chance",
             })?,
+            f_up_chance_both: func(match layout.folded {
+                Some(_) => "mw_up_chance_grouped_both",
+                None => "mw_up_chance_both",
+            })?,
             f_up_action: func("mw_up_action")?,
+            f_up_action_both: func("mw_up_action_both")?,
             f_up_action_q: func("mw_up_action_q")?,
+            f_up_action_q_both: func("mw_up_action_q_both")?,
             f_scale: func("mw_scale")?,
             sweeps: plan.sweeps,
             nh: nh.map(|x| x as i32),
             nh_max: nh_max as i32,
+            avg_cfv_slots: plan.avg_cfv_slots.max(1),
+            avg_cfv_slot_host: plan.avg_cfv_slot,
+            root_is_terminal: plan.node_class.first().is_some_and(|&c| c >= 0),
             max_sorted: plan.max_sorted,
             show_layout,
             show_threads: std::env::var("SOLVER_SHOW_THREADS")
@@ -2096,6 +2174,8 @@ impl MwGpuSolver {
                 // (`mw_quick_show` adds up wrong in a block of 32)
                 .filter(|&t| (64..=256).contains(&t)),
             bufs,
+            cfv_avg: None,
+            cfv_avg_tried: false,
             locks,
             lock_labels,
             locks_moved,
@@ -2107,6 +2187,8 @@ impl MwGpuSolver {
             bytes,
             reach_current: false,
             graphs: None,
+            eval_graphs: None,
+            eval_warmed: false,
             prof: None,
             folded: layout.folded,
             ran: 0,
@@ -2163,6 +2245,7 @@ impl MwGpuSolver {
     pub fn set_profiling(&mut self, on: bool) {
         self.prof = on.then(Default::default);
         self.graphs = None;
+        self.eval_graphs = None;
     }
 
     /// Kernel name, seconds and launches since profiling started, slowest
@@ -2394,79 +2477,131 @@ impl MwGpuSolver {
         Ok(())
     }
 
-    /// Up sweep of one sweep for traverser p. mode 0: CFR update, 1: best
-    /// response, 2: average strategy. The root's values end in cfv slot 0.
-    fn up(&self, s: usize, p: usize, mode: i32) -> Result<(), String> {
+    /// Terminal kernels (`up_fold`, `up_show`, `icm_order`) for one level,
+    /// writing counterfactual values into `bufs.cfv`.
+    fn up_terminals(
+        &self,
+        ls: &LevelSpans,
+        p: usize,
+        show_threads: u32,
+        show_shared: usize,
+    ) -> Result<(), String> {
         let b = &self.bufs;
         let (q, r) = others(p);
         let (pi, qi, ri) = (p as i32, q as i32, r as i32);
         let (nh_p, nh_q, nh_r, nh_max) = (self.nh[p], self.nh[q], self.nh[r], self.nh_max);
-        let show_shared = self.show_layout.shared_bytes(&self.max_sorted, p);
-        // One thread per hand of p in whole warps, at most 256 (the kernel's
-        // launch bound; SOLVER_SHOW_THREADS overrides, for tuning).
-        let show_threads = self
-            .show_threads
-            .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
-        let null = 0u64;
-        for ls in self.sweeps[s].levels.iter().rev() {
-            let sp = ls.fold;
-            if sp.count > 0 {
-                self.timed("up_fold", || {
-                    launch!(
-                        self.stream,
-                        &self.f_up_fold,
-                        Self::cfg(sp.count, self.fold_shared),
-                        [
-                            self.p(&b.fold),
-                            sp.start,
-                            sp.count,
-                            pi,
-                            qi,
-                            ri,
-                            self.p(&b.node_class),
-                            self.p(&b.coef),
-                            self.p(&b.reach_slot[q]),
-                            self.p(&b.reach_slot[r]),
-                            self.p(&b.reach[q]),
-                            self.p(&b.reach[r]),
-                            self.p(&b.c1[p]),
-                            self.p(&b.c2[p]),
-                            self.p(&b.c1[q]),
-                            self.p(&b.c2[q]),
-                            self.p(&b.c1[r]),
-                            self.p(&b.c2[r]),
-                            self.p(&b.same[p]),
-                            self.p(&b.cfv_slot),
-                            self.p(&b.cfv),
-                            nh_p,
-                            nh_q,
-                            nh_r,
-                            nh_max,
-                        ]
-                    )
-                })?;
-            }
-            let sp = ls.show;
-            if sp.count > 0 {
+        let sp = ls.fold;
+        if sp.count > 0 {
+            self.timed("up_fold", || {
+                launch!(
+                    self.stream,
+                    &self.f_up_fold,
+                    Self::cfg(sp.count, self.fold_shared),
+                    [
+                        self.p(&b.fold),
+                        sp.start,
+                        sp.count,
+                        pi,
+                        qi,
+                        ri,
+                        self.p(&b.node_class),
+                        self.p(&b.coef),
+                        self.p(&b.reach_slot[q]),
+                        self.p(&b.reach_slot[r]),
+                        self.p(&b.reach[q]),
+                        self.p(&b.reach[r]),
+                        self.p(&b.c1[p]),
+                        self.p(&b.c2[p]),
+                        self.p(&b.c1[q]),
+                        self.p(&b.c2[q]),
+                        self.p(&b.c1[r]),
+                        self.p(&b.c2[r]),
+                        self.p(&b.same[p]),
+                        self.p(&b.cfv_slot),
+                        self.p(&b.cfv),
+                        nh_p,
+                        nh_q,
+                        nh_r,
+                        nh_max,
+                    ]
+                )
+            })?;
+        }
+        let sp = ls.show;
+        if sp.count > 0 {
+            let cfg = LaunchConfig {
+                grid_dim: (sp.count as u32, 1, 1),
+                block_dim: (show_threads, 1, 1),
+                shared_mem_bytes: show_shared as u32,
+            };
+            self.timed("up_show", || {
+                launch!(
+                    self.stream,
+                    &self.f_up_show,
+                    cfg,
+                    [
+                        self.p(&b.show),
+                        sp.start,
+                        sp.count,
+                        pi,
+                        qi,
+                        ri,
+                        self.p(&b.node_class),
+                        self.p(&b.coef),
+                        self.p(&b.node_river),
+                        self.p(&b.reach_slot[q]),
+                        self.p(&b.reach_slot[r]),
+                        self.p(&b.reach[q]),
+                        self.p(&b.reach[r]),
+                        self.p(&b.srt_off[p]),
+                        self.p(&b.srt_str[p]),
+                        self.p(&b.srt_idx[p]),
+                        self.p(&b.srt_off[q]),
+                        self.p(&b.srt_str[q]),
+                        self.p(&b.srt_idx[q]),
+                        self.p(&b.srt_off[r]),
+                        self.p(&b.srt_str[r]),
+                        self.p(&b.srt_idx[r]),
+                        self.p(&b.cpos_off[q]),
+                        self.p(&b.cpos[q]),
+                        self.p(&b.cpos_off[r]),
+                        self.p(&b.cpos[r]),
+                        self.p(&b.rank_pair),
+                        self.p(&b.c1[p]),
+                        self.p(&b.c2[p]),
+                        self.p(&b.c1[q]),
+                        self.p(&b.c2[q]),
+                        self.p(&b.c1[r]),
+                        self.p(&b.c2[r]),
+                        self.p(&b.same[p]),
+                        self.p(&b.cfv_slot),
+                        self.p(&b.cfv),
+                        nh_p,
+                        nh_q,
+                        nh_r,
+                        nh_max,
+                        (self.show_layout == ShowLayout::Lean) as i32,
+                    ]
+                )
+            })?;
+            if let Some(f) = &self.f_icm_order {
                 let cfg = LaunchConfig {
                     grid_dim: (sp.count as u32, 1, 1),
                     block_dim: (show_threads, 1, 1),
-                    shared_mem_bytes: show_shared as u32,
+                    shared_mem_bytes: Self::icm_order_shared_bytes(&self.max_sorted, p) as u32,
                 };
-                self.timed("up_show", || {
+                self.timed("icm_order", || {
                     launch!(
                         self.stream,
-                        &self.f_up_show,
+                        f,
                         cfg,
                         [
                             self.p(&b.show),
                             sp.start,
                             sp.count,
                             pi,
-                            qi,
-                            ri,
                             self.p(&b.node_class),
-                            self.p(&b.coef),
+                            self.p(&b.ocoef),
                             self.p(&b.node_river),
                             self.p(&b.reach_slot[q]),
                             self.p(&b.reach_slot[r]),
@@ -2492,69 +2627,34 @@ impl MwGpuSolver {
                             self.p(&b.c2[q]),
                             self.p(&b.c1[r]),
                             self.p(&b.c2[r]),
-                            self.p(&b.same[p]),
                             self.p(&b.cfv_slot),
                             self.p(&b.cfv),
-                            nh_p,
                             nh_q,
                             nh_r,
                             nh_max,
                         ]
                     )
                 })?;
-                if let Some(f) = &self.f_icm_order {
-                    let cfg = LaunchConfig {
-                        grid_dim: (sp.count as u32, 1, 1),
-                        block_dim: (show_threads, 1, 1),
-                        shared_mem_bytes: Self::icm_order_shared_bytes(&self.max_sorted, p) as u32,
-                    };
-                    self.timed("icm_order", || {
-                        launch!(
-                            self.stream,
-                            f,
-                            cfg,
-                            [
-                                self.p(&b.show),
-                                sp.start,
-                                sp.count,
-                                pi,
-                                self.p(&b.node_class),
-                                self.p(&b.ocoef),
-                                self.p(&b.node_river),
-                                self.p(&b.reach_slot[q]),
-                                self.p(&b.reach_slot[r]),
-                                self.p(&b.reach[q]),
-                                self.p(&b.reach[r]),
-                                self.p(&b.srt_off[p]),
-                                self.p(&b.srt_str[p]),
-                                self.p(&b.srt_idx[p]),
-                                self.p(&b.srt_off[q]),
-                                self.p(&b.srt_str[q]),
-                                self.p(&b.srt_idx[q]),
-                                self.p(&b.srt_off[r]),
-                                self.p(&b.srt_str[r]),
-                                self.p(&b.srt_idx[r]),
-                                self.p(&b.cpos_off[q]),
-                                self.p(&b.cpos[q]),
-                                self.p(&b.cpos_off[r]),
-                                self.p(&b.cpos[r]),
-                                self.p(&b.rank_pair),
-                                self.p(&b.c1[p]),
-                                self.p(&b.c2[p]),
-                                self.p(&b.c1[q]),
-                                self.p(&b.c2[q]),
-                                self.p(&b.c1[r]),
-                                self.p(&b.c2[r]),
-                                self.p(&b.cfv_slot),
-                                self.p(&b.cfv),
-                                nh_q,
-                                nh_r,
-                                nh_max,
-                            ]
-                        )
-                    })?;
-                }
             }
+        }
+        Ok(())
+    }
+
+    /// Up sweep of one sweep for traverser p. mode 0: CFR update, 1: best
+    /// response, 2: average strategy. The root's values end in cfv slot 0.
+    fn up(&self, s: usize, p: usize, mode: i32) -> Result<(), String> {
+        let b = &self.bufs;
+        let pi = p as i32;
+        let (nh_p, nh_max) = (self.nh[p], self.nh_max);
+        let show_shared = self.show_layout.shared_bytes(&self.max_sorted, p);
+        // One thread per hand of p in whole warps, at most 256 (the kernel's
+        // launch bound; SOLVER_SHOW_THREADS overrides, for tuning).
+        let show_threads = self
+            .show_threads
+            .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
+        let null = 0u64;
+        for ls in self.sweeps[s].levels.iter().rev() {
+            self.up_terminals(ls, p, show_threads, show_shared)?;
             let sp = ls.chance;
             if sp.count > 0 {
                 self.timed("up_chance", || match (&self.twins, &b.child_count) {
@@ -2707,6 +2807,169 @@ impl MwGpuSolver {
         Ok(())
     }
 
+    /// Fused best-response + average-strategy up sweep for traverser p.
+    /// Writes best-response values into `bufs.cfv` and average-strategy values
+    /// into `cfv_avg`, running terminal kernels only once.
+    fn up_both(
+        &self,
+        s: usize,
+        p: usize,
+        avg_cs: &CudaSlice<u32>,
+        cfv_avg: &CudaSlice<f32>,
+    ) -> Result<(), String> {
+        let b = &self.bufs;
+        let pi = p as i32;
+        let (nh_p, nh_max) = (self.nh[p], self.nh_max);
+        let show_shared = self.show_layout.shared_bytes(&self.max_sorted, p);
+        let show_threads = self
+            .show_threads
+            .unwrap_or(((nh_p as u32 + 31) / 32 * 32).clamp(64, 256));
+        let avg_cs_p = self.p(avg_cs);
+        let cfv_avg_p = self.p(cfv_avg);
+        for ls in self.sweeps[s].levels.iter().rev() {
+            self.up_terminals(ls, p, show_threads, show_shared)?;
+            let sp = ls.chance;
+            if sp.count > 0 {
+                self.timed("up_chance_both", || match (&self.twins, &b.child_count) {
+                    (None, None) => launch!(
+                        self.stream,
+                        &self.f_up_chance_both,
+                        Self::cfg(sp.count, 0),
+                        [
+                            self.p(&b.chance),
+                            sp.start,
+                            sp.count,
+                            self.p(&b.node_cs),
+                            self.p(&b.children),
+                            self.p(&b.node_class),
+                            self.p(&b.node_cdiv),
+                            self.p(&b.mask[p]),
+                            self.p(&b.cfv_slot),
+                            avg_cs_p,
+                            self.p(&b.cfv),
+                            cfv_avg_p,
+                            nh_p,
+                            nh_max,
+                        ]
+                    ),
+                    (None, Some(count)) => launch!(
+                        self.stream,
+                        &self.f_up_chance_both,
+                        Self::cfg(sp.count, 0),
+                        [
+                            self.p(&b.chance),
+                            sp.start,
+                            sp.count,
+                            self.p(&b.node_cs),
+                            self.p(&b.children),
+                            self.p(count),
+                            self.p(&b.node_class),
+                            self.p(&b.node_cdiv),
+                            self.p(&b.mask[p]),
+                            self.p(&b.cfv_slot),
+                            avg_cs_p,
+                            self.p(&b.cfv),
+                            cfv_avg_p,
+                            nh_p,
+                            nh_max,
+                        ]
+                    ),
+                    (Some(t), _) => launch!(
+                        self.stream,
+                        &t.f_up_chance_both,
+                        Self::cfg(sp.count, 0),
+                        [
+                            self.p(&b.chance),
+                            sp.start,
+                            sp.count,
+                            self.p(&b.node_cs),
+                            self.p(&b.children),
+                            self.p(&t.perm),
+                            self.p(&t.hand_perm[p]),
+                            self.p(&b.node_class),
+                            self.p(&b.node_cdiv),
+                            self.p(&b.mask[p]),
+                            self.p(&b.cfv_slot),
+                            avg_cs_p,
+                            self.p(&b.cfv),
+                            cfv_avg_p,
+                            nh_p,
+                            nh_max,
+                        ]
+                    ),
+                })?;
+            }
+            let sp = ls.action;
+            if sp.count > 0 {
+                match &b.arenas {
+                    DevArenas::F32 { str, .. } => {
+                        self.timed("up_action_both", || {
+                            launch!(
+                                self.stream,
+                                &self.f_up_action_both,
+                                Self::cfg(sp.count, 0),
+                                [
+                                    self.p(&b.action),
+                                    sp.start,
+                                    sp.count,
+                                    pi,
+                                    self.p(&b.node_player),
+                                    self.p(&b.node_na),
+                                    self.p(&b.node_off),
+                                    self.p(&b.node_cs),
+                                    self.p(&b.children),
+                                    self.p(&b.node_class),
+                                    self.p(&str[p]),
+                                    self.p(&b.lock_sigma),
+                                    self.p(&b.lock_off),
+                                    self.p(&b.cfv_slot),
+                                    avg_cs_p,
+                                    self.p(&b.cfv),
+                                    cfv_avg_p,
+                                    nh_p,
+                                    nh_max,
+                                ]
+                            )
+                        })?;
+                    }
+                    DevArenas::Q { str, .. } => {
+                        let more = self.small_args(&[p]);
+                        self.timed("up_action_q_both", || {
+                            launch!(
+                                self.stream,
+                                &self.f_up_action_q_both,
+                                Self::cfg(sp.count, 0),
+                                [
+                                    self.p(&b.action),
+                                    sp.start,
+                                    sp.count,
+                                    pi,
+                                    self.p(&b.node_player),
+                                    self.p(&b.node_na),
+                                    self.p(&b.node_off),
+                                    self.p(&b.node_cs),
+                                    self.p(&b.children),
+                                    self.p(&b.node_class),
+                                    self.p(&str[p]),
+                                    self.p(&b.lock_sigma),
+                                    self.p(&b.lock_off),
+                                    self.p(&b.cfv_slot),
+                                    avg_cs_p,
+                                    self.p(&b.cfv),
+                                    cfv_avg_p,
+                                    nh_p,
+                                    nh_max,
+                                ],
+                                &more
+                            )
+                        })?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Group reaches persist between traversals only with a single group.
     fn groups_resident(&self) -> bool {
         self.sweeps.len() <= 2
@@ -2802,6 +3065,22 @@ impl MwGpuSolver {
         self.synchronize()
     }
 
+    /// What `work` starts on the card, kept as one graph instead of run.
+    fn record(&self, work: impl FnOnce() -> Result<(), String>) -> Result<CudaGraph, String> {
+        self.stream
+            .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
+            .map_err(e)?;
+        let res = work();
+        let graph = self
+            .stream
+            .end_capture(
+                sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
+            )
+            .map_err(e)?;
+        res?;
+        graph.ok_or_else(|| "graph capture failed".into())
+    }
+
     fn round(&mut self, quit: Option<&dyn Fn() -> bool>) -> Result<bool, String> {
         self.begin_round()?;
         let parts = self.parts();
@@ -2810,20 +3089,8 @@ impl MwGpuSolver {
             // capture the parts of the three traversals. Kernels read the
             // discounts and the iteration from device memory, so the graphs
             // stay valid.
-            let mut graphs = Vec::with_capacity(NP * parts);
-            for part in 0..NP * parts {
-                self.stream
-                    .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)
-                    .map_err(e)?;
-                let res = self.traversal(part / parts, part % parts);
-                let g = self
-                    .stream
-                    .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
-                    .map_err(e)?;
-                res?;
-                graphs.push(g.ok_or("graph capture failed")?);
-            }
-            self.graphs = Some(graphs);
+            let part = |i| self.record(|| self.traversal(i / parts, i % parts));
+            self.graphs = Some((0..NP * parts).map(part).collect::<Result<_, _>>()?);
         }
         for part in 0..NP * parts {
             if self.leave(quit)? {
@@ -2846,13 +3113,78 @@ impl MwGpuSolver {
         self.stream.synchronize().map_err(e)
     }
 
-    fn root_values(&self, p: usize) -> Result<Vec<f32>, String> {
+    fn root_values_from(&self, buf: &CudaSlice<f32>, p: usize) -> Result<Vec<f32>, String> {
         let nh = self.nh[p] as usize;
         // The root is level 0, slot 0.
-        let view = self.bufs.cfv.slice(0..nh);
+        let view = buf.slice(0..nh);
         let mut out = vec![0f32; nh];
         self.stream.memcpy_dtoh(&view, &mut out).map_err(e)?;
         Ok(out)
+    }
+
+    fn root_values(&self, p: usize) -> Result<Vec<f32>, String> {
+        self.root_values_from(&self.bufs.cfv, p)
+    }
+
+    fn eval_down(&self) -> Result<(), String> {
+        self.copy_root()?;
+        self.down(0, 1, -1)?;
+        if self.groups_resident() {
+            for s in 1..self.sweeps.len() {
+                self.down(s, 1, -1)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_both_part(&self, p: usize, part: usize, backing: &AvgCfv) -> Result<(), String> {
+        let (avg_cs, cfv_avg, alias) = match backing {
+            AvgCfv::Own(cs, buf) => (cs, buf, false),
+            AvgCfv::AliasReach(cs) => (cs, &self.bufs.reach[p], true),
+        };
+        if self.groups_resident() {
+            for s in 1..self.sweeps.len() {
+                self.up_both(s, p, avg_cs, cfv_avg)?;
+            }
+            self.up_both(0, p, avg_cs, cfv_avg)?;
+        } else {
+            let s = part + 1;
+            if alias {
+                let (q, r) = others(p);
+                self.down(s, 1, q as i32)?;
+                self.down(s, 1, r as i32)?;
+            } else {
+                self.down(s, 1, -1)?;
+            }
+            self.up_both(s, p, avg_cs, cfv_avg)?;
+            if s == self.parts() {
+                self.up_both(0, p, avg_cs, cfv_avg)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore player `p`'s average-strategy reaches after `reach[p]` was used
+    /// as `cfv_avg` scratch during player `p`'s eval sweep.
+    fn eval_restore_reach(&self, p: usize) -> Result<(), String> {
+        self.copy_root()?;
+        self.down(0, 1, p as i32)?;
+        if self.groups_resident() {
+            for s in 1..self.sweeps.len() {
+                self.down(s, 1, p as i32)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Diagnostic label for which exploitability path is active (after at least
+    /// one `exploitability` call).
+    pub fn eval_mode_label(&self) -> &'static str {
+        match &self.cfv_avg {
+            Some(AvgCfv::Own(_, _)) => "fused (own)",
+            Some(AvgCfv::AliasReach(_)) => "fused (reach-alias)",
+            None => "2-pass",
+        }
     }
 
     /// Root values for traverser p under the average strategies (mode 1: p
@@ -2919,13 +3251,82 @@ impl MwGpuSolver {
         quit: Option<&dyn Fn() -> bool>,
     ) -> Result<Option<RootValues>, String> {
         self.reach_current = false;
-        self.copy_root()?;
-        self.down(0, 1, -1)?;
-        if self.groups_resident() {
-            for s in 1..self.sweeps.len() {
-                self.down(s, 1, -1)?;
+        if !self.cfv_avg_tried {
+            self.cfv_avg_tried = true;
+            // The values of a player's average lie in his own reaches (no
+            // memory, and `down` skips him with card groups). A spot of few
+            // nodes has too few reaches for that and gets a small buffer.
+            let slots = &self.avg_cfv_slot_host;
+            let in_reach =
+                |p: usize| self.avg_cfv_slots * self.nh[p] as usize <= self.bufs.reach[p].len();
+            let own = if (0..NP).all(in_reach) {
+                0
+            } else {
+                self.avg_cfv_slots * self.nh_max as usize
+            };
+            // (the plan has no place for this: it comes out of the spare room)
+            if (own + slots.len()) as u64 * 4 <= HEADROOM / 2 {
+                self.cfv_avg = upload(&self.stream, slots, 1).ok().and_then(|slots| {
+                    if own == 0 {
+                        return Some(AvgCfv::AliasReach(slots));
+                    }
+                    Some(AvgCfv::Own(
+                        slots,
+                        self.stream.alloc_zeros::<f32>(own).ok()?,
+                    ))
+                });
+            }
+            if self.cfv_avg.is_some() {
+                self.avg_cfv_slot_host.clear();
+                self.avg_cfv_slot_host.shrink_to_fit();
             }
         }
+        if let Some(backing) = &self.cfv_avg {
+            let parts = self.parts();
+            if self.eval_graphs.is_none() && self.eval_warmed && self.prof.is_none() {
+                let part = |i| self.record(|| self.eval_both_part(i / parts, i % parts, backing));
+                let graphs = self.record(|| self.eval_down()).and_then(|down| {
+                    let parts = (0..NP * parts).map(part).collect::<Result<_, _>>()?;
+                    Ok(EvalGraphs { down, parts })
+                });
+                // (without them a check only takes a little longer)
+                self.eval_graphs = graphs.ok();
+            }
+            match &self.eval_graphs {
+                Some(eg) => eg.down.launch().map_err(e)?,
+                None => self.eval_down()?,
+            }
+            let alias = matches!(backing, AvgCfv::AliasReach(_));
+            let mut best: [Vec<f32>; NP] = Default::default();
+            let mut avg: [Vec<f32>; NP] = Default::default();
+            for p in 0..NP {
+                for part in 0..parts {
+                    if self.leave(quit)? {
+                        return Ok(None);
+                    }
+                    match &self.eval_graphs {
+                        Some(eg) => eg.parts[p * parts + part].launch().map_err(e)?,
+                        None => self.eval_both_part(p, part, backing)?,
+                    }
+                }
+                best[p] = self.root_values(p)?;
+                let avg_buf = match backing {
+                    AvgCfv::Own(_, buf) => buf,
+                    AvgCfv::AliasReach(_) => &self.bufs.reach[p],
+                };
+                avg[p] = if self.root_is_terminal {
+                    best[p].clone()
+                } else {
+                    self.root_values_from(avg_buf, p)?
+                };
+                if alias && p + 1 < NP {
+                    self.eval_restore_reach(p)?;
+                }
+            }
+            self.eval_warmed = true;
+            return Ok(Some((best, avg)));
+        }
+        self.eval_down()?;
         let mut best: [Vec<f32>; NP] = Default::default();
         let mut avg: [Vec<f32>; NP] = Default::default();
         for p in 0..NP {
@@ -3007,6 +3408,7 @@ impl MwGpuSolver {
             self.regrets_ahead = 0;
             self.reach_current = false;
             self.graphs = None;
+            self.eval_graphs = None;
             true
         } else {
             false
@@ -3063,7 +3465,8 @@ impl MwGpuSolver {
         if self.twins.is_some() || self.folded.is_some() || !s.locks.is_empty() {
             s.mark_sym_dirty();
         }
-        s.store_in(self.storage);
+        // (not emptied: were this copy to break off, all it has learned would go)
+        s.keep_in(self.storage);
         let ds = self.spot.tree.data_size;
         let nn = self.spot.tree.nodes.len();
         let st = &self.stream;
@@ -4508,6 +4911,44 @@ mod tests {
         }
     }
 
+    /// The first copy after an opened save is solved further breaks off, with the
+    /// card's numbers kept otherwise than the save's: what the save had learned
+    /// is still there. Emptied, it would be off by a third of the pot.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn a_copy_that_breaks_off_keeps_what_was_learned() {
+        let sp = spot("Ks9s4c7s2d", [60.0; 3], "50", "a", 0.0);
+        let off = |s: &mut MwSolver| {
+            s.ensure_symmetric();
+            s.progress(0.0).exploit_pct_pot
+        };
+        for (held, storage) in [
+            (Storage::Compressed, Storage::F32),
+            (Storage::F32, Storage::Compressed),
+        ] {
+            let mut host = MwSolver::new(sp.clone(), held);
+            (0..200).for_each(|_| host.iterate());
+            let before = off(&mut host);
+            let mut g = MwGpuSolver::from_solver_with(&host, &opts(storage, None)).unwrap();
+            (0..20).for_each(|_| g.iterate().unwrap());
+            // nothing there to copy for the second player's averages
+            match &mut g.bufs.arenas {
+                DevArenas::F32 { str, .. } => str[1] = g.stream.alloc_zeros(1).unwrap(),
+                DevArenas::Q { str, .. } => str[1] = g.stream.alloc_zeros(1).unwrap(),
+            }
+            let copy = std::panic::AssertUnwindSafe(|| g.sync_to_cpu(&mut host));
+            let broken = std::panic::catch_unwind(copy);
+            assert!(!matches!(broken, Ok(Ok(()))), "the copy went through");
+            assert_eq!((host.storage, host.iteration), (storage, 200));
+            let after = off(&mut host);
+            println!("{held:?} to {storage:?}: {before:.3}% of the pot, {after:.3}% after");
+            assert!(
+                after < 2.0 * before + 0.01,
+                "{before}% before, {after}% after"
+            );
+        }
+    }
+
     /// Planning alone (no device): grouping kicks in under a small budget
     /// and fails cleanly under a tiny one.
     #[test]
@@ -5219,5 +5660,96 @@ mod tests {
             est_f32.2, est_f32.1,
             "F32 solver estimator must not advertise SmallNumbers::ToFit"
         );
+    }
+
+    /// An accuracy check prices a player's best answer and his own play in one
+    /// walk, his own play in his reach buffer or in a buffer of its own. That
+    /// gives what a walk for each gives, launched one by one or as graphs, and
+    /// also after a check that was left half way.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn gpu_one_walk_checks_like_two() {
+        let turn = spot("Ks7s2s9h", [40.0; 3], "50", "a", 0.0);
+        let mut locked = random_strategies(&turn, 1);
+        let root = &turn.tree.nodes[0];
+        let (hands, na) = (turn.hands[root.player as usize].len(), root.num_children);
+        let even = vec![1.0 / na as f32; hands * na as usize];
+        locked.put_lock(0, even, "even".into());
+        let river = random_strategies(&eval_cases()[4], 2);
+        let from = |s: &MwSolver, o: &MwGpuOptions| MwGpuSolver::from_solver_with(s, o).unwrap();
+        let new = |o: &MwGpuOptions| {
+            let mut g = MwGpuSolver::with_options(turn.clone(), Algorithm::Dcfr, o).unwrap();
+            (0..3).for_each(|_| g.iterate().unwrap());
+            g
+        };
+        let clusters = Some(Clusters {
+            turns: 3,
+            rivers: 4,
+        });
+        let grouped = MwGpuOptions {
+            clusters,
+            ..opts(Storage::F32, None)
+        };
+        let twins = new(&opts(Storage::Compressed, None));
+        let folded = new(&grouped);
+        assert!(twins.twins.is_some() && folded.folded.is_some());
+        let mut solves = vec![
+            from(&river, &opts(Storage::F32, None)),
+            from(&locked, &opts(Storage::F32, None)),
+            from(&locked, &opts(Storage::F32, Some(5))),
+            from(&locked, &opts(Storage::Compressed, Some(3))),
+            twins,
+            folded,
+        ];
+        for river in RiverMode::ALL {
+            solves.push(new(&small_opts(river, Some(4))));
+        }
+        for g in &mut solves {
+            let slots = g.avg_cfv_slot_host.clone();
+            for own in [false, true] {
+                let slots = upload(&g.stream, &slots, 1).unwrap();
+                let len = |p: usize| g.avg_cfv_slots * g.nh[p] as usize;
+                if !own && (0..NP).any(|p| g.bufs.reach[p].len() < len(p)) {
+                    continue;
+                }
+                let one_walk = Some(if own {
+                    let most = (0..NP).map(len).max().unwrap();
+                    let values = g.stream.alloc_zeros::<f32>(most).unwrap();
+                    AvgCfv::Own(slots, values)
+                } else {
+                    AvgCfv::AliasReach(slots)
+                });
+                g.cfv_avg_tried = true;
+                (g.eval_graphs, g.eval_warmed) = (None, false);
+                let mut kept = one_walk;
+                for check in 0..3 {
+                    g.cfv_avg = None;
+                    let two = g.root_values_all().unwrap();
+                    g.cfv_avg = kept.take();
+                    if check == 2 {
+                        g.round_secs = f64::INFINITY;
+                        assert!(g.root_values_until(Some(&|| true)).unwrap().is_none());
+                        let (asked, parts) = (std::cell::Cell::new(0), g.parts());
+                        let late = || asked.replace(asked.get() + 1) == parts;
+                        assert!(g.root_values_until(Some(&late)).unwrap().is_none());
+                        g.round_secs = 0.0;
+                    }
+                    let one = g.root_values_all().unwrap();
+                    let what = format!("{} {} {check}", g.describe(), g.eval_mode_label());
+                    assert_eq!(g.eval_graphs.is_some(), check > 0, "{what}");
+                    // (kernels add up in any order: not to the last bit)
+                    for (one, two) in [(&one.0, &two.0), (&one.1, &two.1)] {
+                        for p in 0..NP {
+                            let most = two[p].iter().fold(0f32, |m, v| m.max(v.abs()));
+                            for (a, b) in one[p].iter().zip(&two[p]) {
+                                assert!((a - b).abs() <= 1e-6 * most, "{what}: {p}, {a} and {b}");
+                            }
+                        }
+                    }
+                    kept = g.cfv_avg.take();
+                    g.iterate().unwrap();
+                }
+            }
+        }
     }
 }

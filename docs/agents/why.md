@@ -96,22 +96,30 @@ first); only the newest request is worked on, one in flight ends with a
 409 if the iteration, the locks or the loaded spot change, and the last eight
 answers are kept. Three players have a split of their own
 ([below](#three-players)). HOW IT IS WORKED OUT (2026-12-17, the
-user asked for speed): not one EV traversal per piece for all the player's
+user asked for speed; faster again on 2026-12-30, pull request 599 by
+Atatapupu): not one EV traversal per piece for all the player's
 hands (`traverse_reply`, the plain way: hundreds of walks of the whole tree
-on a flop, minutes), but the tree walked the other way round, up to 32 of the
-PLAYER'S hands at a time against every opponent hand at once
-(`traverse_reply_against` in `best_response.rs`; `reasons_step` takes a range
+on a flop, minutes), but the tree walked the other way round, the PLAYER'S
+hands together against every opponent hand at once. A hand with a
+written-down best reply takes one action at each of its decisions, so it is
+only carried down that line, and the other player's strategy at a node is
+read once for all the hands carried there. `traverse_ends_against` in
+`best_response.rs` is that walk written plainly, and only the tests use it.
+`reasons_walk` in `reasons.rs` gives the same numbers to the last bit in two
+passes: one reads a window of the tree and writes down where the pots end
+(`Script`), then every hand adds up its ends in loops the processor does
+several hands at a time. A wide single-raised flop (360 hands against 472):
+179 s the plain way, 4.1 s with the plain walk turned round, 1.6 s now, on 4
+cloud threads; 2.2 s to 0.9 s on the owner's PC. `reasons_step` takes a range
 of the player's hands, `ReasonsPlan::turn` says how many to give it at a
-time). A hand with a written-down best reply takes one action at each of its
-decisions, so it is only carried down that line, and the other player's
-strategy at a node is read once for all the hands carried there. Same
-numbers, about a fiftieth of the work: a wide single-raised flop (360 hands
-against 472) took 179 s the plain way and 3.3 s this way on 4 cloud threads,
-every gain and part equal to six decimals. The rows are summed in f64 on
-purpose: a row adds thousands of wins and losses that mostly cancel, and in
-f32 it drifted in the fourth digit. `tests/reasons.rs` keeps the plain way
-(`split_piece_by_piece`) and holds the two together on turns, rivers and
-flops with and without suit symmetry; keep that test when touching either.
+time; every step reads the tree once. What all walks of a plan share is kept
+with it (`Ready`), so ask for several hands with ONE plan. The rows are
+summed in f64 on purpose: a row adds thousands of wins and losses that mostly
+cancel, and in f32 it drifted in the fourth digit. Keep the order of the
+sums too: a gain that is only rounding goes to a part by its sign.
+`tests/reasons.rs` keeps the plain way (`split_piece_by_piece`) and
+`tests/reasons_perf.rs` holds `reasons_walk` against `traverse_ends_against`,
+bit for bit; run both when touching either.
 What is still slow is a RANGE BET: the private copy has to be solved first
 (next sentences), and that is a solve, not a split. The page's words, hand-type lines
 and colours are in `web/js/why.js` (`node tools/test_why.mjs`); the bars draw

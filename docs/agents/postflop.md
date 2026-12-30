@@ -245,12 +245,23 @@ until a build or load succeeds.
   first round that is left leaves the spot as built. Browse lets go of the
   game when the page hangs up (`fourNode` in `web/js/api.js` does so when the
   user goes on to another decision) or another spot replaces it.
+- Nearly all of a round goes into folds and showdowns (`eval.rs`, `pairs.rs` and
+  `ordered.rs` in `multiway4/`). Their sums are written once, for the trait
+  `Four`: `Avx2` where the processor has it (looked up while the program runs,
+  so the installed app has it too), `Plain` elsewhere and on Macs. Both add the
+  same numbers in the same order, so the answers agree to the last bit. Between
+  a function built for AVX2 and the sums everything has to be
+  `#[inline(always)]`. What the compiler leaves apart makes the installed app
+  far slower, and no test fails: after a change there, time a build with
+  `RUSTFLAGS="-C target-cpu=x86-64"` too (`--example multiway4_bench`).
 - The page speaks of memory only ("Needs about 43 MB of memory", "Too big for
   this computer"), not of arenas or precision. The choice of algorithm is
   under Advanced.
 
 Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests::`,
-`cargo test -p solver --lib --release --locked -- multiway4::` and
+`cargo test -p solver --lib --release --locked -- multiway4::`,
+`cargo test -p solver --release --locked --test mw4_eval_oracle` (every deal
+counted by hand) and
 `node tools/test_four_players.mjs`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
@@ -385,8 +396,9 @@ do not. Page logic: `web/js/postflop_context.js`,
 
 A model, like the Scale way of locking a node, only moves hands the solve
 mixes (`rake_to_target`). A hand the solve plays one way every time keeps doing
-so: in 16-bit numbers, which two players are solved in, that is any share under
-1 in 65,535.
+so: in 16-bit numbers, where memory is short, that is any share under 1 in
+65,535, and other hands move than in full ones (see WHICH hands under three
+players).
 Where those hands leave no room, the model misses its percentage and
 `ProfileLockSummary` says by how much. Until 1.73.3 such a hand was given the
 target mix instead: on K72 rainbow a model folding 70% folded such hands in one
@@ -439,10 +451,13 @@ is not yet supported (`MwSolver::branch_at` refuses it clearly).
 - WHICH hands a model moves is told by what they hardly ever do, and 16 bits
   round that to nothing: other hands move and the values go astray. On Ks8d4c7h
   with two callers the third player's EV read 19 of a pot of 30 instead of 29.
-  So a three-player solve is kept in 32 bits where they fit, on a card and on
-  the processor (`has_room`, `MwSolver::keep_in_full`; as fast there as 16
-  bits). It has to be the solve the model is put on: 32 bits after that change
-  nothing. A small save keeps enough of it, whatever it is opened in.
+  With two players it was up to 10% of the pot, and it moved with how closely
+  the spot was solved before; in 32 bits it stays put.
+  So a solve is kept in 32 bits where they fit, on a card and on the processor
+  (`keep_in` of both solvers; `has_room` says so for three players,
+  `solve_in_full` for two; no slower than 16 bits). It has to be the solve the
+  model is put on: 32 bits after that change nothing. A small save keeps enough
+  of it, whatever it is opened in.
 - To check a model's values, compare with a solve in 32 bits (`Storage::F32`,
   or a card): `SOLVER_MEM_MB` too small for them gives the 16-bit answer.
 - Saves: see [Saves](#saves). The locks of a full one go in the header, which may

@@ -166,13 +166,12 @@ fn pot_share(tree: &Tree, node: &Node, i: usize) -> f64 {
 /// raises go together in order of size when there are as many on both sides.
 /// When there are not, each new one starts from the old one nearest in size,
 /// and new ones that start from the same old one share its regret.
-fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, links: &mut Vec<Link>) {
+fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node) -> Vec<Link> {
     fn acts<'t>(t: &'t Tree, n: &Node) -> &'t [Action] {
         &t.actions[n.actions_start as usize..n.actions_start as usize + n.num_children as usize]
     }
     let (oa, na) = (acts(old, a), acts(new, b));
-    links.clear();
-    links.resize(na.len(), Link::COLD);
+    let mut links = vec![Link::COLD; na.len()];
     let passive = |x: &Action, y: &Action| {
         matches!(
             (x, y),
@@ -186,37 +185,61 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, links: &mut Vec<Lin
             links[j] = Link::to(i);
         }
     }
-    // bets and raises come in size order, so the last one is the biggest
-    let mut old_agg: Vec<usize> = (0..oa.len()).filter(|&i| oa[i].is_aggressive()).collect();
-    let mut new_agg: Vec<usize> = (0..na.len()).filter(|&j| na[j].is_aggressive()).collect();
-    if let (Some(&i), Some(&j)) = (old_agg.last(), new_agg.last()) {
+    // bets and raises come last and in size order: the very last is the biggest
+    let aggressive = |acts: &[Action]| {
+        let first = acts.iter().position(Action::is_aggressive);
+        first.unwrap_or(acts.len())..acts.len()
+    };
+    let (mut old_agg, mut new_agg) = (aggressive(oa), aggressive(na));
+    if !old_agg.is_empty() && !new_agg.is_empty() {
+        let (i, j) = (oa.len() - 1, na.len() - 1);
         if is_all_in(old, a, i) && is_all_in(new, b, j) {
             links[j] = Link::to(i);
-            old_agg.pop();
-            new_agg.pop();
+            (old_agg.end, new_agg.end) = (i, j);
         }
     }
     if old_agg.len() == new_agg.len() {
-        for (&i, &j) in old_agg.iter().zip(&new_agg) {
+        for (i, j) in old_agg.zip(new_agg) {
             links[j] = Link::to(i);
         }
     } else if !old_agg.is_empty() {
-        for &j in &new_agg {
+        for j in new_agg.clone() {
             let far = |i: usize| (pot_share(old, a, i) / pot_share(new, b, j)).ln().abs();
-            let near = old_agg
-                .iter()
-                .copied()
-                .min_by(|&x, &y| far(x).total_cmp(&far(y)));
+            let near = (old_agg.clone()).min_by(|&x, &y| far(x).total_cmp(&far(y)));
             links[j] = Link::to(near.expect("a list with bets"));
         }
-        for &j in &new_agg {
-            let sharing = new_agg
-                .iter()
-                .filter(|&&k| links[k].old == links[j].old)
-                .count();
-            links[j].sharing = sharing as u8;
+        for j in new_agg.clone() {
+            let same = |k: &usize| links[*k].old == links[j].old;
+            links[j].sharing = new_agg.clone().filter(same).count() as u8;
         }
     }
+    links
+}
+
+/// Go through a tree from `root`: `step` takes one place, puts the places below
+/// it on the list and says what it found. The first lines are walked here, the
+/// branches below them on all threads, and the finds always come in one order.
+fn walk<P: Send, T: Send>(root: P, step: impl Fn(P, &mut Vec<P>) -> Option<T> + Sync) -> Vec<T> {
+    let (mut todo, mut found) = (vec![root], Vec::new());
+    while (1..500).contains(&todo.len()) {
+        for place in std::mem::take(&mut todo) {
+            found.extend(step(place, &mut todo));
+        }
+    }
+    let step = &step;
+    found.par_extend(todo.into_par_iter().flat_map_iter(|place| {
+        let mut todo = vec![place];
+        std::iter::from_fn(move || {
+            while let Some(place) = todo.pop() {
+                let find = step(place, &mut todo);
+                if find.is_some() {
+                    return find;
+                }
+            }
+            None
+        })
+    }));
+    found
 }
 
 /// Walk the two trees together from their roots and list the decisions that
@@ -225,13 +248,10 @@ fn match_actions(old: &Tree, a: &Node, new: &Tree, b: &Node, links: &mut Vec<Lin
 /// that solve really walks are followed: the others hold nothing until
 /// `ensure_symmetric` fills them from their twin.
 fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
-    let mut pairs = Vec::new();
-    let mut links = Vec::new();
-    let mut todo = vec![(0u32, 0u32, Dealt::default())];
-    while let Some((o, n, dealt)) = todo.pop() {
+    walk((0u32, 0u32, Dealt::default()), |(o, n, dealt), todo| {
         let (a, b) = (&old.nodes[o as usize], &new.nodes[n as usize]);
         if a.kind != b.kind || a.street != b.street {
-            continue;
+            return None;
         }
         match a.kind {
             KIND_CHANCE => {
@@ -250,9 +270,10 @@ fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
                         todo.push((co, cn, dealt.push(card)));
                     }
                 }
+                None
             }
             KIND_ACTION if a.player == b.player => {
-                match_actions(old, a, new, b, &mut links);
+                let links = match_actions(old, a, new, b);
                 for (j, link) in links.iter().enumerate() {
                     if link.old != NONE {
                         todo.push((
@@ -262,20 +283,17 @@ fn pair_nodes(old: &Tree, new: &Tree, shared: Option<&Spot>) -> Vec<Pair> {
                         ));
                     }
                 }
-                if a.has_data() && b.has_data() {
-                    let same = a.num_children == b.num_children
-                        && links.iter().enumerate().all(|(j, l)| *l == Link::to(j));
-                    pairs.push(Pair {
-                        old: o,
-                        new: n,
-                        links: (!same).then(|| links.clone().into_boxed_slice()),
-                    });
-                }
+                let same = a.num_children == b.num_children
+                    && links.iter().enumerate().all(|(j, l)| *l == Link::to(j));
+                (a.has_data() && b.has_data()).then(|| Pair {
+                    old: o,
+                    new: n,
+                    links: (!same).then(|| links.into_boxed_slice()),
+                })
             }
-            _ => {}
+            _ => None,
         }
-    }
-    pairs
+    })
 }
 
 /// Where player `p`'s hands of the `new` spot are in the `old` one
@@ -298,6 +316,20 @@ fn old_hands(old: &Spot, new: &Spot, p: usize) -> Option<Vec<u32>> {
             .map(|h| at.get(&(h.c1, h.c2)).copied().unwrap_or(SENTINEL))
             .collect(),
     )
+}
+
+/// `old_hands` in stretches of hands that follow each other in both spots: the
+/// place of the first one in the new spot and in the old one, and how many.
+fn stretches(old_hands: &[u32]) -> Vec<(usize, usize, usize)> {
+    let mut all: Vec<(usize, usize, usize)> = Vec::new();
+    for (j, &i) in old_hands.iter().enumerate() {
+        match all.last_mut() {
+            _ if i == SENTINEL => {}
+            Some((to, from, n)) if (*to + *n, *from + *n) == (j, i as usize) => *n += 1,
+            _ => all.push((j, i as usize, 1)),
+        }
+    }
+    all
 }
 
 /// How much of the wider of two ranges of player `p` both spots hold, 0 to 1
@@ -331,9 +363,7 @@ fn has_lower_twin(spot: &Spot, valid: &[usize], card: u8) -> bool {
 fn walked_entries(spot: &Spot, shared: bool) -> u64 {
     let tree = &spot.tree;
     let nh = [spot.hands[0].len() as u64, spot.hands[1].len() as u64];
-    let mut total = 0;
-    let mut todo = vec![(0u32, Dealt::default())];
-    while let Some((n, dealt)) = todo.pop() {
+    let step = |(n, dealt): (u32, Dealt), todo: &mut Vec<(u32, Dealt)>| -> u64 {
         let node = &tree.nodes[n as usize];
         match node.kind {
             KIND_CHANCE => {
@@ -351,19 +381,38 @@ fn walked_entries(spot: &Spot, shared: bool) -> u64 {
                         todo.push((child, dealt.push(card)));
                     }
                 }
+                0
             }
             KIND_ACTION => {
-                if node.has_data() {
-                    total += node.num_children as u64 * nh[node.player as usize];
-                }
                 for i in 0..node.num_children as usize {
                     todo.push((tree.children[node.children_start as usize + i], dealt));
                 }
+                if node.has_data() {
+                    node.num_children as u64 * nh[node.player as usize]
+                } else {
+                    0
+                }
             }
-            _ => {}
+            _ => 0,
+        }
+    };
+    let (mut todo, mut top) = (vec![(0u32, Dealt::default())], 0u64);
+    while (1..500).contains(&todo.len()) {
+        for place in std::mem::take(&mut todo) {
+            top += step(place, &mut todo);
         }
     }
-    total
+    let rest: u64 = todo
+        .into_par_iter()
+        .map(|place| {
+            let (mut stack, mut sum) = (vec![place], 0u64);
+            while let Some(p) = stack.pop() {
+                sum += step(p, &mut stack);
+            }
+            sum
+        })
+        .sum();
+    top + rest
 }
 
 impl Solver {
@@ -564,13 +613,17 @@ impl Solver {
         let nh = [self.spot.hands[0].len(), self.spot.hands[1].len()];
         let old_nh = [from.spot.hands[0].len(), from.spot.hands[1].len()];
         let moved = [0, 1].map(|p| old_hands(&from.spot, &self.spot, p));
+        let hands = [0, 1].map(|p| match &moved[p] {
+            None => vec![(0, 0, nh[p])],
+            Some(old_hands) => stretches(old_hands),
+        });
         // regrets are in chips: the same play in a pot twice the size has
         // twice the regret
         let unit = (new.config.starting_pot / old.config.starting_pot) as f32;
         let regrets = &self.regrets;
         let carried: u64 = pairs
             .par_iter()
-            .map(|pair| {
+            .map_init(<(Vec<f32>, Vec<f32>)>::default, |(held, buf), pair| {
                 let (a, b) = (&old.nodes[pair.old as usize], &new.nodes[pair.new as usize]);
                 let p = b.player as usize;
                 let (h, old_h) = (nh[p], old_nh[p]);
@@ -578,59 +631,51 @@ impl Solver {
                 let n_new = b.num_children as usize * h;
                 // SAFETY: every new decision is in at most one pair (a tree
                 // walk reaches a node once) and node blocks never overlap, so
-                // no two threads write the same range; the source is read only.
+                // no two threads write the same range; the source is read only
+                // via shared `read_slice`.
                 unsafe {
                     if pair.links.is_none() && moved[p].is_none() && unit == 1.0 {
                         match (src, dst) {
                             (Store::F32(s), Store::F32(d)) => d
                                 .slice(b.data_offset, n_new)
-                                .copy_from_slice(s.slice(a.data_offset, n_new)),
+                                .copy_from_slice(s.read_slice(a.data_offset, n_new)),
                             (Store::I16 { q: sq, scale: ss }, Store::I16 { q: dq, scale: ds }) => {
                                 dq.slice(b.data_offset, n_new)
-                                    .copy_from_slice(sq.slice(a.data_offset, n_new));
+                                    .copy_from_slice(sq.read_slice(a.data_offset, n_new));
                                 ds.write_at(pair.new as usize, ss.read_at(pair.old as usize));
                             }
                             _ => {
-                                let mut buf = vec![0f32; n_new];
-                                src.read_f32(pair.old, a.data_offset, n_new, &mut buf);
-                                dst.write_f32(pair.new, b.data_offset, n_new, &buf);
+                                buf.resize(n_new, 0.0);
+                                src.read_f32(pair.old, a.data_offset, n_new, buf);
+                                dst.write_f32(pair.new, b.data_offset, n_new, buf);
                             }
                         }
                         return n_new as u64;
                     }
-                    let mut from_buf = vec![0f32; a.num_children as usize * old_h];
-                    src.read_f32(pair.old, a.data_offset, from_buf.len(), &mut from_buf);
-                    let mut buf = vec![0f32; n_new];
+                    held.resize(a.num_children as usize * old_h, 0.0);
+                    src.read_f32(pair.old, a.data_offset, held.len(), held);
+                    buf.clear();
+                    buf.resize(n_new, 0.0);
                     let mut kept = 0u64;
                     for (j, row) in buf.chunks_exact_mut(h).enumerate() {
                         let link = pair.links.as_ref().map_or(Link::to(j), |l| l[j]);
                         if link.old == NONE {
                             continue;
                         }
-                        let old_row = &from_buf[link.old as usize * old_h..][..old_h];
+                        let old_row = &held[link.old as usize * old_h..][..old_h];
                         // new actions that start from one old action split
                         // what speaks for it, so that together they are
                         // played as often as it was
                         let share = unit / link.sharing as f32;
-                        let put = |x: f32| x * if x > 0.0 { share } else { unit };
-                        match &moved[p] {
-                            None => {
-                                for (y, &x) in row.iter_mut().zip(old_row) {
-                                    *y = put(x);
-                                }
-                                kept += h as u64;
+                        for &(to, first, n) in &hands[p] {
+                            let old = &old_row[first..first + n];
+                            for (y, &x) in row[to..to + n].iter_mut().zip(old) {
+                                *y = x * if x > 0.0 { share } else { unit };
                             }
-                            Some(map) => {
-                                for (y, &i) in row.iter_mut().zip(map) {
-                                    if i != SENTINEL {
-                                        *y = put(old_row[i as usize]);
-                                        kept += 1;
-                                    }
-                                }
-                            }
+                            kept += n as u64;
                         }
                     }
-                    dst.write_f32(pair.new, b.data_offset, n_new, &buf);
+                    dst.write_f32(pair.new, b.data_offset, n_new, buf);
                     kept
                 }
             })
@@ -721,5 +766,115 @@ mod tests {
             assert_eq!((x.kind, x.player, x.street), (y.kind, y.player, y.street));
         }
         assert!(pairs.len() > 1);
+    }
+
+    /// The spot of `river("50,a")` one street earlier, or two, and changed.
+    fn earlier(streets: usize, change: impl FnOnce(&mut SpotConfig)) -> Spot {
+        let mut config = river("50,a").config;
+        config.board.truncate(10 - 2 * streets);
+        for side in [&mut config.tree.oop, &mut config.tree.ip] {
+            side[0] = side[2].clone();
+            side[1] = side[2].clone();
+        }
+        change(&mut config);
+        Spot::new(config).unwrap()
+    }
+
+    /// Behind the first few lines the trees are walked by all threads, each a
+    /// part of them: together they still find every decision once.
+    #[test]
+    fn a_tree_goes_with_itself_decision_by_decision() {
+        let turn = earlier(1, |c| c.tree.effective_stack = 1000.0);
+        for spot in [&turn, &earlier(2, |_| {})] {
+            let tree = &spot.tree;
+            let pairs = pair_nodes(tree, tree, None);
+            assert!(pairs.iter().all(|p| p.old == p.new && p.links.is_none()));
+            let mut found: Vec<u32> = pairs.iter().map(|p| p.new).collect();
+            found.sort_unstable();
+            found.dedup();
+            assert_eq!(found.len(), pairs.len());
+            assert!(found.len() > 1000, "{} are few", found.len());
+            if spot.board.len() == 4 {
+                // (behind a flop there are also cards that cannot come twice)
+                let nodes = (0..).zip(&tree.nodes);
+                let decisions: Vec<u32> = nodes.filter(|n| n.1.has_data()).map(|n| n.0).collect();
+                assert_eq!(found, decisions);
+            }
+            let entries = found.iter().map(|&n| {
+                let node = &tree.nodes[n as usize];
+                node.num_children as u64 * spot.hands[node.player as usize].len() as u64
+            });
+            assert_eq!(walked_entries(spot, false), entries.sum::<u64>());
+        }
+    }
+
+    /// Every regret of an edited spot is the one its hand had for the action it
+    /// goes with, in the new chips and shared out, and 0 where there was none.
+    #[test]
+    fn each_regret_comes_from_its_own_action_and_hand() {
+        let old = Arc::new(earlier(1, |_| {}));
+        let new = Arc::new(earlier(1, |c| {
+            c.range_oop = "AA,QQ,KK,AK,KQ,JT,T9s".into();
+            c.range_ip = c.range_ip.replace(",KJ", "");
+            c.tree.oop[1].bet = parse_sizes("30,60,a").unwrap();
+            c.tree.ip[1].raise = parse_sizes("40,a").unwrap();
+            c.tree.ip[2].bet = parse_sizes("a").unwrap();
+            (c.tree.starting_pot, c.tree.effective_stack) = (250.0, 300.0);
+        }));
+        fn all(store: &Store) -> &[f32] {
+            match store {
+                Store::F32(all) => all.as_slice(),
+                _ => panic!("not in full numbers"),
+            }
+        }
+        let mut from = Solver::new(old.clone());
+        for store in &mut from.regrets {
+            let Store::F32(all) = store else { panic!() };
+            for (i, x) in all.as_mut_slice().iter_mut().enumerate() {
+                *x = (i as u32).wrapping_mul(2_654_435_761) as i32 as f32;
+            }
+        }
+        let mut to = Solver::new(new.clone());
+        let from = from.into_warm_source();
+        let stats = to.carry_regrets(&from).unwrap();
+
+        let mut wanted = [0, 1].map(|p| vec![0f32; all(&to.regrets[p]).len()]);
+        let mut carried = 0;
+        let pairs = pair_nodes(&old.tree, &new.tree, None);
+        for pair in &pairs {
+            let (a, b) = (
+                &old.tree.nodes[pair.old as usize],
+                &new.tree.nodes[pair.new as usize],
+            );
+            let p = b.player as usize;
+            for j in 0..b.num_children as usize {
+                let link = pair.links.as_ref().map_or(Link::to(j), |l| l[j]);
+                for (h, hand) in new.hands[p].iter().enumerate() {
+                    let same = |g: &crate::game::HandInfo| (g.c1, g.c2) == (hand.c1, hand.c2);
+                    let Some(g) = old.hands[p].iter().position(same) else {
+                        continue;
+                    };
+                    if link.old == NONE {
+                        continue;
+                    }
+                    let at = a.data_offset as usize + link.old as usize * old.hands[p].len() + g;
+                    let x = all(&from.regrets[p])[at];
+                    let share = if x > 0.0 { link.sharing as f32 } else { 1.0 };
+                    wanted[p][b.data_offset as usize + j * new.hands[p].len() + h] =
+                        x * (2.5 / share);
+                    carried += 1;
+                }
+            }
+        }
+        assert!(wanted == [0, 1].map(|p| all(&to.regrets[p]).to_vec()));
+        assert_eq!(stats.decisions, pairs.len());
+        assert_eq!(
+            stats.share,
+            carried as f64 / walked_entries(&new, false) as f64
+        );
+        // (new hands, actions with nothing to start from, actions that share)
+        assert!((0.5..1.0).contains(&stats.share), "{stats:?}");
+        let links = || pairs.iter().filter_map(|p| p.links.as_deref()).flatten();
+        assert!(links().any(|l| l.old == NONE) && links().any(|l| l.sharing > 1));
     }
 }
