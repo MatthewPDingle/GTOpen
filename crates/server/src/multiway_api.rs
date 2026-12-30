@@ -1682,6 +1682,7 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiEr
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
         s.ensure_symmetric();
+        s.ensure_river_solved(&req.path).map_err(bad_request)?;
         let view = if req.strategy_only {
             strategy_view(&s, &req.path)
         } else {
@@ -2101,7 +2102,15 @@ struct NameRequest {
     name: String,
 }
 
-async fn save(Json(req): Json<NameRequest>) -> Result<Json<serde_json::Value>, ApiError> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MwSaveRequest {
+    name: String,
+    #[serde(default)]
+    no_rivers: bool,
+}
+
+async fn save(Json(req): Json<MwSaveRequest>) -> Result<Json<serde_json::Value>, ApiError> {
     if running() {
         return Err((
             StatusCode::CONFLICT,
@@ -2132,9 +2141,14 @@ async fn save(Json(req): Json<NameRequest>) -> Result<Json<serde_json::Value>, A
             st.measured(&s)
         };
         let tmp = path.with_extension("tmp");
+        let no_rivers = req.no_rivers;
         let res = (|| -> Result<(), String> {
             let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-            solver::multiway::save::save_small(&s, exploit, &mut f)?;
+            if no_rivers {
+                solver::multiway::save::save_small_no_rivers(&s, exploit, &mut f)?;
+            } else {
+                solver::multiway::save::save_small(&s, exploit, &mut f)?;
+            }
             f.sync_all().map_err(|e| e.to_string())?;
             drop(f);
             std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
@@ -2749,8 +2763,9 @@ mod hardening_tests {
 
         // 1) save() returns 409 Conflict while running.
         lock_unpoisoned(&MW.status).state = "running".into();
-        let err = save(Json(NameRequest {
+        let err = save(Json(MwSaveRequest {
             name: save_name.clone(),
+            no_rivers: false,
         }))
         .await
         .unwrap_err();
@@ -2785,8 +2800,9 @@ mod hardening_tests {
             st.exploit_pct = 0.0;
             st.history.clear();
         }
-        let _ = save(Json(NameRequest {
+        let _ = save(Json(MwSaveRequest {
             name: save_name.clone(),
+            no_rivers: false,
         }))
         .await
         .unwrap();
@@ -3550,8 +3566,9 @@ mod lock_api_tests {
         assert!(stale_st.history.is_empty());
         assert_eq!(stale_st.exploit_pct, 0.0);
         let pre_resolve_save = format!("mw_lock_stale_{}", std::process::id());
-        let _ = save(Json(NameRequest {
+        let _ = save(Json(MwSaveRequest {
             name: pre_resolve_save.clone(),
+            no_rivers: false,
         }))
         .await
         .unwrap();
@@ -3796,8 +3813,9 @@ mod lock_api_tests {
 
         // Save + Load roundtrip preserves locks and labels cleanly.
         let save_name = format!("mw_lock_test_{}", std::process::id());
-        let _ = save(Json(NameRequest {
+        let _ = save(Json(MwSaveRequest {
             name: save_name.clone(),
+            no_rivers: false,
         }))
         .await
         .unwrap();

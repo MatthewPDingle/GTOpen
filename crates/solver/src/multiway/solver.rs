@@ -127,6 +127,13 @@ pub struct MwSolver {
     /// averages hold answers another game (`restart_after_locks`).
     pub(crate) locks_moved: bool,
     sym_dirty: bool,
+    /// Loaded from a `no_rivers` small save: flop/turn strategies and river-entry
+    /// CFVs are present, and individual rivers are solved on demand when browsed.
+    pub(super) no_rivers: bool,
+    /// Saved river-chance CFVs for instant flop & turn EV queries on `no_rivers` saves.
+    pub(super) river_cfvs: Option<Arc<super::save::MwRiverCfvs>>,
+    /// Canonical river-root node indices already solved on demand in this session.
+    pub(super) solved_rivers: std::collections::HashSet<u32>,
 }
 
 /// A new array of player `p`: regrets or predictions (`signed`), or sums.
@@ -158,7 +165,97 @@ impl MwSolver {
             lock_history: Default::default(),
             locks_moved: false,
             sym_dirty: false,
+            no_rivers: false,
+            river_cfvs: None,
+            solved_rivers: std::collections::HashSet::new(),
         }
+    }
+
+    /// Whether this solver was loaded from a `no_rivers` small save.
+    pub fn is_no_rivers(&self) -> bool {
+        self.no_rivers
+    }
+
+    /// Drop `no_rivers` state when a full solve or lock edit invalidates the
+    /// saved river-entry CFVs.
+    pub(crate) fn clear_no_rivers(&mut self) {
+        self.no_rivers = false;
+        self.river_cfvs = None;
+        self.solved_rivers.clear();
+    }
+
+    /// Average-strategy CFVs at `node_idx` for player `p` (f64 precision).
+    pub(super) fn eval_avg(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach: [&[f32]; NP],
+        dealt: Dealt,
+    ) -> Vec<f32> {
+        let mut out = vec![0f32; self.spot.hands[p].len()];
+        let never = || false;
+        self.eval_into::<f64>(
+            node_idx,
+            p,
+            reach,
+            dealt,
+            EvalMode::Average,
+            &Exit::when(&never),
+            &mut out,
+        );
+        out
+    }
+
+    /// If this solver was loaded from a `no_rivers` small save and `path`
+    /// enters a river card that hasn't been solved yet, solve that single
+    /// river subtree in-place on CPU (~50–250 ms) and cache it in the arenas.
+    pub fn ensure_river_solved(&mut self, path: &[crate::query::PathStep]) -> Result<(), String> {
+        if !self.no_rivers {
+            return Ok(());
+        }
+        let need_cards = 5usize.saturating_sub(self.spot.board.len());
+        if need_cards == 0 {
+            return Ok(());
+        }
+        let mut dealt = 0usize;
+        let mut river_prefix_len = None;
+        for (i, step) in path.iter().enumerate() {
+            if matches!(step, crate::query::PathStep::Card { .. }) {
+                dealt += 1;
+                if dealt == need_cards {
+                    river_prefix_len = Some(i + 1);
+                    break;
+                }
+            }
+        }
+        let Some(prefix_len) = river_prefix_len else {
+            return Ok(());
+        };
+        let prefix = &path[..prefix_len];
+        let (canon, _) = self.canonical_path_with_perm(prefix);
+        let walk = super::query::walk_for_view(self, &canon)?;
+        let root = walk.idx;
+        if self.solved_rivers.contains(&root) {
+            return Ok(());
+        }
+        if self.node(root).kind != KIND_ACTION {
+            self.solved_rivers.insert(root);
+            return Ok(());
+        }
+        let rr = [&walk.reach[0][..], &walk.reach[1][..], &walk.reach[2][..]];
+        let never = || false;
+        let exit = Exit::when(&never);
+        for t in 1..=150u32 {
+            let disc = Discounts::multiway(Algorithm::Dcfr, 5, t, 0);
+            for p in 0..NP {
+                let mut out = vec![0f32; self.spot.hands[p].len()];
+                self.cfr(root, p, rr, walk.dealt, &disc, &exit, &mut out);
+            }
+        }
+        self.mark_sym_dirty();
+        self.ensure_symmetric();
+        self.solved_rivers.insert(root);
+        Ok(())
     }
 
     pub fn arena_bytes(&self) -> u64 {
@@ -202,6 +299,7 @@ impl MwSolver {
     /// does not count as a round. A first round that is left goes back to the
     /// untouched spot: it has nothing worth showing yet.
     pub fn iterate_until(&mut self, quit: &(dyn Fn() -> bool + Sync)) -> bool {
+        self.clear_no_rivers();
         let exit = Exit::when(quit);
         if self.algo == Algorithm::PcfrPlus {
             self.ensure_preds();
@@ -751,6 +849,15 @@ impl MwSolver {
         }
         match node.kind {
             KIND_CHANCE => {
+                if mode == EvalMode::Average
+                    && !self.locks_moved
+                    && spot.board.len() + dealt.len as usize == 4
+                {
+                    if let Some(cached) = self.river_cfvs.as_deref().and_then(|c| c.get(node_idx)) {
+                        out.copy_from_slice(&cached[p]);
+                        return;
+                    }
+                }
                 self.chance_node(node, p, &[reach], dealt, exit, out, &|s, c, r, d, o| {
                     s.eval_into::<R>(c, p, r[0], d, mode, exit, o)
                 })
