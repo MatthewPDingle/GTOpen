@@ -2191,3 +2191,22 @@ build_tree";
         );
     });
 }
+
+/// Old saves can hold trees that no settings make any more: said until the next
+/// tree is built.
+#[test]
+fn a_tree_from_an_older_version_is_marked() {
+    let old = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/small_save_v1.bin"
+    );
+    let said = |chat: &mut Chat| {
+        let note = "# from an older version: build_tree may make another tree";
+        chat.ok("show_metadata").iter().any(|line| line == note)
+    };
+    let mut chat = Chat::new();
+    chat.ok(&format!("load_tree \"{old}\""));
+    assert!(said(&mut chat));
+    chat.ok("build_tree");
+    assert!(!said(&mut chat));
+}

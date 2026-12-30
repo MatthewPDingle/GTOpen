@@ -157,6 +157,57 @@ only Q♠8♠ bets for value): `partCombos` gives the combos a part comes from,
 same for the kind of bet (`comboKinds`): "Bluff (Q♠8♠: value bet)". A reason
 most combos share is left untagged, to keep the popup short.
 
+## The chart in the hand popup
+
+Which of the other player's hands a line is about (the owner's pick of
+2026-12-30, after a user asked for the tips of My Hands' WHY lines in Browse;
+`web/js/why_against.js`, `why_against` in `crates/server/src/why.rs`, server
+level 83).
+
+- Browse's popup follows the pointer over the grid and goes when the pointer
+  leaves the hand, so nothing in it can be pointed at: a tip per line, as in
+  My Hands (`whoTip`, [my-hands-replay.md](my-hands-replay.md)), cannot work
+  there. The popup has ONE chart for all its lines instead: the other player's
+  range (a grey block per hand, taller with more of it in the range) and on
+  each block every line's share of the hand, side by side in the line's
+  colour, with a key beside it (the line, how much of the range it is). What
+  is in no line stays grey: "Little or nothing", 'The rest' too.
+- Colours: a gain has its own (`WHY_COLORS`). The costs are four blues from
+  dark to pale (`WHO_COSTS` in `why.js`: pays, lost, bloat, raised), a clear
+  step of lightness between any two. Do not use the one blue of the My Hands
+  tip (`WHO_COST`) here: beside the lilac of "Bluffs later" a reader who sees
+  little red cannot tell it apart. A cell's letters are light; the two palest
+  blues carry them once more in dark, cut to the blue's own width and height
+  (`cellHtml`, `s.p` in `app.css`), so they read wherever a pale blue ends
+  under them. A colour for the letters of the whole cell, or a blend mode,
+  left some of them unreadable.
+- Where it stands: under the lines, the key beside the chart. A window too
+  short for that gets the chart beside the lines (class `side`, the popup
+  720 px wide), and where the grid's panel is too narrow for that as well,
+  the popup without a chart (class `bare`), both set in `showHandPop` after
+  the popup is placed. A phone has no chart: it would fill the screen.
+  Checked with scroll bars on at 1920x950, 1536x864, 1366x768, 1280x720,
+  1024x768 and 900x700: no popup is cut off.
+- `POST /api/why/against {path, base?, target?, hands: [[c1, c2], ...],
+  groups}` answers `{hands: [{opp, from} | null, ...]}`: the lists My Hands
+  keeps with a checked hand (`opp_of`, `from_of` in `hands.rs`), for up to 16
+  hands, one walk of the tree each (`Solver::reasons_one`), with the other
+  Browse requests let in between. `groups` MUST be the labels sent to
+  `/api/why`: a part is made of whole kinds of hand, so other labels give
+  other parts, and the chart would not match the lines above it. It reads the
+  private copy where `/api/why` did (a range bet), and answers 409 when that
+  copy is gone or a solve runs. It never replaces a `/api/why` in flight.
+- The page asks for the combos of the hand the pointer rests on (120 ms,
+  `AGAINST_WAIT`), keeps the answers with the split (`why.against`, gone with
+  it) and weighs the combos as the popup's lines do (`weighing`). Until the
+  answer is in, the block stands there empty with a line of words, as big as
+  it will be, so the popup does not jump. On the cloud's 4 threads a hand's
+  six combos take about half a second on a flop of 540,000 nodes.
+- Not there: three players (their split has no such lines), a server below
+  level 83 (the popup is as it was), a phone, the HANDS and WHY tabs.
+- Tests: `node tools/test_why_against.mjs`, `cargo test --release -p server
+  --bin gto-server why::tests::the_hands`.
+
 ## Three players
 
 The same question, what a bet earns a hand more than a check, but split by what
@@ -214,3 +265,19 @@ what the bet moved in three spots), and no rule can share that out.
 - Tests: `cargo test --release -p solver --lib multiway::reasons_tests`,
   `cargo test --release -p server --test three_player_why`,
   `node tools/test_why_three.mjs`.
+
+## The key of the colours
+
+Every WHY view shows the key of its colours the same way (`keyHtml` in
+`why.js`, `.why-keys` in `app.css`): Browse under the hand grid
+(`renderWhyLegend`), a flop report's WHY view (`reports.js`) and the "kind of
+bet" grids of a turn or river report (`street_report_view.js`). It is a small
+table: a line per colour, with the colour, its name and what it means each in a
+column (a subgrid, so every half is as wide as its longest name). In 640 px or
+more it stands in two halves side by side and reads down the first, then down
+the second (`keyPlaces`); narrower, and on a phone, it is one column. The box
+around it (`.why-keybox`) is what the width is measured on. The meanings are in
+the body font, as the words in the cells are: in the number font two halves did
+not fit beside a laptop's grid. A meaning too long for its half goes on under
+its own first word. A new place that shows the WHY colours calls `keyHtml`, and
+does not write the lines out itself. Run `node tools/test_why.mjs`.

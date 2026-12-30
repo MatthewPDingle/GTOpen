@@ -30,7 +30,7 @@ import { spotLine, estimateLine, cardWarning, queueLine, timeLeft, canQueue } fr
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
 import { flopsCsv, classesCsv, csvName } from './report_csv.js';
-import { GAINS, WHY_COLORS, gainsKey, partLabel, betType, typeLabel } from './why.js';
+import { GAINS, WHY_COLORS, gainsKey, keyHtml, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView, typedSizes } from './best_size.js';
 import { cardHtml, cardsHtml } from './cards.js';
 import { initStreetReports, tagsHtml } from './street_report_view.js';
@@ -2187,7 +2187,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       `<h3>WHY ${esc(who).toUpperCase()} BETS <button type="button" class="info-dot" aria-label="About this view" data-tip-click data-tip="What the bet gains over the ${facing ? 'call' : 'check'}, split as in Browse's WHY and added up over the flops shown. On each flop the bet explained is the size ${esc(who)} uses most there (${sizes} flops). “Main bet” is how often a kind of hand makes that bet.">?</button>` +
       `<span class="rep-section-note">${esc(nodeCaption())} · ${pool.n} flops${pool.left ? ` · ${pool.left} left out ` +
         `<button type="button" class="info-dot" aria-label="Why flops are left out" data-tip-click data-tip="${leftTip}">?</button>` : ''}</span></h3>` +
-      `<div class="legend rep-why-key">${gainsKey({ told: pool.told, base }).map(k => `<span class="why-key"><i style="background:${WHY_COLORS[k.part]}"></i><b>${k.label}</b> ${k.note}</span>`).join('')}</div>` +
+      `<div class="rep-why-key">${keyHtml(gainsKey({ told: pool.told, base }))}</div>` +
       head('All flops', 'Main bet') + row('The whole range', pool.all) +
       (pool.flops.length ? `<h3 class="rep-why-sub">BY KIND OF FLOP</h3>` + head('Flops', 'Main bet') +
         pool.flops.map(f => row('', f, `<button type="button" class="cname rep-texture-link" style="flex:0 0 250px;text-align:left" data-t="${f.key}" data-tip="Show only these flops">${esc(f.name[0].toUpperCase() + f.name.slice(1))} flops <span class="dim rep-turn-note">${f.n}</span></button>`)).join('') : '') +

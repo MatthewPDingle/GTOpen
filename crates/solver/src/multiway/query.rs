@@ -357,16 +357,29 @@ pub(super) fn display_ev<'a>(
 /// read exact f32 node locks (matching `exploit_view`) without u16
 /// re-quantization drift and with a single `walk()`.
 pub fn node_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> {
-    view(s, path, true)
+    view(s, path, Values::Budget)
+}
+
+/// What a node view works out besides the strategy, the reach and `valid`: the
+/// equities and EVs, which take nearly all of its time.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Values {
+    Nothing,
+    /// Every equity, and the EVs that `ev_budget` allows.
+    Budget,
+    /// Everything, however long it takes.
+    All,
+    /// Everything of this player and nothing of the others.
+    Only(usize),
 }
 
 /// `node_view` with the strategy, reach and `valid` only: no equities and no
 /// EVs, which take nearly all of the time.
 pub fn strategy_view(s: &MwSolver, path: &[PathStep]) -> Result<MwNodeView, String> {
-    view(s, path, false)
+    view(s, path, Values::Nothing)
 }
 
-fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, String> {
+pub(crate) fn view(s: &MwSolver, path: &[PathStep], values: Values) -> Result<MwNodeView, String> {
     let spot = &*s.spot;
     let (history, browsed_idx, browsed_dealt) = build_history(s, path)?;
     let (canon, perm) = s.canonical_path_with_perm(path);
@@ -383,10 +396,10 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
     board.extend(browsed_dealt.as_slice().iter().map(|&c| card_to_string(c)));
     let put = node.put.map(|x| x as f64);
     let rr = [&reach[0][..], &reach[1][..], &reach[2][..]];
-    let (ev_actor, ev_others) = if values {
-        ev_budget(s, node)
-    } else {
-        (false, false)
+    let (ev_actor, ev_others) = match values {
+        Values::Nothing => (false, false),
+        Values::Budget => ev_budget(s, node),
+        Values::All | Values::Only(_) => (true, true),
     };
     let actor = (node.kind == KIND_ACTION).then_some(node.player as usize);
     let na = node.num_children as usize;
@@ -415,7 +428,12 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
                 *m = 0.0;
             }
         }
-        let eq = if values {
+        let asked = match values {
+            Values::Nothing => false,
+            Values::Budget | Values::All => true,
+            Values::Only(q) => q == p,
+        };
+        let eq = if asked {
             showdown_equity(spot, node.live, dealt.as_slice(), p, rr, &mass)
         } else {
             vec![f32::NAN; nh]
@@ -425,7 +443,7 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
         let mut sigma: Option<Vec<f32>> = None;
         if actor == Some(p) {
             let sg = s.average_strategy(idx);
-            if ev_actor {
+            if asked && ev_actor {
                 let mut per = vec![vec![None; na]; nh];
                 let mut total = vec![0f64; nh];
                 let values: Vec<_> = (0..na)
@@ -450,7 +468,7 @@ fn view(s: &MwSolver, path: &[PathStep], values: bool) -> Result<MwNodeView, Str
             sigma = Some(sg);
         } else if live {
             let over = matches!(node.kind, KIND_TERM_FOLD | KIND_TERM_SHOWDOWN);
-            if ev_others || (values && over) {
+            if asked && (ev_others || over) {
                 let cfv = s.node_values(idx, p, rr, dealt, false);
                 let ev_of = display_ev(s, node, ev_live, p, &mass, &[]);
                 for i in 0..nh {

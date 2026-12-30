@@ -29,6 +29,12 @@ export const WHY_COST = '#5a5a5a';
  *  since a chart shows one line; a blue that is no gain's colour and carries
  *  the chart's white letters. */
 export const WHO_COST = '#4f86d9';
+/** The costs in a chart that shows every line of a split at once (Browse's
+ *  hand popup, `whoChart` in why_against.js): there the costs have to be told
+ *  apart too. Four blues from dark to pale, a lightness step between any two,
+ *  since blue is what a cost is in the tip above; none is the plain WHO_COST,
+ *  which a reader who sees little red cannot tell from the lilac of 'later'. */
+export const WHO_COSTS = { pays: '#1b3566', lost: '#3b78d8', bloat: '#8cc4f0', raised: '#e6ecf5' };
 
 /** The names of the parts. A gain from a better hand that stays in is one of
  *  three, by how it comes about (the server tells them apart by how the pot
@@ -146,6 +152,29 @@ export function gainsKey({ told = true, river = false, base = 'check' } = {}) {
     : GAIN_NOTES[n]);
   return GAINS.filter(n => (told ? !(river && n === 'draw') : !['later', 'block', 'split'].includes(n)))
     .map(n => ({ part: n, label: partLabel(n, { told, river }), note: note(n) }));
+}
+
+/** Where each of the key's `count` lines stands when the key is two halves
+ *  side by side: it reads down the first half, then down the second, and the
+ *  first half has the line more when the count is odd. */
+export function keyPlaces(count) {
+  const half = Math.ceil(count / 2);
+  return Array.from({ length: count }, (_, k) => ({ second: k >= half, line: k % half + 1 }));
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** The key of the colours as every WHY view shows it (`.why-keys` in
+ *  app.css): a line per colour, with the colour, its name and what it means
+ *  each in a column. `key`: gainsKey()'s lines, or three players' waysKey();
+ *  `colors`: a colour per part; `rest`: the words for the part of a hand that
+ *  does not make the bet, where the view draws it. */
+export function keyHtml(key, { colors = WHY_COLORS, rest = '' } = {}) {
+  const lines = key.map(k => `<i style="background:${colors[k.part]}"></i><b>${esc(k.label)}</b><span>${esc(k.note)}</span>`);
+  if (rest) lines.push(`<i class="rest" style="background:${WHY_REST}"></i><span class="why-rest">${esc(rest)}</span>`);
+  const place = keyPlaces(lines.length);
+  return '<div class="why-keybox"><div class="why-keys">' + lines.map((body, k) =>
+    `<span class="why-key${place[k].second ? ' why-key2' : ''}" style="--line:${place[k].line}">${body}</span>`).join('') + '</div></div>';
 }
 
 /** The story group of a classified hand ({made, draw} from classify.js), as

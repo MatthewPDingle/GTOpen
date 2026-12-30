@@ -648,7 +648,7 @@ fn write_header(w: &mut impl Write, header: &Header) -> Result<(), String> {
 /// Creating the destination directly truncates the previous valid save BEFORE
 /// the new bytes exist, so disk-full or a kill mid-write destroyed the only
 /// copy.
-fn replace_file(
+pub(crate) fn replace_file(
     path: &str,
     write: impl FnOnce(&mut BufWriter<std::fs::File>) -> Result<(), String>,
 ) -> Result<(), String> {
