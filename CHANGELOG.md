@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.130.4 - 2026-12-31
+
+- Solves with four players after the flop are faster on the processor, cash and tournaments, because all its cores now share the bets of the street you start on. Until now a river used only one core. The accuracy checks are faster for the same reason. The answers are the same, to the last digit.
+- Together with 1.130.3, on a processor with 16 cores: a cash river with wide ranges runs about 9 times as fast as before, turns about 2 to 3 times, and a flop with a few hands per player about twice.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 638 led to it and whose test came with it.
+
 ## 1.130.3 - 2026-12-31
 
 - Cash solves with four players after the flop are 1.2 to 1.5 times faster on the processor. After a fold to a bet GTOpen worked out the same pot twice, and now it does so once. The answers are the same. Tournament solves and very small ranges take as long as before.

@@ -261,7 +261,8 @@ until a build or load succeeds.
 Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests::`,
 `cargo test -p solver --lib --release --locked -- multiway4::`,
 `cargo test -p solver --release --locked --test mw4_eval_oracle` (every deal
-counted by hand) and
+counted by hand), the same with `--test mw4_cpu_solver_parity` (the same bits
+with any number of threads) and
 `node tools/test_four_players.mjs`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
