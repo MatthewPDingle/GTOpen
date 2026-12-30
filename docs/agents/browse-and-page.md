@@ -284,6 +284,16 @@ said what it holds, so that nothing flashes up while a page loads.
   a raise still allowed there, else "no raise", "no 3-bet" or "no 4-bet"
   (`without` in `preflop_sizing.js`).
 
+## Where Browse's numbers come from
+
+With two players a decision, the list of next cards and the best answer to a
+player are worked out by `Solver::values` (`crates/solver/src/values.rs`): both
+players and every action in one walk, eight pots at a time. It has its own copy
+of the solver's showdown and fold sums (`game.rs`), as the flop reports have
+([reports.md](reports.md)), so a change to those goes into all three.
+`cargo test --release -p solver --lib values::` compares it to the last bit
+with the plain walks of `best_response.rs`.
+
 ## Browse while a solve runs
 
 Browse opens by itself once per solve, when the solve is within 1.5% of the

@@ -13,6 +13,7 @@ use crate::{
     contextual_postflop::{adjust_betting, BettingHistory},
     game::Dealt,
     tree::{Action, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
+    values::Line,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -609,58 +610,78 @@ impl Solver {
             None
         };
 
-        // Per-player hand data.
+        // Per-player hand data. The values come from the average-strategy walk
+        // below this node: the actor's for each action, the other player's
+        // for all of them together.
+        let actor = (node.kind == KIND_ACTION).then_some(node.player as usize);
+        let sigma = actor.map(|_| self.average_strategy(walk.node_idx, node));
+        let next: Vec<(u32, [Vec<f32>; 2])> = match (actor, &sigma) {
+            (Some(x), Some(sigma)) => sigma
+                .chunks(spot.hands[x].len())
+                .enumerate()
+                .map(|(a, plays)| {
+                    let mut reach = walk.reach.clone();
+                    for (r, s) in reach[x].iter_mut().zip(plays) {
+                        *r *= s;
+                    }
+                    let child = spot.tree.children[node.children_start as usize + a];
+                    (child, reach)
+                })
+                .collect(),
+            _ => vec![(walk.node_idx, walk.reach.clone())],
+        };
+        let lines: Vec<Line> = next
+            .iter()
+            .map(|(node, [oop, ip])| Line {
+                node: *node,
+                reach: [oop, ip],
+                want: [true; 2],
+            })
+            .collect();
+        let value = || self.values(&lines, None, walk.dealt);
+        let equity = |p: usize| self.equity(p, &walk.reach[1 - p], walk.dealt);
+        let (values, eq) = if spot.board.len() + (walk.dealt.len as usize) < 5 {
+            let (values, eq) = rayon::join(value, || rayon::join(|| equity(0), || equity(1)));
+            (values, [eq.0, eq.1])
+        } else {
+            (value(), [equity(0), equity(1)]) // quicker than calling for help
+        };
+
+        let locked_here = self.locks.contains_key(&walk.node_idx);
         let mut players: Vec<PlayerView> = Vec::with_capacity(2);
-        for p in 0..2usize {
+        for (p, eq) in eq.iter().enumerate() {
             let nh = spot.hands[p].len();
             let reach_o = &walk.reach[1 - p];
             let valid = self.valid_opp_sum(p, reach_o);
-            let eq = self.equity(p, reach_o, walk.dealt);
-
-            // EV via average-strategy traversal from this node.
             let display = self.display_ev(walk.node_idx, p, reach_o);
-            let is_actor = node.kind == KIND_ACTION && node.player as usize == p;
-            let (ev_total, evs_per_action, sigma) = if is_actor {
-                let na = node.num_children as usize;
-                let sigma = self.average_strategy(walk.node_idx, node);
-                let mut evs: Vec<Vec<Option<f32>>> = vec![vec![None; na]; nh];
-                let mut total = vec![0f64; nh];
-                for a in 0..na {
-                    let child = spot.tree.children[node.children_start as usize + a];
-                    let cfv = self.traverse_avg(child, p, reach_o, walk.dealt);
-                    for i in 0..nh {
-                        if valid[i] > 1e-9 {
-                            let ev = display(cfv[i], i, valid[i]);
-                            evs[i][a] = Some(ev as f32);
-                            total[i] += sigma[a * nh + i] as f64 * ev;
-                        }
-                    }
-                }
-                (
-                    total
-                        .iter()
-                        .zip(valid.iter())
-                        .map(|(&t, &v)| if v > 1e-9 { Some(t as f32) } else { None })
-                        .collect::<Vec<_>>(),
-                    Some(evs),
-                    Some(sigma),
-                )
-            } else {
-                let cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
-                (
-                    cfv.iter()
-                        .zip(&valid)
-                        .enumerate()
-                        .map(|(i, (&c, &v))| (v > 1e-9).then(|| display(c, i, v) as f32))
-                        .collect(),
-                    None,
-                    None,
-                )
+            // what several actions are worth to the other player adds up, one
+            // alone hands its value on, as in `traverse_avg`
+            let cfv = |i: usize| match &values[..] {
+                [value] if !locked_here => value[p][i],
+                _ => values.iter().fold(0f32, |sum, value| sum + value[p][i]),
             };
-
             let hands = (0..nh)
                 .map(|i| {
                     let h = &spot.hands[p][i];
+                    let met = valid[i] > 1e-9;
+                    let ev_of = |cfv: f32| display(cfv, i, valid[i]);
+                    let (ev, strategy, evs) = match &sigma {
+                        Some(sigma) if actor == Some(p) => {
+                            let strategy: Vec<f32> =
+                                sigma.iter().skip(i).step_by(nh).copied().collect();
+                            let mut total = 0f64;
+                            let evs = values.iter().zip(&strategy).map(|(cfv, &s)| {
+                                met.then(|| {
+                                    let ev = ev_of(cfv[p][i]);
+                                    total += s as f64 * ev;
+                                    ev as f32
+                                })
+                            });
+                            let evs: Vec<Option<f32>> = evs.collect();
+                            (met.then_some(total as f32), Some(strategy), Some(evs))
+                        }
+                        _ => (met.then(|| ev_of(cfv(i)) as f32), None, None),
+                    };
                     HandView {
                         combo: combo_to_string(h.c1, h.c2),
                         c1: h.c1,
@@ -669,13 +690,9 @@ impl Solver {
                         reach: walk.reach[p][i],
                         valid: valid[i] as f32,
                         eq: if eq[i].is_nan() { None } else { Some(eq[i]) },
-                        ev: ev_total[i],
-                        strategy: sigma.as_ref().map(|s| {
-                            (0..node.num_children as usize)
-                                .map(|a| s[a * nh + i])
-                                .collect()
-                        }),
-                        evs: evs_per_action.as_ref().map(|e| e[i].clone()),
+                        ev,
+                        strategy,
+                        evs,
                     }
                 })
                 .collect();
@@ -683,6 +700,12 @@ impl Solver {
         }
 
         let players: [PlayerView; 2] = players.try_into().map_err(|_| "internal".to_string())?;
+        // locks and fits live on the orbit representative's node
+        let solved_at = || {
+            let canon = self.canonical_path(path);
+            self.walk_path(&canon)
+                .map_or(walk.node_idx, |at| at.node_idx)
+        };
 
         Ok(NodeView {
             node_type,
@@ -698,22 +721,9 @@ impl Solver {
             actions,
             available_cards,
             players,
-            locked: {
-                // the lock lives on the orbit representative's node
-                let canon = self.canonical_path(path);
-                let idx = self
-                    .walk_path(&canon)
-                    .map(|w| w.node_idx)
-                    .unwrap_or(walk.node_idx);
-                self.locks.contains_key(&idx)
-            },
+            locked: !self.locks.is_empty() && self.locks.contains_key(&solved_at()),
             fit: if self.has_fits() {
-                let canon = self.canonical_path(path);
-                let idx = self
-                    .walk_path(&canon)
-                    .map(|w| w.node_idx)
-                    .unwrap_or(walk.node_idx);
-                self.fit_view_at(idx)
+                self.fit_view_at(solved_at())
             } else {
                 None
             },
@@ -1042,12 +1052,23 @@ impl Solver {
 
         // Per-action BR continuation values at actor nodes, then the per-hand
         // BR value here (argmax, or the lock-weighted sum when constrained).
-        let mut acfv: Vec<Vec<f32>> = Vec::new();
+        let line = |node: u32| Line {
+            node,
+            reach: [&walk.reach[0], &walk.reach[1]],
+            want: [p == 0, p == 1],
+        };
+        let next: Vec<Line> = if is_actor {
+            let children = &spot.tree.children[node.children_start as usize..][..na];
+            children.iter().map(|&child| line(child)).collect()
+        } else {
+            vec![line(walk.node_idx)]
+        };
+        let mut acfv: Vec<Vec<f32>> = self
+            .values(&next, Some(p), walk.dealt)
+            .into_iter()
+            .map(|mut value| std::mem::take(&mut value[p]))
+            .collect();
         let br_cfv: Vec<f32> = if is_actor {
-            for a in 0..na {
-                let child = spot.tree.children[node.children_start as usize + a];
-                acfv.push(self.traverse_br(child, p, reach_o, walk.dealt));
-            }
             (0..nh)
                 .map(|i| match lock {
                     Some(l) => (0..na).map(|a| l[a * nh + i] * acfv[a][i]).sum(),
@@ -1057,9 +1078,10 @@ impl Solver {
                 })
                 .collect()
         } else {
-            self.traverse_br(walk.node_idx, p, reach_o, walk.dealt)
+            acfv.swap_remove(0)
         };
-        let cur_cfv = self.traverse_avg(walk.node_idx, p, reach_o, walk.dealt);
+        let cur = self.values(&[line(walk.node_idx)], None, walk.dealt);
+        let cur_cfv = &cur[0][p];
 
         let display = self.display_ev(walk.node_idx, p, reach_o);
         let ev_of =
@@ -1169,16 +1191,23 @@ impl Solver {
         if node.kind != KIND_CHANCE {
             return Err("runouts report requires a chance (card) node".to_string());
         }
-        let mut actions: Vec<ActionView> = Vec::new();
-        let mut player: Option<u8> = None;
-        let mut rows: Vec<RunoutRow> = Vec::new();
-        let mut pot = 0f64;
+        let child = |c: u8| spot.tree.children[node.children_start as usize + c as usize];
+        let cards: Vec<u8> = (0..52u8)
+            .rev()
+            .filter(|&c| child(c) != SENTINEL && !walk.dealt.contains(c))
+            .collect();
+        // the next decision, if one follows, is the same whatever the card
+        let next = |&c: &u8| &spot.tree.nodes[child(c) as usize];
+        let acts = |c: &u8| next(c).kind == KIND_ACTION;
+        let first = cards.iter().find(|c| acts(c));
+        let actions = first.map_or_else(Vec::new, |&c| self.action_views(child(c)));
+        let player = first.map(|c| next(c).player);
+        let pot = cards
+            .first()
+            .map_or(0.0, |c| next(c).put[0] + next(c).put[1]);
 
-        for c in (0..52u8).rev() {
-            let child_idx = spot.tree.children[node.children_start as usize + c as usize];
-            if child_idx == SENTINEL || walk.dealt.contains(c) {
-                continue;
-            }
+        let row = |c: u8| {
+            let child_idx = child(c);
             let child = &spot.tree.nodes[child_idx as usize];
             let dealt2 = walk.dealt.push(c);
             let cm = card_mask(c);
@@ -1194,11 +1223,7 @@ impl Solver {
             let mut freqs: Vec<f32> = Vec::new();
             if child.kind == KIND_ACTION {
                 let p = child.player as usize;
-                player = Some(child.player);
                 let na = child.num_children as usize;
-                if actions.is_empty() {
-                    actions = self.action_views(child_idx);
-                }
                 let nh = spot.hands[p].len();
                 let sigma = self.average_strategy(child_idx, child);
                 let mut total = 0f64;
@@ -1221,6 +1246,12 @@ impl Solver {
                     })
                     .collect();
             }
+            let line = Line {
+                node: child_idx,
+                reach: [&reach[0], &reach[1]],
+                want: [true; 2],
+            };
+            let cfv = &self.values(&[line], None, dealt2)[0];
             // As in node_view, average over the mass of compatible pairs.
             let mut eq_avg: [Option<f32>; 2] = [None, None];
             let mut ev_avg: [Option<f32>; 2] = [None, None];
@@ -1241,12 +1272,11 @@ impl Solver {
                 } else {
                     None
                 };
-                let cfv = self.traverse_avg(child_idx, p, &reach[1 - p], dealt2);
                 let display = self.display_ev(child_idx, p, &reach[1 - p]);
                 let (mut n, mut d) = (0f64, 0f64);
                 for i in 0..spot.hands[p].len() {
                     if valid[i] > 1e-9 && reach[p][i] > 0.0 {
-                        let ev = display(cfv[i], i, valid[i]);
+                        let ev = display(cfv[p][i], i, valid[i]);
                         let w = reach[p][i] as f64 * valid[i];
                         n += w * ev;
                         d += w;
@@ -1258,16 +1288,14 @@ impl Solver {
                     None
                 };
             }
-            if pot == 0.0 {
-                pot = child.put[0] + child.put[1];
-            }
-            rows.push(RunoutRow {
+            RunoutRow {
                 card: card_to_string(c),
                 freqs,
                 eq: eq_avg,
                 ev: ev_avg,
-            });
-        }
+            }
+        };
+        let rows: Vec<RunoutRow> = cards.into_par_iter().map(row).collect();
         Ok(RunoutsReport {
             actions,
             player,
