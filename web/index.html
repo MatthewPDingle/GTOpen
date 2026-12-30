@@ -418,11 +418,11 @@
         <div id="rep-csv-tools" class="hidden">
           <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
           <details id="rep-csv-more">
-            <summary class="btn ghost xs" aria-label="More CSV formats" data-tip="More CSV formats">▾</summary>
+            <summary class="btn ghost xs" aria-label="More files for a spreadsheet" data-tip="Two more files for a spreadsheet: every single hand, or a table laid out like PioViewer's report.">▾</summary>
             <div class="rep-csv-menu">
-              <button type="button" id="rep-csv-combos" class="btn ghost xs" aria-describedby="rep-combo-note">COMBOS AS CSV</button>
+              <button type="button" id="rep-csv-combos" class="btn ghost xs" aria-describedby="rep-combo-note" data-tip="Every exact hand of both players on each flop on show: how often it gets here, its EV and equity, and for the player to act how often it takes each action and what each is worth. A long file: about 700 to 1,000 lines per flop with wide ranges. Excel opens about a million lines, so filter the flops first when a report has more than a thousand.">COMBOS AS CSV</button>
               <span id="rep-combo-note"></span>
-              <button type="button" id="rep-csv-pio" class="btn ghost xs" aria-describedby="rep-pio-note">PIO-STYLE CSV</button>
+              <button type="button" id="rep-csv-pio" class="btn ghost xs" aria-describedby="rep-pio-note" data-tip="For a spreadsheet or script made for PioViewer's report.csv: the same column order, OOP and IP instead of seats, bets in chips. &quot;Global %&quot; is how often the hand gets to this point on that flop. The EQR of a player facing a bet leaves that bet out of the pot, so it is higher than on this page.">PIO-STYLE CSV</button>
               <span id="rep-pio-note"></span>
             </div>
           </details>
