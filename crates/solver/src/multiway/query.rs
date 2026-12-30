@@ -575,22 +575,26 @@ pub fn exploit_view(s: &MwSolver, path: &[PathStep], p: usize) -> Result<Exploit
     let lock = s.locks.get(&idx);
 
     let mut acfv: Vec<Vec<f32>> = Vec::new();
-    let br_cfv: Vec<f32> = if is_actor {
-        for a in 0..na {
-            acfv.push(s.node_values(spot.tree.child(node, a), p, rr, dealt, true));
+    let [br_cfv, cur_cfv] = if is_actor {
+        let mut cur = vec![0f32; nh];
+        for (a, play) in s.average_strategy(idx).chunks_exact(nh).enumerate() {
+            let [best, solved] = s.best_and_solved_values(spot.tree.child(node, a), p, rr, dealt);
+            let sums = cur.iter_mut().zip(play).zip(solved);
+            sums.for_each(|((x, s), v)| *x += s * v);
+            acfv.push(best);
         }
-        (0..nh)
+        let br = (0..nh)
             .map(|i| match lock {
                 Some(l) => (0..na).map(|a| l[a * nh + i] * acfv[a][i]).sum(),
                 None => (0..na)
                     .map(|a| acfv[a][i])
                     .fold(f32::NEG_INFINITY, f32::max),
             })
-            .collect()
+            .collect();
+        [br, cur]
     } else {
-        s.node_values(idx, p, rr, dealt, true)
+        s.best_and_solved_values(idx, p, rr, dealt)
     };
-    let cur_cfv = s.node_values(idx, p, rr, dealt, false);
     let ev_of = display_ev(s, node, ev_live, p, &mass, &acfv);
 
     let hands: Vec<ExploitHandView> = (0..nh)
