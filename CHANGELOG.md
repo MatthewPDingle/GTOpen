@@ -4,7 +4,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.131.0 - 2026-12-30
 
-- Saved solves: a new **small save** checkbox saves two- and three-player postflop spots without river strategies, cutting save size roughly 17 to 21 times compared with a regular small save.
+- Saved solves: a new **small save** checkbox saves two- and three-player postflop spots without river strategies, cutting save size roughly 21 to 24 times compared with a regular small save.
 - Flop and turn EVs stay exact in these saves, and picking a river card in Browse solves just that river on the spot on the processor (and remembers it for the session).
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
 
