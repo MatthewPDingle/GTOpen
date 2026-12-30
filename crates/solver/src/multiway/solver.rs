@@ -76,14 +76,14 @@ const COPIES: usize = 5 * APART;
 /// The threads for a walk of less work than `FEW_FOR`: a river with a few
 /// sizes. Its branches keep four busy. On all 32 of a big processor it took
 /// longer, and ten times the processor time: the others look for work that is
-/// not there.
-static FEW: LazyLock<Option<Mutex<ThreadPool>>> = LazyLock::new(|| {
+/// not there. They are its own on a small processor too: among the threads of
+/// a big solve that runs beside it, a river waits for that one's cards.
+static FEW: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
     let all = rayon::current_num_threads();
     let few = ThreadPoolBuilder::new()
-        .num_threads(4)
+        .num_threads(all.min(4))
         .stack_size(8 * 1024 * 1024);
-    let few = (all > 4).then(|| few.build().ok()).flatten();
-    few.map(Mutex::new)
+    (all > 1).then(|| few.build().ok()).flatten()
 });
 const FEW_FOR: usize = 40 * APART;
 
@@ -377,19 +377,11 @@ impl MwSolver {
     }
 
     /// Does `walk`, which goes through `at`, with the `FEW` where that is little
-    /// work. A thread that is in a pool already stays there, and where another
-    /// walk has the few, there is work for all.
+    /// work. A thread that is in a pool already stays there.
     pub(super) fn on_few<T: Send>(&self, at: Part, walk: impl FnOnce() -> T + Send) -> T {
         let outside = rayon::current_thread_index().is_none();
         let little = outside && self.forks(at) && self.work(at) < FEW_FOR;
-        let few = little.then(|| {
-            FEW.as_ref().and_then(|m| match m.try_lock() {
-                Ok(g) => Some(g),
-                Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) => None,
-            })
-        });
-        match few.flatten() {
+        match little.then(|| FEW.as_ref()).flatten() {
             Some(few) => few.install(walk),
             None => walk(),
         }
