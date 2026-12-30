@@ -2,12 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.130.2 - 2026-12-31
+## 1.130.3 - 2026-12-31
 
 - Preflop Lab, PioSOLVER folder: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
 - Some folders look the same inside a set and at its top, like `BTN`. The window then asks you to pick the bigger folder, if there is one. Picking the top folder always worked, and still does.
 - It also reads a few more names, like `RFI/BTN_fold.txt`.
 - Refresh the page to get this.
+
+## 1.130.2 - 2026-12-31
+
+- Preflop Lab: solves on the graphics card are a little faster, 3 to 10% in nearly every game we timed on our older test card (Tesla T4): cash, tournaments, bounties and side games, also when a big game goes through the card in parts.
+- The answers are the same, to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 635).
 
 ## 1.130.1 - 2026-12-30
 

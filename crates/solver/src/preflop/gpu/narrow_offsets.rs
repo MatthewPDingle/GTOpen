@@ -30,8 +30,8 @@ pub(super) fn source(input: &str, enabled: bool) -> Result<String, String> {
             3,
         ),
         (
-            "opponent_bases[nopponents++] = (size_t)cdf_slot * batch_capacity * (NC + 1);",
-            "opponent_bases[nopponents++] = cdf_slot * batch_capacity * (NC + 1);",
+            "opponent_bases[index] = (size_t)cdf_slot * batch_capacity * (NC + 1);",
+            "opponent_bases[index] = cdf_slot * batch_capacity * (NC + 1);",
             3,
         ),
         (
