@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.126.13 - 2026-12-30
+
+- Browse with two players answers about twice as fast on big flops, with exactly the same numbers. On a computer with eight threads the first decision of a big flop opens in 0.4 seconds instead of 0.8, and the list of next cards in 0.06 instead of 0.25.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 611).
+
 ## 1.126.12 - 2026-12-30
 
 - Player models with two players are right again on computers without an NVIDIA card where GTOpen is the version for such cards, as the Windows app is. If you solved a spot further there before you turned a model on, the model moved the wrong hands: on one turn with a pot of 30 the first player's value came out as 3.6 instead of 1.7. If you saved such a solve, solve its spot again.
