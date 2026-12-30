@@ -458,11 +458,14 @@
     <div class="pfl-layout">
       <section class="panel pfl-side">
         <h2>PREFLOP GAME <span class="pill">· 2 to 9 players</span> <button type="button" class="info-dot" aria-label="About the Preflop Lab" data-tip="Solves preflop play for 2 to 9 players. It doesn't play out the flop, turn and river. Instead the Leafnet model, a neural net trained on real flop solves, estimates what each hand is worth on a two-player flop. Bigger pots and all-in pots use a simpler estimate. Treat close decisions as approximate. When a line reaches the flop with two or three players, you can send it on to the postflop solver.">?</button></h2>
-        <label class="pfl-row pfl-source">Ranges from
-          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option></select></label>
+        <label class="pfl-row pfl-source" data-tip="Where the charts come from: a solve of the game you set up, ready-made charts, or a folder of your own ranges saved from PioSOLVER.">Ranges from
+          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option><option value="pio">PioSOLVER folder…</option></select></label>
         <div id="pfl-source-hint" class="dim">GTOpen works out the ranges for the game you set up below.</div>
+        <div class="pfl-step hidden">1 · CHOOSE THE CHARTS</div>
+        <div id="pfl-pio" class="hidden">
+          <div class="btn-row"><span></span><button type="button" class="btn ghost xs" data-tip="Shows the ranges of another folder in place of these.">OPEN ANOTHER FOLDER…</button></div>
+        </div>
         <div id="pfl-canon" class="hidden">
-          <div class="pfl-step">1 · CHOOSE THE CHARTS</div>
           <label class="pfl-row" data-tip="The charts set the number of players, blinds, straddle, antes and rake.">Game <select id="pfl-canon-game" style="flex:1"></select></label>
           <div class="pfl-grid2">
             <label data-tip="The open size for cash games, the stage for tournaments.">Open / stage <select id="pfl-canon-variant"></select></label>
@@ -556,6 +559,11 @@
         </div>
 
         <div class="pfl-step">5 · SET UP THE PREFLOP ACTION</div>
+        <div id="pfl-pio-walk" class="hidden">
+          <label class="pfl-row" data-tip="Every decision the folder has a chart for, with the actions before it. The last seat is the one to act.">Decision <select></select></label>
+          <p class="dim">Pick a decision or click an action above the chart to follow the hand. Where the charts end, you see the hands that took that action.</p>
+          <button type="button" class="btn ghost xs" data-tip="Copies this decision. Switch back to GTOpen’s solver, edit a player model and press paste on the chart you want to change.">COPY CHART FOR A PLAYER MODEL</button>
+        </div>
         <p id="pfl-step5" class="dim" style="font-size:11px;line-height:1.5;margin:2px 0 0">
           Click an action in the strip above the chart to follow the hand, or an earlier one to
           try another line. <span class="with-keyboard">With the keyboard: F folds, C checks or calls, R raises

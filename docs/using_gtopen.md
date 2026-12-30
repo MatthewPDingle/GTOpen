@@ -15,7 +15,26 @@ The details behind the [README](../README.md)'s tour: units, preflop sizes and v
 
 ## Preflop Lab
 
-**Ranges from.** Leave this on **GTOpen's solver (Leafnet model)** to work out the ranges for the game you set up. The other choice, **Pre-solved GTO charts**, shows ready-made charts in place of a solve. The chart files are not part of GTOpen, so that choice only works if you have them on your computer.
+**Ranges from.** Leave this on **GTOpen's solver (Leafnet model)** to work out the ranges for the game you set up. **Pre-solved GTO charts** shows ready-made charts if you have the chart files on your computer.
+
+### Open a PioSOLVER range folder
+
+Choose **PioSOLVER folder…** under **Ranges from**. Pick a folder or drop it in the window. Check which files GTOpen recognized and why it skipped any others, then press **OPEN RANGES**. You can switch back to your solve at any time. The folder stays open in this tab until you reload.
+
+Give each action its own `.txt` file. Put the hands in it as you would in Setup, like `AA,KK:0.5,AKs:0.75`. Name the files by the line of play.
+
+| Decision | Folders and files | In one folder |
+| --- | --- | --- |
+| UTG opens | `UTG/RFI.txt` | `UTG_open.txt` |
+| BTN calls the open | `UTG/Raise/BTN/Call.txt` | `BTN_vs_UTG_call.txt` |
+| BTN 3-bets instead | `UTG_Raise/BTN_3bet.txt` | `BTN_vs_UTG_3bet.txt` |
+| BB raises over a limp | `SB_Limp/BB_Iso.txt` | `SB_limp_BB_iso.txt` |
+| BB 3-bets to 11 bb | `BTN/2.5bb/BB/11bb.txt` | `BTN_2.5bb_BB_11bb.txt` |
+| CO 3-bets | `LJ2bets/HJfolds/CO_raise.txt` | |
+
+Keep different games in separate folders, for example `50bb` and `100bb`. GTOpen skips a file when it cannot tell the whole line from its name. A range includes how often the hand got there. If UTG opens half its aces and calls a 3-bet with half of those, put `AA:0.5` in the open file and `AA:0.25` in the call file. At each decision the remaining hands fold, or check for free. When the files only show part of the starting range, the chart says so.
+
+Pick a **Decision** or click actions above the chart. At the end of a line you see the hands that took the last action. **Copy range** keeps the individual suits for Setup. The chart averages suits. To keep a chart in a player model, press **COPY CHART FOR A PLAYER MODEL**, switch to **GTOpen's solver**, edit the player, choose the situation and press **paste**. Check the chart before **SAVE PLAYER**.
 
 ### Raise sizes
 
