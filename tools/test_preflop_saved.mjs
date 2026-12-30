@@ -380,14 +380,13 @@ test('your own scenarios are found again, whatever is set in them', async () => 
   await keepScenario('a short button');
   await keepScenario('a copy of it');
   await set(els.opens, '2.50, 4');
-  await set(els.limps, 'none'); // the box for limpers keeps its 1
+  await tick(els.limps, false); // the box for limpers keeps its 1
   await set(els.sideGame, 'seven_deuce');
   await set(els.splash, '5');
-  await set(els.coldCalls, 'pick');
   for (const b of els.coldCallSeats.querySelectorAll('button').slice(0, 2)) await b.click();
   await keepScenario('my table');
   assert.deepEqual(sent.no_cold_call_seats, [1, 2]);
-  await set(els.limps, 'sb');
+  await els.limpSeats.querySelectorAll('button').at(-1).click();
   await keepScenario('only the small blind limps');
   assert.deepEqual(sent.no_limp_seats, [0, 1, 2, 3]);
   await set(els.splash, '6');

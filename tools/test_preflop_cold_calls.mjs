@@ -1,5 +1,5 @@
 // Who may cold call in the Preflop Lab (web/js/preflop_cold_calls.js): what the engine is told, how a loaded game reads
-// back, and the form's list with its seat buttons.
+// back, and the form's line: the tick box and the seats.
 // node tools/test_preflop_cold_calls.mjs
 import assert from 'node:assert/strict';
 import { El } from './mini_dom.mjs';
@@ -41,51 +41,66 @@ for (const scenario of [
 }
 
 // ----- the form -----
-const select = new El('select'), box = new El(), players = new El('select');
+const all = new El('input'), box = new El(), players = new El('select');
 let scenario = {}, changes = 0;
 players.value = '6';
-const form = createColdCalls({ select, box, players },
+const form = createColdCalls({ all, box, players },
   () => ({ positions: positionsFor(+players.value), scenario }), () => { changes++; });
 const buttons = () => box.querySelectorAll('button');
+const seat = name => buttons().find(b => b.textContent === name);
+const names = () => buttons().map(b => b.textContent).join(' ');
 const lit = () => buttons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.textContent).join(' ');
-const choose = async value => { select.value = value; await select.fire('change'); };
+const ticked = () => (all.indeterminate ? 'some' : all.checked ? 'all' : 'none');
+const tick = async on => { Object.assign(all, { checked: on, indeterminate: false }); await all.fire('change'); };
 form.restore({});
 assert.deepEqual(form.scenario(), { coldCalls: '', noColdCall: [] });
-assert.ok(box.hidden);
+assert.deepEqual([ticked(), names(), lit()], ['all', 'HJ CO BTN SB BB', 'HJ CO BTN SB BB']);
+// every seat has its place: the first to act a dash that says why
+assert.equal(box.children[0].children.length, 6);
+assert.match(box.querySelector('span').dataset.tip, /^UTG acts first/);
 
-// picking starts with the seats of the choice before
-await choose('bb');
-assert.ok(box.hidden);
-await choose('pick');
-assert.ok(!box.hidden);
-assert.equal(buttons().map(b => b.textContent).join(' '), 'HJ CO BTN SB BB');
-assert.equal(lit(), 'BB');
-await buttons()[2].click();
+// the box is everyone or nobody, a seat changes itself alone
+await tick(false);
+assert.deepEqual([ticked(), lit()], ['none', '']);
+assert.deepEqual(form.scenario(), { coldCalls: 'none', noColdCall: [] });
+const button = seat('BB');
+await button.click();
+assert.ok(buttons().includes(button), 'the button stays, and with it the keyboard');
+assert.deepEqual([ticked(), lit()], ['some', 'BB']);
+assert.deepEqual(form.scenario(), { coldCalls: 'bb', noColdCall: [] });
+await seat('BTN').click();
 assert.equal(lit(), 'BTN BB');
 assert.deepEqual(form.scenario(), { coldCalls: 'pick', noColdCall: ['HJ', 'CO', 'SB'] });
-assert.match(buttons()[0].dataset.tip, /^HJ raises or folds/);
-assert.match(buttons()[2].dataset.tip, /^BTN may cold call/);
+assert.match(seat('HJ').dataset.tip, /^HJ raises or folds/);
+assert.match(seat('BTN').dataset.tip, /^BTN may cold call/);
 assert.equal(changes, 3);
-await choose('');
-assert.ok(box.hidden);
-await choose('pick');
-assert.equal(lit(), 'HJ CO BTN SB BB');
+await tick(true);
+assert.deepEqual([ticked(), lit()], ['all', 'HJ CO BTN SB BB']);
+await seat('CO').click();
+await seat('CO').click();
+assert.deepEqual([ticked(), form.scenario()], ['all', { coldCalls: '', noColdCall: [] }]);
 
 // another number of players, or a straddle, changes the seats and keeps the choice of the others
 form.restore({ coldCalls: 'pick', noColdCall: ['HJ', 'CO', 'SB'] });
 assert.equal(lit(), 'BTN BB');
-players.value = '3';
+players.value = '4';
 await players.fire('change');
-assert.equal(buttons().map(b => b.textContent).join(' '), 'SB BB');
+assert.deepEqual([names(), lit()], ['BTN SB BB', 'BTN BB']);
 assert.deepEqual(form.scenario().noColdCall, ['SB']);
+await seat('BB').click();
 players.value = '6';
 await players.fire('change');
+assert.equal(lit(), 'BTN');
 scenario = { straddle: 2 };
 form.render();
-assert.equal(buttons().map(b => b.textContent).join(' '), 'UTG CO BTN SB BB');
-assert.equal(lit(), 'UTG BTN BB');
+assert.deepEqual([names(), lit()], ['UTG CO BTN SB BB', 'UTG BTN']);
+assert.match(box.querySelector('span').dataset.tip, /^HJ acts first/);
+scenario = {};
 form.load({ positions: six, no_cold_call_seats: [1, 2, 3, 4, 5] });
-assert.equal(select.value, 'none');
+assert.equal(ticked(), 'none');
+// an answer from a newer GTOpen is everyone
+form.restore({ coldCalls: 'something newer' });
+assert.deepEqual(form.scenario(), { coldCalls: '', noColdCall: [] });
 
 // ----- a GTOpen program from before the setting would build the whole game -----
 assert.deepEqual(unsupportedPreflopFeatures({ server_level: 78 }, { coldCalls: true }), ['the cold call setting']);

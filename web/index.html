@@ -490,6 +490,12 @@
             <label class="chk" data-tip="Adds going all-in to every raising choice, beside the sizes you set."><input id="pfl-allin" type="checkbox"> All-in as a raise size</label>
             <label data-tip="A raise that would put in more than this share of the stack is offered as all-in instead. Past about 30% you could not fold to a re-raise anyway. Leave it empty to switch the rule off.">Jam if a raise commits over <input id="pfl-jampct" type="number" value="30" min="1" max="100" step="1" placeholder="off"> % of stack</label>
           </div>
+          <div class="pfl-allow">
+            <label class="chk" data-tip="Limping is calling the big blind, or a straddle, without raising. A lit seat may limp. Click a seat to change it, or the box for everyone or nobody. A seat that may not limp raises or folds instead. In tournaments often only the small blind limps. Fewer limpers make a smaller game that solves faster."><input id="pfl-limps" type="checkbox" checked> Limps</label>
+            <div id="pfl-limp-seats"></div>
+            <label class="chk" data-tip="A cold call is a call of a raise before having acted, blinds included. A lit seat may cold call. Click a seat to change it, or the box for everyone or nobody. A seat that may not raises or folds there. It can still call an all-in, or a raise that comes after its own limp or raise. Fewer callers make a smaller game that solves faster."><input id="pfl-cold-calls" type="checkbox" checked> Cold calls</label>
+            <div id="pfl-cold-call-seats"></div>
+          </div>
           <label class="pfl-newrow" data-tip="The ante, in big blinds. It goes into the pot before the cards and is paid on top of the stack, so every seat still plays the stack you set.">Ante (bb) <input id="pfl-ante" type="number" value="0" min="0" step="0.1"></label>
           <label data-tip="Who pays the ante. Each seat: everyone pays it. Big blind: the big blind pays it for the whole table, as in most tournaments (usually 1 bb). A 1 bb ante from the big blind makes the same pot as 0.125 bb from each of 8 seats.">Paid by <select id="pfl-ante-by">
             <option value="each">each seat</option><option value="bb">big blind</option>
@@ -514,20 +520,6 @@
         <div class="pfl-row">
           <label class="chk" data-tip="Beta. Values three-player pots more accurately, with all three hands dealt from one deck. The first game built with it takes a few extra minutes."><input id="pfl-eq3" type="checkbox"> exact 3-way equity</label>
         </div>
-        <label class="pfl-row" data-tip="Who may limp: call the big blind, or a straddle, without raising. A seat that may not limp raises or folds instead. In tournaments often only the small blind limps. Fewer limpers make a smaller game that solves faster.">Limps <select id="pfl-limps">
-          <option value="" selected>everyone</option>
-          <option value="sb">small blind only</option>
-          <option value="none">nobody</option>
-          <option value="pick">pick seats…</option>
-        </select></label>
-        <div id="pfl-limp-seats" hidden></div>
-        <label class="pfl-row" data-tip="Who may call a raise before having acted, blinds included. A seat that may not raises or folds there. It can still call an all-in, or a raise that comes after its own limp or raise. Fewer callers make a smaller game that solves faster.">Cold calls <select id="pfl-cold-calls">
-          <option value="" selected>everyone</option>
-          <option value="bb">big blind only</option>
-          <option value="none">nobody</option>
-          <option value="pick">pick seats…</option>
-        </select></label>
-        <div id="pfl-cold-call-seats" hidden></div>
         <div id="pfl-estimate" class="mono dim" style="font-size:11px;margin:6px 0 2px" tabindex="0"
           data-tip="How big the game on the form is, how much memory it needs, and whether it will solve on the GPU or the CPU. It updates as you change the form."></div>
         <div class="pfl-btncol">
