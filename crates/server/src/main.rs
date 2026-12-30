@@ -1130,7 +1130,8 @@ fn tree_info(solver: &Solver) -> TreeInfo {
     // Only a spot that may not fit whole pays for the second plan.
     #[cfg(feature = "card")]
     let gpu_min_mb = if gpu_available && vram_mb > gpu_cap_mb as f64 {
-        solver::gpu::estimate_low_memory_bytes(spot, true, storage_from_env()) as f64 / 1e6
+        let storage = storage_policy().budget_storage();
+        solver::gpu::estimate_low_memory_bytes(spot, true, storage) as f64 / 1e6
     } else {
         0.0
     };
@@ -1177,27 +1178,20 @@ fn mem_cap_of(avail_mb: Option<f64>) -> f64 {
     }
 }
 
-/// Arena storage for new/loaded interactive solves: compressed unless SOLVER_COMPRESS=0.
-fn storage_from_env() -> Storage {
-    match std::env::var("SOLVER_COMPRESS").as_deref() {
-        Ok("0") => Storage::F32,
-        _ => Storage::Compressed,
-    }
-}
-
-/// Arena storage policy for batch solves (reports, size sweeps, My Hands):
-/// full-precision `F32` when the solve goes to the graphics card and the tree
-/// and its working copies fit under `cap_mb`; 16-bit `Compressed` otherwise
-/// (tight host RAM, or a solve on the processor, where `F32` is a little
-/// slower). Setting `SOLVER_COMPRESS=0` or `SOLVER_COMPRESS=1` forces a
-/// fixed format.
+/// Arena storage policy for two-player solves: full-precision `F32` when the
+/// tree and its working copies fit under `cap_mb`, 16-bit `Compressed`
+/// otherwise, and for a tree that the graphics card can only solve in smaller
+/// numbers. `F32` is no slower, and only there a player model finds the hands
+/// it should move: it goes by what they hardly ever do, which 16 bits round to
+/// nothing. Setting `SOLVER_COMPRESS=0` or `SOLVER_COMPRESS=1` forces a fixed
+/// format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StoragePolicy {
     Auto,
     Fixed(Storage),
 }
 
-fn batch_storage_policy_from(env: Option<&str>) -> StoragePolicy {
+fn storage_policy_from(env: Option<&str>) -> StoragePolicy {
     match env {
         Some("0") => StoragePolicy::Fixed(Storage::F32),
         Some("1") => StoragePolicy::Fixed(Storage::Compressed),
@@ -1205,8 +1199,8 @@ fn batch_storage_policy_from(env: Option<&str>) -> StoragePolicy {
     }
 }
 
-pub(crate) fn batch_storage_policy() -> StoragePolicy {
-    batch_storage_policy_from(std::env::var("SOLVER_COMPRESS").ok().as_deref())
+pub(crate) fn storage_policy() -> StoragePolicy {
+    storage_policy_from(std::env::var("SOLVER_COMPRESS").ok().as_deref())
 }
 
 impl StoragePolicy {
@@ -1220,9 +1214,9 @@ impl StoragePolicy {
     }
 
     /// Pick arena storage for `spot` under `cap_mb`. In `Auto` mode
-    /// `Storage::F32` needs a graphics card whose budget (`card_mb`, MB; `None`
-    /// when no card is usable) takes the whole solve, and room for
-    /// `f32_factor` copies of the arenas (plus `tree_mb`) under `cap_mb`.
+    /// `Storage::F32` needs room for `f32_factor` copies of the arenas (plus
+    /// `tree_mb`) under `cap_mb`, and a graphics card whose budget (`card_mb`,
+    /// MB) takes the whole solve, unless the processor solves it (`None`).
     ///
     /// Returns `Ok((storage, arena_mb))` when the chosen storage fits under
     /// `cap_mb`, or `Err((storage, arena_mb))` when even the fallback exceeds it.
@@ -1238,9 +1232,9 @@ impl StoragePolicy {
             StoragePolicy::Auto => {
                 let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
                 let tree_mb = spot.tree_bytes() as f64 / 1e6;
-                let on_card =
-                    card_mb.is_some_and(|card| spot.vram_estimate_bytes() as f64 / 1e6 <= card);
-                if on_card && f32_mb * f32_factor + tree_mb <= cap_mb {
+                let whole =
+                    card_mb.is_none_or(|card| spot.vram_estimate_bytes() as f64 / 1e6 <= card);
+                if whole && f32_mb * f32_factor + tree_mb <= cap_mb {
                     Storage::F32
                 } else {
                     Storage::Compressed
@@ -1257,7 +1251,7 @@ impl StoragePolicy {
 }
 
 /// The graphics card's budget (MB) for a batch solve's `StoragePolicy::choose`,
-/// or `None` when no card is usable (then `Auto` keeps the 16-bit store).
+/// or `None` when no card is usable.
 pub(crate) fn batch_card_mb() -> Option<f64> {
     let (budget_mb, usable) = gpu_budget();
     usable.then_some(budget_mb as f64)
@@ -1452,8 +1446,9 @@ async fn build_spot(
     // leaves the existing — possibly unsaved — solve intact. Memory during
     // validation: old session (tree + arenas) plus the new spot (tree, NO
     // arenas); the new arenas are allocated only after the old session is
-    // dropped below.
-    let storage = storage_from_env();
+    // dropped below. A solve goes over to full numbers as it starts, where
+    // they fit (`solve_in_full`).
+    let storage = storage_policy().budget_storage();
     let cap_mb = mem_cap_mb()
         + old_arena_credit_mb(&state)
         + multiway_api::arena_credit_mb()
@@ -1957,6 +1952,29 @@ fn restart_for_locks(s: &mut Solver, pct: f64, target: f64) -> bool {
     s.average_epoch != epoch
 }
 
+/// Goes over to full numbers for the solve that starts, where the memory cap has
+/// room for them twice (WHY makes a copy), and says what is held now. The build
+/// only asked for 16 bits, once.
+fn solve_in_full(s: &mut Solver, app: &AppState) {
+    // before the first round the arenas are untouched and take no memory yet
+    let held = if s.iteration > 0 { s.arena_bytes() } else { 0 };
+    let cap_mb = mem_cap_beside_mb() + credit_mb(held as f64 / 1e6);
+    let copies = match s.algo {
+        Algorithm::PcfrPlus => 3.0,
+        _ => 2.0,
+    };
+    if let Ok((Storage::F32, _)) = storage_policy().choose(&s.spot, cap_mb, copies, None) {
+        s.keep_in(Storage::F32);
+    }
+    if let Some(tree) = lock_unpoisoned(&app.status).tree.as_mut() {
+        let to_come = match s.has_preds() {
+            true => 0,
+            false => s.spot.pred_bytes_for(s.storage, s.algo),
+        };
+        tree.arena_mb = (s.arena_bytes() + to_come) as f64 / 1e6;
+    }
+}
+
 /// CPU solve loop. `base` is the solver's cumulative iteration at the start
 /// of THIS run: termination compares (iteration - base) against the request's
 /// max_iterations (per-run semantics, like report_solve), while the status
@@ -1972,6 +1990,7 @@ fn cpu_solve_loop(
     let mut level_start = std::time::Instant::now();
     let (pot, mut seen_epoch) = {
         let mut s = lock_unpoisoned(solver);
+        solve_in_full(&mut s, app);
         let pot = s.spot.tree.config.starting_pot;
         if s.iteration > solver::warm::WARM_CLOCK && s.locks_moved() {
             let pct = s.exploitability() / pot * 100.0;
@@ -2130,7 +2149,13 @@ fn gpu_solve_loop(
         // in smaller numbers, or a part at a time, rather than sent to the
         // CPU (GpuSolver::new_auto)
         let mut run_base = if had_headstart { s.iteration } else { *base };
-        let mut gpu = match GpuSolver::new_auto_from(&s, budget, headstart) {
+        let mut built = GpuSolver::new_auto_from(&s, budget, headstart);
+        if needs_16_bits(&s, &built, budget) {
+            drop(built);
+            s.keep_in(Storage::Compressed);
+            built = GpuSolver::new_auto(&s, budget);
+        }
+        let mut gpu = match built {
             Ok(g) => g,
             Err(e) => {
                 if had_headstart && stop.load(Ordering::Relaxed) {
@@ -2158,6 +2183,10 @@ fn gpu_solve_loop(
                 }
             }
         }
+        if gpu.small_numbers().is_none() {
+            // (before the first copy comes back)
+            solve_in_full(&mut s, app);
+        }
         *base = run_base;
         (gpu, pot, run_base)
     };
@@ -2181,6 +2210,29 @@ fn gpu_solve_loop(
         let _ = gpu.sync_to_cpu(&mut s);
     }
     result
+}
+
+/// Whether the card, which has less room than when this solve went over to full
+/// numbers, takes it whole only from 16-bit ones: those can go there in smaller
+/// numbers. `built`: what came of it in full.
+#[cfg(feature = "card")]
+fn needs_16_bits(s: &Solver, built: &Result<solver::gpu::GpuSolver, String>, budget: u64) -> bool {
+    if s.storage == Storage::Compressed || storage_policy() != StoragePolicy::Auto {
+        return false;
+    }
+    match built {
+        Ok(gpu) => !gpu.groups().is_empty(),
+        Err(_) => {
+            let read = s.rnr_active().map(|r| r.villain);
+            s.algo != Algorithm::PcfrPlus
+                && solver::gpu::estimate_locked_bytes(
+                    &s.spot,
+                    s.use_isomorphism,
+                    Storage::Compressed,
+                    read,
+                ) <= budget
+        }
+    }
 }
 
 /// Give a solve that starts from nothing its quick first pass
@@ -4773,7 +4825,7 @@ fn report_launch(
             // solving starts. The cap is snapshotted once so every flop is judged
             // against the same budget; no old-arena credit — the report never
             // drops the browse session, whose memory this cap leaves out.
-            let storage = batch_storage_policy();
+            let storage = storage_policy();
             let cap_mb = mem_cap_beside_mb();
             let mut solved_flops: Vec<String> = Vec::new();
             // While the card solves one flop, the next is set up and the last
@@ -7703,7 +7755,7 @@ async fn load_solve(
     // missing/corrupt/oversized file can't destroy unsaved work. Only the
     // probe spot (tree, no arenas) coexists with the old session; the loaded
     // arenas are allocated after the old ones are freed.
-    let storage = storage_from_env();
+    let storage = storage_policy().budget_storage();
     let cap_mb = mem_cap_mb()
         + old_arena_credit_mb(&state)
         + multiway_api::arena_credit_mb()
@@ -9062,11 +9114,11 @@ mod bind_addr_tests {
 }
 
 #[cfg(test)]
-mod batch_storage_tests {
+mod storage_tests {
     use super::*;
 
-    fn tiny_spot() -> Spot {
-        let req: SpotRequest = serde_json::from_value(serde_json::json!({
+    fn tiny_request() -> SpotRequest {
+        serde_json::from_value(serde_json::json!({
             "board": "Ks7h2d3c4s",
             "range_oop": "QQ,JJ,TT,99,AhKh,AsKs,87s,A5s",
             "range_ip": "AA,KK,AQs,JTs,T9s,65s",
@@ -9083,20 +9135,23 @@ mod batch_storage_tests {
                 {"bet": "75", "raise": "100", "donk": ""}
             ]
         }))
-        .unwrap();
-        Spot::new(req.to_spot_config().unwrap()).unwrap()
+        .unwrap()
+    }
+
+    fn tiny_spot() -> Spot {
+        Spot::new(tiny_request().to_spot_config().unwrap()).unwrap()
     }
 
     #[test]
-    fn env_override_controls_batch_storage_policy() {
-        assert_eq!(batch_storage_policy_from(None), StoragePolicy::Auto);
-        assert_eq!(batch_storage_policy_from(Some("auto")), StoragePolicy::Auto);
+    fn env_override_controls_storage_policy() {
+        assert_eq!(storage_policy_from(None), StoragePolicy::Auto);
+        assert_eq!(storage_policy_from(Some("auto")), StoragePolicy::Auto);
         assert_eq!(
-            batch_storage_policy_from(Some("0")),
+            storage_policy_from(Some("0")),
             StoragePolicy::Fixed(Storage::F32)
         );
         assert_eq!(
-            batch_storage_policy_from(Some("1")),
+            storage_policy_from(Some("1")),
             StoragePolicy::Fixed(Storage::Compressed)
         );
     }
@@ -9105,7 +9160,7 @@ mod batch_storage_tests {
     const CARD: Option<f64> = Some(1e9);
 
     #[test]
-    fn auto_picks_f32_on_the_card_when_it_fits_and_falls_back_to_compressed() {
+    fn auto_picks_f32_when_it_fits_and_falls_back_to_compressed() {
         let spot = tiny_spot();
         let f32_mb = spot.arena_bytes_for(Storage::F32) as f64 / 1e6;
         let comp_mb = spot.arena_bytes_for(Storage::Compressed) as f64 / 1e6;
@@ -9153,15 +9208,15 @@ mod batch_storage_tests {
             Storage::Compressed
         );
 
-        // Without a usable card, or with one too small for the whole solve,
-        // the solve runs on the processor, where F32 is slower: Compressed.
+        // Without a card it goes by the memory alone. One that does not take
+        // the whole solve needs it in 16 bits, to solve it in smaller numbers.
         let roomy = f32_mb * 10.0 + tree_mb;
         assert_eq!(
             StoragePolicy::Auto
                 .choose(&spot, roomy, 1.0, None)
                 .unwrap()
                 .0,
-            Storage::Compressed
+            Storage::F32
         );
         let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
         assert_eq!(
@@ -9171,10 +9226,10 @@ mod batch_storage_tests {
                 .0,
             Storage::Compressed
         );
-        // SOLVER_COMPRESS=0 still forces F32 without a card.
+        // SOLVER_COMPRESS=0 still forces F32 there.
         assert_eq!(
             StoragePolicy::Fixed(Storage::F32)
-                .choose(&spot, roomy, 1.0, None)
+                .choose(&spot, roomy, 1.0, Some(vram_mb * 0.5))
                 .unwrap()
                 .0,
             Storage::F32
@@ -9188,6 +9243,35 @@ mod batch_storage_tests {
                 .0,
             Storage::Compressed
         );
+    }
+
+    /// The open spot is solved in full numbers where there is room, and the memory
+    /// shown is what that takes.
+    #[tokio::test]
+    async fn the_open_spot_is_solved_in_full_numbers() {
+        let state = Arc::new(AppState::default());
+        let built = build_spot(State(state.clone()), Json(tiny_request())).await;
+        let built_mb = built.unwrap().0.arena_mb;
+        let solver = session_solver(&state).unwrap().0;
+        assert_eq!(lock_unpoisoned(&solver).storage, Storage::Compressed);
+        for _ in 0..2 {
+            let req = serde_json::from_value(serde_json::json!({"max_iterations": 30}));
+            let _ = start_solve(State(state.clone()), Json(req.unwrap()))
+                .await
+                .unwrap();
+            while lock_unpoisoned(&state.status).busy() {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+            let s = lock_unpoisoned(&solver);
+            assert_eq!(s.storage, Storage::F32);
+            let shown = lock_unpoisoned(&state.status)
+                .tree
+                .as_ref()
+                .unwrap()
+                .arena_mb;
+            assert_eq!(shown, s.arena_bytes() as f64 / 1e6);
+            assert!(shown > 1.5 * built_mb);
+        }
     }
 
     #[test]

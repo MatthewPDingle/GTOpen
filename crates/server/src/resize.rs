@@ -441,7 +441,7 @@ fn build(branch: &Decision, sizes: Option<&[BetSize]>, room: f64) -> Result<Buil
     };
     let nodes = (room * 1e6 / crate::TREE_BYTES_PER_NODE) as usize;
     let limit = Some(nodes.clamp(1000, mw::MAX_NODES));
-    let policy = crate::batch_storage_policy();
+    let policy = crate::storage_policy();
     let (_, _, model) = branch.about();
     // A model moves only mixed hands. Rounding a small share to
     // zero can change the read even when the baseline EV agrees.

@@ -29,9 +29,9 @@ use serde::{Deserialize, Serialize};
 use solver::{cards::cards_to_string, datagen::Rng, query::PathStep, reasons::PLAYED, Solver};
 
 use crate::{
-    bad_request, batch_storage_policy, board_set_up, clean_positions, install_solved,
-    lock_unpoisoned, panic_msg, practice, replace_postflop_beside, report_solve_inner, resize,
-    share, time_left, ApiError, AppState, BoardErr, BoardJob, BoardReady, SpotRequest, TreeInfo,
+    bad_request, board_set_up, clean_positions, install_solved, lock_unpoisoned, panic_msg,
+    practice, replace_postflop_beside, report_solve_inner, resize, share, storage_policy,
+    time_left, ApiError, AppState, BoardErr, BoardJob, BoardReady, SpotRequest, TreeInfo,
 };
 
 /// Accuracy (% of the pot) and rounds of each flop: those of a report.
@@ -442,7 +442,7 @@ fn solve(round: &Round, board: &str) -> Result<(Solver, f64), BoardErr> {
         villain: None,
         max_iterations: ROUNDS,
         target: TARGET,
-        storage: batch_storage_policy(),
+        storage: storage_policy(),
         cap_mb: resize::room_mb(round.held_mb()),
         lines_dir: None,
         why: false,

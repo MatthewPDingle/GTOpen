@@ -500,7 +500,7 @@ fn run(
     };
     // claim the files up front (empty partials), like report_run
     let _ = write_all(&rows, &boards, variants, false);
-    let storage = batch_storage_policy();
+    let storage = storage_policy();
     let cap_mb = mem_cap_beside_mb();
     let mut carry = Carry::default();
     let stop = &app.report_stop;

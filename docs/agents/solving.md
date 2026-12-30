@@ -299,6 +299,12 @@ the open game stays until the new one is built.
   `has_room` in `multiway_api.rs` asks again as the solve starts, and without the
   room it stays in 16 bits (`full` in the reports and My Hands, for the card
   only). `tree.arena_mb` then says what is held, and `arena_credit_mb` goes by it.
+- TWO PLAYERS: the open spot too goes over to full numbers as its solve starts,
+  where the cap has room for two copies of them, as WHY's private copy takes one
+  (`solve_in_full`). On a card that is after the solve is there, and only if it
+  runs in full. An opened save waits for its next solve too: it loses nothing in
+  16 bits. Reports, size comparisons and My Hands pick by the same policy before
+  they start (`StoragePolicy::choose`).
 - THREE PLAYERS ON THE CARD: the answer comes back in the numbers the card solved
   in. A copy fills the arenas the solver already has
   (`MwGpuSolver::sync_to_cpu`). Do not fill a second solver beside the open one:
@@ -532,7 +538,8 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   promises nearly the whole card.
 - Only a 16-bit store can be solved in smaller numbers, so a flop of a report or
   of My Hands that does not fit beside other programs gets one (`beside_others`
-  in the server).
+  in the server). The open spot, kept in full numbers since its last solve, goes
+  back to one when the card no longer takes it whole (`needs_16_bits`).
 - What is free need not be in one stretch, and `hipMalloc` on Windows wants each
   block in one: with 14.5 GB free there was room for 16 blocks of 512 MB, or for
   three of 2 GB. A block without a stretch lies in the computer's memory, and no
