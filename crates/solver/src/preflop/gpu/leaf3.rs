@@ -93,19 +93,30 @@ impl Leaf3Gpu {
         };
         static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
             std::sync::OnceLock::new();
-        let ptx = PTX
-            .get_or_init(|| {
-                crate::device::nvrtc::compile_ptx_with_opts(
-                    include_str!("leaf3.cu"),
-                    crate::device::nvrtc::CompileOptions {
-                        arch: Some(arch),
-                        ..Default::default()
-                    },
-                )
-                .map_err(e)
-            })
-            .clone()?;
-        let module = ctx.load_module(ptx).map_err(e)?;
+        static MODULE: std::sync::Mutex<Option<Arc<crate::device::driver::CudaModule>>> =
+            std::sync::Mutex::new(None);
+        let module = {
+            let mut slot = MODULE.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(m) = slot.as_ref() {
+                m.clone()
+            } else {
+                let ptx = PTX
+                    .get_or_init(|| {
+                        crate::device::nvrtc::compile_ptx_with_opts(
+                            include_str!("leaf3.cu"),
+                            crate::device::nvrtc::CompileOptions {
+                                arch: Some(arch),
+                                ..Default::default()
+                            },
+                        )
+                        .map_err(e)
+                    })
+                    .clone()?;
+                let m = ctx.load_module(ptx).map_err(e)?;
+                *slot = Some(m.clone());
+                m
+            }
+        };
         let seats: Vec<i32> = st
             .seats
             .iter()
