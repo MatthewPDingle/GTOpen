@@ -622,6 +622,64 @@ struct UpArgs {
     opp_reach: u64,
 }
 
+
+struct PackedShow {
+    idx: [CudaSlice<u32>;2],
+    rank: [CudaSlice<u32>;2],
+    card: [CudaSlice<u32>;2],
+    pos: [CudaSlice<u32>;2],
+}
+type PackedShowHost=([Vec<u32>;2],[Vec<u32>;2],[Vec<u32>;2],[Vec<u32>;2]);
+fn pack_show(plan:&GpuPlan,solver:&Solver)->Option<PackedShowHost>{
+    let mut idx=plan.riv_sorted_idx.clone();
+    let mut rank=plan.riv_rank_bounds.clone();
+    let mut card=plan.riv_card_bounds.clone();
+    let mut pos: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
+    for p in 0..2{
+        let hands=&solver.spot.hands[p];
+        if hands.len()>=2048{return None;}
+        // One row per board: m inverse scatter pairs followed by h-m
+        // blocked hand indices. Never allocate more than the old 2*m layout.
+        let entries = plan.riv_off[p].len().checked_mul(hands.len())?;
+        if entries > plan.riv_card_pos[p].len() { return None; }
+        pos[p].try_reserve_exact(entries).ok()?;
+        if plan.riv_card_off[p].len() != 53 * plan.riv_off[p].len() { return None; }
+        let mut order=vec![usize::MAX;hands.len()];
+        let mut rows=Vec::with_capacity(hands.len());
+        for (slot, (&start,&count)) in plan.riv_off[p].iter().zip(&plan.riv_cnt[p]).enumerate(){
+            let start=start as usize;let end=start+count as usize;
+            for j in start..end{order[plan.riv_sorted_idx[p][j] as usize]=j;}
+            let off = &plan.riv_card_off[p][slot*53..][..53];
+            let list = plan.riv_card_pos[p].get(off[0] as usize..off[52] as usize)?;
+            if list.len() != 2 * count as usize { return None; }
+            let row = pos[p].len();
+            pos[p].resize(row + count as usize, 0);
+            let dst = &mut pos[p][row..];
+            for (t, &hand) in list.iter().enumerate() {
+                let word = dst.get_mut(hand as usize)?;
+                // Store 1-based positions, <4096 because h <2048.
+                if *word >> 12 != 0 { return None; }
+                *word = (*word << 12) | (t as u32 + 1);
+            }
+            if dst.iter().any(|v| v >> 12 == 0) { return None; }
+            rows.clear();
+            for (i,j) in order.iter_mut().enumerate(){
+                if *j==usize::MAX{pos[p].push(i as u32);continue}
+                let at=*j;*j=usize::MAX;
+                let h=&hands[i];rows.push((i as u32,h.c1 as u32,h.c2 as u32,plan.riv_rank_bounds[p][at],plan.riv_card_bounds[p][at]));
+            }
+            if rows.len()!=count as usize{return None;}
+            for (j,&(i,c1,c2,rb,cb)) in (start..end).zip(&rows){
+                idx[p][j]|=(i<<11)|(c1<<22);
+                rank[p][j]=rb|((c2<<11)&0xf800)|((c2>>5)<<31);
+                card[p][j]=cb;
+            }
+        }
+        if pos[p].len() != entries { return None; }
+    }
+    Some((idx,rank,card,pos))
+}
+
 pub struct GpuSolver {
     _ctx: Arc<CudaContext>,
     stream: Arc<CudaStream>,
@@ -631,6 +689,10 @@ pub struct GpuSolver {
     f_down_chance: CudaFunction,
     f_up_fold: CudaFunction,
     f_up_show: CudaFunction,
+    f_up_show_packed_pair:CudaFunction,
+    packed_show:Option<PackedShow>,
+    show_pairs:Vec<Vec<u32>>,
+    show_width:u32,
     /// The seven-deuce prize, on spots that have one.
     prize: Option<seven_deuce::PrizeGpu>,
     f_up_chance: CudaFunction,
@@ -1182,6 +1244,56 @@ impl GpuSolver {
             plan.regroup(&solver.spot, &layout, &groups)?;
             terminal_scratch = true;
         }
+        let runout=std::env::var("HU_RUNOUT_DEDUP").as_deref()==Ok("1");
+        if runout && plan.groups.is_empty() && solver.spot.prize.is_none() && plan.payoff_stride==0{
+            let mut direct=vec![false;plan.num_nodes];let mut skipped=0usize;let mut merged=0usize;
+            for level in &mut plan.sweeps[0].levels{
+                let first=level.edge.start as usize;let mut dst=first;
+                for j in first..first+level.edge.count as usize{
+                    let n=plan.chance_children[j]as usize;let a=plan.cc_start[n]as usize;let len=plan.cc_count[n]as usize;
+                    let show=plan.node_river_slot[n]>=0;
+                    let allin=len>0 && plan.cc_child[a..a+len].iter().all(|&k|plan.node_river_slot[k as usize]>=0);
+                    if show||allin{
+                        let par=plan.chance_parents[j] as usize;
+                        for p in 0..2{plan.reach_slot[p][n]=plan.reach_slot[p][par];}
+                        direct[n]=show;skipped+=1;
+                    }else{
+                        plan.chance_parents[dst]=plan.chance_parents[j];plan.chance_children[dst]=plan.chance_children[j];plan.chance_cards[dst]=plan.chance_cards[j];dst+=1;
+                    }
+                }
+                level.edge.count=(dst-first)as u32;
+                let mut seen=std::collections::HashMap::new();
+                let first=level.show.start as usize;let mut dst=first;
+                for j in first..first+level.show.count as usize{
+                    let n=plan.show_nodes[j]as usize;
+                    if direct[n]{
+                        let key=(plan.reach_slot[0][n],plan.reach_slot[1][n],plan.node_river_slot[n],plan.node_twin[n].to_bits(),plan.node_tlose[n].to_bits(),plan.node_ttie[n].to_bits());
+                        if let Some(&slot)=seen.get(&key){plan.cfv_slot[n]=slot;merged+=1;continue}
+                        seen.insert(key,plan.cfv_slot[n]);
+                    }
+                    plan.show_nodes[dst]=n as u32;dst+=1;
+                }
+                level.show.count=(dst-first)as u32;
+            }
+            eprintln!("HU runout skips {skipped} copies, {merged} showdowns merged");
+        }
+        let packed_show_host=if std::env::var("HU_PACKED_SHOW").as_deref()==Ok("1") && solver.spot.prize.is_none() && plan.payoff_stride==0 {pack_show(&plan,solver)} else {None};
+        let mut show_pairs:Vec<Vec<u32>>=plan.sweeps.iter().map(|sw|vec![0;sw.levels.len()]).collect();
+        if packed_show_host.is_some(){
+            let mut pairs=0usize;let mut total=0usize;
+            for (si,sw) in plan.sweeps.iter().enumerate(){
+                for (l,ls) in sw.levels.iter().enumerate(){
+                    let nodes=&mut plan.show_nodes[ls.show.start as usize..(ls.show.start+ls.show.count)as usize];
+                    total+=nodes.len();nodes.sort_by_key(|&n|plan.node_river_slot[n as usize]);
+                    let mut paired=Vec::with_capacity(nodes.len());let mut rest=Vec::new();let mut i=0;
+                    while i<nodes.len(){if i+1<nodes.len() && plan.node_river_slot[nodes[i]as usize]==plan.node_river_slot[nodes[i+1]as usize]{paired.extend_from_slice(&nodes[i..i+2]);i+=2;}else{rest.push(nodes[i]);i+=1;}}
+                    show_pairs[si][l]=(paired.len()/2)as u32;pairs+=paired.len()/2;
+                    nodes[..paired.len()].copy_from_slice(&paired);nodes[paired.len()..].copy_from_slice(&rest);
+                }
+            }
+            eprintln!("HU packed show plan: {pairs} pairs / {total} showdown nodes");
+        }
+        let show_width=match std::env::var("HU_SHOW_WIDTH").as_deref(){Ok("192")=>192,Ok("256")=>256,_=>384};
         let full_arenas = choice.full_arenas;
         let (ctx, module) = shared_context_and_module()?;
         let small_module = small.map(|_| small::module(&ctx)).transpose()?;
@@ -1319,6 +1431,8 @@ impl GpuSolver {
             f_down_chance: reach_func("down_chance")?,
             f_up_fold: reach_func("up_fold")?,
             f_up_show: reach_func("up_show")?,
+            f_up_show_packed_pair:reach_func("up_show_packed_pair")?,
+            packed_show:None,show_pairs,show_width,
             prize: seven_deuce::PrizeGpu::new(&ctx, &solver.spot, small_module.is_some())?,
             f_up_chance: func("up_chance")?,
             f_up_action: func("up_action")?,
@@ -1486,6 +1600,14 @@ impl GpuSolver {
         // choose_layout counted the actual lock and fit payloads; from here
         // on, updates are checked against the same budget
         gpu.budget = (!legacy_budget).then_some(budget_bytes);
+        if let Some((idx,rank,card,pos))=packed_show_host{
+            let bytes=[&idx,&rank,&card,&pos].iter().map(|a|(a[0].len()+a[1].len())as u64*4).sum::<u64>();
+            if gpu.device_bytes().total()+bytes<=budget_bytes {
+                let upload=|v:&[Vec<u32>;2]|->Result<[CudaSlice<u32>;2],String>{Ok([gpu.stream.clone_htod(&v[0]).map_err(e)?,gpu.stream.clone_htod(&v[1]).map_err(e)?])};
+                gpu.packed_show=Some(PackedShow{idx:upload(&idx)?,rank:upload(&rank)?,card:upload(&card)?,pos:upload(&pos)?});
+                eprintln!("HU packed show enabled: {bytes} extra bytes, width {}",gpu.show_width);
+            } else{eprintln!("HU packed show not enabled: budget");}
+        }
         Ok(gpu)
     }
 
@@ -1968,12 +2090,51 @@ impl GpuSolver {
                 self.add_prize(a, sp, false)?;
                 prof_acc(st, prof, 3, t0)?;
             }
-            let sp = ls.show;
-            if a.terminals && sp.count > 0 {
-                let start = sp.start as i32;
-                let count = sp.count as i32;
-                let t0 = profq(prof);
-                unsafe {
+            let sp=ls.show;
+            if a.terminals && sp.count>0 {
+                let t0=profq(prof);
+                let pairs=if self.packed_show.is_some(){self.show_pairs[s][l]}else{0};
+                if pairs>0{
+                    let start=sp.start as i32;let count=pairs as i32;
+                    let pair_shared=(self.riv_max_cnt[1-p]*24)as u32;
+                    let packed=self.packed_show.as_ref().unwrap();
+                    unsafe{
+                    self.stream
+                        .launch_builder(&self.f_up_show_packed_pair)
+                        .arg(&self.d_show_nodes)
+                        .arg(&start)
+                        .arg(&count)
+                        .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                        .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                        .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
+                        .arg(&self.d_node_river_slot)
+                        .arg(&self.d_rsrc[1 - p])
+                        .arg(&a.opp_reach)
+                        .arg(&self.d_riv_off[p])
+                        .arg(&self.d_riv_cnt[p])
+                        .arg(&packed.idx[p])
+                        .arg(&packed.rank[p])
+                        .arg(&packed.card[p])
+                        .arg(&self.d_riv_off[1 - p])
+                        .arg(&self.d_riv_cnt[1 - p])
+                        .arg(&self.d_riv_idx[1 - p])
+                        .arg(&self.d_riv_card_off[1 - p])
+                        .arg(&packed.pos[1-p])
+                        .arg(&self.d_same[p])
+                        .arg(&packed.pos[p])
+                        .arg(&self.d_cfv_slot)
+                        .arg(&cfv)
+                        .arg(&nh_p)
+                        .arg(&nh_o)
+                        .arg(&nh_max)
+                        .launch(LaunchConfig{block_dim:(self.show_width,1,1),..Self::cfg(pairs,pair_shared)})
+                        .map_err(e)?;
+                    }
+                }
+                let singles=sp.count-2*pairs;
+                if singles>0{
+                    let start=(sp.start+2*pairs)as i32;let count=singles as i32;
+                    unsafe{
                     self.stream
                         .launch_builder(&self.f_up_show)
                         .arg(&self.d_show_nodes)
@@ -2003,11 +2164,12 @@ impl GpuSolver {
                         .arg(&nh_p)
                         .arg(&nh_o)
                         .arg(&nh_max)
-                        .launch(Self::cfg(sp.count, show_shared))
+                        .launch(Self::cfg(singles,show_shared))
                         .map_err(e)?;
+                    }
                 }
-                self.add_prize(a, sp, true)?;
-                prof_acc(st, prof, 4, t0)?;
+                self.add_prize(a,sp,true)?;
+                prof_acc(st,prof,4,t0)?;
             }
             let sp = ls.chance;
             if sp.count > 0 {
@@ -2585,7 +2747,7 @@ impl GpuSolver {
         Ok(())
     }
 
-    /// Copy only the cumulative strategy back — all that exploitability
+    /// Copy only the cumulative strategy back â€” all that exploitability
     /// checks and strategy queries need; half the PCIe traffic.
     pub fn sync_strategy(&mut self, solver: &mut Solver) -> Result<(), String> {
         self.stream.synchronize().map_err(e)?;
@@ -2718,7 +2880,8 @@ impl GpuSolver {
             arenas,
             reach,
             cfv: b(self.d_cfv.num_bytes()),
-            tables: tables + small,
+            tables: tables + small
+                 + self.packed_show.as_ref().map_or(0,|a|pair(&a.idx)+pair(&a.rank)+pair(&a.card)+pair(&a.pos)),
             read,
             headroom: HEADROOM,
         }
@@ -3078,7 +3241,7 @@ fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), St
     ensure_cuda()?;
     let ctx = CudaContext::new(0).map_err(e)?;
     // Everything in a GpuSolver runs on one stream, so cudarc's
-    // cross-stream event tracking is unnecessary — and the events it
+    // cross-stream event tracking is unnecessary â€” and the events it
     // records would invalidate CUDA graph capture.
     unsafe { ctx.disable_event_tracking() };
     // Compile the PTX for the device we actually found: hardcoded
