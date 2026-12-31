@@ -5,7 +5,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 ## 1.132.3 - 2026-12-31
 
 - Three-player solves after the flop run faster on a graphics card. On an RTX 5090 a round of a tournament turn takes 6 milliseconds instead of 39. In cash games rivers and a big flop ran about 1.5 times as fast, and turns 1.2 to 1.5 times.
-- Over 24 flops we solved with the old and the new version, the new one reached the same accuracy in about a quarter less time. On a few flops the accuracy now improves less evenly from check to check, and such a flop can need some more rounds. A solve still stops at the accuracy you set.
+- Over 24 flops we solved with the old and the new version, the new one reached the same accuracy in about a fifth less time. On a few flops the accuracy now improves less evenly from check to check, and such a flop can need some more rounds. A solve still stops at the accuracy you set.
 - Three-player tournament spots with very wide ranges used to go to the processor on AMD cards and older NVIDIA cards. They now fit on the card.
 - The first solve after this update starts about two seconds later. After that it is as quick as before.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 662).
