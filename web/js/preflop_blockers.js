@@ -30,9 +30,9 @@ export function blockersTag(cfg) {
       : 'This game was saved before blockers were added. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.'];
   }
   if (cfg.folded_cards) {
-    return ['blockers + folded cards', `${OWN_CARDS} It also counts the cards of players who folded: they mostly fold low cards, so the players still to act hold high cards more often.`];
+    return ['blockers + folded cards', `${OWN_CARDS} It also counts the cards of players who folded: they mostly fold low cards, so the players still to act hold high cards more often. This is a close estimate, not an exact count, and only for play before the flop: the flop cards and a spot sent to the postflop solver do not count folded cards.`];
   }
   return ['blockers', cfg.positions?.length > 2
-    ? `${OWN_CARDS} It does not count the cards of players who folded, because it was built before GTOpen did. RE-SOLVE continues it as it is; BUILD GAME starts a game that counts them.`
+    ? `${OWN_CARDS} It does not count the cards of players who folded. RE-SOLVE continues it as it is; BUILD GAME starts a game that counts them.`
     : OWN_CARDS];
 }

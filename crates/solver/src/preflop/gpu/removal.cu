@@ -299,15 +299,16 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
             met[k] = held * holds;
             held += holds;
         }
-        // every thread goes along: the shuffles want whole warps
+        // Every thread goes along, as the shuffles want whole warps; `np` is
+        // the same for all of them, so they leave the loop together.
         float fit = 1.f;
         #pragma unroll
         for (u32 k = 1; k < OTHERS; k++) {
+            if ((int)k + 1 >= np) break;
             #pragma unroll
             for (int by = 1; by < 16; by <<= 1)
                 met[k] += __shfl_xor_sync(0xffffffffu, met[k], by);
-            if ((int)k + 1 < np)
-                fit *= fmaxf(0.f, 1.f + 2.f * ((float)k - 52.f * met[k]) / (float)(25 - (int)k));
+            fit *= fmaxf(0.f, 1.f + 2.f * ((float)k - 52.f * met[k]) / (float)(25 - (int)k));
         }
         if (t0 < take && k0 == 0) s_fit[t0] = fit;
         __syncthreads();

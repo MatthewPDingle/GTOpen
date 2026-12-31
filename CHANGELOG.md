@@ -7,8 +7,8 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Preflop Lab: new games now count the cards of players who folded. Players mostly fold low cards, so the players still to act hold high cards more often, and a late raise gets called more often than GTOpen used to think.
 - It matters most for the blinds with short stacks. Example: a final table with eight players and 10 bb each, everyone folds to the small blind. It used to go all in with 80% of its hands and now does with 73%. Dealing real cards says about 70%. In a 100 bb cash game the difference is small.
 - We checked it on 100 million dealt hands of an eight-player, 10 bb game. The chance that an all-in gets through was up to 4 points too high. Now it is within half a point.
-- There is nothing to set, and solves take as long as before. The tag under 4 · MODEL reads "blockers + folded cards" for a game that counts them. A saved game keeps its answers: press BUILD GAME for one with folded cards.
-- What is not counted yet: the flop itself. Folded low cards also make high flops a little more likely.
+- There is nothing to set. A solve on a graphics card takes about 5% longer on average, and on the processor a round takes as long as before. The tag under 4 · MODEL reads "blockers + folded cards" for a game that counts them. A saved game keeps its answers: press BUILD GAME for one with folded cards.
+- What is not counted yet: the flop itself, and a spot sent to the postflop solver. Folded low cards also make high flops a little more likely.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn, who asked for it (issue 651).
 
 ## 1.131.0 - 2026-12-31
