@@ -1788,31 +1788,33 @@ impl PreflopGpu {
         // wants; one tiny leak per process is fine.)
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-        let load_module = |packed_sides: bool| -> Result<Arc<crate::device::driver::CudaModule>, String> {
-            static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
-                [const { std::sync::OnceLock::new() }; 2];
-            static MODULES: std::sync::Mutex<[Option<Arc<crate::device::driver::CudaModule>>; 2]> =
-                std::sync::Mutex::new([None, None]);
-            let mut slots = MODULES.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(m) = slots[packed_sides as usize].as_ref() {
-                return Ok(m.clone());
-            }
-            let ptx = PTX[packed_sides as usize]
-                .get_or_init(|| {
-                    crate::device::nvrtc::compile_ptx_with_opts(
-                        kernels(packed_sides),
-                        crate::device::nvrtc::CompileOptions {
-                            arch: Some(arch),
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(e)
-                })
-                .clone()?;
-            let m = ctx.load_module(ptx).map_err(e)?;
-            slots[packed_sides as usize] = Some(m.clone());
-            Ok(m)
-        };
+        let load_module =
+            |packed_sides: bool| -> Result<Arc<crate::device::driver::CudaModule>, String> {
+                static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
+                    [const { std::sync::OnceLock::new() }; 2];
+                static MODULES: std::sync::Mutex<
+                    [Option<Arc<crate::device::driver::CudaModule>>; 2],
+                > = std::sync::Mutex::new([None, None]);
+                let mut slots = MODULES.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(m) = slots[packed_sides as usize].as_ref() {
+                    return Ok(m.clone());
+                }
+                let ptx = PTX[packed_sides as usize]
+                    .get_or_init(|| {
+                        crate::device::nvrtc::compile_ptx_with_opts(
+                            kernels(packed_sides),
+                            crate::device::nvrtc::CompileOptions {
+                                arch: Some(arch),
+                                ..Default::default()
+                            },
+                        )
+                        .map_err(e)
+                    })
+                    .clone()?;
+                let m = ctx.load_module(ptx).map_err(e)?;
+                slots[packed_sides as usize] = Some(m.clone());
+                Ok(m)
+            };
 
         let n = s.nodes.len();
         let np = s.n;

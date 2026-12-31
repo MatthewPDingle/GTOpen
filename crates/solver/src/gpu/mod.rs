@@ -3159,8 +3159,7 @@ impl KeepStaging {
 /// Maximum number of reusable device arena buffers kept while `KeepStaging`
 /// is active (two players x regrets + strategy, with room for a second size).
 const DEVICE_ARENA_POOL_MAX_BUFFERS: usize = 8;
-static DEVICE_ARENA_POOL: std::sync::Mutex<Vec<CudaSlice<f32>>> =
-    std::sync::Mutex::new(Vec::new());
+static DEVICE_ARENA_POOL: std::sync::Mutex<Vec<CudaSlice<f32>>> = std::sync::Mutex::new(Vec::new());
 
 fn take_device_arena(len: usize) -> Option<CudaSlice<f32>> {
     let mut pool = DEVICE_ARENA_POOL.lock().ok()?;
