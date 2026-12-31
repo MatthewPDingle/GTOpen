@@ -16,6 +16,8 @@ use std::{
     time::Instant,
 };
 
+use solver::check_plan::SWITCH_GAP;
+
 /// The gap falls with the round count to about the first power until `TURN`
 /// steps of the checks' grid (round 100 after the flop, 500 in the Preflop Lab)
 /// and to the second one from there, whatever is solved. That says more than
@@ -39,9 +41,27 @@ const WINDOW: f64 = 0.5;
 /// those are three steps of the grid: until its third check, at round 250.
 const EARLY: u32 = 20;
 const EARLY_STEPS: u32 = 3;
+/// On a graphics card a game in the Preflop Lab learns on a share of the
+/// samples until its gap is under `SWITCH_GAP`, and on all of them from there.
+/// Then a round takes about this many times as long as before, checks
+/// included, and the gap falls to this power of the round count (measured:
+/// docs/agents/solving.md).
+const SLOWER: f64 = 5.0;
+const ALL_SAMPLES: f64 = 1.6;
+/// What rounds of the other kind say about it counts for this many of its own.
+const GUESSED_ROUNDS: f64 = 5.0;
 
 /// An accuracy check: the round, the gap it found, and when it was over.
 pub(crate) type Check = (u32, f64, Instant);
+
+/// How a game in the Preflop Lab learns on a graphics card.
+#[derive(Clone, Copy, Debug)]
+struct Samples {
+    /// On a share of them, not on all.
+    share: bool,
+    /// Since then.
+    since: Instant,
+}
 
 /// What ends a solve.
 #[derive(Clone, Debug, Default)]
@@ -60,6 +80,8 @@ pub(crate) struct Run {
     since: Option<Instant>,
     /// ...but the rounds it may take still count from this one.
     start: Option<u32>,
+    /// (only where a game can learn on a share of the samples)
+    samples: Option<Samples>,
     /// Set as soon as somebody presses STOP.
     stop: Arc<AtomicBool>,
 }
@@ -74,6 +96,7 @@ impl Run {
             flop: false,
             since: None,
             start: None,
+            samples: None,
             stop: stop.clone(),
         }
     }
@@ -92,12 +115,22 @@ impl Run {
     }
 
     /// Its rounds take another time from now on: the graphics card gave up and
-    /// the processor goes on, or the card works another way, or a check of the
-    /// solve before it is still on show. The rounds it may take count from round
-    /// `start`.
+    /// the processor goes on, or a check of the solve before it is still on
+    /// show. The rounds it may take count from round `start`.
     pub(crate) fn new_pace(&mut self, start: u32) {
         self.since = Some(Instant::now());
         self.start = Some(start);
+        self.samples = None;
+    }
+
+    /// From the check that is just over on, a game in the Preflop Lab learns on
+    /// a `share` of the samples, or on all of them.
+    #[cfg_attr(not(feature = "card"), allow(dead_code))]
+    pub(crate) fn learns_on(&mut self, share: bool) {
+        if self.samples.is_none_or(|s| s.share != share) {
+            let since = Instant::now();
+            self.samples = Some(Samples { share, since });
+        }
     }
 
     /// Seconds until it ends, now that it has played `round` rounds, or None
@@ -125,8 +158,11 @@ impl Run {
         if last < first + early || done || self.stop.load(Ordering::Relaxed) {
             return None;
         }
+        let share = self.samples.map(|s| s.share);
         // (with a quick first pass or from an earlier answer a flop is not fresh)
-        let [usual, usual_later] = if self.preflop || (self.flop && fresh) {
+        let [usual, usual_later] = if share == Some(false) {
+            [ALL_SAMPLES; 2]
+        } else if self.preflop || (self.flop && fresh) {
             PREFLOP
         } else {
             POSTFLOP
@@ -152,14 +188,28 @@ impl Run {
             let lately = (was / gap).ln() / (last / from).ln();
             (SLOW * lately).clamp(0.01, usual_later)
         };
-        // on a log scale: how far the gap has to fall, and the rounds for it
-        let fall = (gap / self.target).ln();
-        let before = (fall / usual).min((turn / counts).ln().max(0.0));
-        let after = (fall - before * usual) / later;
-        let met = still + counts * (before + after).exp();
-        // only a check can end it, or its last round
-        let steps = ((met - last) / every).ceil().max(1.0);
-        let end = (last + steps * every).min(start as f64 + self.rounds as f64);
+        // the round it gets down to a gap at...
+        let met = |goal: f64| {
+            // on a log scale: how far the gap has to fall, and the rounds for it
+            let fall = (gap / goal).ln();
+            let before = (fall / usual).min((turn / counts).ln().max(0.0));
+            let after = (fall - before * usual) / later;
+            still + counts * (before + after).exp()
+        };
+        // ...where only a check can find it, or its last one
+        let on_grid = |met: f64| {
+            let steps = ((met - last) / every).ceil().max(1.0);
+            (last + steps * every).min(start as f64 + self.rounds as f64)
+        };
+        // (`slow`: the round it learns on all samples from)
+        let (end, slow) = if share == Some(true) && self.target < SWITCH_GAP {
+            let slow = on_grid(met(SWITCH_GAP));
+            let fall = (SWITCH_GAP / self.target).powf(1.0 / ALL_SAMPLES);
+            (on_grid(still + (slow - still) * fall), slow)
+        } else {
+            let end = on_grid(met(self.target));
+            (end, end)
+        };
         // What a round takes: the second half of the rounds so far. In the
         // Preflop Lab rounds get quicker as fewer lines are still played, and
         // the next check can be 200 of them away: the last stretch, up to now.
@@ -168,13 +218,34 @@ impl Run {
             Some(at) if round > last => (round, at),
             _ => (last, checked),
         };
-        let (from, _, since) = check_at(if self.preflop {
+        let stretch = if self.preflop {
             to - every
         } else {
             WINDOW * last
-        });
-        let pace = (at - since).as_secs_f64() / (to - from as f64);
-        Some((end - round).max(1.0) * pace)
+        };
+        // Only rounds of the kind it plays now: on a share of the samples or not.
+        let alike = self
+            .samples
+            .map_or(0, |s| checks.partition_point(|&(.., over)| over < s.since));
+        let (other, alike) = checks.split_at(alike);
+        let &(from, _, since) = (alike.iter().rfind(|c| c.0 as f64 <= stretch)).or(alike.first())?;
+        let (played, took) = (to - from as f64, (at - since).as_secs_f64());
+        let pace = match (other.last(), alike[0]) {
+            // While there are few of them, the last ones of the other kind say
+            // something about it, too.
+            (Some(&(from, _, since)), (to, _, at)) if played < every => {
+                let theirs = (at - since).as_secs_f64() / (to as f64 - from as f64).max(1.0);
+                let guess = match share {
+                    Some(true) => theirs / SLOWER,
+                    _ => theirs * SLOWER,
+                };
+                (GUESSED_ROUNDS * guess + took) / (GUESSED_ROUNDS + played)
+            }
+            _ => took / played,
+        };
+        let left = (end - round).max(1.0);
+        let slower = (end - slow).min(left);
+        Some((left + (SLOWER - 1.0) * slower) * pace)
     }
 }
 
@@ -378,6 +449,168 @@ mod tests {
         assert_eq!(rounds_left(&lab_run(0.005), &checks(&[550], gap)), None);
         let left = rounds_left(&lab_run(0.005), &checks(&[550, 600], gap)).unwrap();
         assert!((left - 300.0).abs() <= 50.0, "{left}");
+    }
+
+    /// A game that learns on a share of the samples, or on all of them, since
+    /// this check.
+    fn on_a_card(target: f64, share: bool, since: &Check) -> Run {
+        let since = since.2;
+        Run {
+            samples: Some(Samples { share, since }),
+            ..lab_run(target)
+        }
+    }
+
+    /// Games as they went on an RX 9070 XT: each check, with the second it was
+    /// over at. The last one met the target.
+    #[test]
+    fn on_a_card_it_counts_the_slow_rounds_from_the_third_check_on() {
+        let six: &[(u32, f64, f64)] = &[
+            (100, 0.462, 3.0),
+            (150, 0.219, 4.6),
+            (250, 0.079, 7.3),
+            (400, 0.0327, 11.2),
+            (600, 0.0166, 16.0),
+            (750, 0.0131, 19.5),
+            (850, 0.0107, 22.0),
+            (900, 0.00957, 23.5),
+            (1100, 0.00758, 49.8),
+            (1300, 0.0057, 76.0),
+            (1400, 0.00543, 89.1),
+            (1500, 0.00506, 101.6),
+            (1550, 0.00482, 108.1),
+        ];
+        let limps: &[(u32, f64, f64)] = &[
+            (100, 0.947, 2.6),
+            (150, 0.449, 4.1),
+            (250, 0.184, 6.7),
+            (400, 0.064, 10.5),
+            (600, 0.0269, 15.1),
+            (800, 0.0147, 19.1),
+            (950, 0.0114, 21.9),
+            (1000, 0.0104, 22.9),
+            (1050, 0.00973, 23.9),
+            (1250, 0.00798, 40.7),
+            (1450, 0.00613, 57.1),
+            (1600, 0.0084, 69.3),
+            (1800, 0.00572, 88.0),
+            (2000, 0.00485, 105.5),
+        ];
+        let short: &[(u32, f64, f64)] = &[
+            (100, 0.339, 1.4),
+            (150, 0.197, 1.7),
+            (250, 0.0715, 2.3),
+            (400, 0.025, 3.0),
+            (600, 0.0113, 3.9),
+            (650, 0.0101, 4.2),
+            (700, 0.00808, 4.5),
+            (850, 0.00628, 9.8),
+            (950, 0.00505, 13.2),
+            (1000, 0.00471, 15.0),
+        ];
+        let bubble: &[(u32, f64, f64)] = &[
+            (100, 0.302, 6.1),
+            (150, 0.129, 9.1),
+            (250, 0.042, 14.1),
+            (400, 0.0152, 20.1),
+            (450, 0.0119, 22.6),
+            (500, 0.00999, 25.1),
+            (650, 0.00615, 50.6),
+            (700, 0.0057, 60.8),
+            (750, 0.00513, 68.8),
+            (800, 0.00471, 75.7),
+        ];
+        for (name, seen) in [
+            ("six", six),
+            ("limps", limps),
+            ("short", short),
+            ("bubble", bubble),
+        ] {
+            let began = Instant::now();
+            let all: Vec<Check> = (seen.iter())
+                .map(|&(n, gap, secs)| (n, gap, began + Duration::from_secs_f64(secs)))
+                .collect();
+            let switched = seen.iter().position(|c| c.1 < SWITCH_GAP).unwrap();
+            let ends = seen[seen.len() - 1].2;
+            let mut off = vec![];
+            for n in 2..all.len() {
+                let share = n - 1 < switched;
+                let since = &all[if share { 0 } else { switched }];
+                let run = on_a_card(0.005, share, since);
+                let (last, _, secs) = seen[n - 1];
+                let left = run.left(last, None, all[..n].iter().copied());
+                assert_eq!(left.is_some(), last >= 250, "{name} {last}");
+                off.extend(left.map(|left| (left / (ends - secs)).ln().abs()));
+            }
+            // at worst a third of the time (limps: its gap rises again later)
+            let worst = off.iter().fold(0.0, |a: f64, b| a.max(*b)).exp();
+            let usual = (off.iter().sum::<f64>() / off.len() as f64).exp();
+            assert!(worst < 3.0 && usual < 1.45, "{name}: {usual}, {worst}");
+        }
+    }
+
+    /// Rounds on a share of the samples take two seconds here.
+    #[test]
+    fn on_a_card_the_slow_rounds_are_told_from_the_others() {
+        // under 0.01 bb after round 440
+        let fallen = |n: f64| n.min(500.0).powf(2.2) * n.max(500.0).powf(1.8);
+        let gap = |n: u32| 0.01 * fallen(440.0) / fallen(n as f64);
+        let mut seen = checks(&[100, 150, 250, 450], gap);
+        let left = |run: &Run, round, at, seen: &[Check]| run.left(round, at, seen.iter().copied());
+        // on all of them from round 450 to 700
+        let run = on_a_card(0.005, true, &seen[0]);
+        let slow = 250.0 * 2.0 * SLOWER;
+        for (round, quick) in [
+            (250, 200.0 * 2.0),
+            (300, 150.0 * 2.0),
+            (450, 0.0),
+            (500, 0.0),
+        ] {
+            let slow = slow.min((700.0 - round as f64) * 2.0 * SLOWER);
+            assert_eq!(
+                left(&run, round, None, &seen[..3]),
+                Some(quick + slow),
+                "{round}"
+            );
+        }
+        // to a target above that gap it learns on a share to the end
+        let short = on_a_card(0.012, true, &seen[0]);
+        assert_eq!(left(&short, 250, None, &seen[..3]), Some(200.0 * 2.0));
+
+        // From the check that finds it there: by the rounds before it, and more
+        // and more by what the new ones take. Those are of four seconds.
+        let run = on_a_card(0.005, false, &seen[3]);
+        let checked = seen[3].2;
+        let at = |rounds: u32| Some(checked + Duration::from_secs(4 * rounds as u64));
+        assert_eq!(left(&run, 450, None, &seen), Some(slow));
+        let pace = (GUESSED_ROUNDS * 2.0 * SLOWER + 10.0 * 4.0) / (GUESSED_ROUNDS + 10.0);
+        assert_eq!(left(&run, 460, at(10), &seen), Some(240.0 * pace));
+        assert_eq!(left(&run, 500, at(50), &seen), Some(200.0 * 4.0));
+
+        // the gap rose again: on a share once more, and the slow rounds to come
+        // take what they took
+        seen.push((500, 0.0105, at(50).unwrap()));
+        let run = on_a_card(0.005, true, &seen[4]);
+        let again = left(&run, 500, None, &seen).unwrap();
+        assert!(
+            (again - (50.0 * 4.0 / SLOWER + 300.0 * 4.0)).abs() < 1e-6,
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn rounds_count_from_the_check_that_changed_how_it_learns() {
+        // (ahead, not back: Windows counts from its start, which may be just now)
+        let set = Instant::now() + Duration::from_secs(1000);
+        let mut run = on_a_card(0.005, true, &(100, 0.5, set));
+        run.learns_on(true);
+        assert_eq!(run.samples.unwrap().since, set);
+        run.learns_on(false);
+        let now = run.samples.unwrap();
+        assert!(!now.share && now.since < set);
+        // the processor goes on: it has no share
+        run.new_pace(0);
+        assert!(run.samples.is_none());
     }
 
     #[test]
