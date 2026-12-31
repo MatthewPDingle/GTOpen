@@ -87,8 +87,10 @@ function keepLine(keep) {
 // The draft in Setup can differ from the loaded spot until a build succeeds.
 let players = 2;
 let fourSupported = false;
+let fourGpuAvailable = false;
 export const spotPlayers = () => players;
 export const hasFourPlayers = () => fourSupported;
+export const hasFourGpu = () => fourGpuAvailable;
 export function setSpotPlayers(n) { players = n === 3 || n === 4 ? n : 2; }
 export const spotPlayerCount = spot => Array.isArray(spot?.ranges) ? spot.ranges.length : 2;
 export const isThreeWay = spot => spotPlayerCount(spot) === 3;
@@ -137,6 +139,7 @@ export const api = {
     // Another build may advertise the same level. Check the actual route too.
     const four = level >= 48 ? await req('GET', postflop('status', 4)).catch(() => null) : null;
     fourSupported = !!four?.state || !!four?.tree;
+    fourGpuAvailable = !!four?.gpu_available;
     if (four?.tree) setSpotPlayers(4);
     else {
       const three = await req('GET', postflop('status', 3)).catch(() => null);
@@ -153,7 +156,7 @@ export const api = {
   },
   solve: ({ engine, algorithm, ...opts }) => req('POST', postflop('solve'), {
     ...opts,
-    ...(players === 3 && engine ? { engine } : {}),
+    ...(players > 2 && engine ? { engine } : {}),
     ...(players > 2 && algorithm ? { algorithm } : {}),
   }),
   stop: () => req('POST', postflop('stop')),

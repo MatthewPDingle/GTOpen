@@ -207,7 +207,7 @@ The [turn and river reports](reports.md#turn-and-river-reports) need both.
 
 ## Four players
 
-`crates/server/src/multiway4_api.rs` connects [the exact CPU solver](../../crates/solver/src/multiway4/README.md)
+`crates/server/src/multiway4_api.rs` connects [the exact four-player solver](../../crates/solver/src/multiway4/README.md)
 to Setup and Browse. The page offers 4 when server level is at least 48
 and GET `/api/mw4/status` exists. The loaded spot and the form can differ
 until a build or load succeeds.
@@ -224,6 +224,24 @@ until a build or load succeeds.
   plus an allowance for retained tree data, in decimal MB. Thread scratch
   is separate. Build chooses F32, then compressed if needed. Try turns,
   rivers or short stacks first. A deep flop can exceed RAM even compressed.
+- Four-player Setup offers Auto, GPU and CPU under Advanced when an NVIDIA
+  card is available. `four_players.js` shows it from server level 85 on.
+  Earlier servers still take the original request without an engine. POST
+  `/api/mw4/solve` accepts `engine` set to `auto` (default), `gpu` or `cpu`.
+  Auto checks memory, street, ranges, tree size, round count and the number
+  of solver threads; rivers for chips stay on the CPU. A machine without a
+  supported NVIDIA card uses the CPU quietly with no GPU selector or memory
+  note. A forced GPU request that cannot
+  start returns HTTP 400 before standing down background work or changing
+  the algorithm, iterations, locks or measurement. A running solve keeps
+  its engine.
+- Estimate, spot and status include `gpu_available`, `gpu_mb` (decimal MB of
+  solve buffers), `gpu_fits`, `gpu` and `gpu_note`. Status describes the active
+  or last run. The nested tree describes the memory plan. Changing a lock
+  can expand skipped boards and changes the plan. Recheck free physical
+  memory after compiling and before allocating, including the owner's
+  `SOLVER_GPU_MEM_GB` and `SOLVER_GPU_MEM_MB` limits. See the
+  [four-player CUDA measurements and checks](../four-way-gpu.md).
 - `solve`, `stop`, `status`, `node`, `exploit` and the lock routes follow the
   three-player shapes. Player indices are 0 through 3. Use the actual card
   on a path, including a suit twin. Freeze, Range and Hands are available.
@@ -234,7 +252,10 @@ until a build or load succeeds.
   response gains. Divide their arithmetic mean by the starting pot and
   multiply by 100 for `exploit_pct`. Editing locks clears that measurement.
   There is no `shown_pct` in it, so Browse neither opens by itself nor
-  refreshes while a solve runs.
+  refreshes while a solve runs. A failed transfer can change stores
+  without advancing the round. Mark the CPU stores dirty before copying,
+  set `partial_round` on worker errors and never save the previous check
+  as current, even if its iteration still matches.
 - `save` and `load` use `saves/<name>.gto4` (GTO4PF01). Optional UI labels
   live inside the config. Native files can lack those labels. Load rechecks
   tree, memory and the full checkpoint before replacing the open solve.
@@ -244,7 +265,16 @@ until a build or load succeeds.
   round and skips a last check that cannot be done within `LAST_WORDS`. A
   first round that is left leaves the spot as built. Browse lets go of the
   game when the page hangs up (`fourNode` in `web/js/api.js` does so when the
-  user goes on to another decision) or another spot replaces it.
+  user goes on to another decision) or another spot replaces it. The GPU
+  polls between batches and levels. Copy back raw stores after each round
+  and on STOP. After STOP allow up to 100 ms for a final GPU accuracy check
+  and skip it if the last check or first round was already that long, or
+  if a Browse reader holds the game between rounds.
+  When `partial_round` is true the strategy changed after the last check
+  even though the round counter stayed put. Keep the point in the chart
+  but leave it out of the saved measurement until a new check completes.
+  The CPU session serves Browse, locks and the same GTO4PF01 file on
+  either engine.
 - Nearly all of a round goes into folds and showdowns (`eval.rs`, `pairs.rs` and
   `ordered.rs` in `multiway4/`). Their sums are written once, for the trait
   `Four`: `Avx2` where the processor has it (looked up while the program runs,
@@ -263,7 +293,8 @@ Run `cargo test -p server --bin gto-server --release --locked -- multiway4_tests
 `cargo test -p solver --release --locked --test mw4_eval_oracle` (every deal
 counted by hand), the same with `--test mw4_cpu_solver_parity` (the same bits
 with any number of threads) and
-`node tools/test_four_players.mjs`. Also run the three-player tests and
+`node tools/test_four_players.mjs`. With CUDA, repeat the first two with
+`--features gpu` and `--test-threads=1`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
 ## Bet sizes and PioSOLVER trees

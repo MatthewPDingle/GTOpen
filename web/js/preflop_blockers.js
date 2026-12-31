@@ -11,7 +11,7 @@
  *  payouts: an older program refuses to build such a game. */
 export const ICM_BLOCKERS_LEVEL = 35;
 /** The first server level that counts the cards of players who folded. */
-export const FOLDED_CARDS_LEVEL = 85;
+export const FOLDED_CARDS_LEVEL = 86;
 
 /** Engine fields for a new game: blockers, and folded cards where a third
  *  player can fold. `icm` is whether it has tournament payouts. A server too

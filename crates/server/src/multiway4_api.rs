@@ -1,5 +1,5 @@
-//! Exact four-player postflop on the CPU. Browse and the solve worker share
-//! one solver, never a copy of the arenas. Each replacement gets its own
+//! Exact four-player postflop. Browse and the solve worker share one host
+//! solver, updated between GPU rounds too. Each replacement gets its own
 //! status, stop flags and lock journal. See crate::replace_postflop.
 
 use std::{
@@ -40,6 +40,7 @@ use crate::{
 };
 
 mod checkpoint;
+mod engine;
 mod locks;
 
 // Even the arena-free probe owns a betting tree and showdown tables.
@@ -58,6 +59,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
 struct Limits {
     max_nodes: usize,
     max_mb: f64,
+    max_gpu_bytes: u64,
 }
 
 impl Limits {
@@ -68,6 +70,14 @@ impl Limits {
 }
 
 pub(crate) fn routes_with_limits(max_nodes: usize, max_mb: f64) -> Router<Arc<AppState>> {
+    routes_with_budgets(max_nodes, max_mb, u64::MAX)
+}
+
+pub(crate) fn routes_with_budgets(
+    max_nodes: usize,
+    max_mb: f64,
+    max_gpu_bytes: u64,
+) -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/mw4/estimate", post(estimate))
         .route("/api/mw4/spot", post(build))
@@ -86,7 +96,11 @@ pub(crate) fn routes_with_limits(max_nodes: usize, max_mb: f64) -> Router<Arc<Ap
         .route("/api/mw4/locks/redo", post(locks::redo))
         .route("/api/mw4/save", post(checkpoint::save))
         .route("/api/mw4/load", post(checkpoint::load))
-        .layer(Extension(Limits { max_nodes, max_mb }))
+        .layer(Extension(Limits {
+            max_nodes,
+            max_mb,
+            max_gpu_bytes,
+        }))
 }
 
 // Most spots use the three-player format, one row per street. Native
@@ -237,6 +251,8 @@ struct Estimate {
     recommended_storage: Storage,
     fits_memory: bool,
     mem_cap_mb: f64,
+    #[serde(flatten)]
+    device: engine::Info,
 }
 
 fn arena_bytes(spot: &Mw4Spot, storage: Storage, prediction: bool) -> u64 {
@@ -338,18 +354,23 @@ impl Estimate {
         let fits = |bytes: u64| {
             tree_fits && bytes.saturating_add(layout.tree_bytes) as f64 / 1e6 <= mem_cap_mb
         };
+        let recommended_storage =
+            if fits(arena_bytes_f32) || arena_bytes_f32 <= arena_bytes_compressed {
+                Storage::F32
+            } else {
+                Storage::Compressed
+            };
         Self {
             nodes: layout.nodes,
             tree_bytes: layout.tree_bytes,
             arena_bytes_f32,
             arena_bytes_compressed,
-            recommended_storage: if fits(arena_bytes_f32)
-                || arena_bytes_f32 <= arena_bytes_compressed
-            {
-                Storage::F32
-            } else {
-                Storage::Compressed
-            },
+            recommended_storage,
+            device: engine::Info::estimate(solver::multiway4::gpu_bytes(
+                spot,
+                recommended_storage,
+                algo,
+            )),
             fits_memory: fits(arena_bytes_f32.min(arena_bytes_compressed)),
             mem_cap_mb,
         }
@@ -432,7 +453,8 @@ struct TreeInfo {
     tree_mb: f64,
     storage: Storage,
     build_secs: f64,
-    gpu_available: bool,
+    #[serde(flatten)]
+    device: engine::Info,
 }
 
 impl TreeInfo {
@@ -448,7 +470,7 @@ impl TreeInfo {
             tree_mb: tree_bytes as f64 / 1e6,
             storage: s.storage(),
             build_secs,
-            gpu_available: false,
+            device: engine::Info::of(s, s.algo),
         }
     }
 }
@@ -458,6 +480,10 @@ struct Status {
     state: &'static str,
     iteration: u32,
     solves: u32,
+    // STOP can change the stored strategy without advancing the counter.
+    // In that case the last chart point is still historical information,
+    // but isn't a measurement of the strategy that would be saved.
+    partial_round: bool,
     exploit_pct: f64,
     exploit_chips: f64,
     gaps: [f64; NP],
@@ -477,15 +503,19 @@ struct Status {
     algorithm: &'static str,
     lock_count: usize,
     locks_moved: bool,
-    /// STOP left a round in the middle, and no check has measured since what
-    /// that part of it changed.
-    #[serde(skip)]
-    part_of_round: bool,
-    gpu: bool,
+    #[serde(flatten)]
+    device: engine::Info,
     error: String,
 }
 
 impl Status {
+    fn set_device(&mut self, device: engine::Info) {
+        if let Some(tree) = self.tree.as_mut() {
+            tree.device = device.clone();
+        }
+        self.device = device;
+    }
+
     fn update_time(&mut self) {
         if let Some((start, base)) = self.clock {
             self.elapsed_secs = start.elapsed().as_secs_f64();
@@ -494,8 +524,8 @@ impl Status {
     }
 
     fn record(&mut self, p: Mw4Progress) {
+        self.partial_round = false;
         self.iteration = p.iteration;
-        self.part_of_round = false;
         self.exploit_pct = p.exploit_pct_pot;
         self.exploit_chips = p.exploit_chips;
         self.gaps = p.gaps;
@@ -508,13 +538,69 @@ impl Status {
         });
     }
 
+    // A transfer can fail between two store writes. The round counter
+    // stays where it was, but the last report is now historical only.
+    fn finish(&mut self, result: std::thread::Result<Result<&'static str, String>>) {
+        self.error = match result {
+            Ok(Ok(state)) => {
+                self.state = state;
+                return;
+            }
+            Ok(Err(why)) => why,
+            Err(p) => format!("four-player solve failed: {}", panic_msg(&*p)),
+        };
+        self.partial_round = true;
+        self.state = "stopped";
+    }
+
     fn invalidate_accuracy(&mut self) {
+        self.partial_round = false;
         self.history.clear();
         self.gaps = [0.; NP];
         self.evs = [0.; NP];
         self.exploit_pct = 0.;
         self.exploit_chips = 0.;
     }
+
+    fn measured_at(&self, iteration: u32) -> bool {
+        !self.locks_moved
+            && !self.partial_round
+            && self
+                .history
+                .last()
+                .is_some_and(|h| h.iteration == iteration)
+    }
+}
+
+#[test]
+fn a_partial_round_does_not_save_a_previous_measurement_at_the_same_iteration() {
+    let mut st = Status::default();
+    let measured = || Mw4Progress {
+        iteration: 7,
+        evs: [2.; NP],
+        gaps: [1.; NP],
+        exploit_chips: 1.,
+        exploit_pct_pot: 5.,
+        elapsed_secs: 1.,
+    };
+    st.record(measured());
+    assert!(st.measured_at(7));
+    assert!(!st.measured_at(8));
+    st.finish(Ok(Err("download interrupted".into())));
+    assert_eq!(st.error, "download interrupted");
+    assert!(st.partial_round);
+    assert_eq!(st.state, "stopped");
+    assert!(!st.measured_at(7));
+    assert_eq!(st.history.len(), 1);
+    st.record(measured());
+    st.finish(Err(Box::new("interrupted")));
+    assert!(!st.measured_at(7));
+    assert!(st.error.contains("interrupted"));
+    st.record(measured());
+    st.finish(Ok(Ok("done")));
+    assert!(st.measured_at(7));
+    st.locks_moved = true;
+    assert!(!st.measured_at(7));
 }
 
 struct Game {
@@ -551,11 +637,26 @@ pub(crate) fn running() -> bool {
     current().is_ok_and(|session| session.running())
 }
 
-/// As if STOP had left the solve in the middle of a round, with no time for a
-/// last check.
+/// A stopped or interrupted solve with no time for a last check.
 #[cfg(test)]
-pub(crate) fn left_in_a_round(part: bool) {
-    lock_unpoisoned(&current().unwrap().status).part_of_round = part;
+pub(crate) fn left_in_a_round(error: Option<&str>) {
+    let session = current().unwrap();
+    let mut st = lock_unpoisoned(&session.status);
+    if let Some(why) = error {
+        st.finish(Ok(Err(why.into())));
+    } else {
+        st.partial_round = true;
+        st.state = "stopped";
+    }
+}
+
+// Hold the same guard as a Browse query, without depending on CPU speed
+// or the size of the query to keep it busy throughout the STOP request.
+#[cfg(all(test, feature = "gpu"))]
+pub(crate) async fn while_browsing(work: impl std::future::Future<Output = ()>) {
+    let session = current().unwrap();
+    let _reader = session.game.lock().await;
+    work.await;
 }
 
 pub(crate) fn arena_credit_mb() -> f64 {
@@ -594,6 +695,7 @@ fn install(
             "done"
         },
         iteration: game.solver.iteration(),
+        device: tree.device.clone(),
         tree: Some(tree),
         spot_request: Some(req),
         algorithm: game.solver.algo.name(),
@@ -608,7 +710,7 @@ fn install(
         game: tokio::sync::Mutex::new(Some(game)),
         worker: Mutex::new(None),
         status: Mutex::new(st.clone()),
-        stop: Arc::default(),
+        stop: Arc::new(AtomicBool::new(false)),
         discard: AtomicBool::new(false),
     }));
     st
@@ -656,6 +758,7 @@ async fn status() -> Json<Status> {
         .map(|s| lock_unpoisoned(&s.status).clone())
         .unwrap_or_else(|_| Status {
             state: "idle",
+            device: engine::Info::estimate(0),
             ..Default::default()
         });
     // The first iteration on a turn may take many seconds. Status never
@@ -686,6 +789,8 @@ impl Session {
     }
 
     fn stop_and_join(&self) {
+        // Also interrupt a start waiting for a previous card user.
+        self.stop.store(true, Ordering::Release);
         let mut worker = lock_unpoisoned(&self.worker);
         self.stop.store(true, Ordering::Release);
         if let Some(w) = worker.take() {
@@ -704,6 +809,7 @@ impl Session {
         if let Some(w) = worker.take() {
             let _ = w.join();
         }
+        let engine;
         {
             let mut slot = self.game.blocking_lock();
             let solver = &mut slot.as_mut().ok_or_else(stale)?.solver;
@@ -714,12 +820,12 @@ impl Session {
                 .transpose()
                 .map_err(bad_request)?
                 .unwrap_or(solver.algo);
-            let mut st = lock_unpoisoned(&self.status);
             let bytes = arena_bytes(solver.spot(), solver.storage(), algo == Algorithm::PcfrPlus);
             // Once built, switching to PCFR+ can allocate one more store.
             // A manual cap bounds the whole spot, a dynamic one the extra RAM.
             if bytes > solver.arena_bytes() {
-                let total = bytes as f64 / 1e6 + st.tree.as_ref().unwrap().tree_mb;
+                let total = bytes as f64 / 1e6
+                    + lock_unpoisoned(&self.status).tree.as_ref().unwrap().tree_mb;
                 let extra = (bytes - solver.arena_bytes()) as f64 / 1e6;
                 let required = if crate::mem_cap_is_manual() {
                     total
@@ -735,8 +841,27 @@ impl Session {
             if self.discard.load(Ordering::Acquire) {
                 return Err(stale());
             }
-            solver.algo = algo;
+            let engine_name = req.engine.as_deref().unwrap_or("auto");
+            engine::Engine::preflight(engine_name, solver, algo, limits.max_gpu_bytes)
+                .map_err(bad_request)?;
             self.stop.store(false, Ordering::Release);
+            share::make_way(&app);
+            let device;
+            (engine, device) = engine::Engine::prepare(
+                engine_name,
+                solver,
+                algo,
+                req.max_iterations,
+                &self.stop,
+                limits.max_gpu_bytes,
+            )
+            .map_err(bad_request)?;
+            if self.discard.load(Ordering::Acquire) {
+                return Err(stale());
+            }
+            let mut st = lock_unpoisoned(&self.status);
+            solver.algo = algo;
+            st.set_device(device);
             st.state = "running";
             st.algorithm = algo.name();
             if let Some(spot) = &mut st.spot_request {
@@ -748,7 +873,9 @@ impl Session {
             st.run = time_left::Run::new(target, req.max_iterations, every, &self.stop);
             st.solves = st.solves.saturating_add(1);
             st.error.clear();
-            st.history.clear();
+            // The new run has no measurement yet. In particular, a STOP
+            // before its first check cannot reuse the previous run's EV.
+            st.invalidate_accuracy();
             st.elapsed_secs = 0.0;
             st.iters_per_sec = 0.0;
         }
@@ -757,19 +884,12 @@ impl Session {
             .name("four-player".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    share::make_way(&app);
-                    session.run(req)
+                    session.run(req, engine)
                 }));
                 let mut st = lock_unpoisoned(&session.status);
                 st.update_time();
                 st.clock = None;
-                match result {
-                    Ok(state) => st.state = state,
-                    Err(p) => {
-                        st.state = "stopped";
-                        st.error = format!("four-player solve failed: {}", panic_msg(&*p));
-                    }
-                }
+                st.finish(result);
             });
         *worker = Some(launch.map_err(|e| {
             let mut st = lock_unpoisoned(&self.status);
@@ -799,7 +919,7 @@ impl Session {
         }
     }
 
-    fn run(&self, req: SolveRequest) -> &'static str {
+    fn run(&self, req: SolveRequest, mut engine: engine::Engine) -> Result<&'static str, String> {
         let base = lock_unpoisoned(&self.status).iteration;
         let end = base.saturating_add(req.max_iterations);
         let mut plan =
@@ -817,22 +937,28 @@ impl Session {
         // last round: a check takes at least as long.
         let mut check = Duration::ZERO;
         loop {
-            let Some(mut slot) = self.turn(|| last_words.too_late(Instant::now(), check)) else {
-                return "stopped";
+            // A Browse reader already has the last downloaded strategy.
+            // Don't hold the card waiting to start another GPU check on STOP.
+            let Some(mut slot) = self.turn(|| {
+                (engine.is_gpu() && self.stop.load(Ordering::Acquire))
+                    || last_words.too_late(Instant::now(), check)
+            }) else {
+                return Ok("stopped");
             };
             let Some(game) = slot.as_mut() else {
-                return "stopped";
+                return Ok("stopped");
             };
             let s = &mut game.solver;
             if self.discard.load(Ordering::Acquire) {
-                return "stopped";
+                return Ok("stopped");
             }
             if s.iteration() < end && !self.stop.load(Ordering::Acquire) {
                 let began = Instant::now();
-                let whole = s.iterate_until(&|| self.stop.load(Ordering::Relaxed));
+                let whole = engine.iterate(s, &|| self.stop.load(Ordering::Relaxed))?;
                 let mut st = lock_unpoisoned(&self.status);
                 st.update_time();
                 st.tree.as_mut().unwrap().arena_mb = s.arena_bytes() as f64 / 1e6;
+                st.partial_round = !whole && s.iteration() > 0;
                 if whole {
                     st.iteration = s.iteration();
                     st.locks_moved = false;
@@ -842,22 +968,32 @@ impl Session {
                 } else {
                     // nothing to measure: not one round, or none since a lock
                     if s.iteration() == 0 || st.locks_moved {
-                        return "stopped";
+                        return Ok("stopped");
                     }
                     // a part of a round changes the play too
-                    (checked, st.part_of_round) = (None, true);
+                    checked = None;
                 }
             }
             let stopping = self.stop.load(Ordering::Acquire);
             let done = s.iteration() >= end;
             if self.discard.load(Ordering::Acquire) {
-                return "stopped";
+                return Ok("stopped");
             }
             if (done || stopping || plan.due(s.iteration())) && checked != Some(s.iteration()) {
                 let began = Instant::now();
-                let quit = || last_words.too_late(began, check);
-                let Some(pr) = s.progress_until(&quit) else {
-                    return "stopped";
+                // A cancelled GPU pass already copied the decision stores
+                // back. Keep the final report for quick spots, but don't
+                // start another long sweep when the user has asked to stop.
+                let gpu = engine.is_gpu();
+                const GPU_FINAL_CHECK: Duration = Duration::from_millis(100);
+                let quit = || {
+                    last_words.too_late(began, check)
+                        || (gpu
+                            && self.stop.load(Ordering::Relaxed)
+                            && (check >= GPU_FINAL_CHECK || began.elapsed() >= GPU_FINAL_CHECK))
+                };
+                let Some(pr) = engine.progress(s, &quit)? else {
+                    return Ok("stopped");
                 };
                 check = began.elapsed();
                 let reached = pr.exploit_pct_pot <= req.target_exploit_pct;
@@ -869,14 +1005,14 @@ impl Session {
                     st.record(pr);
                 }
                 if reached && !self.stop.load(Ordering::Acquire) {
-                    return "done";
+                    return Ok("done");
                 }
             }
             if stopping {
-                return "stopped";
+                return Ok("stopped");
             }
             if done {
-                return "done";
+                return Ok("done");
             }
         }
     }
@@ -887,10 +1023,8 @@ async fn solve(
     Extension(limits): Extension<Limits>,
     Json(req): Json<SolveRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    if !matches!(req.engine.as_deref(), None | Some("cpu" | "auto")) {
-        return Err(bad_request(
-            "four-player solves use the CPU (engine auto or cpu)",
-        ));
+    if !matches!(req.engine.as_deref(), None | Some("cpu" | "auto" | "gpu")) {
+        return Err(bad_request("engine must be auto, gpu or cpu"));
     }
     if !req.target_exploit_pct.is_finite() || req.target_exploit_pct < 0.0 {
         return Err(bad_request("target_exploit_pct must be nonnegative"));

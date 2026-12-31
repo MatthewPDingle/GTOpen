@@ -2,6 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.0 - 2026-12-31
+
+- Preflop Lab: new games now count the cards of players who folded. Players mostly fold low cards, so the players still to act hold high cards more often, and a late raise gets called more often than GTOpen used to think.
+- It matters most for the blinds with short stacks. Example: a final table with eight players and 10 bb each, everyone folds to the small blind. It used to go all in with 80% of its hands and now does with 73%. Dealing real cards says about 70%. In a 100 bb cash game the difference is small.
+- We checked it on 100 million dealt hands of an eight-player, 10 bb game. The chance that an all-in gets through was up to 4 points too high. Now it is within half a point.
+- There is nothing to set, and solves take as long as before. The tag under 4 · MODEL reads "blockers + folded cards" for a game that counts them. A saved game keeps its answers: press BUILD GAME for one with folded cards.
+- What is not counted yet: the flop itself. Folded low cards also make high flops a little more likely.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to sietseromijn, who asked for it (issue 651).
+
+## 1.131.0 - 2026-12-31
+
+- Solves with four players after the flop can now run on an NVIDIA graphics card. GTOpen uses the card by itself where it finishes first: flops, turns, and tournament rivers that are not very small. Cash rivers stay on the processor, which does them in a moment.
+- On an RTX 5090, against the faster processor code of 1.130.6 on 16 cores: turns with wide ranges run about 2 to 3.5 times as fast, tournament turns about 3 to 7 times, and a flop with a few hands per player about 5 times. An all-in-only turn gains the least, about 1.7 times. The accuracy is the same.
+- In Setup, "Solve on" under Advanced lets you pick the card or the processor yourself. It only shows with an NVIDIA card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 563).
+
 ## 1.130.9 - 2026-12-31
 
 - A three-player flop over GTOpen's size limit is now refused at once. Before, BUILD could work for 15 seconds and take 13 GB of memory before it said no.
