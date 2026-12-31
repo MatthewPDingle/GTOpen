@@ -600,6 +600,158 @@ __device__ __forceinline__ void up_chance_node(
     }
 }
 
+__device__ __forceinline__ float2 batch_add(float2 a,float2 b) {
+    return make_float2(a.x+b.x,a.y+b.y);
+}
+__device__ __forceinline__ float2 batch_sub(float2 a,float2 b) {
+    return make_float2(a.x-b.x,a.y-b.y);
+}
+extern "C" __global__ void up_show_packed_pair(
+    const u32* __restrict__ nodes, int start, int count,
+    const float* __restrict__ node_twin, const float* __restrict__ node_tlose,
+    const float* __restrict__ node_ttie,
+    const int* __restrict__ node_river_slot,
+    const u32* __restrict__ rsrc_o,
+    const float* __restrict__ reach_o_buf,
+    const u32* __restrict__ p_off, const u32* __restrict__ p_cnt,
+    const u32* __restrict__ p_idx,
+    const u32* __restrict__ p_rank_bounds, const u32* __restrict__ p_card_bounds,
+    const u32* __restrict__ o_off, const u32* __restrict__ o_cnt,
+    const u32* __restrict__ o_idx,
+    const u32* __restrict__ o_card_off, const u32* __restrict__ o_card_pos,
+    const u32* __restrict__ same_p,
+    const u32* __restrict__ p_card_pos,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    int nh_p, int nh_o, int nh_max)
+{
+    extern __shared__ float2 batch_raw[];
+    const int b=blockIdx.x;
+    if(b>=count) return;
+    const u32 n0=nodes[start+2*b], n1=nodes[start+2*b+1];
+    const int slot=node_river_slot[n0];
+    const int m_o=o_cnt[slot];
+    const u32 ob=o_off[slot];
+    const float* r0=reach_o_buf+(u64)rsrc_o[n0]*nh_o;
+    const float* r1=reach_o_buf+(u64)rsrc_o[n1]*nh_o;
+    float2* prefix=batch_raw;
+    float2* card_prefix=prefix+m_o;
+    __shared__ u32 card_rel[53];
+    __shared__ float2 card_tot[52];
+    __shared__ float2 chunk_sum[129];
+    const u32 cb0=o_card_off[(u64)slot*53];
+    if(threadIdx.x<53) card_rel[threadIdx.x]=o_card_off[(u64)slot*53+threadIdx.x]-cb0;
+    for(int k=threadIdx.x;k<m_o;k+=blockDim.x) {
+        u32 idx=o_idx[ob+k]&2047u;
+        const u32 pair=o_card_pos[(u64)slot*nh_o+k];
+        const u32 d0=(pair>>12)-1;
+        const u32 d1=(pair&4095u)-1;
+        prefix[k]=make_float2(r0[idx],r1[idx]);
+        card_prefix[d0]=prefix[k];
+        card_prefix[d1]=prefix[k];
+    }
+    float* cfv0=cfv+(u64)cfv_slot[n0]*nh_max;
+    float* cfv1=cfv+(u64)cfv_slot[n1]*nh_max;
+    // The final loop overwrites every unblocked hand exactly once.
+    for(int k=p_cnt[slot]+threadIdx.x;k<nh_p;k+=blockDim.x) {
+        const u32 i=p_card_pos[(u64)slot*nh_p+k];
+        cfv0[i]=0.f;
+        cfv1[i]=0.f;
+    }
+    __syncthreads();
+    // Two warps scan the card lists while four scan the rank list.
+    if(threadIdx.x>=128 && threadIdx.x<180) {
+        const int c=threadIdx.x-128;
+        float2 acc=make_float2(0.f,0.f);
+        #pragma unroll 8
+        for(u32 t=card_rel[c];t<card_rel[c+1];t++) {
+            acc=batch_add(acc,card_prefix[t]);
+            card_prefix[t]=acc;
+        }
+        card_tot[c]=acc;
+    }
+    // Same 128-thread chunk partition and warp scan as the scalar River kernel.
+    const int chunk=(m_o+128-1)/128;
+    const int lo_k=threadIdx.x*chunk,hi_k=min(lo_k+chunk,m_o);
+    if(threadIdx.x<128){
+    float2 acc=make_float2(0.f,0.f);
+    for(int k=lo_k;k<hi_k;k++) {
+        acc=batch_add(acc,prefix[k]);prefix[k]=acc;
+    }
+    chunk_sum[threadIdx.x+1]=acc;
+    }
+    __syncthreads();
+    if(threadIdx.x<32) {
+        const int lane=threadIdx.x,base4=lane*4+1;
+        float2 v0=chunk_sum[base4];
+        float2 v1=batch_add(v0,chunk_sum[base4+1]);
+        float2 v2=batch_add(v1,chunk_sum[base4+2]);
+        float2 v3=batch_add(v2,chunk_sum[base4+3]);
+        float2 w=v3;
+        #pragma unroll
+        for(int off=1;off<32;off<<=1) {
+            float2 o=make_float2(__shfl_up_sync(0xffffffffu,w.x,off),
+                                 __shfl_up_sync(0xffffffffu,w.y,off));
+            if(lane>=off) w=batch_add(w,o);
+        }
+        float2 prev=make_float2(__shfl_up_sync(0xffffffffu,w.x,1),
+                               __shfl_up_sync(0xffffffffu,w.y,1));
+        if(lane==0) {prev=make_float2(0.f,0.f);chunk_sum[0]=prev;}
+        chunk_sum[base4]=batch_add(prev,v0);
+        chunk_sum[base4+1]=batch_add(prev,v1);
+        chunk_sum[base4+2]=batch_add(prev,v2);
+        chunk_sum[base4+3]=batch_add(prev,v3);
+    }
+    __syncthreads();
+    if(threadIdx.x<128){
+    const float2 prior=chunk_sum[threadIdx.x];
+    for(int k=lo_k;k<hi_k;k++) prefix[k]=batch_add(prefix[k],prior);
+    }
+    __syncthreads();
+    const float2 zero=make_float2(0.f,0.f);
+    const float2 total=m_o>0?prefix[m_o-1]:zero;
+    const float win0=node_twin[n0],lose0=node_tlose[n0],tie0=node_ttie[n0];
+    const float win1=node_twin[n1],lose1=node_tlose[n1],tie1=node_ttie[n1];
+    const int m_p=p_cnt[slot];
+    const u32 pb=p_off[slot];
+    for(int k=threadIdx.x;k<m_p;k+=blockDim.x) {
+        u32 packed=p_idx[pb+k],i=(packed>>11)&2047u;
+        u32 rb=p_rank_bounds[pb+k];
+        u32 lb=rb&2047u,ub=(rb>>16)&2047u;
+        float2 lower=lb>0?prefix[lb-1]:zero;
+        float2 higher=batch_sub(total,ub>0?prefix[ub-1]:zero);
+        u32 cb=p_card_bounds[pb+k];
+        u32 l1=cb&0xffu,u1=(cb>>8)&0xffu,l2=(cb>>16)&0xffu,u2=cb>>24;
+        u32 c1=packed>>22,c2=((rb>>11)&31u)|((rb>>26)&32u);
+        u32 o1=card_rel[c1],o2=card_rel[c2];
+        float2 tot1=card_tot[c1],tot2=card_tot[c2];
+        float2 low1=l1>0?card_prefix[o1+l1-1]:zero;
+        float2 high1=batch_sub(tot1,u1>0?card_prefix[o1+u1-1]:zero);
+        float2 low2=l2>0?card_prefix[o2+l2-1]:zero;
+        float2 high2=batch_sub(tot2,u2>0?card_prefix[o2+u2-1]:zero);
+        lower=batch_sub(lower,batch_add(low1,low2));
+        higher=batch_sub(higher,batch_add(high1,high2));
+        u32 sc=same_p[i];
+        float2 tot_c=batch_add(tot1,tot2);
+        if(total.x!=0.f) {
+        if(tie0!=0.f) {
+            float same_r=sc!=SENTINEL?r0[sc]:0.f;
+            float valid=total.x-tot_c.x+same_r;
+            float tied=valid-lower.x-higher.x;
+            cfv0[i]=win0*lower.x+lose0*higher.x+tie0*tied;
+        } else {cfv0[i]=win0*lower.x+lose0*higher.x;}
+        } else {cfv0[i]=0.f;}
+        if(total.y!=0.f) {
+        if(tie1!=0.f) {
+            float same_r=sc!=SENTINEL?r1[sc]:0.f;
+            float valid=total.y-tot_c.y+same_r;
+            float tied=valid-lower.y-higher.y;
+            cfv1[i]=win1*lower.y+lose1*higher.y+tie1*tied;
+        } else {cfv1[i]=win1*lower.y+lose1*higher.y;}
+        } else {cfv1[i]=0.f;}
+    }
+}
+
+
 extern "C" __global__ void up_chance(
     const u32* __restrict__ nodes, int start, int count,
     const u32* __restrict__ cc_start, const u32* __restrict__ cc_count,
@@ -1088,4 +1240,3 @@ extern "C" __global__ void restart_strat(
             strat[off + i] = keep > 0.f ? strat[off + i] * keep : 0.f;
     }
 }
-
