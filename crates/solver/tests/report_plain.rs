@@ -519,7 +519,12 @@ impl Board<NP> for MwSolver {
         let icm = spot.tree.config.icm.as_ref();
         // with prizes or a side game, less what a fold gives; where there is
         // none, less what giving up the pot would
-        let mut folds = spot.tree.node_actions(node).iter().zip(each);
+        let acts = match node.kind {
+            KIND_ACTION => spot.tree.node_actions(node),
+            // where a card comes the children are cards, and no action is listed
+            _ => &[],
+        };
+        let mut folds = acts.iter().zip(each);
         let fold = folds.find(|(a, _)| matches!(a, Action::Fold));
         let fold = fold
             .filter(|_| spot.icm.is_some())
