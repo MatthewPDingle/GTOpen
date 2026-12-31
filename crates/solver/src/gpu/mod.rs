@@ -3081,6 +3081,50 @@ pub(crate) fn shared_context() -> Result<Arc<CudaContext>, String> {
     Ok(ctx)
 }
 
+/// One of the card's programs. It is compiled and loaded by the first solve
+/// that needs it and then kept for the life of the process, on
+/// [`shared_context`], so that later solves start sooner. As there, a failed
+/// load is not kept.
+pub(crate) struct KeptModule {
+    ptx: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>,
+    module: std::sync::Mutex<Option<Arc<CudaModule>>>,
+}
+
+impl KeptModule {
+    pub(crate) const fn new() -> Self {
+        Self {
+            ptx: std::sync::OnceLock::new(),
+            module: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// `source` must be the same at every call.
+    pub(crate) fn get(
+        &self,
+        ctx: &Arc<CudaContext>,
+        arch: &'static str,
+        source: &str,
+    ) -> Result<Arc<CudaModule>, String> {
+        let mut slot = self.module.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(module) = slot.as_ref() {
+            return Ok(module.clone());
+        }
+        let ptx = self
+            .ptx
+            .get_or_init(|| {
+                let options = crate::device::nvrtc::CompileOptions {
+                    arch: Some(arch),
+                    ..Default::default()
+                };
+                crate::device::nvrtc::compile_ptx_with_opts(source, options).map_err(e)
+            })
+            .clone()?;
+        let module = ctx.load_module(ptx).map_err(e)?;
+        *slot = Some(module.clone());
+        Ok(module)
+    }
+}
+
 /// Shared CUDA context and compiled postflop module, kept for the life of
 /// the process once they exist, so repeated report/sweep solves skip
 /// PTX->SASS module loading. A failure is not kept: the card can be full

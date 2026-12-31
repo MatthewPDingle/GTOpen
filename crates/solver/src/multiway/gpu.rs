@@ -49,7 +49,7 @@ use crate::{
     },
     game::HandInfo,
     gpu::e,
-    gpu::{small, RiverMode},
+    gpu::{small, KeptModule, RiverMode},
     store::{Storage, Store},
     tree::SENTINEL,
 };
@@ -2435,38 +2435,12 @@ impl MwGpuSolver {
 
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-        static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        static SMALL_PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        let compile = |source: &str| {
-            crate::device::nvrtc::compile_ptx_with_opts(
-                source,
-                crate::device::nvrtc::CompileOptions {
-                    arch: Some(arch),
-                    ..Default::default()
-                },
-            )
-            .map_err(e)
-        };
-        static MODULES: std::sync::Mutex<[Option<Arc<CudaModule>>; 2]> =
-            std::sync::Mutex::new([None, None]);
-        let small_idx = usize::from(small.is_some());
-        let module = {
-            let mut slots = MODULES.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(m) = slots[small_idx].as_ref() {
-                m.clone()
-            } else {
-                let ptx = match small {
-                    None => PTX.get_or_init(|| compile(KERNELS)),
-                    Some(_) => SMALL_PTX.get_or_init(|| compile(SMALL_KERNELS)),
-                }
-                .clone()?;
-                let m = ctx.load_module(ptx).map_err(e)?;
-                slots[small_idx] = Some(m.clone());
-                m
-            }
-        };
+        static PROGRAM: KeptModule = KeptModule::new();
+        static SMALL_PROGRAM: KeptModule = KeptModule::new();
+        let module = match small {
+            None => PROGRAM.get(&ctx, arch, KERNELS),
+            Some(_) => SMALL_PROGRAM.get(&ctx, arch, SMALL_KERNELS),
+        }?;
         let func = |name: &str| module.load_function(name).map_err(e);
         let ends = EndKernels::load(&module, &boards, spot.icm.is_some())?;
 
