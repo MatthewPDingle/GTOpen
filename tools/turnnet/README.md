@@ -81,14 +81,34 @@ opponent wins from it:
 | showdown equity in place of a net (four of them) | 2 to 12 |
 
 - **Good play, but no gain in time.** The net's solves took 1 to 3.5 minutes on a Tesla T4. The exact ones took 2
-  to 65 seconds there, to 0.05%. A net can only pay off for trees too large to solve whole, and those have more
-  bet sizes than it was trained on.
+  to 65 seconds there, to 0.05%. The next section is the try to change that.
 - **It needs many rounds** (240), with both players updated from the same answer of the net and round t counted
   t^2. The pace of GTOpen's own solves swings here: after 120 rounds it gave up about twice as much.
 - **What is left is the net's miss, at least on the smallest flop.** With every turn solved exactly in place of the
-  net that flop came out right (0.05% after 60 rounds). The second net, and three nets averaged, did about as well
+  net that flop came out right (0.05% after 60 rounds). Another turn net, and three nets averaged, did about as well
   as the best one on the three flops where they were tried, so the nets miss in much the same places.
 - **Clean narrow ranges:** the net knows only ranges in which every hand has at least 1/10,000 of the weight.
   For the showdown part of a value take the range as it is, or narrow ranges are off by up to 0.3% of the pot.
+
+## A net for the flop, before the turn card (31 December 2026)
+
+The turn net is asked about every turn card behind every line, 115 to 343 turns a round. A second net of the same
+make, trained on the turn net's answers averaged over the turn cards, is asked once a line. Both were then trained
+on for two bet sizes on the turn and the river, and solved flops with two sizes on every street (Tesla T4):
+
+| flop | with the net | gives up | ordinary solve, stopped early | gives up |
+|---|---|---|---|---|
+| 100 big blinds deep, 4.2 million nodes | 27 s, 0.7 GB | 0.54% | 44 s, 12.6 GB | 0.67% |
+| 40 big blinds deep, 2 million nodes | 28 s, 0.7 GB | 0.27% | about 23 s, 11 GB | 0.18% |
+
+- **Parked: too little gain.** At the same quality of play the net is about twice as fast on the largest flop and no
+  faster on smaller ones. An ordinary solve also has the turn and the river ready, and GTOpen fits even three sizes
+  on every street on a 16 GB card (2.5 minutes, 1.5% off). What a net does save is memory.
+- **New bet sizes are cheap to learn.** The turn net was off by 2.97 a hand and 0.76 a range on spots with two sizes.
+  1,500 more steps on 3,200 such spots, about 25 minutes on a T4 to make and train, brought that to 1.9 and 0.4.
+- **Averages over a few turn cards are too noisy to learn from.** Fit the net's part of a value to the hand's equity
+  on the turn first, and carry the fit to all 49 cards.
+- **Ask the net about the average play so far**, and take what its answer adds to the running sum as the round's
+  value: three times closer after the same number of rounds.
 
 Tests: `python tools/turnnet/test_turnnet.py`.
