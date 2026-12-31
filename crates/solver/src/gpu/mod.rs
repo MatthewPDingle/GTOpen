@@ -3168,8 +3168,12 @@ fn take_device_arena(len: usize) -> Option<CudaSlice<f32>> {
     Some(pool.swap_remove(idx))
 }
 
-fn return_device_arena(buf: CudaSlice<f32>) {
-    if buf.len() == 0 || STAGING_KEEPERS.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+pub(crate) fn device_arena_pooling_active() -> bool {
+    STAGING_KEEPERS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+pub(crate) fn return_device_arena(buf: CudaSlice<f32>) {
+    if buf.len() == 0 || !device_arena_pooling_active() {
         return;
     }
     if let Ok(mut pool) = DEVICE_ARENA_POOL.lock() {
@@ -3188,7 +3192,7 @@ fn release_device_arenas() {
 /// Reuse a pooled device arena of `len` floats (zeroed) while `KeepStaging` is
 /// active, otherwise allocate fresh. If allocation fails, drain the pool and
 /// retry once so cached arenas never cause an OOM on a larger solve.
-pub(super) fn acquire_device_zeros(
+pub(crate) fn acquire_device_zeros(
     stream: &Arc<CudaStream>,
     len: usize,
 ) -> Result<CudaSlice<f32>, String> {
@@ -3208,7 +3212,7 @@ pub(super) fn acquire_device_zeros(
 /// Reuse a pooled device arena of `src.len()` floats (populated via HtoD copy)
 /// while `KeepStaging` is active, otherwise allocate fresh. If allocation
 /// fails, drain the pool and retry once so cached arenas never cause an OOM.
-pub(super) fn acquire_device_htod(
+pub(crate) fn acquire_device_htod(
     stream: &Arc<CudaStream>,
     src: &[f32],
 ) -> Result<CudaSlice<f32>, String> {

@@ -2250,6 +2250,33 @@ pub struct MwGpuSolver {
     round_secs: f64,
 }
 
+impl Drop for MwGpuSolver {
+    fn drop(&mut self) {
+        let _ = self.stream.synchronize();
+        if !crate::gpu::device_arena_pooling_active() {
+            return;
+        }
+        let give = |buf: &mut CudaSlice<f32>| {
+            if let Ok(dummy) = self.stream.null::<f32>() {
+                crate::gpu::return_device_arena(std::mem::replace(buf, dummy));
+            }
+        };
+        give(&mut self.bufs.cfv);
+        for p in 0..NP {
+            give(&mut self.bufs.reach[p]);
+        }
+        if let DevArenas::F32 { reg, str, prd } = &mut self.bufs.arenas {
+            for p in 0..NP {
+                give(&mut reg[p]);
+                give(&mut str[p]);
+                if let Some(prd) = prd {
+                    give(&mut prd[p]);
+                }
+            }
+        }
+    }
+}
+
 /// From this many seconds a round on, a solve that may be stopped waits for
 /// the card between the parts of a round and asks whether to go on. A shorter
 /// round is just played to its end.
@@ -2522,13 +2549,11 @@ impl MwGpuSolver {
             deals: upload(&stream, &plan.deals, 1)?,
             cards: upload(&stream, &plan.cards, 1)?,
             edges: upload(&stream, &plan.edges, 1)?,
-            cfv: stream
-                .alloc_zeros::<f32>(plan.cfv_slots.max(1) * nh_max)
-                .map_err(e)?,
+            cfv: crate::gpu::acquire_device_zeros(&stream, plan.cfv_slots.max(1) * nh_max)?,
             reach: [
-                stream.alloc_zeros::<f32>(reach_words(0)).map_err(e)?,
-                stream.alloc_zeros::<f32>(reach_words(1)).map_err(e)?,
-                stream.alloc_zeros::<f32>(reach_words(2)).map_err(e)?,
+                crate::gpu::acquire_device_zeros(&stream, reach_words(0).max(1))?,
+                crate::gpu::acquire_device_zeros(&stream, reach_words(1).max(1))?,
+                crate::gpu::acquire_device_zeros(&stream, reach_words(2).max(1))?,
             ],
             weights: [
                 upf(&spot.weights[0])?,
@@ -3831,9 +3856,16 @@ fn upload_arenas(
         Storage::F32 => {
             let arena = |p: usize, which: usize| -> Result<CudaSlice<f32>, String> {
                 match source(p, which) {
-                    None => upload::<f32>(stream, &[], ds[p] as usize),
+                    None => crate::gpu::acquire_device_zeros(stream, (ds[p] as usize).max(1)),
                     Some(Store::F32(b)) => upload_runs(stream, &runs[p], b.as_slice()),
-                    Some(store) => upload(stream, &decode(spot, layout, p, store), 1),
+                    Some(store) => {
+                        let data = decode(spot, layout, p, store);
+                        if data.is_empty() {
+                            crate::gpu::acquire_device_zeros(stream, 1)
+                        } else {
+                            crate::gpu::acquire_device_htod(stream, &data)
+                        }
+                    }
                 }
             };
             let three = |which: usize| -> Result<[CudaSlice<f32>; NP], String> {
