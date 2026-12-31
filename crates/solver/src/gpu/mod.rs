@@ -622,62 +622,91 @@ struct UpArgs {
     opp_reach: u64,
 }
 
-
 struct PackedShow {
-    idx: [CudaSlice<u32>;2],
-    rank: [CudaSlice<u32>;2],
-    card: [CudaSlice<u32>;2],
-    pos: [CudaSlice<u32>;2],
+    idx: [CudaSlice<u32>; 2],
+    rank: [CudaSlice<u32>; 2],
+    card: [CudaSlice<u32>; 2],
+    pos: [CudaSlice<u32>; 2],
 }
-type PackedShowHost=([Vec<u32>;2],[Vec<u32>;2],[Vec<u32>;2],[Vec<u32>;2]);
-fn pack_show(plan:&GpuPlan,solver:&Solver)->Option<PackedShowHost>{
-    let mut idx=plan.riv_sorted_idx.clone();
-    let mut rank=plan.riv_rank_bounds.clone();
-    let mut card=plan.riv_card_bounds.clone();
+type PackedShowHost = ([Vec<u32>; 2], [Vec<u32>; 2], [Vec<u32>; 2], [Vec<u32>; 2]);
+fn pack_show(plan: &GpuPlan, solver: &Solver) -> Option<PackedShowHost> {
+    let mut idx = plan.riv_sorted_idx.clone();
+    let mut rank = plan.riv_rank_bounds.clone();
+    let mut card = plan.riv_card_bounds.clone();
     let mut pos: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
-    for p in 0..2{
-        let hands=&solver.spot.hands[p];
-        if hands.len()>=2048{return None;}
+    for p in 0..2 {
+        let hands = &solver.spot.hands[p];
+        if hands.len() >= 2048 {
+            return None;
+        }
         // One row per board: m inverse scatter pairs followed by h-m
         // blocked hand indices. Never allocate more than the old 2*m layout.
         let entries = plan.riv_off[p].len().checked_mul(hands.len())?;
-        if entries > plan.riv_card_pos[p].len() { return None; }
+        if entries > plan.riv_card_pos[p].len() {
+            return None;
+        }
         pos[p].try_reserve_exact(entries).ok()?;
-        if plan.riv_card_off[p].len() != 53 * plan.riv_off[p].len() { return None; }
-        let mut order=vec![usize::MAX;hands.len()];
-        let mut rows=Vec::with_capacity(hands.len());
-        for (slot, (&start,&count)) in plan.riv_off[p].iter().zip(&plan.riv_cnt[p]).enumerate(){
-            let start=start as usize;let end=start+count as usize;
-            for j in start..end{order[plan.riv_sorted_idx[p][j] as usize]=j;}
-            let off = &plan.riv_card_off[p][slot*53..][..53];
+        if plan.riv_card_off[p].len() != 53 * plan.riv_off[p].len() {
+            return None;
+        }
+        let mut order = vec![usize::MAX; hands.len()];
+        let mut rows = Vec::with_capacity(hands.len());
+        for (slot, (&start, &count)) in plan.riv_off[p].iter().zip(&plan.riv_cnt[p]).enumerate() {
+            let start = start as usize;
+            let end = start + count as usize;
+            for j in start..end {
+                order[plan.riv_sorted_idx[p][j] as usize] = j;
+            }
+            let off = &plan.riv_card_off[p][slot * 53..][..53];
             let list = plan.riv_card_pos[p].get(off[0] as usize..off[52] as usize)?;
-            if list.len() != 2 * count as usize { return None; }
+            if list.len() != 2 * count as usize {
+                return None;
+            }
             let row = pos[p].len();
             pos[p].resize(row + count as usize, 0);
             let dst = &mut pos[p][row..];
             for (t, &hand) in list.iter().enumerate() {
                 let word = dst.get_mut(hand as usize)?;
                 // Store 1-based positions, <4096 because h <2048.
-                if *word >> 12 != 0 { return None; }
+                if *word >> 12 != 0 {
+                    return None;
+                }
                 *word = (*word << 12) | (t as u32 + 1);
             }
-            if dst.iter().any(|v| v >> 12 == 0) { return None; }
-            rows.clear();
-            for (i,j) in order.iter_mut().enumerate(){
-                if *j==usize::MAX{pos[p].push(i as u32);continue}
-                let at=*j;*j=usize::MAX;
-                let h=&hands[i];rows.push((i as u32,h.c1 as u32,h.c2 as u32,plan.riv_rank_bounds[p][at],plan.riv_card_bounds[p][at]));
+            if dst.iter().any(|v| v >> 12 == 0) {
+                return None;
             }
-            if rows.len()!=count as usize{return None;}
-            for (j,&(i,c1,c2,rb,cb)) in (start..end).zip(&rows){
-                idx[p][j]|=(i<<11)|(c1<<22);
-                rank[p][j]=rb|((c2<<11)&0xf800)|((c2>>5)<<31);
-                card[p][j]=cb;
+            rows.clear();
+            for (i, j) in order.iter_mut().enumerate() {
+                if *j == usize::MAX {
+                    pos[p].push(i as u32);
+                    continue;
+                }
+                let at = *j;
+                *j = usize::MAX;
+                let h = &hands[i];
+                rows.push((
+                    i as u32,
+                    h.c1 as u32,
+                    h.c2 as u32,
+                    plan.riv_rank_bounds[p][at],
+                    plan.riv_card_bounds[p][at],
+                ));
+            }
+            if rows.len() != count as usize {
+                return None;
+            }
+            for (j, &(i, c1, c2, rb, cb)) in (start..end).zip(&rows) {
+                idx[p][j] |= (i << 11) | (c1 << 22);
+                rank[p][j] = rb | ((c2 << 11) & 0xf800) | ((c2 >> 5) << 31);
+                card[p][j] = cb;
             }
         }
-        if pos[p].len() != entries { return None; }
+        if pos[p].len() != entries {
+            return None;
+        }
     }
-    Some((idx,rank,card,pos))
+    Some((idx, rank, card, pos))
 }
 
 // A level consumes the next level only in chance and action kernels.
@@ -707,11 +736,15 @@ fn assign_lifetime_rows(plan: &mut GpuPlan) {
         ] {
             let count = span.count as usize;
             let first = span.start as usize;
-            if l % 2 != 0 { cursor -= count; }
+            if l % 2 != 0 {
+                cursor -= count;
+            }
             for (j, &n) in list[first..first + count].iter().enumerate() {
                 plan.cfv_slot[n as usize] = (cursor + j) as u32;
             }
-            if l % 2 == 0 { cursor += count; }
+            if l % 2 == 0 {
+                cursor += count;
+            }
         }
     }
     debug_assert_eq!(plan.cfv_slot[0], 0);
@@ -720,13 +753,19 @@ fn assign_lifetime_rows(plan: &mut GpuPlan) {
 // Count exactly the chance destinations that runout dedup will redirect.
 // Each such chance edge originally owns one row for each player.
 fn omitted_runout_rows(plan: &GpuPlan) -> usize {
-    plan.chance_children.iter().filter(|&&id| {
-        let n = id as usize;
-        let start = plan.cc_start[n] as usize;
-        let len = plan.cc_count[n] as usize;
-        plan.node_river_slot[n] >= 0 || (len > 0 && plan.cc_child[start..start + len]
-            .iter().all(|&k| plan.node_river_slot[k as usize] >= 0))
-    }).count()
+    plan.chance_children
+        .iter()
+        .filter(|&&id| {
+            let n = id as usize;
+            let start = plan.cc_start[n] as usize;
+            let len = plan.cc_count[n] as usize;
+            plan.node_river_slot[n] >= 0
+                || (len > 0
+                    && plan.cc_child[start..start + len]
+                        .iter()
+                        .all(|&k| plan.node_river_slot[k as usize] >= 0))
+        })
+        .count()
 }
 
 // Compact only after redirecting the skipped edges. The original owner
@@ -735,7 +774,9 @@ fn omitted_runout_rows(plan: &GpuPlan) -> usize {
 fn compact_runout_rows(plan: &mut GpuPlan, old: [usize; 2]) -> Result<(), String> {
     for p in 0..2 {
         let mut remap = vec![u32::MAX; old[p]];
-        for &slot in &plan.reach_slot[p] { remap[slot as usize] = 0; }
+        for &slot in &plan.reach_slot[p] {
+            remap[slot as usize] = 0;
+        }
         let mut count = 0;
         for row in &mut remap {
             if *row != u32::MAX {
@@ -746,7 +787,9 @@ fn compact_runout_rows(plan: &mut GpuPlan, old: [usize; 2]) -> Result<(), String
         if count as usize != plan.reach_blocks[p] || remap[0] != 0 {
             return Err("runout reach layout does not match the upload plan".into());
         }
-        for slot in &mut plan.reach_slot[p] { *slot = remap[*slot as usize]; }
+        for slot in &mut plan.reach_slot[p] {
+            *slot = remap[*slot as usize];
+        }
     }
     Ok(())
 }
@@ -758,7 +801,7 @@ fn compact_runout_rows(plan: &mut GpuPlan, old: [usize; 2]) -> Result<(), String
 fn sweep_cost(width: &[usize], live: &[usize]) -> Vec<usize> {
     let mut phases = Vec::with_capacity(4 * width.len());
     for (l, &all) in width.iter().enumerate() {
-        let next = width.get(l+1).copied().unwrap_or(0);
+        let next = width.get(l + 1).copied().unwrap_or(0);
         phases.extend([all, 0, live[l] + next, 0]);
     }
     phases
@@ -767,140 +810,236 @@ fn sweep_cost(width: &[usize], live: &[usize]) -> Vec<usize> {
 struct SweepTrial {
     groups: Vec<Vec<u8>>,
     skip: Vec<bool>,
-    reach: [usize;2],
+    reach: [usize; 2],
     cfv: usize,
     total: u64,
 }
 
-fn sweep_trial(plan: &GpuPlan, layout: &HuLayout, cap: usize, available: u64,
-               compact_reach: bool) -> Option<SweepTrial> {
-    let mut active = vec![0usize;layout.root_width.len()];
-    let mut below: Vec<Vec<usize>> = layout.card_width.iter().map(|w|vec![0;w.len()]).collect();
+fn sweep_trial(
+    plan: &GpuPlan,
+    layout: &HuLayout,
+    cap: usize,
+    available: u64,
+    compact_reach: bool,
+) -> Option<SweepTrial> {
+    let mut active = vec![0usize; layout.root_width.len()];
+    let mut below: Vec<Vec<usize>> = layout.card_width.iter().map(|w| vec![0; w.len()]).collect();
     for &id in plan.action_nodes.iter().chain(&plan.chance_nodes) {
-        let n=id as usize;
-        let s=layout.seg[n] as usize;
-        let l=layout.level[n] as usize;
-        if s==0 { *active.get_mut(l)?+=1; }
-        else if l>0 { *below[s-1].get_mut(l)?+=1; }
+        let n = id as usize;
+        let s = layout.seg[n] as usize;
+        let l = layout.level[n] as usize;
+        if s == 0 {
+            *active.get_mut(l)? += 1;
+        } else if l > 0 {
+            *below[s - 1].get_mut(l)? += 1;
+        }
     }
     // The cost model needs no per-node mapping. The actual regroup
     // keeps using the original segment and level arrays.
-    let mut model=HuLayout {
-        seg:Vec::new(),level:Vec::new(),cards:layout.cards.clone(),
-        root_owners:layout.root_owners, card_owners:layout.card_owners.clone(),
-        root_width:sweep_cost(&layout.root_width,&active),
-        card_width:layout.card_width.iter().zip(&below).map(|(w,a)|sweep_cost(w,a)).collect(),
-        num_roots:layout.num_roots,nh:layout.nh,small:layout.small,
+    let mut model = HuLayout {
+        seg: Vec::new(),
+        level: Vec::new(),
+        cards: layout.cards.clone(),
+        root_owners: layout.root_owners,
+        card_owners: layout.card_owners.clone(),
+        root_width: sweep_cost(&layout.root_width, &active),
+        card_width: layout
+            .card_width
+            .iter()
+            .zip(&below)
+            .map(|(w, a)| sweep_cost(w, a))
+            .collect(),
+        num_roots: layout.num_roots,
+        nh: layout.nh,
+        small: layout.small,
     };
-    let mut skip=vec![false;plan.num_nodes];
+    let mut skip = vec![false; plan.num_nodes];
     if compact_reach {
         for &id in &plan.chance_children {
-            let n=id as usize;
-            let a=plan.cc_start[n] as usize;
-            let len=plan.cc_count[n] as usize;
-            if plan.node_river_slot[n]<0 && !(len>0 && plan.cc_child[a..a+len].iter()
-                .all(|&k|plan.node_river_slot[k as usize]>=0)) { continue; }
-            let card=(layout.seg[n] as usize).checked_sub(1)?;
-            if skip[n] {return None;}
-            for p in 0..2 {
-                if plan.reach_src[p][n]!=id {return None;}
-                let value=&mut model.card_owners[card][p];
-                *value=value.checked_sub(1)?;
+            let n = id as usize;
+            let a = plan.cc_start[n] as usize;
+            let len = plan.cc_count[n] as usize;
+            if plan.node_river_slot[n] < 0
+                && !(len > 0
+                    && plan.cc_child[a..a + len]
+                        .iter()
+                        .all(|&k| plan.node_river_slot[k as usize] >= 0))
+            {
+                continue;
             }
-            skip[n]=true;
+            let card = (layout.seg[n] as usize).checked_sub(1)?;
+            if skip[n] {
+                return None;
+            }
+            for p in 0..2 {
+                if plan.reach_src[p][n] != id {
+                    return None;
+                }
+                let value = &mut model.card_owners[card][p];
+                *value = value.checked_sub(1)?;
+            }
+            skip[n] = true;
         }
         // No regular action may still own its reach through an omitted row.
         for p in 0..2 {
-            if plan.reach_src[p].iter().enumerate().any(|(n,&owner)|
-                n!=owner as usize && skip[owner as usize]) {return None;}
+            if plan.reach_src[p]
+                .iter()
+                .enumerate()
+                .any(|(n, &owner)| n != owner as usize && skip[owner as usize])
+            {
+                return None;
+            }
         }
     }
-    let groups=model.group_cards(available)?;
-    if groups.is_empty() || groups.len()>cap {return None;}
-    let (reach,cfv)=model.grouped_blocks(&groups);
-    let (r,c)=model.grouped_staging(&groups);
-    if r+c>available {return None;}
-    Some(SweepTrial{groups,skip,reach,cfv,total:r+c})
+    let groups = model.group_cards(available)?;
+    if groups.is_empty() || groups.len() > cap {
+        return None;
+    }
+    let (reach, cfv) = model.grouped_blocks(&groups);
+    let (r, c) = model.grouped_staging(&groups);
+    if r + c > available {
+        return None;
+    }
+    Some(SweepTrial {
+        groups,
+        skip,
+        reach,
+        cfv,
+        total: r + c,
+    })
 }
 
-fn apply_sweep_trial(plan:&mut GpuPlan, spot:&crate::game::Spot, layout:&HuLayout,
-                     trial:SweepTrial) -> Result<(),String> {
-    let SweepTrial{groups,skip,reach,cfv,total}=trial;
+fn apply_sweep_trial(
+    plan: &mut GpuPlan,
+    spot: &crate::game::Spot,
+    layout: &HuLayout,
+    trial: SweepTrial,
+) -> Result<(), String> {
+    let SweepTrial {
+        groups,
+        skip,
+        reach,
+        cfv,
+        total,
+    } = trial;
     // Original edges are in parent-depth order. Redirect an all-in turn
     // before its showdown children. Regroup will now assign dense owners.
-    for (&par,&id) in plan.chance_parents.iter().zip(&plan.chance_children) {
-        let n=id as usize;
-        if !skip[n] {continue;}
+    for (&par, &id) in plan.chance_parents.iter().zip(&plan.chance_children) {
+        let n = id as usize;
+        if !skip[n] {
+            continue;
+        }
         for p in 0..2 {
-            let owner=plan.reach_src[p][par as usize];
-            if skip[owner as usize] {return Err("non-topological chance list".into());}
-            plan.reach_src[p][n]=owner;
+            let owner = plan.reach_src[p][par as usize];
+            if skip[owner as usize] {
+                return Err("non-topological chance list".into());
+            }
+            plan.reach_src[p][n] = owner;
         }
     }
-    plan.regroup(spot,layout,&groups)?;
-    if plan.reach_blocks!=reach {return Err("group reach count mismatch".into());}
+    plan.regroup(spot, layout, &groups)?;
+    if plan.reach_blocks != reach {
+        return Err("group reach count mismatch".into());
+    }
     // All group roots survive through the final root sweep. Keep them
     // outside the reusable region, including level-zero terminals.
-    let scratch=cfv-layout.num_roots;
-    let mut root=scratch;
-    let mut skipped=0usize;
-    let mut merged=0usize;
-    for (s,sw) in plan.sweeps.iter_mut().enumerate() {
-        for span in std::iter::once(&mut sw.entry).chain(sw.levels.iter_mut().map(|ls|&mut ls.edge)) {
-            let first=span.start as usize;
-            let mut dst=first;
-            for j in first..first+span.count as usize {
-                let n=plan.chance_children[j] as usize;
-                if skip[n] {skipped+=1;continue;}
-                plan.chance_parents[dst]=plan.chance_parents[j];
-                plan.chance_children[dst]=plan.chance_children[j];
-                plan.chance_cards[dst]=plan.chance_cards[j];
-                dst+=1;
+    let scratch = cfv - layout.num_roots;
+    let mut root = scratch;
+    let mut skipped = 0usize;
+    let mut merged = 0usize;
+    for (s, sw) in plan.sweeps.iter_mut().enumerate() {
+        for span in
+            std::iter::once(&mut sw.entry).chain(sw.levels.iter_mut().map(|ls| &mut ls.edge))
+        {
+            let first = span.start as usize;
+            let mut dst = first;
+            for j in first..first + span.count as usize {
+                let n = plan.chance_children[j] as usize;
+                if skip[n] {
+                    skipped += 1;
+                    continue;
+                }
+                plan.chance_parents[dst] = plan.chance_parents[j];
+                plan.chance_children[dst] = plan.chance_children[j];
+                plan.chance_cards[dst] = plan.chance_cards[j];
+                dst += 1;
             }
-            span.count=(dst-first) as u32;
+            span.count = (dst - first) as u32;
         }
-        let mut children=0;
-        for (l,ls) in sw.levels.iter_mut().enumerate().rev() {
-            let resident=s!=0 && l==0;
-            let live=(ls.action.count+ls.chance.count) as usize;
-            let leaves=(ls.show.count+ls.fold.count) as usize;
-            if !resident && live+leaves.max(children)>scratch {
+        let mut children = 0;
+        for (l, ls) in sw.levels.iter_mut().enumerate().rev() {
+            let resident = s != 0 && l == 0;
+            let live = (ls.action.count + ls.chance.count) as usize;
+            let leaves = (ls.show.count + ls.fold.count) as usize;
+            if !resident && live + leaves.max(children) > scratch {
                 return Err("group CFV scratch overlaps children".into());
             }
-            let mut cursor=if resident {root} else if l%2==0 {0} else {scratch};
-            for (list,span) in [(&plan.action_nodes,ls.action),(&plan.chance_nodes,ls.chance),
-                                (&plan.fold_nodes,ls.fold),(&plan.show_nodes,ls.show)] {
-                let first=span.start as usize;
-                let count=span.count as usize;
-                if l%2==1 {cursor-=count;}
-                for (j,&n) in list[first..first+count].iter().enumerate() {
-                    plan.cfv_slot[n as usize]=(cursor+j) as u32;
+            let mut cursor = if resident {
+                root
+            } else if l % 2 == 0 {
+                0
+            } else {
+                scratch
+            };
+            for (list, span) in [
+                (&plan.action_nodes, ls.action),
+                (&plan.chance_nodes, ls.chance),
+                (&plan.fold_nodes, ls.fold),
+                (&plan.show_nodes, ls.show),
+            ] {
+                let first = span.start as usize;
+                let count = span.count as usize;
+                if l % 2 == 1 {
+                    cursor -= count;
                 }
-                if l%2==0 {cursor+=count;}
+                for (j, &n) in list[first..first + count].iter().enumerate() {
+                    plan.cfv_slot[n as usize] = (cursor + j) as u32;
+                }
+                if l % 2 == 0 {
+                    cursor += count;
+                }
             }
-            children=live+leaves;
-            if resident {root=cursor;continue;}
+            children = live + leaves;
+            if resident {
+                root = cursor;
+                continue;
+            }
             // Equal payoffs on the same board and identical owner pair
             // share a CFV only within this sweep and this level.
-            let first=ls.show.start as usize;
-            let mut dst=first;
-            let mut seen=std::collections::HashMap::new();
-            for j in first..first+ls.show.count as usize {
-                let n=plan.show_nodes[j] as usize;
+            let first = ls.show.start as usize;
+            let mut dst = first;
+            let mut seen = std::collections::HashMap::new();
+            for j in first..first + ls.show.count as usize {
+                let n = plan.show_nodes[j] as usize;
                 if skip[n] {
-                    let key=(plan.reach_slot[0][n],plan.reach_slot[1][n],plan.node_river_slot[n],
-                        plan.node_twin[n].to_bits(),plan.node_tlose[n].to_bits(),plan.node_ttie[n].to_bits());
-                    if let Some(&same)=seen.get(&key) {plan.cfv_slot[n]=same;merged+=1;continue;}
-                    seen.insert(key,plan.cfv_slot[n]);
+                    let key = (
+                        plan.reach_slot[0][n],
+                        plan.reach_slot[1][n],
+                        plan.node_river_slot[n],
+                        plan.node_twin[n].to_bits(),
+                        plan.node_tlose[n].to_bits(),
+                        plan.node_ttie[n].to_bits(),
+                    );
+                    if let Some(&same) = seen.get(&key) {
+                        plan.cfv_slot[n] = same;
+                        merged += 1;
+                        continue;
+                    }
+                    seen.insert(key, plan.cfv_slot[n]);
                 }
-                plan.show_nodes[dst]=n as u32;dst+=1;
+                plan.show_nodes[dst] = n as u32;
+                dst += 1;
             }
-            ls.show.count=(dst-first) as u32;
+            ls.show.count = (dst - first) as u32;
         }
     }
-    if root!=cfv || plan.cfv_slot[0]!=0 {return Err("group CFV roots mismatch".into());}
-    plan.cfv_blocks=cfv;
-    if plan.staging_bytes()!=total {return Err("group staging size mismatch".into());}
+    if root != cfv || plan.cfv_slot[0] != 0 {
+        return Err("group CFV roots mismatch".into());
+    }
+    plan.cfv_blocks = cfv;
+    if plan.staging_bytes() != total {
+        return Err("group staging size mismatch".into());
+    }
     eprintln!("HU SweepCompact: {} groups, {} bytes staging, {} copies skipped, {} merged, {} resident roots",
         groups.len(),total,skipped,merged,layout.num_roots);
     Ok(())
@@ -915,10 +1054,10 @@ pub struct GpuSolver {
     f_down_chance: CudaFunction,
     f_up_fold: CudaFunction,
     f_up_show: CudaFunction,
-    f_up_show_packed_pair:CudaFunction,
-    packed_show:Option<PackedShow>,
-    show_pairs:Vec<Vec<u32>>,
-    show_width:u32,
+    f_up_show_packed_pair: CudaFunction,
+    packed_show: Option<PackedShow>,
+    show_pairs: Vec<Vec<u32>>,
+    show_width: u32,
     /// The seven-deuce prize, on spots that have one.
     prize: Option<seven_deuce::PrizeGpu>,
     f_up_chance: CudaFunction,
@@ -1454,11 +1593,17 @@ impl GpuSolver {
         };
         let runout = std::env::var("HU_RUNOUT_DEDUP").as_deref() == Ok("1");
         let life = std::env::var("HU_LIFETIME").unwrap_or_default();
-        let eligible = runout && solver.spot.tree.root_street == 0
-            && plan.groups.is_empty() && plan.sweeps.len() == 1
-            && o.max_cards_per_group.unwrap_or(0) == 0 && o.clusters.is_none()
-            && solver.spot.prize.is_none() && plan.payoff_stride == 0
-            && solver.locks.is_empty() && !solver.has_fits() && rnr_villain.is_none()
+        let eligible = runout
+            && solver.spot.tree.root_street == 0
+            && plan.groups.is_empty()
+            && plan.sweeps.len() == 1
+            && o.max_cards_per_group.unwrap_or(0) == 0
+            && o.clusters.is_none()
+            && solver.spot.prize.is_none()
+            && plan.payoff_stride == 0
+            && solver.locks.is_empty()
+            && !solver.has_fits()
+            && rnr_villain.is_none()
             && (small.is_none() || matches!(small, Some(RiverMode::Exact16)));
         let old_reach = plan.reach_blocks;
         let old_cfv = plan.cfv_blocks;
@@ -1466,10 +1611,16 @@ impl GpuSolver {
         let mut compact_reach = false;
         let mut trial = None;
         if eligible && matches!(life.as_str(), "reach" | "cfv" | "both") {
-            let omit = if life == "cfv" { 0 } else { omitted_runout_rows(&plan) };
+            let omit = if life == "cfv" {
+                0
+            } else {
+                omitted_runout_rows(&plan)
+            };
             let rows = if terminal_scratch && life != "reach" {
                 lifetime_rows(&plan).min(old_cfv)
-            } else { old_cfv };
+            } else {
+                old_cfv
+            };
             if omit > 0 || rows < old_cfv {
                 // Only change counts for a whole-layout feasibility check.
                 // No node ids or group planner inputs change on rejection.
@@ -1477,17 +1628,31 @@ impl GpuSolver {
                 whole.max_cards_per_group = Some(0);
                 plan.reach_blocks = old_reach.map(|n| n - omit);
                 plan.cfv_blocks = rows;
-                trial = choose_layout(&solver.spot, &plan, &whole, budget_bytes,
-                    f32_store, legacy_budget, rnr_villain, blocker, payload).ok();
+                trial = choose_layout(
+                    &solver.spot,
+                    &plan,
+                    &whole,
+                    budget_bytes,
+                    f32_store,
+                    legacy_budget,
+                    rnr_villain,
+                    blocker,
+                    payload,
+                )
+                .ok();
                 if trial.is_none() {
                     plan.reach_blocks = old_reach;
                     plan.cfv_blocks = old_cfv;
                 } else {
                     late_terminals = rows < old_cfv;
                     compact_reach = omit > 0;
-                    if late_terminals { assign_lifetime_rows(&mut plan); }
-                    eprintln!("HU lifetime {life}: reach {:?} -> {:?}, CFV {old_cfv} -> {rows}",
-                        old_reach, plan.reach_blocks);
+                    if late_terminals {
+                        assign_lifetime_rows(&mut plan);
+                    }
+                    eprintln!(
+                        "HU lifetime {life}: reach {:?} -> {:?}, CFV {old_cfv} -> {rows}",
+                        old_reach, plan.reach_blocks
+                    );
                 }
             }
         }
@@ -1495,17 +1660,17 @@ impl GpuSolver {
             choice
         } else {
             choose_layout(
-            &solver.spot,
-            &plan,
-            o,
-            budget_bytes,
-            f32_store,
-            legacy_budget,
-            rnr_villain,
-            blocker,
-            payload,
-        )
-        .map_err(|n| n.msg)?
+                &solver.spot,
+                &plan,
+                o,
+                budget_bytes,
+                f32_store,
+                legacy_budget,
+                rnr_villain,
+                blocker,
+                payload,
+            )
+            .map_err(|n| n.msg)?
         };
         if choice.full_arenas {
             plan.use_full_action_arenas(&solver.spot);
@@ -1517,7 +1682,8 @@ impl GpuSolver {
             // Keep the original layout as a fallback, including for forced
             // groups and low-precision rescue modes.
             let policy = std::env::var("HU_GROUP_SHOW").unwrap_or_default();
-            if eligible && o.max_cards_per_group.is_none()
+            if eligible
+                && o.max_cards_per_group.is_none()
                 && matches!(policy.as_str(), "1" | "extra")
                 && std::env::var("HU_PACKED_SHOW").as_deref() == Ok("1")
             {
@@ -1525,100 +1691,184 @@ impl GpuSolver {
                 let possible = (0..2).all(|p| {
                     let h = plan.nh[p];
                     let slots = plan.riv_off[p].len();
-                    let Some(pos) = slots.checked_mul(h) else { return false };
-                    if h >= 2048 || pos > plan.riv_card_pos[p].len() { return false; }
-                    extra += 4 * (plan.riv_sorted_idx[p].len() as u64
-                        + plan.riv_rank_bounds[p].len() as u64
-                        + plan.riv_card_bounds[p].len() as u64 + pos as u64);
+                    let Some(pos) = slots.checked_mul(h) else {
+                        return false;
+                    };
+                    if h >= 2048 || pos > plan.riv_card_pos[p].len() {
+                        return false;
+                    }
+                    extra += 4
+                        * (plan.riv_sorted_idx[p].len() as u64
+                            + plan.riv_rank_bounds[p].len() as u64
+                            + plan.riv_card_bounds[p].len() as u64
+                            + pos as u64);
                     true
                 });
                 let bytes = choice.bytes;
                 let compact = std::env::var("HU_SWEEP_COMPACT").unwrap_or_default();
-                if possible && matches!(compact.as_str(),"1"|"cfv") {
-                    let fixed=bytes.total()-bytes.reach-bytes.cfv;
-                    if let Some(limit)=budget_bytes.checked_sub(fixed+extra) {
-                        sweep=sweep_trial(&plan,&layout,groups.len(),limit,compact=="1");
-                        if let Some(st)=&sweep {
-                            eprintln!("HU SweepCompact plan: {} -> {} groups, {} total with packed show",
-                                groups.len(),st.groups.len(),fixed+extra+st.total);
+                if possible && matches!(compact.as_str(), "1" | "cfv") {
+                    let fixed = bytes.total() - bytes.reach - bytes.cfv;
+                    if let Some(limit) = budget_bytes.checked_sub(fixed + extra) {
+                        sweep = sweep_trial(&plan, &layout, groups.len(), limit, compact == "1");
+                        if let Some(st) = &sweep {
+                            eprintln!(
+                                "HU SweepCompact plan: {} -> {} groups, {} total with packed show",
+                                groups.len(),
+                                st.groups.len(),
+                                fixed + extra + st.total
+                            );
                         }
                     }
                 }
-                if sweep.is_none() && possible && bytes.total().saturating_add(extra) > budget_bytes {
+                if sweep.is_none() && possible && bytes.total().saturating_add(extra) > budget_bytes
+                {
                     let fixed = bytes.total() - bytes.reach - bytes.cfv;
-                    let trial = budget_bytes.checked_sub(fixed.saturating_add(extra))
+                    let trial = budget_bytes
+                        .checked_sub(fixed.saturating_add(extra))
                         .and_then(|scratch| layout.group_cards(scratch));
                     if let Some(next) = trial {
-                        let (r,c) = layout.grouped_staging(&next);
+                        let (r, c) = layout.grouped_staging(&next);
                         let cap = groups.len() + usize::from(policy == "extra");
-                        if !next.is_empty() && next.len() <= cap &&
-                            fixed + r + c + extra <= budget_bytes
+                        if !next.is_empty()
+                            && next.len() <= cap
+                            && fixed + r + c + extra <= budget_bytes
                         {
-                            eprintln!("HU GroupShow: {} -> {} groups, {} bytes reserved, {} budgeted",
-                                groups.len(), next.len(), extra, fixed+r+c+extra);
+                            eprintln!(
+                                "HU GroupShow: {} -> {} groups, {} bytes reserved, {} budgeted",
+                                groups.len(),
+                                next.len(),
+                                extra,
+                                fixed + r + c + extra
+                            );
                             groups = next;
                         }
                     }
                 }
             }
-            if let Some(st)=sweep {
-                apply_sweep_trial(&mut plan,&solver.spot,&layout,st)?;
-                late_terminals=true;
+            if let Some(st) = sweep {
+                apply_sweep_trial(&mut plan, &solver.spot, &layout, st)?;
+                late_terminals = true;
             } else {
                 plan.regroup(&solver.spot, &layout, &groups)?;
             }
             terminal_scratch = true;
         }
-        if runout && plan.groups.is_empty() && solver.spot.prize.is_none() && plan.payoff_stride==0{
-            let mut direct=vec![false;plan.num_nodes];let mut skipped=0usize;let mut merged=0usize;
-            for level in &mut plan.sweeps[0].levels{
-                let first=level.edge.start as usize;let mut dst=first;
-                for j in first..first+level.edge.count as usize{
-                    let n=plan.chance_children[j]as usize;let a=plan.cc_start[n]as usize;let len=plan.cc_count[n]as usize;
-                    let show=plan.node_river_slot[n]>=0;
-                    let allin=len>0 && plan.cc_child[a..a+len].iter().all(|&k|plan.node_river_slot[k as usize]>=0);
-                    if show||allin{
-                        let par=plan.chance_parents[j] as usize;
-                        for p in 0..2{plan.reach_slot[p][n]=plan.reach_slot[p][par];}
-                        direct[n]=show;skipped+=1;
-                    }else{
-                        plan.chance_parents[dst]=plan.chance_parents[j];plan.chance_children[dst]=plan.chance_children[j];plan.chance_cards[dst]=plan.chance_cards[j];dst+=1;
+        if runout
+            && plan.groups.is_empty()
+            && solver.spot.prize.is_none()
+            && plan.payoff_stride == 0
+        {
+            let mut direct = vec![false; plan.num_nodes];
+            let mut skipped = 0usize;
+            let mut merged = 0usize;
+            for level in &mut plan.sweeps[0].levels {
+                let first = level.edge.start as usize;
+                let mut dst = first;
+                for j in first..first + level.edge.count as usize {
+                    let n = plan.chance_children[j] as usize;
+                    let a = plan.cc_start[n] as usize;
+                    let len = plan.cc_count[n] as usize;
+                    let show = plan.node_river_slot[n] >= 0;
+                    let allin = len > 0
+                        && plan.cc_child[a..a + len]
+                            .iter()
+                            .all(|&k| plan.node_river_slot[k as usize] >= 0);
+                    if show || allin {
+                        let par = plan.chance_parents[j] as usize;
+                        for p in 0..2 {
+                            plan.reach_slot[p][n] = plan.reach_slot[p][par];
+                        }
+                        direct[n] = show;
+                        skipped += 1;
+                    } else {
+                        plan.chance_parents[dst] = plan.chance_parents[j];
+                        plan.chance_children[dst] = plan.chance_children[j];
+                        plan.chance_cards[dst] = plan.chance_cards[j];
+                        dst += 1;
                     }
                 }
-                level.edge.count=(dst-first)as u32;
-                let mut seen=std::collections::HashMap::new();
-                let first=level.show.start as usize;let mut dst=first;
-                for j in first..first+level.show.count as usize{
-                    let n=plan.show_nodes[j]as usize;
-                    if direct[n]{
-                        let key=(plan.reach_slot[0][n],plan.reach_slot[1][n],plan.node_river_slot[n],plan.node_twin[n].to_bits(),plan.node_tlose[n].to_bits(),plan.node_ttie[n].to_bits());
-                        if let Some(&slot)=seen.get(&key){plan.cfv_slot[n]=slot;merged+=1;continue}
-                        seen.insert(key,plan.cfv_slot[n]);
+                level.edge.count = (dst - first) as u32;
+                let mut seen = std::collections::HashMap::new();
+                let first = level.show.start as usize;
+                let mut dst = first;
+                for j in first..first + level.show.count as usize {
+                    let n = plan.show_nodes[j] as usize;
+                    if direct[n] {
+                        let key = (
+                            plan.reach_slot[0][n],
+                            plan.reach_slot[1][n],
+                            plan.node_river_slot[n],
+                            plan.node_twin[n].to_bits(),
+                            plan.node_tlose[n].to_bits(),
+                            plan.node_ttie[n].to_bits(),
+                        );
+                        if let Some(&slot) = seen.get(&key) {
+                            plan.cfv_slot[n] = slot;
+                            merged += 1;
+                            continue;
+                        }
+                        seen.insert(key, plan.cfv_slot[n]);
                     }
-                    plan.show_nodes[dst]=n as u32;dst+=1;
+                    plan.show_nodes[dst] = n as u32;
+                    dst += 1;
                 }
-                level.show.count=(dst-first)as u32;
+                level.show.count = (dst - first) as u32;
             }
-            if compact_reach { compact_runout_rows(&mut plan, old_reach)?; }
+            if compact_reach {
+                compact_runout_rows(&mut plan, old_reach)?;
+            }
             eprintln!("HU runout skips {skipped} copies, {merged} showdowns merged");
         }
-        let packed_show_host=if std::env::var("HU_PACKED_SHOW").as_deref()==Ok("1") && solver.spot.prize.is_none() && plan.payoff_stride==0 {pack_show(&plan,solver)} else {None};
-        let mut show_pairs:Vec<Vec<u32>>=plan.sweeps.iter().map(|sw|vec![0;sw.levels.len()]).collect();
-        if packed_show_host.is_some(){
-            let mut pairs=0usize;let mut total=0usize;
-            for (si,sw) in plan.sweeps.iter().enumerate(){
-                for (l,ls) in sw.levels.iter().enumerate(){
-                    let nodes=&mut plan.show_nodes[ls.show.start as usize..(ls.show.start+ls.show.count)as usize];
-                    total+=nodes.len();nodes.sort_by_key(|&n|plan.node_river_slot[n as usize]);
-                    let mut paired=Vec::with_capacity(nodes.len());let mut rest=Vec::new();let mut i=0;
-                    while i<nodes.len(){if i+1<nodes.len() && plan.node_river_slot[nodes[i]as usize]==plan.node_river_slot[nodes[i+1]as usize]{paired.extend_from_slice(&nodes[i..i+2]);i+=2;}else{rest.push(nodes[i]);i+=1;}}
-                    show_pairs[si][l]=(paired.len()/2)as u32;pairs+=paired.len()/2;
-                    nodes[..paired.len()].copy_from_slice(&paired);nodes[paired.len()..].copy_from_slice(&rest);
+        let packed_show_host = if std::env::var("HU_PACKED_SHOW").as_deref() == Ok("1")
+            && solver.spot.prize.is_none()
+            && plan.payoff_stride == 0
+        {
+            pack_show(&plan, solver)
+        } else {
+            None
+        };
+        let mut show_pairs: Vec<Vec<u32>> = plan
+            .sweeps
+            .iter()
+            .map(|sw| vec![0; sw.levels.len()])
+            .collect();
+        if packed_show_host.is_some() {
+            let mut pairs = 0usize;
+            let mut total = 0usize;
+            for (si, sw) in plan.sweeps.iter().enumerate() {
+                for (l, ls) in sw.levels.iter().enumerate() {
+                    let nodes = &mut plan.show_nodes
+                        [ls.show.start as usize..(ls.show.start + ls.show.count) as usize];
+                    total += nodes.len();
+                    nodes.sort_by_key(|&n| plan.node_river_slot[n as usize]);
+                    let mut paired = Vec::with_capacity(nodes.len());
+                    let mut rest = Vec::new();
+                    let mut i = 0;
+                    while i < nodes.len() {
+                        if i + 1 < nodes.len()
+                            && plan.node_river_slot[nodes[i] as usize]
+                                == plan.node_river_slot[nodes[i + 1] as usize]
+                        {
+                            paired.extend_from_slice(&nodes[i..i + 2]);
+                            i += 2;
+                        } else {
+                            rest.push(nodes[i]);
+                            i += 1;
+                        }
+                    }
+                    show_pairs[si][l] = (paired.len() / 2) as u32;
+                    pairs += paired.len() / 2;
+                    nodes[..paired.len()].copy_from_slice(&paired);
+                    nodes[paired.len()..].copy_from_slice(&rest);
                 }
             }
             eprintln!("HU packed show plan: {pairs} pairs / {total} showdown nodes");
         }
-        let show_width=match std::env::var("HU_SHOW_WIDTH").as_deref(){Ok("192")=>192,Ok("256")=>256,_=>384};
+        let show_width = match std::env::var("HU_SHOW_WIDTH").as_deref() {
+            Ok("192") => 192,
+            Ok("256") => 256,
+            _ => 384,
+        };
         let full_arenas = choice.full_arenas;
         let (ctx, module) = shared_context_and_module()?;
         let small_module = small.map(|_| small::module(&ctx)).transpose()?;
@@ -1757,8 +2007,10 @@ impl GpuSolver {
             f_down_chance: reach_func("down_chance")?,
             f_up_fold: reach_func("up_fold")?,
             f_up_show: reach_func("up_show")?,
-            f_up_show_packed_pair:reach_func("up_show_packed_pair")?,
-            packed_show:None,show_pairs,show_width,
+            f_up_show_packed_pair: reach_func("up_show_packed_pair")?,
+            packed_show: None,
+            show_pairs,
+            show_width,
             prize: seven_deuce::PrizeGpu::new(&ctx, &solver.spot, small_module.is_some())?,
             f_up_chance: func("up_chance")?,
             f_up_action: func("up_action")?,
@@ -1926,13 +2178,31 @@ impl GpuSolver {
         // choose_layout counted the actual lock and fit payloads; from here
         // on, updates are checked against the same budget
         gpu.budget = (!legacy_budget).then_some(budget_bytes);
-        if let Some((idx,rank,card,pos))=packed_show_host{
-            let bytes=[&idx,&rank,&card,&pos].iter().map(|a|(a[0].len()+a[1].len())as u64*4).sum::<u64>();
-            if gpu.device_bytes().total()+bytes<=budget_bytes {
-                let upload=|v:&[Vec<u32>;2]|->Result<[CudaSlice<u32>;2],String>{Ok([gpu.stream.clone_htod(&v[0]).map_err(e)?,gpu.stream.clone_htod(&v[1]).map_err(e)?])};
-                gpu.packed_show=Some(PackedShow{idx:upload(&idx)?,rank:upload(&rank)?,card:upload(&card)?,pos:upload(&pos)?});
-                eprintln!("HU packed show enabled: {bytes} extra bytes, width {}",gpu.show_width);
-            } else{eprintln!("HU packed show not enabled: budget");}
+        if let Some((idx, rank, card, pos)) = packed_show_host {
+            let bytes = [&idx, &rank, &card, &pos]
+                .iter()
+                .map(|a| (a[0].len() + a[1].len()) as u64 * 4)
+                .sum::<u64>();
+            if gpu.device_bytes().total() + bytes <= budget_bytes {
+                let upload = |v: &[Vec<u32>; 2]| -> Result<[CudaSlice<u32>; 2], String> {
+                    Ok([
+                        gpu.stream.clone_htod(&v[0]).map_err(e)?,
+                        gpu.stream.clone_htod(&v[1]).map_err(e)?,
+                    ])
+                };
+                gpu.packed_show = Some(PackedShow {
+                    idx: upload(&idx)?,
+                    rank: upload(&rank)?,
+                    card: upload(&card)?,
+                    pos: upload(&pos)?,
+                });
+                eprintln!(
+                    "HU packed show enabled: {bytes} extra bytes, width {}",
+                    gpu.show_width
+                );
+            } else {
+                eprintln!("HU packed show not enabled: budget");
+            }
         }
         Ok(gpu)
     }
@@ -2417,90 +2687,101 @@ impl GpuSolver {
                     self.add_prize(a, sp, false)?;
                     prof_acc(st, prof, 3, t0)?;
                 }
-                let sp=ls.show;
-                if a.terminals && sp.count>0 {
-                    let t0=profq(prof);
-                    let pairs=if self.packed_show.is_some(){self.show_pairs[s][l]}else{0};
-                    if pairs>0{
-                        let start=sp.start as i32;let count=pairs as i32;
-                        let pair_shared=(self.riv_max_cnt[1-p]*24)as u32;
-                        let packed=self.packed_show.as_ref().unwrap();
-                        unsafe{
-                        self.stream
-                            .launch_builder(&self.f_up_show_packed_pair)
-                            .arg(&self.d_show_nodes)
-                            .arg(&start)
-                            .arg(&count)
-                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_river_slot)
-                            .arg(&self.d_rsrc[1 - p])
-                            .arg(&a.opp_reach)
-                            .arg(&self.d_riv_off[p])
-                            .arg(&self.d_riv_cnt[p])
-                            .arg(&packed.idx[p])
-                            .arg(&packed.rank[p])
-                            .arg(&packed.card[p])
-                            .arg(&self.d_riv_off[1 - p])
-                            .arg(&self.d_riv_cnt[1 - p])
-                            .arg(&self.d_riv_idx[1 - p])
-                            .arg(&self.d_riv_card_off[1 - p])
-                            .arg(&packed.pos[1-p])
-                            .arg(&self.d_same[p])
-                            .arg(&packed.pos[p])
-                            .arg(&self.d_cfv_slot)
-                            .arg(&cfv)
-                            .arg(&nh_p)
-                            .arg(&nh_o)
-                            .arg(&nh_max)
-                            .launch(LaunchConfig{block_dim:(self.show_width,1,1),..Self::cfg(pairs,pair_shared)})
-                            .map_err(e)?;
+                let sp = ls.show;
+                if a.terminals && sp.count > 0 {
+                    let t0 = profq(prof);
+                    let pairs = if self.packed_show.is_some() {
+                        self.show_pairs[s][l]
+                    } else {
+                        0
+                    };
+                    if pairs > 0 {
+                        let start = sp.start as i32;
+                        let count = pairs as i32;
+                        let pair_shared = (self.riv_max_cnt[1 - p] * 24) as u32;
+                        let packed = self.packed_show.as_ref().unwrap();
+                        unsafe {
+                            self.stream
+                                .launch_builder(&self.f_up_show_packed_pair)
+                                .arg(&self.d_show_nodes)
+                                .arg(&start)
+                                .arg(&count)
+                                .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_river_slot)
+                                .arg(&self.d_rsrc[1 - p])
+                                .arg(&a.opp_reach)
+                                .arg(&self.d_riv_off[p])
+                                .arg(&self.d_riv_cnt[p])
+                                .arg(&packed.idx[p])
+                                .arg(&packed.rank[p])
+                                .arg(&packed.card[p])
+                                .arg(&self.d_riv_off[1 - p])
+                                .arg(&self.d_riv_cnt[1 - p])
+                                .arg(&self.d_riv_idx[1 - p])
+                                .arg(&self.d_riv_card_off[1 - p])
+                                .arg(&packed.pos[1 - p])
+                                .arg(&self.d_same[p])
+                                .arg(&packed.pos[p])
+                                .arg(&self.d_cfv_slot)
+                                .arg(&cfv)
+                                .arg(&nh_p)
+                                .arg(&nh_o)
+                                .arg(&nh_max)
+                                .launch(LaunchConfig {
+                                    block_dim: (self.show_width, 1, 1),
+                                    ..Self::cfg(pairs, pair_shared)
+                                })
+                                .map_err(e)?;
                         }
                     }
-                    let singles=sp.count-2*pairs;
-                    if singles>0{
-                        let start=(sp.start+2*pairs)as i32;let count=singles as i32;
-                        unsafe{
-                        self.stream
-                            .launch_builder(&self.f_up_show)
-                            .arg(&self.d_show_nodes)
-                            .arg(&start)
-                            .arg(&count)
-                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
-                            .arg(&self.d_node_river_slot)
-                            .arg(&self.d_rsrc[1 - p])
-                            .arg(&a.opp_reach)
-                            .arg(&self.d_riv_off[p])
-                            .arg(&self.d_riv_cnt[p])
-                            .arg(&self.d_riv_idx[p])
-                            .arg(&self.d_riv_rank_bounds[p])
-                            .arg(&self.d_riv_card_bounds[p])
-                            .arg(&self.d_riv_off[1 - p])
-                            .arg(&self.d_riv_cnt[1 - p])
-                            .arg(&self.d_riv_idx[1 - p])
-                            .arg(&self.d_riv_card_off[1 - p])
-                            .arg(&self.d_riv_card_pos[1 - p])
-                            .arg(&self.d_same[p])
-                            .arg(&self.d_hand_c1[p])
-                            .arg(&self.d_hand_c2[p])
-                            .arg(&self.d_cfv_slot)
-                            .arg(&cfv)
-                            .arg(&nh_p)
-                            .arg(&nh_o)
-                            .arg(&nh_max)
-                            .launch(Self::cfg(singles,show_shared))
-                            .map_err(e)?;
+                    let singles = sp.count - 2 * pairs;
+                    if singles > 0 {
+                        let start = (sp.start + 2 * pairs) as i32;
+                        let count = singles as i32;
+                        unsafe {
+                            self.stream
+                                .launch_builder(&self.f_up_show)
+                                .arg(&self.d_show_nodes)
+                                .arg(&start)
+                                .arg(&count)
+                                .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
+                                .arg(&self.d_node_river_slot)
+                                .arg(&self.d_rsrc[1 - p])
+                                .arg(&a.opp_reach)
+                                .arg(&self.d_riv_off[p])
+                                .arg(&self.d_riv_cnt[p])
+                                .arg(&self.d_riv_idx[p])
+                                .arg(&self.d_riv_rank_bounds[p])
+                                .arg(&self.d_riv_card_bounds[p])
+                                .arg(&self.d_riv_off[1 - p])
+                                .arg(&self.d_riv_cnt[1 - p])
+                                .arg(&self.d_riv_idx[1 - p])
+                                .arg(&self.d_riv_card_off[1 - p])
+                                .arg(&self.d_riv_card_pos[1 - p])
+                                .arg(&self.d_same[p])
+                                .arg(&self.d_hand_c1[p])
+                                .arg(&self.d_hand_c2[p])
+                                .arg(&self.d_cfv_slot)
+                                .arg(&cfv)
+                                .arg(&nh_p)
+                                .arg(&nh_o)
+                                .arg(&nh_max)
+                                .launch(Self::cfg(singles, show_shared))
+                                .map_err(e)?;
                         }
                     }
-                    self.add_prize(a,sp,true)?;
-                    prof_acc(st,prof,4,t0)?;
+                    self.add_prize(a, sp, true)?;
+                    prof_acc(st, prof, 4, t0)?;
                 }
                 Ok(())
             };
-            if !self.late_terminals { terminals(prof)?; }
+            if !self.late_terminals {
+                terminals(prof)?;
+            }
             let sp = ls.chance;
             if sp.count > 0 {
                 let start = sp.start as i32;
@@ -2623,7 +2904,9 @@ impl GpuSolver {
                 }
                 prof_acc(st, prof, 6, t0)?;
             }
-            if self.late_terminals { terminals(prof)?; }
+            if self.late_terminals {
+                terminals(prof)?;
+            }
         }
         Ok(())
     }
@@ -3211,8 +3494,11 @@ impl GpuSolver {
             arenas,
             reach,
             cfv: b(self.d_cfv.num_bytes()),
-            tables: tables + small
-                 + self.packed_show.as_ref().map_or(0,|a|pair(&a.idx)+pair(&a.rank)+pair(&a.card)+pair(&a.pos)),
+            tables: tables
+                + small
+                + self.packed_show.as_ref().map_or(0, |a| {
+                    pair(&a.idx) + pair(&a.rank) + pair(&a.card) + pair(&a.pos)
+                }),
             read,
             headroom: HEADROOM,
         }
