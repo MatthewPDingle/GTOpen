@@ -6,7 +6,10 @@
 //! overlapping narrow ranges remain a material source of card-removal error.
 use std::sync::{Arc, OnceLock};
 
-use super::equity::{class_index, NUM_CLASSES};
+use super::{
+    equity::{class_index, NUM_CLASSES},
+    pots::Laid,
+};
 use crate::evaluator::evaluate7;
 
 pub const SAMPLES: usize = 1024;
@@ -31,17 +34,17 @@ pub const QUAD_W: [f64; 5] = [
 // retained as f64 here; zero or one opponent needs only the midpoint rule.
 const QUAD_T1: [f64; 1] = [0.5];
 const QUAD_W1: [f64; 1] = [1.0];
-const QUAD_T2: [f64; 2] = [0.211324865405187, 0.788675134594813];
-const QUAD_W2: [f64; 2] = [0.5, 0.5];
-const QUAD_T3: [f64; 3] = [0.112701665379258, 0.5, 0.887298334620742];
-const QUAD_W3: [f64; 3] = [0.277777777777778, 0.444444444444444, 0.277777777777778];
-const QUAD_T4: [f64; 4] = [
+pub(super) const QUAD_T2: [f64; 2] = [0.211324865405187, 0.788675134594813];
+pub(super) const QUAD_W2: [f64; 2] = [0.5, 0.5];
+pub(super) const QUAD_T3: [f64; 3] = [0.112701665379258, 0.5, 0.887298334620742];
+pub(super) const QUAD_W3: [f64; 3] = [0.277777777777778, 0.444444444444444, 0.277777777777778];
+pub(super) const QUAD_T4: [f64; 4] = [
     0.069431844202974,
     0.330009478207572,
     0.669990521792428,
     0.930568155797026,
 ];
-const QUAD_W4: [f64; 4] = [
+pub(super) const QUAD_W4: [f64; 4] = [
     0.173927422568727,
     0.326072577431273,
     0.326072577431273,
@@ -56,6 +59,8 @@ pub struct CoupledDeck {
     pub upper: Vec<u32>,
     /// The same three, laid out for `equities` on first use.
     blocks: OnceLock<Vec<Block>>,
+    /// And for eight pots at once.
+    pub(super) laid: OnceLock<Laid>,
 }
 
 /// Particles `equities` takes side by side.
@@ -401,7 +406,7 @@ fn turn(rows: [&Four; 4]) -> [[f32; 4]; 4] {
 
 /// The integral of product(less + t*equal) by a Gauss rule.
 #[inline(always)]
-fn rule<const N: usize, const Q: usize>(
+pub(super) fn rule<const N: usize, const Q: usize>(
     points: [f64; Q],
     weights: [f64; Q],
 ) -> impl Fn([f32; N], [f32; N]) -> f32 {
@@ -422,7 +427,7 @@ fn rule<const N: usize, const Q: usize>(
 /// The same integral for two opponents, worked out: a pot three players see
 /// is the most common one.
 #[inline(always)]
-fn two_opponents(less: [f32; 2], upto: [f32; 2]) -> f32 {
+pub(super) fn two_opponents(less: [f32; 2], upto: [f32; 2]) -> f32 {
     0.25 * (less[0] + upto[0]) * (less[1] + upto[1])
         + (1.0 / 12.0) * (upto[0] - less[0]) * (upto[1] - less[1])
 }

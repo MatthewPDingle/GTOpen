@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     equity::{TieTable, NUM_CLASSES},
     multiway::CoupledDeck,
-    reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
+    pots, reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 pub use crate::icm::bounty::Bounties;
 use crate::{
@@ -1186,6 +1186,13 @@ impl<'a> LazyRanges<'a> {
     /// `showdown_shares` against these seats, which all have a hand, in a pot that
     /// `deck` prices.
     fn deck_shares(&mut self, deck: &CoupledDeck, seats: &[usize]) -> [f64; NUM_CLASSES] {
+        let mut dists: [&[f32]; pots::OPPONENTS] = [&[]; _];
+        for (to, &q) in dists.iter_mut().zip(seats) {
+            *to = &self.last.dists[q];
+        }
+        if let Some(shares) = pots::at_hand(&dists[..seats.len()]) {
+            return shares;
+        }
         for &q in seats {
             if self.last.sums_known & (1 << q) == 0 {
                 deck.add_up(&self.last.dists[q], &mut self.last.sums[q]);

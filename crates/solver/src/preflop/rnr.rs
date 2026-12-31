@@ -194,7 +194,7 @@ impl PreflopSolver {
 
     fn free_current(&self, f: &PfFree, node: usize, sigma: &mut [f32]) {
         // SAFETY: read-only view of a block only this subtree writes
-        let regrets = unsafe { &f.regrets.slice()[f.off[node] as usize..] };
+        let regrets = unsafe { f.regrets.part(f.off[node] as usize, sigma.len()) };
         for (s, r) in sigma.iter_mut().zip(regrets) {
             *s = r.max(0.0);
         }
@@ -203,8 +203,8 @@ impl PreflopSolver {
 
     fn free_average(&self, f: &PfFree, node: usize, sigma: &mut [f32]) {
         // SAFETY: as free_current
-        let strat = unsafe { &f.strat.slice()[f.off[node] as usize..] };
-        sigma.copy_from_slice(&strat[..sigma.len()]);
+        let strat = unsafe { f.strat.part(f.off[node] as usize, sigma.len()) };
+        sigma.copy_from_slice(strat);
         normalize_actions(sigma);
     }
 
