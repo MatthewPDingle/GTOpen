@@ -14,8 +14,14 @@
 //! is the exact joint deal probability, and `W` is symmetric. Heads-up the
 //! correction is exact at the class level (the equity table already averages
 //! each class pair over compatible deals). With two or more opponents each
-//! one is conditioned on the hero's cards only; blocking between opponents
-//! is still ignored, as in the plain model.
+//! one is conditioned on the hero's cards only.
+//!
+//! `folded_cards` adds what those seats' cards do to each other, folded seats
+//! included: players who fold mostly hold low cards, so more high cards are
+//! left for the seats still to act. Each line gets one more factor for that,
+//! the same for every hero class ([`CardsOut`]). It changes how likely each
+//! outcome is. The share of a pot, and the board, still take no notice of
+//! folded cards.
 //!
 //! Games with tournament payouts use the same chances and the same share of
 //! each pot: icm.rs turns that share into prize money and scales every
@@ -48,6 +54,12 @@ pub const DECK_SCALE: f64 = 1326.0 / 1225.0;
 /// 4 suited combos and in 3 of 12 offsuit ones. A pair is in both, and so in
 /// the 3 of its 6 combos it should be.
 pub fn conditioned_mass(reach: &[f32], out: &mut [f64; NUM_CLASSES]) {
+    conditioned_mass_and_ranks(reach, out);
+}
+
+/// [`conditioned_mass`]; returns the whole mass, and for each rank the mass
+/// of the combos that hold one given card of it.
+fn conditioned_mass_and_ranks(reach: &[f32], out: &mut [f64; NUM_CLASSES]) -> (f64, [f64; 13]) {
     let rows = reach[..NUM_CLASSES].as_chunks::<13>().0;
     let mut total = 0f64;
     let mut per_card = [0f64; 13];
@@ -76,26 +88,72 @@ pub fn conditioned_mass(reach: &[f32], out: &mut [f64; NUM_CLASSES]) {
             out[column] = (DECK_SCALE * compatible).max(0.0);
         }
     }
+    (total, per_card)
+}
+
+/// The cards the hero's opponents hold, added up seat by seat
+/// (`folded_cards`; the GPU does the same in `pf_removal_scale`).
+#[derive(Default)]
+struct CardsOut {
+    seats: f64,
+    /// For each rank, how likely one given card of it is in their hands.
+    held: [f64; 13],
+}
+
+impl CardsOut {
+    /// Adds a seat's range and returns how much likelier the seat is to hold
+    /// it than if the seats before it held any two cards.
+    ///
+    /// One given card is still to be dealt with a chance of `1 - 1/26 - held`,
+    /// the 1/26 for the hero's hand. If the `k` seats before held any two
+    /// cards, that would be `(25 - k) / 26`. What a card gains or loses by it
+    /// is added up over the two cards of a hand and averaged over the range.
+    /// So a seat that may hold anything counts for 1, and the chances of all
+    /// the actions of a seat still add up to that of getting to it.
+    fn add(&mut self, mass: f64, per_card: &[f64; 13]) -> f64 {
+        if mass.partial_cmp(&0.0) != Some(Ordering::Greater) {
+            return 0.0;
+        }
+        let mut met = 0f64;
+        for (held, m) in self.held.iter_mut().zip(per_card) {
+            let holds = m / mass;
+            met += *held * holds;
+            *held += holds;
+        }
+        let before = self.seats;
+        self.seats += 1.0;
+        (1.0 + 2.0 * (before - 52.0 * met) / (25.0 - before)).max(0.0)
+    }
 }
 
 /// For every class of seat `p`, the chance that all the other seats hold
 /// their reaching hands once the class has its two cards: the product of
-/// each seat's [`conditioned_mass`]. Returns the plain product of the reach
-/// masses, the one number that takes its place without blockers.
-pub(super) fn reach_chances(
+/// each seat's [`conditioned_mass`], and with `folded_cards` how well those
+/// seats' hands go together. Returns the plain product of the reach masses,
+/// the one number that takes its place without blockers.
+fn reach_chances(
     p: usize,
     reaches: &[Vec<f32>],
+    folded_cards: bool,
     chance: &mut [f64; NUM_CLASSES],
 ) -> f64 {
     chance.fill(1.0);
     let mut mass = [0f64; NUM_CLASSES];
     let mut plain = 1f64;
+    let mut cards = CardsOut::default();
+    let mut together = 1f64;
     for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
-        conditioned_mass(reach, &mut mass);
+        let (whole, per_card) = conditioned_mass_and_ranks(reach, &mut mass);
+        if folded_cards {
+            together *= cards.add(whole, &per_card);
+        }
         for (c, m) in chance.iter_mut().zip(&mass) {
             *c *= m;
         }
         plain *= reach_mass(reach) as f64;
+    }
+    if folded_cards {
+        chance.iter_mut().for_each(|c| *c *= together);
     }
     plain
 }
@@ -157,6 +215,16 @@ pub(crate) fn weights_by_opponent() -> &'static [f32] {
 }
 
 impl PreflopSolver {
+    /// [`reach_chances`] as this game counts them.
+    pub(super) fn reach_chances(
+        &self,
+        p: usize,
+        reaches: &[Vec<f32>],
+        chance: &mut [f64; NUM_CLASSES],
+    ) -> f64 {
+        reach_chances(p, reaches, self.cfg.folded_cards, chance)
+    }
+
     /// `chip_terminal_value` with card removal: each hero class's value
     /// times its own chance that the other seats hold their reaching hands.
     /// Heads-up showdowns also condition the opponent's range on the hero's
@@ -172,7 +240,7 @@ impl PreflopSolver {
     ) {
         let nd = &self.nodes[node];
         let mut prob = [1f64; NUM_CLASSES];
-        let plain = reach_chances(p, reaches, &mut prob);
+        let plain = self.reach_chances(p, reaches, &mut prob);
         if plain.partial_cmp(&0.0) != Some(Ordering::Greater) {
             out.iter_mut().for_each(|v| *v = 0.0);
             return;
@@ -315,6 +383,153 @@ mod tests {
                 fast[h]
             );
         }
+    }
+
+    /// The hands of a class prior that `keep` lets through.
+    fn range(keep: impl Fn(usize) -> bool) -> Vec<f32> {
+        (0..NUM_CLASSES)
+            .map(|j| if keep(j) { class_prob(j) } else { 0.0 })
+            .collect()
+    }
+
+    /// Roughly how good a hand is before the flop: the best hands first.
+    fn strength(class: usize) -> f64 {
+        let (hi, lo, suited) = class_parts(class);
+        let (hi, lo) = (hi as f64, lo as f64);
+        if hi == lo {
+            return 12.0 + 2.0 * hi;
+        }
+        1.5 * hi + lo + if suited { 2.0 } else { 0.0 }
+    }
+
+    /// Three seats: every deal of the other two around the hero's hand. One
+    /// folded all but its best hands, one raised with its good ones.
+    #[test]
+    fn folded_cards_come_close_to_a_count_over_real_cards() {
+        let combos = all_combos();
+        let reaches = [
+            range(|j| strength(j) < 17.0),
+            range(|j| strength(j) > 13.0),
+            range(|_| true),
+        ];
+        let share = |q: usize, j: usize| (reaches[q][j] > 0.0) as u64 as f64;
+        let (mut today, mut counted) = ([0f64; NUM_CLASSES], [0f64; NUM_CLASSES]);
+        reach_chances(2, &reaches, false, &mut today);
+        reach_chances(2, &reaches, true, &mut counted);
+        for h in (0..NUM_CLASSES).step_by(12) {
+            let &(_, c1, c2) = combos.iter().find(|c| c.0 == h).unwrap();
+            let free: Vec<_> = combos
+                .iter()
+                .filter(|&&(_, a, b)| a != c1 && a != c2 && b != c1 && b != c2)
+                .collect();
+            let mut real = 0f64;
+            for &&(i, a, b) in free.iter().filter(|x| share(0, x.0) > 0.0) {
+                for &&(j, c, d) in &free {
+                    if a != c && a != d && b != c && b != d {
+                        real += share(0, i) * share(1, j);
+                    }
+                }
+            }
+            real /= (1225 * 1128) as f64;
+            let (off, was_off) = (counted[h] / real - 1.0, today[h] / real - 1.0);
+            assert!(was_off < -0.01, "h={h}: today {} real {real}", today[h]);
+            assert!(
+                off.abs() < 0.15 * was_off.abs(),
+                "h={h}: {off:.4}, today {was_off:.4}"
+            );
+        }
+    }
+
+    /// Eight seats, dealt from one deck: six fold their weaker hands, the
+    /// small blind raises its better half and the big blind looks on.
+    #[test]
+    fn folded_cards_come_close_to_dealt_hands() {
+        let class: Vec<usize> = {
+            let mut of = vec![0; 52 * 52];
+            for (j, a, b) in all_combos() {
+                of[a as usize * 52 + b as usize] = j;
+                of[b as usize * 52 + a as usize] = j;
+            }
+            of
+        };
+        let folds: Vec<f64> = (0..6).map(|q| 21.0 - q as f64).collect();
+        let raises = |j: usize| strength(j) > 10.0;
+        let mut reaches: Vec<Vec<f32>> = folds
+            .iter()
+            .map(|&top| range(|j| strength(j) < top))
+            .collect();
+        reaches.extend([range(raises), range(|_| true)]);
+        let seen = |folded_cards: bool| {
+            let mut arrive = reaches.clone();
+            arrive[6] = range(|_| true);
+            let chance = |reaches: &[Vec<f32>]| {
+                let mut chance = [0f64; NUM_CLASSES];
+                reach_chances(7, reaches, folded_cards, &mut chance);
+                (0..NUM_CLASSES)
+                    .map(|h| class_prob(h) as f64 * chance[h])
+                    .sum::<f64>()
+            };
+            chance(&reaches) / chance(&arrive)
+        };
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut deck: Vec<usize> = (0..52).collect();
+        let (mut arrived, mut raised) = (0u32, 0u32);
+        for _ in 0..1_500_000 {
+            for i in 0..14 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let k = i + (((x >> 32) * (52 - i as u64)) >> 32) as usize;
+                deck.swap(i, k);
+            }
+            let hand = |q: usize| class[deck[2 * q] * 52 + deck[2 * q + 1]];
+            if (0..6).all(|q| strength(hand(q)) < folds[q]) {
+                arrived += 1;
+                raised += raises(hand(6)) as u32;
+            }
+        }
+        let real = raised as f64 / arrived as f64;
+        let (today, counted) = (seen(false), seen(true));
+        eprintln!("raises: dealt {real:.4}, today {today:.4}, with folded cards {counted:.4}");
+        assert!(real - today > 0.01, "{real} {today}");
+        assert!((counted - real).abs() < 0.3 * (real - today), "{counted}");
+    }
+
+    #[test]
+    fn folded_cards_leave_the_chances_adding_up() {
+        let any = range(|_| true);
+        // nobody has done anything yet: every hand meets any two cards
+        let mut chance = [0f64; NUM_CLASSES];
+        reach_chances(4, &vec![any.clone(); 9], true, &mut chance);
+        assert!(chance.iter().all(|c| (c - 1.0).abs() < 1e-5), "{chance:?}");
+        // whatever the last seat does, together it is what it was before
+        let (good, bad) = (
+            range(|j| strength(j) > 14.0),
+            range(|j| strength(j) <= 14.0),
+        );
+        let mut chance_of = |third: &[f32]| {
+            let reaches = [&bad, &good, third, &any].map(|r| r.to_vec());
+            reach_chances(3, &reaches, true, &mut chance);
+            chance
+        };
+        let (before, one, other) = (chance_of(&any), chance_of(&good), chance_of(&bad));
+        for h in 0..NUM_CLASSES {
+            // (the hero's own cards and the rest are counted apart, so not to the bit)
+            assert!(
+                (one[h] + other[h] - before[h]).abs() < 4e-3 * before[h],
+                "h={h}"
+            );
+        }
+        // two seats that need the same aces, and no hand at all
+        let aces = range(|j| class_parts(j).1 == 12);
+        assert_eq!(chance_of(&[0.0; NUM_CLASSES]), [0.0; NUM_CLASSES]);
+        reach_chances(
+            3,
+            &[aces.clone(), aces.clone(), aces, any.clone()],
+            true,
+            &mut chance,
+        );
+        assert_eq!(chance, [0.0; NUM_CLASSES], "three pairs of aces");
     }
 
     #[test]

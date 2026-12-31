@@ -77,6 +77,7 @@ The Preflop Lab does not play out the flop, turn and river. It estimates what ea
 - **Tournament payouts and bounties** use one more net on two-player flops (`cache/leaf_net_icm_v1.bin`), trained on flops solved for prize money: it knows that players take fewer risks near the money and more when a bounty can be won.
 - **Pots with four or more players and all-in pots** use a simpler estimate.
 - **Blockers** are on for every new game, tournament payouts included: each hand accounts for the cards it takes away from the other players' ranges.
+- **Folded cards** count too: players who fold mostly fold low cards, so the players still to act hold high cards more often. It matters most in the blinds with short stacks. A game you saved before version 1.132.0 keeps its answers; press BUILD GAME for one that counts them.
 
 There is no switch for any of this. The small tag under **4 · MODEL** says what a game used. A game can still ask for the simpler estimate alone through the API (`realization: "balanced"`, about twice as fast). [What the net is and how it was checked](technical_reference.md#preflop-continuation-model) · [The simpler estimate and rake](preflop_balanced_model.md).
 

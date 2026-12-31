@@ -10,7 +10,8 @@
 //     each hero class's cards, still times the plain reach product.
 //  3. pf_removal_scale (after every other terminal kernel): each class's
 //     value is rescaled from the plain reach product to its own conditioned
-//     one.
+//     one, and with folded cards on (`folded_cards`) by how well the hands of
+//     the other seats go together, one number to a terminal.
 //
 // 2 and 3 run in blocks of 192 threads, one for each hand class. Neighbours in
 // a list of terminals are neighbours in the tree, where most seats' ranges are
@@ -242,17 +243,20 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_heads_up(
     }
 }
 
-// Every terminal: plain reach product -> each class's own.
+// Every terminal: plain reach product -> each class's own. With `folded_cards`
+// also times what the opponents' cards do to each other (CardsOut::add on the
+// CPU), seat by seat in the same order.
 // Launch contract: requires blockDim.x == 192.
 extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
     const u32* __restrict__ terms, int count, int p, int np,
     const u32* __restrict__ reach_src, const float* __restrict__ reach,
     const float* __restrict__ reach_mass, const float* __restrict__ rank_mass,
-    const u32* __restrict__ val_slot, float* val)
+    int folded_cards, const u32* __restrict__ val_slot, float* val)
 {
     __shared__ u32 s_block[TAKE][OTHERS];
     __shared__ float s_mass[TAKE][OTHERS], s_per[TAKE][OTHERS];
     __shared__ u32 s_slot[TAKE], s_seen[TAKE];
+    __shared__ float s_fit[TAKE]; // of the opponents' hands with each other
     const u32 nobody = 1u << 31;
     if (count <= 0) return;
     u32 take = pf_removal_take((u32)count);
@@ -277,8 +281,37 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
     }
     #pragma unroll
     for (int by = 1; by < 16; by <<= 1) seen |= __shfl_xor_sync(0xffffffffu, seen, by);
-    if (t0 < take && k0 == 0) s_seen[t0] = seen;
+    if (t0 < take && k0 == 0) {
+        s_seen[t0] = seen;
+        s_fit[t0] = 1.f;
+    }
     __syncthreads();
+    if (folded_cards) {
+        // A thread takes one rank: how likely one given card of it is in the
+        // hands of the opponents so far, times that for the next one.
+        float held = 0.f, met[OTHERS];
+        #pragma unroll
+        for (u32 k = 0; k < OTHERS; k++) {
+            met[k] = 0.f;
+            if (t0 >= take || k0 >= NR || (int)k + 1 >= np) continue;
+            float holds = pf_removal_over(
+                rank_mass[(size_t)s_block[t0][k] * NR + k0], s_mass[t0][k], s_per[t0][k]);
+            met[k] = held * holds;
+            held += holds;
+        }
+        // every thread goes along: the shuffles want whole warps
+        float fit = 1.f;
+        #pragma unroll
+        for (u32 k = 1; k < OTHERS; k++) {
+            #pragma unroll
+            for (int by = 1; by < 16; by <<= 1)
+                met[k] += __shfl_xor_sync(0xffffffffu, met[k], by);
+            if ((int)k + 1 < np)
+                fit *= fmaxf(0.f, 1.f + 2.f * ((float)k - 52.f * met[k]) / (float)(25 - (int)k));
+        }
+        if (t0 < take && k0 == 0) s_fit[t0] = fit;
+        __syncthreads();
+    }
     u32 h = threadIdx.x;
     if (h >= NC) return;
     u32 a = h / NR, c = h % NR;
@@ -325,6 +358,6 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
         float scale = chance[0];
         #pragma unroll
         for (u32 k = 1; k < OTHERS; k++) scale *= chance[k];
-        *out = v * scale;
+        *out = v * (scale * s_fit[t]);
     }
 }

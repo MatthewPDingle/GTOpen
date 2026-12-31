@@ -256,6 +256,12 @@ pub struct PreflopConfig {
     /// every older save's payoffs. With ICM payouts too since 1.66.0.
     #[serde(default, skip_serializing_if = "is_false")]
     pub card_removal: bool,
+    /// Blockers between the other seats too, those that folded included: what
+    /// they hold makes the hands of the seats still in more or less likely
+    /// (removal.rs). Goes with `card_removal`. Off (every save from before
+    /// 1.132.0) keeps that game's payoffs.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub folded_cards: bool,
     /// Sizes that follow the action so far (all off by default, which keeps
     /// every older tree). Each spot keeps the same number of raise sizes;
     /// only the amounts change.
@@ -2944,7 +2950,7 @@ impl PreflopSolver {
     /// the plain product.
     fn others_reach(&self, p: usize, reaches: &[Vec<f32>], prob: &mut [f64; NUM_CLASSES]) -> f64 {
         if self.cfg.card_removal {
-            return removal::reach_chances(p, reaches, prob);
+            return self.reach_chances(p, reaches, prob);
         }
         let mut plain = 1f64;
         for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
@@ -5253,6 +5259,9 @@ fn validate(cfg: &PreflopConfig) -> Result<usize, String> {
             }
         }
     }
+    if cfg.folded_cards && !cfg.card_removal {
+        return Err("folded_cards needs card_removal".into());
+    }
     // A list that leaves the limp only to seats with nothing to call (the big
     // blind) is a game without limps.
     let has_limp = cfg.limp
@@ -6575,7 +6584,7 @@ impl PreflopSolver {
     fn opponent_mass(&self, p: usize, reaches: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
         let mut mass = [1f64; NUM_CLASSES];
         if self.cfg.card_removal {
-            removal::reach_chances(p, reaches, &mut mass);
+            self.reach_chances(p, reaches, &mut mass);
         } else {
             let mut plain = 1f64;
             for q in (0..self.n).filter(|&q| q != p) {

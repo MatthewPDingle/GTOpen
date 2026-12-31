@@ -318,6 +318,96 @@ fn heads_up_game_with_blockers_is_unexploitable_card_by_card() {
     assert!(cards_p > own_p, "{cards_p} vs {own_p}");
 }
 
+fn three_handed(extra: serde_json::Value) -> PreflopConfig {
+    let mut v = serde_json::json!({
+        "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 12.0,
+        "open_raises": [2.0], "raise_mults": [2.5], "max_raises": 3, "add_allin": true,
+        "realization": "raw", "card_removal": true, "folded_cards": true
+    });
+    for (k, x) in extra.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    cfg(v)
+}
+
+/// Behind a button that folds only low cards, the big blind calls a small
+/// blind's shove more often than out of a full deck.
+#[test]
+fn a_fold_leaves_high_cards_for_the_seats_behind() {
+    let calls = |folded_cards: bool| {
+        let c = three_handed(serde_json::json!({
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "limp": false,
+            "folded_cards": folded_cards
+        }));
+        let s = PreflopSolver::new(c, table()).unwrap();
+        // the button folds every hand without a high card; the big blind calls with one
+        let good = |h: usize| equity::class_parts(h).0 >= 10;
+        let hands = |keep: &dyn Fn(usize) -> bool| -> Vec<f32> {
+            (0..NUM_CLASSES)
+                .map(|h| if keep(h) { class_prob(h) } else { 0.0 })
+                .collect()
+        };
+        let chance = |bb: Vec<f32>| {
+            let reaches = [hands(&|h| !good(h)), hands(&|_| true), bb];
+            let mut out = [0f64; NUM_CLASSES];
+            s.reach_chances(1, &reaches, &mut out);
+            out
+        };
+        let (call, fold) = (chance(hands(&good)), chance(hands(&|h| !good(h))));
+        let h = class_index(5, 3, false);
+        call[h] / (call[h] + fold[h])
+    };
+    let (today, counted) = (calls(false), calls(true));
+    assert!(
+        counted > today * 1.03 && counted < today * 1.10,
+        "{today} {counted}"
+    );
+}
+
+#[test]
+fn folded_cards_go_with_blockers_and_are_saved() {
+    let err = PreflopSolver::new(
+        three_handed(serde_json::json!({"card_removal": false})),
+        table(),
+    );
+    assert!(err.err().unwrap().contains("card_removal"));
+
+    let path = std::env::temp_dir().join(format!("gtopen-folded-{}.gtop", std::process::id()));
+    let name = path.to_str().unwrap();
+    let saved = |c: PreflopConfig| {
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        s.iterate();
+        s.save_game(name).unwrap();
+        (s, std::fs::read(&path).unwrap())
+    };
+    // with limps off for a seat as well or not
+    for no_limp_seats in [vec![], vec![0]] {
+        let limps = serde_json::json!({ "no_limp_seats": no_limp_seats });
+        let (mut s, bytes) = saved(three_handed(limps));
+        assert!(
+            bytes.starts_with(save::MAGIC_FOLDED_CARDS),
+            "older versions refuse"
+        );
+        let mut back = PreflopSolver::load_game(name, table()).unwrap();
+        assert!(back.cfg.folded_cards);
+        assert_eq!(back.cfg.no_limp_seats, no_limp_seats);
+        s.iterate();
+        back.iterate();
+        assert_eq!(s.arena_snapshot(), back.arena_snapshot());
+        // the same bytes under an older format's name are refused
+        let mut older = bytes;
+        older[10] = b'I';
+        std::fs::write(&path, older).unwrap();
+        let err = PreflopSolver::load_game(name, table()).err().unwrap();
+        assert!(err.contains("v19"), "{err}");
+    }
+    // without them: the file is the one it always was
+    let (_, bytes) = saved(three_handed(serde_json::json!({"folded_cards": false})));
+    assert!(!bytes.starts_with(save::MAGIC_FOLDED_CARDS));
+    assert!(!String::from_utf8_lossy(&bytes[..2000]).contains("folded"));
+    std::fs::remove_file(path).unwrap();
+}
+
 /// `pf_removal_over` in gpu/removal.cu: x / by, where 1 / by is known already.
 fn over(x: f32, by: f32) -> f32 {
     let per = 1.0 / by;

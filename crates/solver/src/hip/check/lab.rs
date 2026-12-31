@@ -94,8 +94,8 @@ impl Case {
         ..Case::PLAIN
     };
     pub const BLOCKERS: Case = Case {
-        name: "blockers",
-        settings: r#"{"card_removal": true}"#,
+        name: "blockers and folded cards",
+        settings: r#"{"card_removal": true, "folded_cards": true}"#,
         ..Case::PLAIN
     };
     /// With different stacks the players' odds against each other are worked

@@ -60,7 +60,7 @@ impl PreflopSolver {
         }
         let mut mass = [1f64; NUM_CLASSES];
         if self.cfg.card_removal {
-            super::removal::reach_chances(p, &reaches, &mut mass);
+            self.reach_chances(p, &reaches, &mut mass);
         } else {
             let plain: f64 = reaches
                 .iter()
@@ -149,7 +149,7 @@ impl PreflopSolver {
             self.terminal_value(node, p, &normalized, &mut values);
             let mut prob = [1.0; NUM_CLASSES];
             if self.cfg.card_removal {
-                super::removal::reach_chances(p, &normalized, &mut prob);
+                self.reach_chances(p, &normalized, &mut prob);
             } else {
                 let plain: f64 = normalized
                     .iter()

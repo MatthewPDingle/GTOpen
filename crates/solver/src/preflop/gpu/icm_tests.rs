@@ -131,7 +131,7 @@ fn icm_terminals_match_cpu() {
             .chain(seven_deuces())
     };
     let blockers = games().map(|mut c| {
-        c.card_removal = true;
+        (c.card_removal, c.folded_cards) = (true, true);
         c
     });
     for cfg in games().chain(blockers) {

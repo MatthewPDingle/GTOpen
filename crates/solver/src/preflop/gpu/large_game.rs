@@ -1912,6 +1912,7 @@ impl PreflopGpu {
                     .arg(&self.d_reach)
                     .arg(&self.d_reach_mass)
                     .arg(&r.d_rank_mass)
+                    .arg(&r.folded_cards)
                     .arg(&self.d_val_slot)
                     .arg(&mut self.d_val)
                     .launch(LaunchConfig {

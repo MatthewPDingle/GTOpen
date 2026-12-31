@@ -32,7 +32,7 @@ fn game(
         "positions": (0..n).map(|p| format!("P{p}")).collect::<Vec<_>>(), "stack": 30.0,
         "posts": posts, "limp": true, "open_raises": opens, "raise_mults": [3.0], "max_raises": max_raises,
         "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": realization,
-        "card_removal": blockers,
+        "card_removal": blockers, "folded_cards": blockers,
     })).unwrap();
     let mut s = PreflopSolver::new(cfg, table()).unwrap();
     if realization == "leafnet" {

@@ -14,6 +14,8 @@ pub(super) struct RemovalGpu {
     /// Heads-up single-pot pot-share terminals.
     pub(super) d_hu_terms: CudaSlice<u32>,
     pub(super) hu_count: u32,
+    /// The game's `folded_cards`, as the kernel takes it.
+    pub(super) folded_cards: i32,
 }
 
 /// Heads-up pot-share terminals without side pots, the ones the CPU prices
@@ -85,6 +87,7 @@ impl RemovalGpu {
             d_eq_w: stream.clone_htod(&eq_w).map_err(e)?,
             d_hu_terms: stream.clone_htod(&hu).map_err(e)?,
             hu_count,
+            folded_cards: s.cfg.folded_cards as i32,
         }))
     }
 }
@@ -163,7 +166,8 @@ impl PreflopGpu {
     }
 
     /// Rescale every terminal from the plain reach product to each class's
-    /// own conditioned one. Runs after every other terminal kernel.
+    /// own conditioned one (`reach_chances` on the CPU). Runs after every other
+    /// terminal kernel.
     pub(super) fn removal_scale(&mut self, p: i32) -> Result<(), String> {
         let Some(r) = &self.removal else {
             return Ok(());
@@ -180,6 +184,7 @@ impl PreflopGpu {
                 .arg(&self.d_reach)
                 .arg(&self.d_reach_mass)
                 .arg(&r.d_rank_mass)
+                .arg(&r.folded_cards)
                 .arg(&self.d_val_slot)
                 .arg(&mut self.d_val)
                 .launch(LaunchConfig {
