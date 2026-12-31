@@ -5,6 +5,10 @@ engine + multiway Preflop Lab; `crates/server` = HTTP API that also serves the
 `web/` UI). Read `README.md` for the architecture. This page holds what every
 change needs; each part of the app has a page of its own below.
 
+**Asked a poker question, not for a change to the code?** Then read
+[skills/gtopen/SKILL.md](skills/gtopen/SKILL.md) instead: how to solve a spot with
+the running app and read the answer.
+
 ## Read the page for the part you work on
 
 Read it before you change that part, or use its API. The pages say which tests
@@ -25,6 +29,7 @@ to run, which choices are the owner's and what went wrong before.
 | Solving on a Mac's GPU: what it covers, its limits, its tests | [metal.md](docs/metal.md) |
 | Solving on an AMD card, a new kernel file, a new CUDA call | [solving.md](docs/agents/solving.md#amd-cards), for players [amd-cards.md](docs/amd-cards.md) |
 | The installed app, its folders, the installers, the weekly release | [releases.md](docs/agents/releases.md) |
+| The skill players give their AI agent (`skills/gtopen`) | [skill.md](docs/agents/skill.md) |
 | The website gtopen.org | [website.md](docs/agents/website.md) |
 | Older notes on the owner's computers and research drives | [machines-and-storage.md](docs/agents/machines-and-storage.md) |
 

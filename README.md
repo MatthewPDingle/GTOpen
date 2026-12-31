@@ -118,6 +118,22 @@ Open the `devtunnels.ms` address it prints on your phone, sign in with the same 
 
 > Set up a private Microsoft dev tunnel to GTOpen on port 3737, as "On your phone" in GTOpen's README describes. Only my account may open it, no anonymous access. Start GTOpen and the tunnel when I sign in to this PC, and give me the address for my phone.
 
+### Ask your AI agent
+
+An AI agent that can run commands on your computer, such as Claude Code or Codex, can use GTOpen for you. You ask in your own words, it sets up the spot, solves it and explains the answer, and gives you a link to the same spot in the app.
+
+It learns how from the [GTOpen skill](skills/gtopen/SKILL.md), a short guide that comes with GTOpen. Give it the skill once:
+
+> Install the GTOpen skill for all my projects. It is the folder skills/gtopen in https://github.com/MatthewPDingle/GTOpen, with everything in it.
+
+(By hand: copy that folder to `~/.claude/skills/` for Claude Code or `~/.agents/skills/` for Codex.) Then open GTOpen and ask, for example:
+
+- "I open the button to 2.5 bb, the big blind calls, 100 bb deep. The flop is Q♠ 8♥ 4♦ and they check. What do I do with A♥ Q♦, and why?"
+- "This player calls far too much. What do I change on the button?"
+- "Go through the last session I checked in My Hands. What are my three biggest leaks?"
+
+The agent works in the GTOpen you have open. It should ask before it replaces a spot you are working on, so save what you want to keep. Your solves stay on your computer, but what the agent reads, your hands included, goes to the company behind it. A chat in the browser cannot reach GTOpen, because it cannot run anything on your computer.
+
 ## A tour of the app
 
 The tabs run left to right in study order. Start at Setup/Solve Postflop if you already have ranges; the Preflop Lab is optional.
@@ -305,6 +321,7 @@ Have a computer that sits idle? GTOpen pools solves from many people to train th
 | Using the app | [Using GTOpen](docs/using_gtopen.md) · [Straddles](docs/straddles.md) · [Updating on Windows](docs/windows_updates.md) · [Change log](CHANGELOG.md) |
 | Player models | [Player types](docs/player_types.md) · [Folds by bet size](docs/bet_sizes.md) and [by raise size](docs/raise_sizes.md) · [Ignition](docs/ignition_models.md) · [CoinPoker](docs/coinpoker_models.md) · [Evidence labels](docs/model_evidence.md) · [Raise corrections](docs/raise_corrections.md) |
 | How it works | [Engine, settings, CLI and API](docs/technical_reference.md) · [Driving the solver from a script](docs/upi.md) · [Preflop values and rake](docs/preflop_balanced_model.md) · [Raise sizing](docs/preflop_action_sizing.md) |
+| With an AI agent | [The GTOpen skill](skills/gtopen/SKILL.md) |
 | Running studies | [Overnight reports](docs/overnight_reports.md) · [Contribute compute](docs/contribute-compute.md) |
 | Development and research | [Notes for developers](docs/development.md) |
 
