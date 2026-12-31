@@ -262,7 +262,7 @@ impl ArenaLayout {
             // Fresh compressed arenas need neither f32 host decoding nor a
             // host-to-device copy. Inactive positive-zero sentinels stay intact.
             let len = self.small.as_ref().map_or(self.len, |s| s.words(which));
-            let device = stream.alloc_zeros::<f32>(len).map_err(e)?;
+            let device = super::acquire_device_zeros(stream, len)?;
             stream.synchronize().map_err(e)?;
             return Ok(device);
         }
@@ -271,7 +271,7 @@ impl ArenaLayout {
         }
         if !self.compact {
             if let Store::F32(b) = store {
-                return stream.clone_htod(b.as_slice()).map_err(e);
+                return super::acquire_device_htod(stream, b.as_slice());
             }
             // Decode directly into the reusable pinned allocation. A full
             // temporary f32 image would duplicate this buffer for each upload.
@@ -300,7 +300,7 @@ impl ArenaLayout {
                         }
                     }
                 });
-            let device = stream.clone_htod(&data[..]).map_err(e)?;
+            let device = super::acquire_device_htod(stream, &data[..])?;
             stream.synchronize().map_err(e)?;
             return Ok(device);
         }
@@ -371,7 +371,7 @@ impl ArenaLayout {
         // queries can materialize suit siblings between downloads; a later
         // sync must restore exactly what the former full GPU arena held.
         self.initial[which].shrink_to_fit();
-        let device = stream.clone_htod(&packed[..]).map_err(e)?;
+        let device = super::acquire_device_htod(stream, &packed[..])?;
         // The same pinned allocation stages the next upload and all downloads.
         stream.synchronize().map_err(e)?;
         Ok(device)
@@ -385,9 +385,7 @@ impl ArenaLayout {
         staging: &mut [f32],
     ) -> Result<CudaSlice<f32>, String> {
         small.pack(store, which, staging)?;
-        let device = stream
-            .clone_htod(&staging[..small.words(which)])
-            .map_err(e)?;
+        let device = super::acquire_device_htod(stream, &staging[..small.words(which)])?;
         stream.synchronize().map_err(e)?;
         Ok(device)
     }
@@ -410,7 +408,7 @@ impl ArenaLayout {
         let data = &mut staging[..self.len];
         if !self.compact {
             if let Store::F32(b) = store {
-                return stream.clone_htod(b.as_slice()).map_err(e);
+                return super::acquire_device_htod(stream, b.as_slice());
             }
             let nh = solver.spot.hands[p].len();
             for (i, node) in solver.spot.tree.nodes.iter().enumerate() {

@@ -2981,6 +2981,16 @@ impl GpuSolver {
 impl Drop for GpuSolver {
     fn drop(&mut self) {
         let _ = self.stream.synchronize();
+        if STAGING_KEEPERS.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            for p in 0..2 {
+                if let Ok(dummy) = self.stream.null::<f32>() {
+                    return_device_arena(std::mem::replace(&mut self.d_regrets[p], dummy));
+                }
+                if let Ok(dummy) = self.stream.null::<f32>() {
+                    return_device_arena(std::mem::replace(&mut self.d_strat[p], dummy));
+                }
+            }
+        }
     }
 }
 
@@ -3146,6 +3156,75 @@ impl KeepStaging {
     }
 }
 
+/// Maximum number of reusable device arena buffers kept while `KeepStaging`
+/// is active (two players x regrets + strategy, with room for a second size).
+const DEVICE_ARENA_POOL_MAX_BUFFERS: usize = 8;
+static DEVICE_ARENA_POOL: std::sync::Mutex<Vec<CudaSlice<f32>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn take_device_arena(len: usize) -> Option<CudaSlice<f32>> {
+    let mut pool = DEVICE_ARENA_POOL.lock().ok()?;
+    let idx = pool.iter().position(|b| b.len() == len)?;
+    Some(pool.swap_remove(idx))
+}
+
+fn return_device_arena(buf: CudaSlice<f32>) {
+    if buf.len() == 0 || STAGING_KEEPERS.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        return;
+    }
+    if let Ok(mut pool) = DEVICE_ARENA_POOL.lock() {
+        if pool.len() < DEVICE_ARENA_POOL_MAX_BUFFERS {
+            pool.push(buf);
+        }
+    }
+}
+
+fn release_device_arenas() {
+    if let Ok(mut pool) = DEVICE_ARENA_POOL.lock() {
+        pool.clear();
+    }
+}
+
+/// Reuse a pooled device arena of `len` floats (zeroed) while `KeepStaging` is
+/// active, otherwise allocate fresh. If allocation fails, drain the pool and
+/// retry once so cached arenas never cause an OOM on a larger solve.
+pub(super) fn acquire_device_zeros(
+    stream: &Arc<CudaStream>,
+    len: usize,
+) -> Result<CudaSlice<f32>, String> {
+    if let Some(mut buf) = take_device_arena(len) {
+        stream.memset_zeros(&mut buf).map_err(e)?;
+        return Ok(buf);
+    }
+    match stream.alloc_zeros::<f32>(len) {
+        Ok(buf) => Ok(buf),
+        Err(first) => {
+            release_device_arenas();
+            stream.alloc_zeros::<f32>(len).map_err(|_| e(first))
+        }
+    }
+}
+
+/// Reuse a pooled device arena of `src.len()` floats (populated via HtoD copy)
+/// while `KeepStaging` is active, otherwise allocate fresh. If allocation
+/// fails, drain the pool and retry once so cached arenas never cause an OOM.
+pub(super) fn acquire_device_htod(
+    stream: &Arc<CudaStream>,
+    src: &[f32],
+) -> Result<CudaSlice<f32>, String> {
+    if let Some(mut buf) = take_device_arena(src.len()) {
+        stream.memcpy_htod(src, &mut buf).map_err(e)?;
+        return Ok(buf);
+    }
+    match stream.clone_htod(src) {
+        Ok(buf) => Ok(buf),
+        Err(first) => {
+            release_device_arenas();
+            stream.clone_htod(src).map_err(|_| e(first))
+        }
+    }
+}
+
 impl Drop for KeepStaging {
     fn drop(&mut self) {
         if STAGING_KEEPERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) > 1 {
@@ -3157,6 +3236,7 @@ impl Drop for KeepStaging {
             .and_then(|mut slot| slot.take_if(|b| b.len > STAGING_POOL_MAX_FLOATS));
         // its `pooled` is false: this frees it
         drop(big);
+        release_device_arenas();
     }
 }
 
