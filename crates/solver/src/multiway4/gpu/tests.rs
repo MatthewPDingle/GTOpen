@@ -912,7 +912,10 @@ fn converge(s: &mut Mw4Solver, g: &mut Mw4GpuSolver) -> Mw4Solver {
     }
     let mut other = g.to_cpu().unwrap();
     let play = if raked {
-        check_play(s, &other, 0.06, 0.01)
+        // On the raked river the CPU parts from itself just as far when the
+        // rake cap moves by one part in ten million: up to 0.056 at the root
+        // after 50 rounds, 0.089 after 100. By round 400 the gaps agree again.
+        check_play(s, &other, 0.1, 0.01)
     } else {
         check_play(s, &other, 0.01, 0.02)
     };
