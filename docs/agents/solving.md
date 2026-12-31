@@ -446,19 +446,17 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   well. `solve-cli` and the tests go without it, but for `tests/hip_apart.rs`.
 - The kernels need waves of 32 threads. A card or a build with 64 is refused in
   words, for every engine.
-- An AMD card gives a block 64 KB of shared memory, NVIDIA's newer ones more.
-  Three players with very wide ranges run in the slower "lean" showdown layout
-  (`mw_up_show`), and with tournament prizes on top such a spot can need more
-  than there is: the CPU solves it and the note says why. A 20-series card does
-  the same. The Preflop Lab needs at most 10 KB.
-- The ends of a three-player hand have quick kernels, `multiway/ends.cu`, first
-  written for AMD and since version 1.124.4 used on every card. They come after
-  `multiway/kernels.cu` in the text the compiler gets, take the same arguments as
-  `mw_up_fold` and `mw_up_show` and give the same numbers, which
-  `gpu_kernels_that_stand_in_agree` compares. On the RX 9070 XT a round takes a
-  third to a quarter of the time with them. What made the others slow there:
-  - Reads of an address that can lie in shared memory or not. `mw_up_show` chose
-    its layout while it ran, so nearly all of its reads were of that kind.
+- An AMD card gives a block 64 KB of shared memory, NVIDIA's newer ones more and
+  its GTX 900 and 1000 series 48 KB. Three players with any two cards each need
+  47 KB for a showdown and 56 KB with tournament prizes
+  (`plan_blocks_fit_the_shared_memory`). A spot that needs more than the card has
+  is solved on the CPU and the note says why. The Preflop Lab needs at most
+  10 KB.
+- The ends of a three-player hand are in `multiway/ends.cu`, which comes after
+  `multiway/kernels.cu` in the text the compiler gets. What makes such kernels
+  slow on an AMD card:
+  - Reads of an address that can lie in shared memory or not. A kernel that
+    chooses its layout while it runs has nearly all of its reads of that kind.
   - Searches, where every number is waited for before the next one is asked for.
   - Much shared memory for a block: fewer blocks run at the same time.
 - Tried there and left out: 128 threads instead of 256 for a showdown (slower),

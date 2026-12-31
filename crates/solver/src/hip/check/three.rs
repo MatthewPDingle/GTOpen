@@ -24,8 +24,7 @@ const FEW: [&str; NP] = [
     "AK,KQ,KJ,QQ:0.25,JJ,TT,A9s,98s,55",
     "QQ-88,AQ,KQs,QTs:0.5,T9s,87s,A4s,33,22",
 ];
-/// For these the showdown kernel's fast layout takes 80 KB of shared memory,
-/// which an AMD card does not give a block: they run in the lean one.
+/// The most hands there are, and so the most shared memory a block can need.
 const ANY_TWO: &str = "22+,A2+,K2+,Q2+,J2+,T2+,92+,82+,72+,62+,52+,42+,32";
 /// Rounds played before the locks are set.
 const BEFORE_LOCKS: u32 = 30;
