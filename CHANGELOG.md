@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.131.0 - 2026-12-31
+
+- Solves with four players after the flop can now run on an NVIDIA graphics card. GTOpen uses the card by itself where it finishes first: flops, turns, and tournament rivers that are not very small. Cash rivers stay on the processor, which does them in a moment.
+- On an RTX 5090, against the faster processor code of 1.130.6 on 16 cores: turns with wide ranges run about 2 to 3.5 times as fast, tournament turns about 3 to 7 times, and a flop with a few hands per player about 5 times. An all-in-only turn gains the least, about 1.7 times. The accuracy is the same.
+- In Setup, "Solve on" under Advanced lets you pick the card or the processor yourself. It only shows with an NVIDIA card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 563).
+
 ## 1.130.9 - 2026-12-31
 
 - A three-player flop over GTOpen's size limit is now refused at once. Before, BUILD could work for 15 seconds and take 13 GB of memory before it said no.

@@ -1,4 +1,8 @@
-# Exact four-player postflop on CPU
+# Exact four-player postflop
+
+The CPU solver and the [CUDA engine](../../../../docs/four-way-gpu.md) share the game, payoff tables,
+strategy format, locks and checkpoint. The CPU measurements below describe
+the original implementation.
 
 The public entry point is [`solver::multiway4`](mod.rs). Its Rustdoc example
 builds a spot, runs CFR and reads the root. The four seats are always in
@@ -287,10 +291,6 @@ with only a 1e-22 compatible tail, the half-probability jam of AA:1e-45,
 malformed public calls, allocation limits, overflowing payouts and damaged
 checkpoints.
 
-For an HTTP follow-up add a distinct session variant, use the same
-one-postflop-session rule and apply node and arena budgets before allocating.
-Map the existing action/card paths to the four-seat views and version the
-four-seat checkpoint separately. For GPU work, batch independent public boards
-and payoff tables, preserve the blocker and tie semantics, and compare per-hand
-values and whole-game BR against these CPU controls before changing automatic
-engine selection.
+The [four-seat API](../../../../docs/agents/postflop.md#four-players) keeps
+one postflop session open. It checks node and arena budgets before replacing
+a spot. The GPU consumes the same block numbers and ordered public histories.

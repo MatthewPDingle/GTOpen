@@ -1,9 +1,10 @@
 // Four-player Postflop. No running server or browser needed.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setTimeout as tick } from 'node:timers/promises';
-import { api, ApiError, isMultiway, isThreeWay, spotPlayerCount, spotPlayers, setSpotPlayers, hasFourPlayers } from '../web/js/api.js';
+import { api, ApiError, isMultiway, isThreeWay, spotPlayerCount, spotPlayers, setSpotPlayers, hasFourPlayers, hasFourGpu } from '../web/js/api.js';
 import { Browser } from '../web/js/browse.js';
-import { createSeatSizing, fourDeadCards, fourEstimateText, fourTreeText, watchFourEstimate, renderFourResults } from '../web/js/four_players.js';
+import { createSeatSizing, fourDeadCards, fourEstimateText, fourTreeText, fourComputeText, watchFourEstimate, renderFourResults, enableFourEngine } from '../web/js/four_players.js';
 import { icmFingerprint, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
 
 const seats = ['SB', 'BB', 'CO', 'BTN'];
@@ -20,6 +21,24 @@ assert.equal(spotPlayerCount(null), 2);
 assert.equal(fourDeadCards(' aS, jh 7D'), 'AsJh7d');
 assert.equal(fourDeadCards('AsAs'), 'AsAs', 'the server checks duplicate cards');
 assert.equal(fourDeadCards('As, X'), 'AsX', 'invalid cards must not disappear');
+
+// Until the version request succeeds there must be no enabled GPU control.
+enableFourEngine(null, 85, true); // still running in a tab with the old Setup markup
+{
+  const running = { solves: 1, state: 'running', gpu_available: false, gpu_note: 'old build hint' };
+  assert.equal(fourComputeText({ ...running, solves: 0 }), '');
+  assert.equal(fourComputeText(running), 'computing on CPU');
+  assert.equal(fourComputeText({ ...running, state: 'done' }), 'solved on CPU');
+  const small = { ...running, gpu_available: true, gpu_note: 'Using the CPU, which is faster for this spot.' };
+  assert.equal(fourComputeText(small), small.gpu_note);
+  assert.equal(fourComputeText({ ...small, state: 'stopped' }), 'stopped on CPU');
+  assert.match(fourComputeText({ ...small, gpu: true }), /computing on GPU/);
+}
+const setup = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+const [engineMenu] = setup.match(/<select\b[^>]*id="run-four-engine"[^>]*>[\s\S]*?<\/select>/g) ?? [];
+assert.match(engineMenu, /^<select\b[^>]*\bdisabled\b/);
+assert.deepEqual([...engineMenu.matchAll(/<option value="(\w+)">([^<]+)<\/option>/g)]
+  .map(([, value, label]) => [value, label]), [['auto', 'Auto'], ['gpu', 'GPU'], ['cpu', 'CPU']]);
 
 // The per-seat menu starts from the common rows, survives toggles and
 // restores native four-menu saves without silently dropping the fourth seat.
@@ -89,7 +108,21 @@ try {
   await request(() => api.buildSpot(spot), 'POST', 'spot', spot);
   assert.equal(spotPlayers(), 4);
   const solve = { max_iterations: 60, target_exploit_pct: 0.3, algorithm: 'pcfr+' };
-  await request(() => api.solve({ ...solve, engine: 'gpu' }), 'POST', 'solve', solve);
+  for (const engine of ['auto', 'gpu', 'cpu']) {
+    await request(() => api.solve({ ...solve, engine }), 'POST', 'solve', { ...solve, engine });
+  }
+  const label = { classList: { toggle(name, on) { this[name] = on; } } };
+  const select = { closest: () => label, value: 'gpu' };
+  for (const [level, available, wantOn] of [
+    [undefined, true, false], [48, true, false], [83, true, false], [84, true, false],
+    [85, false, false], [85, true, true], [86, true, true],
+  ]) {
+    enableFourEngine(select, level, available);
+    assert.equal(select.disabled, !wantOn);
+    assert.equal(label.classList.hidden, select.disabled);
+    await request(() => api.solve({ ...solve, engine: select.disabled ? undefined : select.value }),
+      'POST', 'solve', select.disabled ? solve : { ...solve, engine: 'gpu' });
+  }
   await request(() => api.node(path), 'POST', 'node', { path });
   for (let exploiter = 0; exploiter < 4; exploiter++) {
     await request(() => api.exploit(path, exploiter), 'POST', 'exploit', { path, exploiter });
@@ -124,21 +157,25 @@ try {
   replies.clear();
   await request(() => api.load('river', 4), 'POST', 'load', { name: 'river' });
   assert.equal(spotPlayers(), 4);
-  replies.set('/api/mw4/status', { tree: { nodes: 42 }, state: 'running', spot_request: spot });
+  replies.set('/api/mw4/status', { tree: { nodes: 42 }, state: 'running', spot_request: spot, gpu_available: true });
   replies.set('/api/mw/status', { tree: { nodes: 7 }, state: 'done' });
   assert.equal(await api.detectSpot(48), 4);
   assert.ok(hasFourPlayers());
+  assert.equal(hasFourGpu(), true);
   calls.length = 0;
   assert.equal(await api.detectSpot(47), 3);
   assert.equal(hasFourPlayers(), false);
+  assert.equal(hasFourGpu(), false);
   assert.deepEqual(calls.map(c => c.url), ['/api/mw/status']);
   replies.set('/api/mw4/status', new ApiError(404, 'missing route'));
   assert.equal(await api.detectSpot(48), 3, 'a level 48 server can still be missing the route');
   assert.equal(hasFourPlayers(), false);
-  replies.set('/api/mw4/status', { tree: null, state: 'idle' });
+  assert.equal(hasFourGpu(), false);
+  replies.set('/api/mw4/status', { tree: null, state: 'idle', gpu_available: false });
   replies.set('/api/mw/status', { tree: null, state: 'idle' });
   assert.equal(await api.detectSpot(48), 2);
   assert.ok(hasFourPlayers());
+  assert.equal(hasFourGpu(), false);
 } finally {
   globalThis.fetch = originalFetch;
   setSpotPlayers(2);
@@ -150,6 +187,12 @@ const ok = {
   tree_bytes: 3e6, mem_cap_mb: 100, recommended_storage: 'Compressed', fits_memory: true,
 };
 assert.match(fourEstimateText(ok, false), /^Needs about 43 MB of memory \(limit 100 MB\)\.$/);
+const gpu = { ...ok, gpu_mb: 420, gpu_available: true, gpu_fits: true };
+assert.match(fourEstimateText(gpu, false), /420 MB of GPU memory/);
+assert.match(fourEstimateText({ ...gpu, gpu_fits: false }, false), /exceeds available GPU memory/);
+assert.doesNotMatch(fourEstimateText({ ...gpu, gpu_available: false }, false), /GPU/);
+assert.doesNotMatch(fourTreeText({ ...gpu, hands: [3, 5, 7, 9], action_nodes: 38, arena_mb: 40,
+  gpu_available: false }), /GPU/);
 assert.match(fourEstimateText({ ...ok, recommended_storage: 'F32', mem_cap_mb: 180 }, false), /153 MB of memory/);
 // The file's storage and RAM use can differ from a fresh build.
 assert.match(fourTreeText({ hands: [3, 5, 7, 9], action_nodes: 38, arena_mb: 40, tree_mb: 3,
@@ -328,6 +371,10 @@ try {
   renderFourResults(results, { ...st, spot_request: { icm: {} } }, ['a', 'b', 'c', raw]);
   assert.equal(results.children[6].textContent, 'ICM EV');
   assert.ok(results.children.some(c => c.textContent === raw && !c.innerHTML));
+  renderFourResults(results, { ...st, partial_round: true }, seats);
+  assert.match(results.children[0].textContent, /iteration 10.*before STOP/);
+  renderFourResults(results, { ...st, partial_round: true, error: 'download failed' }, seats);
+  assert.match(results.children[0].textContent, /iteration 10.*before the error/);
   renderFourResults(results, { ...st, locks_moved: true }, seats);
   assert.ok(results.classList.contains('hidden'), 'lock edits invalidate the displayed accuracy check');
 } finally {
