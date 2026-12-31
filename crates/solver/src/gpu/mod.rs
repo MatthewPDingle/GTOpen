@@ -680,6 +680,77 @@ fn pack_show(plan:&GpuPlan,solver:&Solver)->Option<PackedShowHost>{
     Some((idx,rank,card,pos))
 }
 
+// A level consumes the next level only in chance and action kernels.
+// Put decision rows against alternating ends of the scratch buffer.
+// Terminals are appended *after* those reads have finished, so they can
+// occupy slots that held children at the start of this level.
+fn lifetime_rows(plan: &GpuPlan) -> usize {
+    let mut child_rows = 0usize;
+    let mut peak = 0;
+    for level in plan.sweeps[0].levels.iter().rev() {
+        let live = level.action.count as usize + level.chance.count as usize;
+        let leaves = level.show.count as usize + level.fold.count as usize;
+        peak = peak.max(live + leaves.max(child_rows));
+        child_rows = live + leaves;
+    }
+    peak
+}
+
+fn assign_lifetime_rows(plan: &mut GpuPlan) {
+    for (l, level) in plan.sweeps[0].levels.iter().enumerate() {
+        let mut cursor = if l % 2 == 0 { 0 } else { plan.cfv_blocks };
+        for (list, span) in [
+            (&plan.action_nodes, level.action),
+            (&plan.chance_nodes, level.chance),
+            (&plan.fold_nodes, level.fold),
+            (&plan.show_nodes, level.show),
+        ] {
+            let count = span.count as usize;
+            let first = span.start as usize;
+            if l % 2 != 0 { cursor -= count; }
+            for (j, &n) in list[first..first + count].iter().enumerate() {
+                plan.cfv_slot[n as usize] = (cursor + j) as u32;
+            }
+            if l % 2 == 0 { cursor += count; }
+        }
+    }
+    debug_assert_eq!(plan.cfv_slot[0], 0);
+}
+
+// Count exactly the chance destinations that runout dedup will redirect.
+// Each such chance edge originally owns one row for each player.
+fn omitted_runout_rows(plan: &GpuPlan) -> usize {
+    plan.chance_children.iter().filter(|&&id| {
+        let n = id as usize;
+        let start = plan.cc_start[n] as usize;
+        let len = plan.cc_count[n] as usize;
+        plan.node_river_slot[n] >= 0 || (len > 0 && plan.cc_child[start..start + len]
+            .iter().all(|&k| plan.node_river_slot[k as usize] >= 0))
+    }).count()
+}
+
+// Compact only after redirecting the skipped edges. The original owner
+// order is kept, including the root at slot zero. A stale row count must
+// fail on the host rather than launch with a too-small allocation.
+fn compact_runout_rows(plan: &mut GpuPlan, old: [usize; 2]) -> Result<(), String> {
+    for p in 0..2 {
+        let mut remap = vec![u32::MAX; old[p]];
+        for &slot in &plan.reach_slot[p] { remap[slot as usize] = 0; }
+        let mut count = 0;
+        for row in &mut remap {
+            if *row != u32::MAX {
+                *row = count;
+                count += 1;
+            }
+        }
+        if count as usize != plan.reach_blocks[p] || remap[0] != 0 {
+            return Err("runout reach layout does not match the upload plan".into());
+        }
+        for slot in &mut plan.reach_slot[p] { *slot = remap[*slot as usize]; }
+    }
+    Ok(())
+}
+
 pub struct GpuSolver {
     _ctx: Arc<CudaContext>,
     stream: Arc<CudaStream>,
@@ -811,6 +882,7 @@ pub struct GpuSolver {
     /// Terminal cfvs share the per-level scratch: every evaluation recomputes
     /// terminals instead of reusing them (`eval_up_with`).
     terminal_scratch: bool,
+    late_terminals: bool,
     /// Whole-tree action arenas (vs. the compact packing).
     full_arenas: bool,
     /// `with_options`' budget, also enforced after construction by
@@ -1225,7 +1297,49 @@ impl GpuSolver {
         } else {
             payload_bytes(solver) - PAYLOAD_PLACEHOLDER
         };
-        let choice = choose_layout(
+        let runout = std::env::var("HU_RUNOUT_DEDUP").as_deref() == Ok("1");
+        let life = std::env::var("HU_LIFETIME").unwrap_or_default();
+        let eligible = runout && solver.spot.tree.root_street == 0
+            && plan.groups.is_empty() && plan.sweeps.len() == 1
+            && o.max_cards_per_group.unwrap_or(0) == 0 && o.clusters.is_none()
+            && solver.spot.prize.is_none() && plan.payoff_stride == 0
+            && solver.locks.is_empty() && !solver.has_fits() && rnr_villain.is_none()
+            && (small.is_none() || matches!(small, Some(RiverMode::Exact16)));
+        let old_reach = plan.reach_blocks;
+        let old_cfv = plan.cfv_blocks;
+        let mut late_terminals = false;
+        let mut compact_reach = false;
+        let mut trial = None;
+        if eligible && matches!(life.as_str(), "reach" | "cfv" | "both") {
+            let omit = if life == "cfv" { 0 } else { omitted_runout_rows(&plan) };
+            let rows = if terminal_scratch && life != "reach" {
+                lifetime_rows(&plan).min(old_cfv)
+            } else { old_cfv };
+            if omit > 0 || rows < old_cfv {
+                // Only change counts for a whole-layout feasibility check.
+                // No node ids or group planner inputs change on rejection.
+                let mut whole = o.clone();
+                whole.max_cards_per_group = Some(0);
+                plan.reach_blocks = old_reach.map(|n| n - omit);
+                plan.cfv_blocks = rows;
+                trial = choose_layout(&solver.spot, &plan, &whole, budget_bytes,
+                    f32_store, legacy_budget, rnr_villain, blocker, payload).ok();
+                if trial.is_none() {
+                    plan.reach_blocks = old_reach;
+                    plan.cfv_blocks = old_cfv;
+                } else {
+                    late_terminals = rows < old_cfv;
+                    compact_reach = omit > 0;
+                    if late_terminals { assign_lifetime_rows(&mut plan); }
+                    eprintln!("HU lifetime {life}: reach {:?} -> {:?}, CFV {old_cfv} -> {rows}",
+                        old_reach, plan.reach_blocks);
+                }
+            }
+        }
+        let choice = if let Some(choice) = trial {
+            choice
+        } else {
+            choose_layout(
             &solver.spot,
             &plan,
             o,
@@ -1236,7 +1350,8 @@ impl GpuSolver {
             blocker,
             payload,
         )
-        .map_err(|n| n.msg)?;
+        .map_err(|n| n.msg)?
+        };
         if choice.full_arenas {
             plan.use_full_action_arenas(&solver.spot);
         }
@@ -1244,7 +1359,6 @@ impl GpuSolver {
             plan.regroup(&solver.spot, &layout, &groups)?;
             terminal_scratch = true;
         }
-        let runout=std::env::var("HU_RUNOUT_DEDUP").as_deref()==Ok("1");
         if runout && plan.groups.is_empty() && solver.spot.prize.is_none() && plan.payoff_stride==0{
             let mut direct=vec![false;plan.num_nodes];let mut skipped=0usize;let mut merged=0usize;
             for level in &mut plan.sweeps[0].levels{
@@ -1275,6 +1389,7 @@ impl GpuSolver {
                 }
                 level.show.count=(dst-first)as u32;
             }
+            if compact_reach { compact_runout_rows(&mut plan, old_reach)?; }
             eprintln!("HU runout skips {skipped} copies, {merged} showdowns merged");
         }
         let packed_show_host=if std::env::var("HU_PACKED_SHOW").as_deref()==Ok("1") && solver.spot.prize.is_none() && plan.payoff_stride==0 {pack_show(&plan,solver)} else {None};
@@ -1426,6 +1541,7 @@ impl GpuSolver {
 
         let reach_words = [plan.reach_words(0), plan.reach_words(1)];
         let mut gpu = GpuSolver {
+            late_terminals,
             f_copy_root: reach_func("copy_root")?,
             f_down_action: func("down_action")?,
             f_down_chance: reach_func("down_chance")?,
@@ -2055,122 +2171,126 @@ impl GpuSolver {
         // fits exist only on single-sweep plans (with_options refuses them otherwise)
         let fits = a.eval.is_none() && self.sweeps.len() == 1;
         for (l, ls) in self.sweeps[s].levels.iter().enumerate().rev() {
-            let sp = ls.fold;
-            if a.terminals && sp.count > 0 {
-                let start = sp.start as i32;
-                let count = sp.count as i32;
-                let t0 = profq(prof);
-                unsafe {
-                    self.stream
-                        .launch_builder(&self.f_up_fold)
-                        .arg(&self.d_fold_nodes)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&pi)
-                        .arg(&self.d_node_player)
-                        .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
-                        .arg(&self.d_rsrc[0])
-                        .arg(&self.d_rsrc[1])
-                        .arg(&reach0)
-                        .arg(&reach1)
-                        .arg(&self.d_hand_c1[p])
-                        .arg(&self.d_hand_c2[p])
-                        .arg(&self.d_fold_card_off[1 - p])
-                        .arg(&self.d_fold_card_idx[1 - p])
-                        .arg(&self.d_same[p])
-                        .arg(&self.d_cfv_slot)
-                        .arg(&cfv)
-                        .arg(&nh_p)
-                        .arg(&nh_o)
-                        .arg(&nh_max)
-                        .launch(Self::cfg(sp.count, nh_o as u32 * 4))
-                        .map_err(e)?;
-                }
-                self.add_prize(a, sp, false)?;
-                prof_acc(st, prof, 3, t0)?;
-            }
-            let sp=ls.show;
-            if a.terminals && sp.count>0 {
-                let t0=profq(prof);
-                let pairs=if self.packed_show.is_some(){self.show_pairs[s][l]}else{0};
-                if pairs>0{
-                    let start=sp.start as i32;let count=pairs as i32;
-                    let pair_shared=(self.riv_max_cnt[1-p]*24)as u32;
-                    let packed=self.packed_show.as_ref().unwrap();
-                    unsafe{
-                    self.stream
-                        .launch_builder(&self.f_up_show_packed_pair)
-                        .arg(&self.d_show_nodes)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_river_slot)
-                        .arg(&self.d_rsrc[1 - p])
-                        .arg(&a.opp_reach)
-                        .arg(&self.d_riv_off[p])
-                        .arg(&self.d_riv_cnt[p])
-                        .arg(&packed.idx[p])
-                        .arg(&packed.rank[p])
-                        .arg(&packed.card[p])
-                        .arg(&self.d_riv_off[1 - p])
-                        .arg(&self.d_riv_cnt[1 - p])
-                        .arg(&self.d_riv_idx[1 - p])
-                        .arg(&self.d_riv_card_off[1 - p])
-                        .arg(&packed.pos[1-p])
-                        .arg(&self.d_same[p])
-                        .arg(&packed.pos[p])
-                        .arg(&self.d_cfv_slot)
-                        .arg(&cfv)
-                        .arg(&nh_p)
-                        .arg(&nh_o)
-                        .arg(&nh_max)
-                        .launch(LaunchConfig{block_dim:(self.show_width,1,1),..Self::cfg(pairs,pair_shared)})
-                        .map_err(e)?;
+            let terminals = |prof: &mut Option<&mut Profile>| -> Result<(), String> {
+                let sp = ls.fold;
+                if a.terminals && sp.count > 0 {
+                    let start = sp.start as i32;
+                    let count = sp.count as i32;
+                    let t0 = profq(prof);
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_up_fold)
+                            .arg(&self.d_fold_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&pi)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                            .arg(&self.d_rsrc[0])
+                            .arg(&self.d_rsrc[1])
+                            .arg(&reach0)
+                            .arg(&reach1)
+                            .arg(&self.d_hand_c1[p])
+                            .arg(&self.d_hand_c2[p])
+                            .arg(&self.d_fold_card_off[1 - p])
+                            .arg(&self.d_fold_card_idx[1 - p])
+                            .arg(&self.d_same[p])
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_o)
+                            .arg(&nh_max)
+                            .launch(Self::cfg(sp.count, nh_o as u32 * 4))
+                            .map_err(e)?;
                     }
+                    self.add_prize(a, sp, false)?;
+                    prof_acc(st, prof, 3, t0)?;
                 }
-                let singles=sp.count-2*pairs;
-                if singles>0{
-                    let start=(sp.start+2*pairs)as i32;let count=singles as i32;
-                    unsafe{
-                    self.stream
-                        .launch_builder(&self.f_up_show)
-                        .arg(&self.d_show_nodes)
-                        .arg(&start)
-                        .arg(&count)
-                        .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
-                        .arg(&self.d_node_river_slot)
-                        .arg(&self.d_rsrc[1 - p])
-                        .arg(&a.opp_reach)
-                        .arg(&self.d_riv_off[p])
-                        .arg(&self.d_riv_cnt[p])
-                        .arg(&self.d_riv_idx[p])
-                        .arg(&self.d_riv_rank_bounds[p])
-                        .arg(&self.d_riv_card_bounds[p])
-                        .arg(&self.d_riv_off[1 - p])
-                        .arg(&self.d_riv_cnt[1 - p])
-                        .arg(&self.d_riv_idx[1 - p])
-                        .arg(&self.d_riv_card_off[1 - p])
-                        .arg(&self.d_riv_card_pos[1 - p])
-                        .arg(&self.d_same[p])
-                        .arg(&self.d_hand_c1[p])
-                        .arg(&self.d_hand_c2[p])
-                        .arg(&self.d_cfv_slot)
-                        .arg(&cfv)
-                        .arg(&nh_p)
-                        .arg(&nh_o)
-                        .arg(&nh_max)
-                        .launch(Self::cfg(singles,show_shared))
-                        .map_err(e)?;
+                let sp=ls.show;
+                if a.terminals && sp.count>0 {
+                    let t0=profq(prof);
+                    let pairs=if self.packed_show.is_some(){self.show_pairs[s][l]}else{0};
+                    if pairs>0{
+                        let start=sp.start as i32;let count=pairs as i32;
+                        let pair_shared=(self.riv_max_cnt[1-p]*24)as u32;
+                        let packed=self.packed_show.as_ref().unwrap();
+                        unsafe{
+                        self.stream
+                            .launch_builder(&self.f_up_show_packed_pair)
+                            .arg(&self.d_show_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_river_slot)
+                            .arg(&self.d_rsrc[1 - p])
+                            .arg(&a.opp_reach)
+                            .arg(&self.d_riv_off[p])
+                            .arg(&self.d_riv_cnt[p])
+                            .arg(&packed.idx[p])
+                            .arg(&packed.rank[p])
+                            .arg(&packed.card[p])
+                            .arg(&self.d_riv_off[1 - p])
+                            .arg(&self.d_riv_cnt[1 - p])
+                            .arg(&self.d_riv_idx[1 - p])
+                            .arg(&self.d_riv_card_off[1 - p])
+                            .arg(&packed.pos[1-p])
+                            .arg(&self.d_same[p])
+                            .arg(&packed.pos[p])
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_o)
+                            .arg(&nh_max)
+                            .launch(LaunchConfig{block_dim:(self.show_width,1,1),..Self::cfg(pairs,pair_shared)})
+                            .map_err(e)?;
+                        }
                     }
+                    let singles=sp.count-2*pairs;
+                    if singles>0{
+                        let start=(sp.start+2*pairs)as i32;let count=singles as i32;
+                        unsafe{
+                        self.stream
+                            .launch_builder(&self.f_up_show)
+                            .arg(&self.d_show_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_ttie.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_river_slot)
+                            .arg(&self.d_rsrc[1 - p])
+                            .arg(&a.opp_reach)
+                            .arg(&self.d_riv_off[p])
+                            .arg(&self.d_riv_cnt[p])
+                            .arg(&self.d_riv_idx[p])
+                            .arg(&self.d_riv_rank_bounds[p])
+                            .arg(&self.d_riv_card_bounds[p])
+                            .arg(&self.d_riv_off[1 - p])
+                            .arg(&self.d_riv_cnt[1 - p])
+                            .arg(&self.d_riv_idx[1 - p])
+                            .arg(&self.d_riv_card_off[1 - p])
+                            .arg(&self.d_riv_card_pos[1 - p])
+                            .arg(&self.d_same[p])
+                            .arg(&self.d_hand_c1[p])
+                            .arg(&self.d_hand_c2[p])
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&nh_p)
+                            .arg(&nh_o)
+                            .arg(&nh_max)
+                            .launch(Self::cfg(singles,show_shared))
+                            .map_err(e)?;
+                        }
+                    }
+                    self.add_prize(a,sp,true)?;
+                    prof_acc(st,prof,4,t0)?;
                 }
-                self.add_prize(a,sp,true)?;
-                prof_acc(st,prof,4,t0)?;
-            }
+                Ok(())
+            };
+            if !self.late_terminals { terminals(prof)?; }
             let sp = ls.chance;
             if sp.count > 0 {
                 let start = sp.start as i32;
@@ -2293,6 +2413,7 @@ impl GpuSolver {
                 }
                 prof_acc(st, prof, 6, t0)?;
             }
+            if self.late_terminals { terminals(prof)?; }
         }
         Ok(())
     }
