@@ -751,6 +751,161 @@ fn compact_runout_rows(plan: &mut GpuPlan, old: [usize; 2]) -> Result<(), String
     Ok(())
 }
 
+// Price the two live sets of every level, rather than reserving the
+// widest even and odd levels independently. For a given level, cards
+// contribute additively. Reuse the existing group packer with all the
+// live sets in the even bank and zero widths in the unused odd bank.
+fn sweep_cost(width: &[usize], live: &[usize]) -> Vec<usize> {
+    let mut phases = Vec::with_capacity(4 * width.len());
+    for (l, &all) in width.iter().enumerate() {
+        let next = width.get(l+1).copied().unwrap_or(0);
+        phases.extend([all, 0, live[l] + next, 0]);
+    }
+    phases
+}
+
+struct SweepTrial {
+    groups: Vec<Vec<u8>>,
+    skip: Vec<bool>,
+    reach: [usize;2],
+    cfv: usize,
+    total: u64,
+}
+
+fn sweep_trial(plan: &GpuPlan, layout: &HuLayout, cap: usize, available: u64,
+               compact_reach: bool) -> Option<SweepTrial> {
+    let mut active = vec![0usize;layout.root_width.len()];
+    let mut below: Vec<Vec<usize>> = layout.card_width.iter().map(|w|vec![0;w.len()]).collect();
+    for &id in plan.action_nodes.iter().chain(&plan.chance_nodes) {
+        let n=id as usize;
+        let s=layout.seg[n] as usize;
+        let l=layout.level[n] as usize;
+        if s==0 { *active.get_mut(l)?+=1; }
+        else if l>0 { *below[s-1].get_mut(l)?+=1; }
+    }
+    // The cost model needs no per-node mapping. The actual regroup
+    // keeps using the original segment and level arrays.
+    let mut model=HuLayout {
+        seg:Vec::new(),level:Vec::new(),cards:layout.cards.clone(),
+        root_owners:layout.root_owners, card_owners:layout.card_owners.clone(),
+        root_width:sweep_cost(&layout.root_width,&active),
+        card_width:layout.card_width.iter().zip(&below).map(|(w,a)|sweep_cost(w,a)).collect(),
+        num_roots:layout.num_roots,nh:layout.nh,small:layout.small,
+    };
+    let mut skip=vec![false;plan.num_nodes];
+    if compact_reach {
+        for &id in &plan.chance_children {
+            let n=id as usize;
+            let a=plan.cc_start[n] as usize;
+            let len=plan.cc_count[n] as usize;
+            if plan.node_river_slot[n]<0 && !(len>0 && plan.cc_child[a..a+len].iter()
+                .all(|&k|plan.node_river_slot[k as usize]>=0)) { continue; }
+            let card=(layout.seg[n] as usize).checked_sub(1)?;
+            if skip[n] {return None;}
+            for p in 0..2 {
+                if plan.reach_src[p][n]!=id {return None;}
+                let value=&mut model.card_owners[card][p];
+                *value=value.checked_sub(1)?;
+            }
+            skip[n]=true;
+        }
+        // No regular action may still own its reach through an omitted row.
+        for p in 0..2 {
+            if plan.reach_src[p].iter().enumerate().any(|(n,&owner)|
+                n!=owner as usize && skip[owner as usize]) {return None;}
+        }
+    }
+    let groups=model.group_cards(available)?;
+    if groups.is_empty() || groups.len()>cap {return None;}
+    let (reach,cfv)=model.grouped_blocks(&groups);
+    let (r,c)=model.grouped_staging(&groups);
+    if r+c>available {return None;}
+    Some(SweepTrial{groups,skip,reach,cfv,total:r+c})
+}
+
+fn apply_sweep_trial(plan:&mut GpuPlan, spot:&crate::game::Spot, layout:&HuLayout,
+                     trial:SweepTrial) -> Result<(),String> {
+    let SweepTrial{groups,skip,reach,cfv,total}=trial;
+    // Original edges are in parent-depth order. Redirect an all-in turn
+    // before its showdown children. Regroup will now assign dense owners.
+    for (&par,&id) in plan.chance_parents.iter().zip(&plan.chance_children) {
+        let n=id as usize;
+        if !skip[n] {continue;}
+        for p in 0..2 {
+            let owner=plan.reach_src[p][par as usize];
+            if skip[owner as usize] {return Err("non-topological chance list".into());}
+            plan.reach_src[p][n]=owner;
+        }
+    }
+    plan.regroup(spot,layout,&groups)?;
+    if plan.reach_blocks!=reach {return Err("group reach count mismatch".into());}
+    // All group roots survive through the final root sweep. Keep them
+    // outside the reusable region, including level-zero terminals.
+    let scratch=cfv-layout.num_roots;
+    let mut root=scratch;
+    let mut skipped=0usize;
+    let mut merged=0usize;
+    for (s,sw) in plan.sweeps.iter_mut().enumerate() {
+        for span in std::iter::once(&mut sw.entry).chain(sw.levels.iter_mut().map(|ls|&mut ls.edge)) {
+            let first=span.start as usize;
+            let mut dst=first;
+            for j in first..first+span.count as usize {
+                let n=plan.chance_children[j] as usize;
+                if skip[n] {skipped+=1;continue;}
+                plan.chance_parents[dst]=plan.chance_parents[j];
+                plan.chance_children[dst]=plan.chance_children[j];
+                plan.chance_cards[dst]=plan.chance_cards[j];
+                dst+=1;
+            }
+            span.count=(dst-first) as u32;
+        }
+        let mut children=0;
+        for (l,ls) in sw.levels.iter_mut().enumerate().rev() {
+            let resident=s!=0 && l==0;
+            let live=(ls.action.count+ls.chance.count) as usize;
+            let leaves=(ls.show.count+ls.fold.count) as usize;
+            if !resident && live+leaves.max(children)>scratch {
+                return Err("group CFV scratch overlaps children".into());
+            }
+            let mut cursor=if resident {root} else if l%2==0 {0} else {scratch};
+            for (list,span) in [(&plan.action_nodes,ls.action),(&plan.chance_nodes,ls.chance),
+                                (&plan.fold_nodes,ls.fold),(&plan.show_nodes,ls.show)] {
+                let first=span.start as usize;
+                let count=span.count as usize;
+                if l%2==1 {cursor-=count;}
+                for (j,&n) in list[first..first+count].iter().enumerate() {
+                    plan.cfv_slot[n as usize]=(cursor+j) as u32;
+                }
+                if l%2==0 {cursor+=count;}
+            }
+            children=live+leaves;
+            if resident {root=cursor;continue;}
+            // Equal payoffs on the same board and identical owner pair
+            // share a CFV only within this sweep and this level.
+            let first=ls.show.start as usize;
+            let mut dst=first;
+            let mut seen=std::collections::HashMap::new();
+            for j in first..first+ls.show.count as usize {
+                let n=plan.show_nodes[j] as usize;
+                if skip[n] {
+                    let key=(plan.reach_slot[0][n],plan.reach_slot[1][n],plan.node_river_slot[n],
+                        plan.node_twin[n].to_bits(),plan.node_tlose[n].to_bits(),plan.node_ttie[n].to_bits());
+                    if let Some(&same)=seen.get(&key) {plan.cfv_slot[n]=same;merged+=1;continue;}
+                    seen.insert(key,plan.cfv_slot[n]);
+                }
+                plan.show_nodes[dst]=n as u32;dst+=1;
+            }
+            ls.show.count=(dst-first) as u32;
+        }
+    }
+    if root!=cfv || plan.cfv_slot[0]!=0 {return Err("group CFV roots mismatch".into());}
+    plan.cfv_blocks=cfv;
+    if plan.staging_bytes()!=total {return Err("group staging size mismatch".into());}
+    eprintln!("HU SweepCompact: {} groups, {} bytes staging, {} copies skipped, {} merged, {} resident roots",
+        groups.len(),total,skipped,merged,layout.num_roots);
+    Ok(())
+}
+
 pub struct GpuSolver {
     _ctx: Arc<CudaContext>,
     stream: Arc<CudaStream>,
@@ -1355,8 +1510,63 @@ impl GpuSolver {
         if choice.full_arenas {
             plan.use_full_action_arenas(&solver.spot);
         }
-        if let Some((layout, groups)) = choice.groups {
-            plan.regroup(&solver.spot, &layout, &groups)?;
+        if let Some((layout, mut groups)) = choice.groups {
+            let mut sweep = None;
+            // The ordinary planner already found a feasible split. Only change
+            // it when paired showdown would otherwise lose its workspace.
+            // Keep the original layout as a fallback, including for forced
+            // groups and low-precision rescue modes.
+            let policy = std::env::var("HU_GROUP_SHOW").unwrap_or_default();
+            if eligible && o.max_cards_per_group.is_none()
+                && matches!(policy.as_str(), "1" | "extra")
+                && std::env::var("HU_PACKED_SHOW").as_deref() == Ok("1")
+            {
+                let mut extra = 0u64;
+                let possible = (0..2).all(|p| {
+                    let h = plan.nh[p];
+                    let slots = plan.riv_off[p].len();
+                    let Some(pos) = slots.checked_mul(h) else { return false };
+                    if h >= 2048 || pos > plan.riv_card_pos[p].len() { return false; }
+                    extra += 4 * (plan.riv_sorted_idx[p].len() as u64
+                        + plan.riv_rank_bounds[p].len() as u64
+                        + plan.riv_card_bounds[p].len() as u64 + pos as u64);
+                    true
+                });
+                let bytes = choice.bytes;
+                let compact = std::env::var("HU_SWEEP_COMPACT").unwrap_or_default();
+                if possible && matches!(compact.as_str(),"1"|"cfv") {
+                    let fixed=bytes.total()-bytes.reach-bytes.cfv;
+                    if let Some(limit)=budget_bytes.checked_sub(fixed+extra) {
+                        sweep=sweep_trial(&plan,&layout,groups.len(),limit,compact=="1");
+                        if let Some(st)=&sweep {
+                            eprintln!("HU SweepCompact plan: {} -> {} groups, {} total with packed show",
+                                groups.len(),st.groups.len(),fixed+extra+st.total);
+                        }
+                    }
+                }
+                if sweep.is_none() && possible && bytes.total().saturating_add(extra) > budget_bytes {
+                    let fixed = bytes.total() - bytes.reach - bytes.cfv;
+                    let trial = budget_bytes.checked_sub(fixed.saturating_add(extra))
+                        .and_then(|scratch| layout.group_cards(scratch));
+                    if let Some(next) = trial {
+                        let (r,c) = layout.grouped_staging(&next);
+                        let cap = groups.len() + usize::from(policy == "extra");
+                        if !next.is_empty() && next.len() <= cap &&
+                            fixed + r + c + extra <= budget_bytes
+                        {
+                            eprintln!("HU GroupShow: {} -> {} groups, {} bytes reserved, {} budgeted",
+                                groups.len(), next.len(), extra, fixed+r+c+extra);
+                            groups = next;
+                        }
+                    }
+                }
+            }
+            if let Some(st)=sweep {
+                apply_sweep_trial(&mut plan,&solver.spot,&layout,st)?;
+                late_terminals=true;
+            } else {
+                plan.regroup(&solver.spot, &layout, &groups)?;
+            }
             terminal_scratch = true;
         }
         if runout && plan.groups.is_empty() && solver.spot.prize.is_none() && plan.payoff_stride==0{
