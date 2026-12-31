@@ -293,12 +293,169 @@ impl TieTable {
     }
 }
 
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod x86 {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    use super::{EquityTable, NUM_CLASSES};
+
+    // Eleven independent sums per pass. Two passes with AVX2, four with SSE2.
+    const PADDED: usize = NUM_CLASSES.next_multiple_of(8);
+    const REGISTERS: usize = 11;
+    const _: () = assert!(PADDED == 2 * REGISTERS * 8 && NUM_CLASSES % 8 == 1);
+
+    #[derive(Clone)]
+    #[repr(C, align(32))]
+    struct Row([f32; PADDED]);
+
+    pub(super) struct OpponentRows {
+        rows: Box<[Row]>,
+        can_skip: bool,
+    }
+
+    impl OpponentRows {
+        pub(super) fn new(t: &[f32]) -> Self {
+            let mut rows = vec![Row([0.0; PADDED]); NUM_CLASSES].into_boxed_slice();
+            for (h, hero) in t.as_chunks::<NUM_CLASSES>().0.iter().enumerate() {
+                for (row, &eq) in rows.iter_mut().zip(hero) {
+                    row.0[h] = eq;
+                }
+            }
+            // A disk table can contain arbitrary bits. Only skip a +0 weight
+            // when its product with *every* entry is +0, even for zero equity.
+            let can_skip = t.iter().all(|x| x.is_finite() && x.is_sign_positive());
+            Self { rows, can_skip }
+        }
+
+        pub(super) fn row(&self, j: usize) -> &[f32] {
+            &self.rows[j].0[..NUM_CLASSES]
+        }
+    }
+
+    impl EquityTable {
+        #[target_feature(enable = "avx2")]
+        pub(super) unsafe fn eqs_vs_dist_avx2(&self, dist: &[f32], out: &mut [f32]) {
+            let table = &self.by_opponent;
+            // One bit per opponent class. A set bit includes -0.0, which we
+            // must keep when every product is negative zero.
+            const WORDS: usize = NUM_CLASSES.div_ceil(64);
+            let mut bits = [0u8; WORDS * 8];
+            for (mask, eight) in bits.iter_mut().zip(dist.as_chunks::<8>().0) {
+                // SAFETY: exactly eight f32s, no alignment requirement.
+                let v = _mm256_loadu_si256(eight.as_ptr().cast());
+                let zero = _mm256_cmpeq_epi32(v, _mm256_setzero_si256());
+                *mask = !_mm256_movemask_ps(_mm256_castsi256_ps(zero)) as u8;
+            }
+            bits[NUM_CLASSES / 8] = u8::from(dist[NUM_CLASSES - 1].to_bits() != 0);
+            let masks: [u64; WORDS] =
+                std::array::from_fn(|i| u64::from_le_bytes(bits.as_chunks::<8>().0[i]));
+            let active: u32 = masks.iter().map(|m| m.count_ones()).sum();
+            // Dense rows are faster streamed in order than picked out by bit.
+            if !table.can_skip || active as usize > 2 * NUM_CLASSES / 3 {
+                let rows = table.rows.iter().zip(dist.iter().copied());
+                Self::class_sums_avx2(rows, -0.0, out);
+                return self.repair_nan(dist, out);
+            }
+            if active == 0 {
+                out.fill(0.0);
+                return;
+            }
+            let rows = masks.into_iter().enumerate().flat_map(|(k, mut mask)| {
+                std::iter::from_fn(move || {
+                    if mask == 0 {
+                        return None;
+                    }
+                    let j = k * 64 + mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    Some((&table.rows[j], dist[j]))
+                })
+            });
+            // At least one +0 product was omitted. Adding it to the initial
+            // -0 instead gives +0, also for a range of underflowing products.
+            Self::class_sums_avx2(rows, 0.0, out);
+            self.repair_nan(dist, out);
+        }
+
+        #[target_feature(enable = "avx2")]
+        #[inline]
+        unsafe fn class_sums_avx2<'a>(
+            rows: impl Iterator<Item = (&'a Row, f32)> + Clone,
+            start: f32,
+            out: &mut [f32],
+        ) {
+            const BLOCK: usize = 8 * REGISTERS;
+            let mut padded = Row([0.0; PADDED]);
+            for (b, block) in padded.0.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
+                let mut sums = [_mm256_set1_ps(start); REGISTERS];
+                for (row, w) in rows.clone() {
+                    let d = _mm256_set1_ps(w);
+                    for (k, sum) in sums.iter_mut().enumerate() {
+                        // SAFETY: Row is 32-byte aligned. Both offsets are
+                        // multiples of eight, and the last load ends at PADDED.
+                        let eq = _mm256_load_ps(row.0.as_ptr().add(b * BLOCK + 8 * k));
+                        *sum = _mm256_add_ps(*sum, _mm256_mul_ps(eq, d));
+                    }
+                }
+                for (k, sum) in sums.into_iter().enumerate() {
+                    // SAFETY: same alignment and bounds as the input row.
+                    _mm256_store_ps(block.as_mut_ptr().add(8 * k), sum);
+                }
+            }
+            out.copy_from_slice(&padded.0[..NUM_CLASSES]);
+        }
+
+        #[cfg(target_arch = "x86_64")]
+        pub(super) fn eqs_vs_dist_sse2(&self, dist: &[f32], out: &mut [f32]) {
+            const BLOCK: usize = 4 * REGISTERS;
+            let table = &self.by_opponent;
+            let active: u32 = dist.iter().map(|d| u32::from(d.to_bits() != 0)).sum();
+            if table.can_skip && active == 0 {
+                out.fill(0.0);
+                return;
+            }
+            let skip = table.can_skip && (active as usize) < NUM_CLASSES;
+            let start = if skip { 0.0 } else { -0.0 };
+            let mut padded = Row([0.0; PADDED]);
+            for (b, block) in padded.0.as_chunks_mut::<BLOCK>().0.iter_mut().enumerate() {
+                // SAFETY: x86-64 includes SSE2. Rows are aligned to 32 bytes,
+                // each block is REGISTERS complete, 16-byte aligned vectors.
+                unsafe {
+                    let mut sums = [_mm_set1_ps(start); REGISTERS];
+                    for (row, &w) in table.rows.iter().zip(dist) {
+                        if skip && w.to_bits() == 0 {
+                            continue;
+                        }
+                        let d = _mm_set1_ps(w);
+                        for (k, sum) in sums.iter_mut().enumerate() {
+                            let eq = _mm_load_ps(row.0.as_ptr().add(b * BLOCK + 4 * k));
+                            *sum = _mm_add_ps(*sum, _mm_mul_ps(eq, d));
+                        }
+                    }
+                    for (k, sum) in sums.into_iter().enumerate() {
+                        _mm_store_ps(block.as_mut_ptr().add(4 * k), sum);
+                    }
+                }
+            }
+            out.copy_from_slice(&padded.0[..NUM_CLASSES]);
+            self.repair_nan(dist, out);
+        }
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+use x86::OpponentRows;
+#[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+type OpponentRows = Vec<f32>;
+
 /// The pairwise class-equity table.
 pub struct EquityTable {
     /// t[i * 169 + j] = equity (win + tie/2) of class i vs class j.
     t: Vec<f32>,
     /// Same exact values, opponent-major, for SIMD across independent hero hands.
-    by_opponent: Vec<f32>,
+    by_opponent: OpponentRows,
     /// Monte-Carlo deals per pair of classes; `EXACT` for the exact table.
     pub samples: u32,
 }
@@ -312,12 +469,10 @@ impl EquityTable {
         for h in 0..NUM_CLASSES {
             t[h * NUM_CLASSES + h] = 0.5;
         }
-        let mut by_opponent = vec![0.0; t.len()];
-        for h in 0..NUM_CLASSES {
-            for j in 0..NUM_CLASSES {
-                by_opponent[j * NUM_CLASSES + h] = t[h * NUM_CLASSES + j];
-            }
-        }
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        let by_opponent = OpponentRows::new(&t);
+        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+        let by_opponent = super::pairwise::transposed(&t);
         Self {
             t,
             by_opponent,
@@ -332,9 +487,31 @@ impl EquityTable {
 
     /// Equity of class `h` against an opponent whose class distribution is
     /// `dist` (must be normalized to sum 1).
+    // The rare NaN repair below must use this very same reduction. Inlining
+    // at different sites can change which of two NaN payloads survives.
+    #[inline(never)]
     pub fn eq_vs_dist(&self, h: usize, dist: &[f32]) -> f32 {
         let row = &self.t[h * NUM_CLASSES..(h + 1) * NUM_CLASSES];
         row.iter().zip(dist.iter()).map(|(&e, &d)| e * d).sum()
+    }
+
+    // SIMD and scalar adds can choose different payloads when several
+    // operands are NaNs. Recompute just these heroes in scalar order.
+    #[inline(always)]
+    fn repair_nan(&self, dist: &[f32], out: &mut [f32]) {
+        // Bitwise OR lets the compiler check whole vectors at a time.
+        if out.iter().fold(false, |seen, x| seen | x.is_nan()) {
+            self.scalar_nan(dist, out);
+        }
+    }
+
+    #[cold]
+    fn scalar_nan(&self, dist: &[f32], out: &mut [f32]) {
+        for (h, value) in out.iter_mut().enumerate() {
+            if value.is_nan() {
+                *value = self.eq_vs_dist(h, dist);
+            }
+        }
     }
 
     /// Every hero class against one distribution. SIMD lanes are different
@@ -352,8 +529,13 @@ impl EquityTable {
             return;
         }
         #[cfg(target_arch = "aarch64")]
-        self.eqs_vs_dist_neon(dist, out);
-        #[cfg(not(target_arch = "aarch64"))]
+        {
+            self.eqs_vs_dist_neon(dist, out);
+            self.repair_nan(dist, out);
+        }
+        #[cfg(target_arch = "x86_64")]
+        self.eqs_vs_dist_sse2(dist, out);
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         self.eqs_vs_dist_portable(dist, out);
     }
 
@@ -366,22 +548,25 @@ impl EquityTable {
         super::pairwise::neon::class_sums(&rows, &self.by_opponent, -0.0, out);
     }
 
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    #[target_feature(enable = "avx2")]
-    unsafe fn eqs_vs_dist_avx2(&self, dist: &[f32], out: &mut [f32]) {
-        self.eqs_vs_dist_portable(dist, out);
+    #[cfg_attr(any(target_arch = "aarch64", target_arch = "x86_64"), allow(dead_code))]
+    fn opponent(&self, j: usize) -> &[f32] {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        return self.by_opponent.row(j);
+        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+        return &self.by_opponent[j * NUM_CLASSES..(j + 1) * NUM_CLASSES];
     }
 
-    #[cfg_attr(target_arch = "aarch64", allow(dead_code))] // there only the tests compare with it
+    #[cfg_attr(any(target_arch = "aarch64", target_arch = "x86_64"), allow(dead_code))]
     #[inline(always)]
     fn eqs_vs_dist_portable(&self, dist: &[f32], out: &mut [f32]) {
         out.fill(-0.0);
         for (j, &d) in dist.iter().enumerate() {
-            let equities = &self.by_opponent[j * NUM_CLASSES..(j + 1) * NUM_CLASSES];
+            let equities = self.opponent(j);
             for (value, &eq) in out.iter_mut().zip(equities) {
                 *value += eq * d;
             }
         }
+        self.repair_nan(dist, out);
     }
 
     /// The table the app and the command line price with: the exact one,
@@ -544,10 +729,7 @@ mod tests {
                     original[h * NUM_CLASSES + j]
                 };
                 assert_eq!(table.eq(h, j).to_bits(), want.to_bits(), "({h}, {j})");
-                assert_eq!(
-                    table.by_opponent[j * NUM_CLASSES + h].to_bits(),
-                    want.to_bits()
-                );
+                assert_eq!(table.opponent(j)[h].to_bits(), want.to_bits());
             }
         }
     }
@@ -684,10 +866,28 @@ mod tests {
         let table = EquityTable::build(1);
         for h in 0..NUM_CLASSES {
             assert_eq!(table.eq(h, h).to_bits(), 0.5f32.to_bits());
-            assert_eq!(
-                table.by_opponent[h * NUM_CLASSES + h].to_bits(),
-                0.5f32.to_bits()
-            );
+            assert_eq!(table.opponent(h)[h].to_bits(), 0.5f32.to_bits());
+        }
+    }
+
+    fn assert_batched(table: &EquityTable, dist: &[f32], label: &str) {
+        let mut storage = [123.0; NUM_CLASSES + 2];
+        table.eqs_vs_dist(dist, &mut storage[1..=NUM_CLASSES]);
+        assert_eq!((storage[0], storage[NUM_CLASSES + 1]), (123.0, 123.0));
+        let mut portable = [f32::NAN; NUM_CLASSES];
+        table.eqs_vs_dist_portable(dist, &mut portable);
+        #[cfg(target_arch = "x86_64")]
+        let sse2 = {
+            let mut values = [f32::NAN; NUM_CLASSES];
+            table.eqs_vs_dist_sse2(dist, &mut values);
+            values
+        };
+        for h in 0..NUM_CLASSES {
+            let expected = table.eq_vs_dist(h, dist).to_bits();
+            assert_eq!(storage[h + 1].to_bits(), expected, "dispatch {label} h={h}");
+            assert_eq!(portable[h].to_bits(), expected, "portable {label} h={h}");
+            #[cfg(target_arch = "x86_64")]
+            assert_eq!(sse2[h].to_bits(), expected, "SSE2 {label} h={h}");
         }
     }
 
@@ -710,22 +910,65 @@ mod tests {
                     *d /= sum;
                 }
             }
-            let mut got = [0.0; NUM_CLASSES];
-            table.eqs_vs_dist(&dist, &mut got);
-            let mut portable = [0.0; NUM_CLASSES];
-            table.eqs_vs_dist_portable(&dist, &mut portable);
-            for h in 0..NUM_CLASSES {
-                assert_eq!(
-                    got[h].to_bits(),
-                    table.eq_vs_dist(h, &dist).to_bits(),
-                    "seed={seed} h={h}"
-                );
-                assert_eq!(
-                    portable[h].to_bits(),
-                    got[h].to_bits(),
-                    "portable seed={seed} h={h}"
-                );
+            assert_batched(&table, &dist, &format!("seed={seed}"));
+            if seed == 0 {
+                assert_eq!(table.eq_vs_dist(0, &dist).to_bits(), 0.0f32.to_bits());
             }
         }
+
+        let mut storage = [0.0; NUM_CLASSES + 1];
+        let dist = &mut storage[1..];
+        for count in [1, 8, 9, 64, 112, 113, 168, 169] {
+            dist.fill(0.0);
+            for i in 0..count {
+                dist[(i * 37 + 168) % NUM_CLASSES] = (i + 1) as f32 / 17.0;
+            }
+            assert_batched(&table, dist, &format!("{count} nonzero"));
+        }
+        dist.fill(-0.0);
+        assert_batched(&table, dist, "negative zeros");
+        assert_eq!(table.eq_vs_dist(0, dist).to_bits(), (-0.0f32).to_bits());
+        dist[168] = 0.0;
+        assert_batched(&table, dist, "one positive zero");
+        assert_eq!(table.eq_vs_dist(0, dist).to_bits(), 0.0f32.to_bits());
+        for w in [
+            -1.0,
+            -f32::from_bits(1),
+            f32::MIN_POSITIVE,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ] {
+            dist.fill(0.0);
+            dist[168] = w;
+            assert_batched(&table, dist, &format!("last={w}"));
+            dist.fill(w);
+            assert_batched(&table, dist, &format!("all={w}"));
+        }
+        for (i, x) in dist.iter_mut().enumerate() {
+            *x = [f32::from_bits(1), -0.0, 0.0, -1.5, 1.5, -f32::MIN_POSITIVE][i % 6];
+        }
+        assert_batched(&table, dist, "signed cancellation");
+        for step in [1, 31] {
+            dist.fill(0.0);
+            for j in (0..NUM_CLASSES).step_by(step) {
+                dist[j] = f32::from_bits(0x7fc0_0000 + j as u32);
+            }
+            assert_batched(&table, dist, "different NaN payloads");
+        }
+    }
+
+    #[test]
+    fn zero_weights_still_multiply_unusual_cache_entries() {
+        let mut values = vec![0.25; NUM_CLASSES * NUM_CLASSES];
+        values[1] = f32::INFINITY;
+        values[2 * NUM_CLASSES] = f32::NAN;
+        values[3 * NUM_CLASSES] = -0.25;
+        let table = EquityTable::from_values(values, 1);
+        assert_batched(&table, &[0.0; NUM_CLASSES], "nonfinite table");
+        let mut dist = [-0.0; NUM_CLASSES];
+        dist[0] = 0.0;
+        assert_batched(&table, &dist, "negative table entry");
     }
 }
