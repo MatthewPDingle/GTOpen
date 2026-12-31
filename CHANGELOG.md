@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.1 - 2026-12-31
+
+- Two players on a graphics card: a big flop that does not fit on the card in one piece gets going sooner. On the card we tried, a flop with 3.7 million decision points finished its first round after 5.5 seconds instead of 7.8, and went on after STOP in 11.2 seconds instead of 13.9.
+- An ordinary flop feels the same, because GTOpen already does this work in the background. The solve itself runs at the same speed as before.
+- The answers are the same, to the last digit.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 654).
+
 ## 1.132.0 - 2026-12-31
 
 - Preflop Lab: new games now count the cards of players who folded. Players mostly fold low cards, so the players still to act hold high cards more often, and a late raise gets called more often than GTOpen used to think.

@@ -17,10 +17,12 @@
 //! mirroring the CPU's `chance_node` exactly. Without isomorphism the same
 //! tables degenerate to identity orbits.
 
+use rayon::prelude::*;
+
 use crate::{
     clusters::{Branch, CardGroups, Clusters, Rivers},
-    game::{Dealt, Spot},
-    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
+    game::{Dealt, RiverBoardEval, Spot},
+    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NO_DATA, SENTINEL},
 };
 
 /// How a solve in small numbers keeps the river's action nodes. Flop and turn
@@ -246,6 +248,400 @@ fn representative(spot: &Spot, iso_active: bool, valid: &[usize], c: u8) -> (u8,
     (rep, k_rep)
 }
 
+// Count first, then turn the counts into starts and reuse each count as its
+// write cursor. In particular empty spans keep their exact prefix, too.
+#[derive(Default)]
+struct ListSizes {
+    action: usize,
+    chance: usize,
+    fold: usize,
+    show: usize,
+    edge: usize,
+}
+
+impl LevelSpan {
+    fn start_at(&mut self, end: &mut usize) {
+        self.start = *end as u32;
+        *end += std::mem::take(&mut self.count) as usize;
+    }
+
+    fn next_index(&mut self) -> usize {
+        let i = self.start + self.count;
+        self.count += 1;
+        i as usize
+    }
+}
+
+impl SweepSpans {
+    fn edge_span(&mut self, level: Option<usize>) -> &mut LevelSpan {
+        match level {
+            Some(l) => &mut self.levels[l].edge,
+            None => &mut self.entry,
+        }
+    }
+}
+
+impl LevelSpans {
+    fn start_at(&mut self, end: &mut ListSizes) {
+        self.action.start_at(&mut end.action);
+        self.chance.start_at(&mut end.chance);
+        self.fold.start_at(&mut end.fold);
+        self.show.start_at(&mut end.show);
+        self.edge.start_at(&mut end.edge);
+    }
+
+    fn width(&self, terminals: bool) -> usize {
+        let mut width = self.action.count + self.chance.count;
+        if terminals {
+            width += self.fold.count + self.show.count;
+        }
+        width as usize
+    }
+}
+
+// The original unstable sort also determines the order of ties. Keep the
+// u32 elements and the exact same sequence of key comparisons, but avoid a
+// random read of a node array on each comparison. Even a flop has at most
+// C(49, 2) = 1176 runouts, leaving 21 bits for a level-local index.
+fn sort_show_level(nodes: &mut [u32], key: &impl Fn(u32) -> u32) {
+    const SHIFT: u32 = 21;
+    const LIMIT: u32 = 1 << SHIFT;
+    if nodes.len() < 256 || nodes.len() > LIMIT as usize {
+        nodes.sort_unstable_by_key(|&n| key(n));
+        return;
+    }
+
+    // Nodes arrive in increasing order. Usually their ids fit directly.
+    // If they are too far apart, keep the ids only for this sort.
+    let base = nodes[0];
+    let ids = (nodes[nodes.len() - 1] - base >= LIMIT).then(|| nodes.to_vec());
+    for (i, node) in nodes.iter_mut().enumerate() {
+        let rank = key(*node);
+        debug_assert!(rank < 1 << (32 - SHIFT));
+        let index = if ids.is_some() {
+            i as u32
+        } else {
+            *node - base
+        };
+        *node = rank << SHIFT | index;
+    }
+    nodes.sort_unstable_by_key(|&value| value >> SHIFT);
+    for node in nodes {
+        let index = *node & (LIMIT - 1);
+        *node = match &ids {
+            Some(ids) => ids[index as usize],
+            None => base + index,
+        };
+    }
+}
+
+// Sort independent levels concurrently, never split a single unstable sort.
+fn sort_shows(
+    mut shows: &mut [u32],
+    spans: impl Iterator<Item = LevelSpan>,
+    key: impl Fn(u32) -> u32 + Sync,
+) {
+    let parallel = shows.len() >= 8192;
+    let mut parts = Vec::new();
+    for span in spans {
+        let (part, tail) = shows.split_at_mut(span.count as usize);
+        shows = tail;
+        if parallel && part.len() >= 256 {
+            parts.push(part);
+        } else {
+            sort_show_level(part, &key);
+        }
+    }
+    debug_assert!(shows.is_empty());
+    if !parts.is_empty() {
+        parts.sort_unstable_by_key(|part| std::cmp::Reverse(part.len()));
+        parts
+            .into_par_iter()
+            .for_each(|part| sort_show_level(part, &key));
+    }
+}
+
+// River data for one player. Slots have different numbers of legal hands.
+// Their prefixes let workers write straight into disjoint final slices.
+struct RiverTables {
+    off: Vec<u32>,
+    cnt: Vec<u32>,
+    idx: Vec<u32>,
+    strength: Vec<u32>,
+    rank_bounds: Vec<u32>,
+    card_bounds: Vec<u32>,
+    card_off: Vec<u32>,
+    card_pos: Vec<u32>,
+    max_cnt: usize,
+}
+
+impl RiverTables {
+    fn build(spot: &Spot, slots: &[usize], p: usize) -> Self {
+        let eval = |key: usize| spot.river.entries[key].as_deref().expect("river eval");
+        let mut off = Vec::with_capacity(slots.len());
+        let mut cnt = Vec::with_capacity(slots.len());
+        let mut total = 0;
+        let mut max_cnt = 0;
+        for &key in slots {
+            let n = eval(key).sorted[p].len();
+            off.push(total as u32);
+            cnt.push(n as u32);
+            total += n;
+            max_cnt = max_cnt.max(n);
+        }
+
+        let mut idx = vec![0; total];
+        let mut strength = vec![0; total];
+        let mut rank_bounds = vec![0; total];
+        let mut card_bounds = vec![0; total];
+        let mut card_off = vec![0; slots.len() * 53];
+        let mut card_pos = vec![0; 2 * total];
+        let mut columns = [
+            idx.as_mut_slice(),
+            strength.as_mut_slice(),
+            rank_bounds.as_mut_slice(),
+            card_bounds.as_mut_slice(),
+        ];
+        let mut positions = card_pos.as_mut_slice();
+        let jobs = slots
+            .iter()
+            .zip(&off)
+            .zip(card_off.as_chunks_mut::<53>().0)
+            .map(|((&key, &offset), offsets)| {
+                let board = eval(key);
+                let n = board.sorted[p].len();
+                let rows = columns
+                    .each_mut()
+                    .map(|col| col.split_off_mut(..n).unwrap());
+                let pos = positions.split_off_mut(..2 * n).unwrap();
+                (board, offset, rows, offsets, pos)
+            });
+        let fill = |(board, offset, rows, offsets, pos)| {
+            Self::fill_slot(spot, p, board, offset, rows, offsets, pos);
+        };
+        if slots.len() >= 16 && total >= 4096 {
+            jobs.collect::<Vec<_>>().into_par_iter().for_each(fill);
+        } else {
+            jobs.for_each(fill);
+        }
+        Self {
+            off,
+            cnt,
+            idx,
+            strength,
+            rank_bounds,
+            card_bounds,
+            card_off,
+            card_pos,
+            max_cnt,
+        }
+    }
+
+    fn fill_slot(
+        spot: &Spot,
+        p: usize,
+        board: &RiverBoardEval,
+        offset: u32,
+        [idx, strength, rank_bounds, card_bounds]: [&mut [u32]; 4],
+        card_off: &mut [u32; 53],
+        card_pos: &mut [u32],
+    ) {
+        let sorted = &board.sorted[p];
+        let opponent = &board.sorted[1 - p];
+        let hands = &spot.hands[p];
+        let opp_hands = &spot.hands[1 - p];
+        let (mut lower, mut upper) = (0, 0);
+        let mut below = [0u8; 52];
+        let mut through = [0u8; 52];
+        let mut counts = [0u32; 52];
+        for (i, &(stren, hand)) in sorted.iter().enumerate() {
+            while lower < opponent.len() && opponent[lower].0 < stren {
+                let h = &opp_hands[opponent[lower].1 as usize];
+                below[h.c1 as usize] += 1;
+                below[h.c2 as usize] += 1;
+                lower += 1;
+            }
+            while upper < opponent.len() && opponent[upper].0 <= stren {
+                let h = &opp_hands[opponent[upper].1 as usize];
+                through[h.c1 as usize] += 1;
+                through[h.c2 as usize] += 1;
+                upper += 1;
+            }
+            debug_assert!(lower <= upper && upper <= u16::MAX as usize);
+            let h = &hands[hand as usize];
+            let (a, b) = (h.c1 as usize, h.c2 as usize);
+            idx[i] = hand as u32;
+            strength[i] = stren;
+            rank_bounds[i] = (lower as u32) | ((upper as u32) << 16);
+            card_bounds[i] = u32::from_le_bytes([below[a], through[a], below[b], through[b]]);
+            counts[a] += 1;
+            counts[b] += 1;
+        }
+
+        // Offsets are absolute in card_pos. Scatter in strength order so a
+        // card's positions are increasing and relative to this slot.
+        let mut next = 0;
+        for (out, count) in card_off.iter_mut().zip(&mut counts) {
+            *out = 2 * offset + next;
+            next += std::mem::replace(count, next);
+        }
+        card_off[52] = 2 * offset + next;
+        for (i, &(_, hand)) in sorted.iter().enumerate() {
+            let h = &hands[hand as usize];
+            for c in [h.c1, h.c2] {
+                let cursor = &mut counts[c as usize];
+                card_pos[*cursor as usize] = i as u32;
+                *cursor += 1;
+            }
+        }
+    }
+}
+
+// All chance nodes after the same turn use the same suit swaps. A runout
+// after an all-in still deals every suit representative, even with clusters.
+struct DealCard {
+    card: u8,
+    rep: u8,
+    perm: u8,
+    blocked: u8,
+    copy: bool,
+}
+
+fn deal_cards(
+    spot: &Spot,
+    iso_active: bool,
+    dealt: &Dealt,
+    groups: Option<&CardGroups>,
+) -> Vec<DealCard> {
+    let valid = if iso_active {
+        spot.perms_fixing(dealt)
+    } else {
+        Vec::new()
+    };
+    let groups = groups.map(|g| g.after(dealt));
+    let mut cards = Vec::with_capacity(52);
+    for card in 0..52u8 {
+        if spot.board_mask >> card & 1 != 0 || dealt.contains(card) {
+            continue;
+        }
+        let (twin, k) = representative(spot, iso_active, &valid, card);
+        let rep = groups.map_or(twin, |g| g[twin as usize]);
+        // The kernel filters the representative's blockers before the swap.
+        let blocked = if rep == twin {
+            card
+        } else {
+            let swap = &spot.suit_perms[k];
+            (0..52u8)
+                .find(|&b| crate::cards::permute_card(b, swap) == rep)
+                .expect("a suit swap moves every card")
+        };
+        cards.push(DealCard {
+            card,
+            rep,
+            perm: k as u8,
+            blocked,
+            copy: card == twin && card != rep,
+        });
+    }
+    cards
+}
+
+// Independent columns are worth dispatching to separate workers on large trees.
+fn join_large<A: Send, B: Send>(
+    n: usize,
+    a: impl FnOnce() -> A + Send,
+    b: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    if n >= 32_768 {
+        rayon::join(a, b)
+    } else {
+        (a(), b())
+    }
+}
+
+// Each player numbers their owners independently. Parents come first, so a
+// non-owner can read its ancestor's final slot. Unvisited nodes point at 0.
+fn assign_reaches(
+    sources: &[Vec<u32>; 2],
+    slots: &mut [Vec<u32>; 2],
+    root: [usize; 2],
+    sweep: impl Fn(usize) -> usize + Sync,
+) -> [usize; 2] {
+    let assign = |p: usize, out: &mut [u32]| {
+        // Sweep 0 owns the prefix, then each group reuses the same space.
+        let mut next = [root[p]; 53];
+        next[0] = 0;
+        for (ni, &owner) in sources[p].iter().enumerate() {
+            let owner = owner as usize;
+            debug_assert!(owner <= ni);
+            out[ni] = if owner == ni {
+                let slot = &mut next[sweep(ni)];
+                *slot += 1;
+                (*slot - 1) as u32
+            } else {
+                out[owner]
+            };
+        }
+        next.into_iter().max().unwrap()
+    };
+    let [a, b] = slots;
+    let (oop, ip) = join_large(a.len(), || assign(0, a), || assign(1, b));
+    [oop, ip]
+}
+
+// Count all four node lists in one pass over the tree. Each worker has a
+// flat block of counters for the sweep levels and keeps one byte per node
+// for placement. Only the caller's local spans change before validation.
+fn count_grouped_nodes(
+    spot: &Spot,
+    layout: &HuLayout,
+    sweep_of: &[usize; 53],
+    sweeps: &mut [SweepSpans],
+) -> Result<Vec<u8>, &'static str> {
+    let n = layout.level.len();
+    let mut kinds = vec![0u8; n];
+    let mut starts = [0usize; 53];
+    let mut total_levels = 0;
+    for (s, sweep) in sweeps.iter().enumerate() {
+        starts[s] = total_levels;
+        total_levels += sweep.levels.len();
+    }
+    let workers = (n / 8192).clamp(1, rayon::current_num_threads());
+    let chunk = n.div_ceil(workers);
+    let mut counts = vec![[0u32; 4]; total_levels * workers];
+    kinds
+        .par_chunks_mut(chunk)
+        .zip(spot.tree.nodes.par_chunks(chunk))
+        .zip(counts.par_chunks_mut(total_levels))
+        .enumerate()
+        .try_for_each(|(part, ((kinds, nodes), counts))| {
+            for (offset, (kind, node)) in kinds.iter_mut().zip(nodes).enumerate() {
+                let ni = part * chunk + offset;
+                let level = layout.level[ni];
+                if level == u32::MAX {
+                    continue;
+                }
+                let s = sweep_of[layout.seg[ni] as usize];
+                let bucket = &mut counts[starts[s] + level as usize];
+                *bucket
+                    .get_mut(node.kind as usize)
+                    .ok_or("unknown node kind")? += 1;
+                *kind = node.kind;
+            }
+            Ok::<_, &'static str>(())
+        })?;
+    for strip in counts.chunks_exact(total_levels) {
+        for (spans, count) in sweeps.iter_mut().flat_map(|sw| &mut sw.levels).zip(strip) {
+            spans.action.count += count[KIND_ACTION as usize];
+            spans.chance.count += count[KIND_CHANCE as usize];
+            spans.fold.count += count[KIND_TERM_FOLD as usize];
+            spans.show.count += count[KIND_TERM_SHOWDOWN as usize];
+        }
+    }
+
+    Ok(kinds)
+}
+
 impl GpuPlan {
     /// The upstream layout: one resident cfv slot per terminal.
     pub fn build(spot: &Spot, use_iso: bool) -> GpuPlan {
@@ -257,20 +653,6 @@ impl GpuPlan {
         let nh = [spot.hands[0].len(), spot.hands[1].len()];
         let iso_active = use_iso && spot.suit_perms.len() > 1;
 
-        // --- DFS over representative branches: levels, river keys, owners,
-        // --- chance card tables ---------------------------------------------
-        let mut level = vec![0u32; n];
-        let mut reached = vec![false; n];
-        let mut river_key = vec![usize::MAX; n];
-        let mut reach_src = [vec![0u32; n], vec![0u32; n]];
-        let mut cc_start = vec![0u32; n];
-        let mut cc_count = vec![0u32; n];
-        let mut cc_card: Vec<u32> = Vec::new();
-        let mut cc_child: Vec<u32> = Vec::new();
-        let mut cc_perm: Vec<u32> = Vec::new();
-        let mut rep_edges: Vec<(u32, u32, u32)> = Vec::new(); // parent, child, card
-        let mut turn_branches = Vec::new();
-        let mut river_branches = Vec::new();
         let groups = opts.clusters.map(|size| {
             let cards = |dealt: &Dealt| {
                 let valid = spot.perms_fixing(dealt);
@@ -287,342 +669,335 @@ impl GpuPlan {
             };
             CardGroups::new(spot, spot.tree.root_street == 0, size, cards)
         });
-        let mut max_level = 0u32;
 
-        struct Item {
-            node: u32,
-            level: u32,
-            dealt: Dealt,
-            src: [u32; 2],
-        }
-        let mut stack = vec![Item {
-            node: 0,
-            level: 0,
-            dealt: Dealt::default(),
-            src: [0, 0],
-        }];
-        while let Some(it) = stack.pop() {
-            let ni = it.node as usize;
-            reached[ni] = true;
-            level[ni] = it.level;
-            reach_src[0][ni] = it.src[0];
-            reach_src[1][ni] = it.src[1];
-            max_level = max_level.max(it.level);
-            let node = &spot.tree.nodes[ni];
-            match node.kind {
+        // Read the large tree nodes once. All nodes, including skipped
+        // subtrees, supply scalar columns. Only kind and (unless small)
+        // street are temporary, one byte each per node. ICM stores both
+        // players' payoffs, player 0 first, in place of the chip payoffs.
+        let payoff_stride = if spot.icm.is_some() { n } else { 0 };
+        let mut node_kind = vec![0; n];
+        let mut node_player = vec![0; n];
+        let mut node_na = vec![0; n];
+        let mut node_children_start = vec![0; n];
+        let mut node_data_off = vec![0; n];
+        let mut node_cdiv = vec![0.; n];
+        let mut street = vec![0; n];
+        let (mut node_twin, mut node_tlose, mut node_ttie) = if let Some(icm) = &spot.icm {
+            (icm.win.concat(), icm.lose.concat(), icm.tie.concat())
+        } else {
+            (vec![0.; n], vec![0.; n], vec![0.; n])
+        };
+        (
+            &spot.tree.nodes,
+            &mut node_kind,
+            &mut node_player,
+            &mut node_na,
+            &mut node_children_start,
+            &mut node_data_off,
+            &mut node_cdiv,
+            &mut street,
+            &mut node_twin,
+            &mut node_tlose,
+            &mut node_ttie,
+        )
+            .into_par_iter()
+            .with_min_len(8192)
+            .for_each(
+                |(node, kind, player, na, children, data, cdiv, st, win, lose, tie)| {
+                    *kind = node.kind;
+                    *player = node.player as i32;
+                    *na = node.num_children as i32;
+                    *children = node.children_start;
+                    *data = node.data_offset;
+                    *st = node.street;
+                    if node.kind == KIND_CHANCE {
+                        *cdiv = 1.0 / (46 - node.street as i32) as f32;
+                    }
+                    if payoff_stride == 0 {
+                        *win = node.t_win as f32;
+                        *lose = node.t_lose as f32;
+                        *tie = node.t_tie as f32;
+                    }
+                },
+            );
+
+        // Count spans and keep the depth in cfv_slot until placement.
+        // Unreached entries keep their sentinels throughout.
+        let mut levels = Vec::<LevelSpans>::new();
+        let mut cfv_slot = vec![u32::MAX; n];
+        let mut node_river_slot = vec![-1i32; n];
+        let mut reach_src = [vec![0u32; n], vec![0u32; n]];
+        let mut cc_start = vec![0u32; n];
+        let mut cc_count = vec![0u32; n];
+        let mut num_cards = 0usize;
+        let mut branch_counts = [0; 2];
+        let mut chance_order = Vec::new();
+        // No earlier card, or one of 52 turns, with and without clustering.
+        let mut deals: [Vec<DealCard>; 2 * 53] = std::array::from_fn(|_| Vec::new());
+        let mut packed_elements = 0u64;
+
+        // Node ids are in depth-first order with parents first. Propagate
+        // depths, reach owners and the current board straight to the child
+        // slots. Until a showdown the board value is either the first dealt
+        // card or the river key of this entire subtree.
+        cfv_slot[0] = 0;
+        node_river_slot[0] = 0;
+        let mut pending_parent = None;
+        for (ni, &kind) in node_kind.iter().enumerate() {
+            let l = cfv_slot[ni];
+            if l == u32::MAX {
+                continue;
+            }
+            if l as usize == levels.len() {
+                levels.push(LevelSpans::default());
+            }
+            let spans = &mut levels[l as usize];
+            let board = node_river_slot[ni];
+            if kind != KIND_TERM_SHOWDOWN {
+                node_river_slot[ni] = -1;
+            }
+            match kind {
                 KIND_ACTION => {
-                    let actor = node.player as usize;
-                    for a in 0..node.num_children as usize {
-                        let child = spot.tree.children[node.children_start as usize + a];
-                        let mut src = it.src;
-                        src[actor] = child; // actor's reach is rewritten on this edge
-                        stack.push(Item {
-                            node: child,
-                            level: it.level + 1,
-                            dealt: it.dealt,
-                            src,
-                        });
+                    spans.action.count += 1;
+                    let actor = node_player[ni] as usize;
+                    let count = node_na[ni] as usize;
+                    if node_data_off[ni] != NO_DATA {
+                        packed_elements += (count * nh[actor]) as u64;
+                    }
+                    let other = reach_src[1 - actor][ni];
+                    for &child in &spot.tree.children[node_children_start[ni] as usize..][..count] {
+                        let c = child as usize;
+                        cfv_slot[c] = l + 1;
+                        node_river_slot[c] = board;
+                        reach_src[actor][c] = child;
+                        reach_src[1 - actor][c] = other;
                     }
                 }
                 KIND_CHANCE => {
-                    let valid_perms = spot.perms_fixing(&it.dealt);
-                    let children = &spot.tree.children[node.children_start as usize..][..52];
-                    // runouts after an all-in have no decisions: every card is dealt
-                    let decides =
-                        |&c: &u32| c != SENTINEL && spot.tree.nodes[c as usize].kind == KIND_ACTION;
-                    let groups = (groups.as_ref())
-                        .filter(|_| children.iter().any(decides))
-                        .map(|g| g.after(&it.dealt));
-                    cc_start[ni] = cc_card.len() as u32;
-                    for c in 0..52u8 {
-                        let child = children[c as usize];
-                        if child == SENTINEL || it.dealt.contains(c) {
+                    spans.chance.count += 1;
+                    let children = &spot.tree.children[node_children_start[ni] as usize..][..52];
+                    let clusters = groups.as_ref().filter(|_| {
+                        children
+                            .iter()
+                            .any(|&c| c != SENTINEL && node_kind[c as usize] == KIND_ACTION)
+                    });
+                    let first = street[ni] == spot.tree.root_street + 1;
+                    let dealt = if first {
+                        Dealt::default()
+                    } else {
+                        Dealt::default().push(board as u8)
+                    };
+                    let deal = if first { 0 } else { 1 + board as usize }
+                        + 53 * usize::from(clusters.is_some());
+                    if deals[deal].is_empty() {
+                        deals[deal] = deal_cards(spot, iso_active, &dealt, clusters);
+                    }
+                    // To reproduce the reverse-sibling DFS for cc and branch
+                    // records, read chances in reverse postorder. At most two
+                    // cards can be dealt, so defer just the first-layer parent.
+                    let visit = (ni as u32, deal as u8, dealt);
+                    if first {
+                        if let Some(previous) = pending_parent.replace(visit) {
+                            chance_order.push(previous);
+                        }
+                    } else {
+                        chance_order.push(visit);
+                    }
+                    let start = num_cards;
+                    for d in &deals[deal] {
+                        let child = children[d.card as usize];
+                        if child == SENTINEL {
                             continue;
                         }
-                        let (twin, k) = representative(spot, iso_active, &valid_perms, c);
-                        let rep = groups.map_or(twin, |g| g[twin as usize]);
-                        let rep_child = children[rep as usize];
-                        // The kernel leaves out the hands that hold `cc_card`.
-                        // A card solved for others leaves out the hands that
-                        // hold it, as they are before the suit swap `k`.
-                        let blocked = if rep == twin {
-                            c
-                        } else {
-                            let swap = &spot.suit_perms[k];
-                            (0..52u8)
-                                .find(|&b| crate::cards::permute_card(b, swap) == rep)
-                                .expect("a suit swap moves every card")
-                        };
-                        cc_card.push(blocked as u32);
-                        cc_child.push(rep_child);
-                        cc_perm.push(k as u32);
-                        if c == rep {
-                            rep_edges.push((it.node, child, c as u32));
-                            stack.push(Item {
-                                node: child,
-                                level: it.level + 1,
-                                dealt: it.dealt.push(c),
-                                src: [child, child], // chance edges rewrite both
-                            });
-                        } else if c == twin {
-                            // (its suit twins are filled from it, as ever)
-                            let branches = if node.street == 1 {
-                                &mut turn_branches
+                        num_cards += 1;
+                        if d.card == d.rep {
+                            spans.edge.count += 1;
+                            let c = child as usize;
+                            cfv_slot[c] = l + 1;
+                            node_river_slot[c] = if street[ni] == 1 {
+                                d.card as i32
                             } else {
-                                &mut river_branches
+                                spot.river.key(&dealt.push(d.card)) as i32
                             };
-                            branches.push(Branch {
-                                from: rep_child,
-                                to: child,
-                                from_dealt: it.dealt.push(rep),
-                                to_dealt: it.dealt.push(c),
-                            });
+                            reach_src[0][c] = child;
+                            reach_src[1][c] = child;
+                        } else if d.copy {
+                            branch_counts[usize::from(street[ni] != 1)] += 1;
                         }
                     }
-                    cc_count[ni] = cc_card.len() as u32 - cc_start[ni];
+                    cc_count[ni] = (num_cards - start) as u32;
                 }
-                KIND_TERM_SHOWDOWN => {
-                    river_key[ni] = spot.river.key(&it.dealt);
-                }
-                _ => {}
-            }
-        }
-
-        // Terminal CFVs stay resident for repeated BR/average evaluations
-        // (unless `terminal_scratch`: then they are scratch like the rest).
-        // Action/chance CFVs live only from their up-sweep level until the
-        // immediately preceding level consumes them. Reuse those scratch
-        // slots between even levels and between odd levels, with root at 0.
-        let in_scratch = |kind: u8| {
-            kind == KIND_ACTION
-                || kind == KIND_CHANCE
-                || (opts.terminal_scratch && (kind == KIND_TERM_FOLD || kind == KIND_TERM_SHOWDOWN))
-        };
-        let mut widths = vec![0usize; max_level as usize + 1];
-        for (ni, node) in spot.tree.nodes.iter().enumerate() {
-            if reached[ni] && in_scratch(node.kind) {
-                widths[level[ni] as usize] += 1;
-            }
-        }
-        let mut parity_max = [0usize; 2];
-        for (l, &width) in widths.iter().enumerate() {
-            parity_max[l % 2] = parity_max[l % 2].max(width);
-        }
-        let base = [0usize, parity_max[0]];
-        let mut used = vec![0usize; widths.len()];
-        let mut cfv_slot = vec![u32::MAX; n];
-        let mut cfv_blocks = parity_max[0] + parity_max[1];
-        for (ni, node) in spot.tree.nodes.iter().enumerate() {
-            if !reached[ni] {
-                continue;
-            }
-            if in_scratch(node.kind) {
-                let l = level[ni] as usize;
-                cfv_slot[ni] = (base[l % 2] + used[l]) as u32;
-                used[l] += 1;
-            } else {
-                cfv_slot[ni] = cfv_blocks as u32;
-                cfv_blocks += 1;
-            }
-        }
-
-        // --- Level-ordered work lists (representative branches only) --------
-        let num_levels = max_level as usize + 1;
-        let mut action_by_level: Vec<Vec<u32>> = vec![Vec::new(); num_levels];
-        let mut fold_by_level: Vec<Vec<u32>> = vec![Vec::new(); num_levels];
-        let mut show_by_level: Vec<Vec<u32>> = vec![Vec::new(); num_levels];
-        let mut cnode_by_level: Vec<Vec<u32>> = vec![Vec::new(); num_levels];
-        for (ni, node) in spot.tree.nodes.iter().enumerate() {
-            if !reached[ni] {
-                continue;
-            }
-            let l = level[ni] as usize;
-            match node.kind {
-                KIND_ACTION => action_by_level[l].push(ni as u32),
-                KIND_TERM_FOLD => fold_by_level[l].push(ni as u32),
-                KIND_TERM_SHOWDOWN => show_by_level[l].push(ni as u32),
-                KIND_CHANCE => cnode_by_level[l].push(ni as u32),
+                KIND_TERM_FOLD => spans.fold.count += 1,
+                KIND_TERM_SHOWDOWN => spans.show.count += 1,
                 _ => unreachable!(),
             }
         }
-        let flatten_nodes = |by: Vec<Vec<u32>>| -> (Vec<u32>, Vec<LevelSpan>) {
-            let mut flat = Vec::new();
-            let mut spans = Vec::with_capacity(num_levels);
-            for lst in by {
-                spans.push(LevelSpan {
-                    start: flat.len() as u32,
-                    count: lst.len() as u32,
-                });
-                flat.extend(lst);
-            }
-            (flat, spans)
-        };
-        let (action_nodes, action_spans) = flatten_nodes(action_by_level);
-        let (fold_nodes, fold_spans) = flatten_nodes(fold_by_level);
-        for lst in &mut show_by_level {
-            lst.sort_unstable_by_key(|&ni| river_key[ni as usize]);
-        }
-        let (show_nodes, show_spans) = flatten_nodes(show_by_level);
-        let (chance_nodes, chance_node_spans) = flatten_nodes(cnode_by_level);
+        chance_order.extend(pending_parent);
 
-        let mut edge_by_level: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_levels];
-        for (p, c, card) in rep_edges {
-            edge_by_level[level[p as usize] as usize].push((p, c, card));
+        // Scratch slots alternate between even and odd levels. Persistent
+        // terminals follow both halves, in node order.
+        let num_levels = levels.len();
+        let mut end = ListSizes::default();
+        let mut parity = [0; 2];
+        for (l, spans) in levels.iter_mut().enumerate() {
+            parity[l % 2] = parity[l % 2].max(spans.width(opts.terminal_scratch));
+            spans.start_at(&mut end);
         }
-        let mut chance_parents = Vec::new();
-        let mut chance_children = Vec::new();
-        let mut chance_cards = Vec::new();
-        let mut chance_spans = Vec::with_capacity(num_levels);
-        for lst in edge_by_level {
-            chance_spans.push(LevelSpan {
-                start: chance_parents.len() as u32,
-                count: lst.len() as u32,
-            });
-            for (p, c, card) in lst {
-                chance_parents.push(p);
-                chance_children.push(c);
-                chance_cards.push(card);
-            }
-        }
-
-        // --- River slot assignment + flattened tables ----------------------
-        let mut slot_of_key = std::collections::HashMap::new();
-        let mut node_river_slot = vec![-1i32; n];
-        let mut slots: Vec<usize> = Vec::new();
-        for ni in 0..n {
-            if river_key[ni] != usize::MAX {
-                let next = slot_of_key.len();
-                let s = *slot_of_key.entry(river_key[ni]).or_insert(next);
-                if s == slots.len() {
-                    slots.push(river_key[ni]);
+        let mut cfv_blocks = parity[0] + parity[1];
+        let mut next_cfv: Vec<_> = (0..num_levels)
+            .map(|l| (l % 2 * parity[0]) as u32)
+            .collect();
+        let mut cc_card = Vec::with_capacity(num_cards);
+        let mut cc_child = Vec::with_capacity(num_cards);
+        let mut cc_perm = Vec::with_capacity(num_cards);
+        let mut turn_branches = Vec::with_capacity(branch_counts[0]);
+        let mut river_branches = Vec::with_capacity(branch_counts[1]);
+        let mut chance_parents = vec![0; end.edge];
+        let mut chance_children = vec![0; end.edge];
+        let mut chance_cards = vec![0; end.edge];
+        for (parent, deal, dealt) in chance_order.into_iter().rev() {
+            let ni = parent as usize;
+            cc_start[ni] = cc_card.len() as u32;
+            let children = &spot.tree.children[node_children_start[ni] as usize..][..52];
+            let edge = &mut levels[cfv_slot[ni] as usize].edge;
+            for d in &deals[deal as usize] {
+                let child = children[d.card as usize];
+                if child == SENTINEL {
+                    continue;
                 }
-                node_river_slot[ni] = s as i32;
-            }
-        }
-        let num_slots = slots.len();
-        let mut riv_off = [Vec::new(), Vec::new()];
-        let mut riv_cnt = [Vec::new(), Vec::new()];
-        let mut riv_sorted_idx = [Vec::new(), Vec::new()];
-        let mut riv_sorted_str = [Vec::new(), Vec::new()];
-        let mut riv_rank_bounds = [Vec::new(), Vec::new()];
-        let mut riv_card_bounds = [Vec::new(), Vec::new()];
-        let mut riv_card_off = [Vec::new(), Vec::new()];
-        let mut riv_card_pos = [Vec::new(), Vec::new()];
-        let mut riv_max_cnt = [0usize, 0usize];
-        for p in 0..2 {
-            for &key in &slots {
-                let eval = spot.river.entries[key].as_deref().expect("river eval");
-                let sorted = &eval.sorted[p];
-                let opponent = &eval.sorted[1 - p];
-                let opp_hands = &spot.hands[1 - p];
-                let (mut lower, mut upper) = (0usize, 0usize);
-                let mut o_lower_card = [0u8; 52];
-                let mut o_upper_card = [0u8; 52];
-                riv_off[p].push(riv_sorted_idx[p].len() as u32);
-                riv_cnt[p].push(sorted.len() as u32);
-                riv_max_cnt[p] = riv_max_cnt[p].max(sorted.len());
-                let mut by_card: Vec<Vec<u32>> = vec![Vec::new(); 52];
-                for (pos, &(stren, idx)) in sorted.iter().enumerate() {
-                    while lower < opponent.len() && opponent[lower].0 < stren {
-                        let oh = &opp_hands[opponent[lower].1 as usize];
-                        o_lower_card[oh.c1 as usize] += 1;
-                        o_lower_card[oh.c2 as usize] += 1;
-                        lower += 1;
-                    }
-                    while upper < lower {
-                        let oh = &opp_hands[opponent[upper].1 as usize];
-                        o_upper_card[oh.c1 as usize] += 1;
-                        o_upper_card[oh.c2 as usize] += 1;
-                        upper += 1;
-                    }
-                    while upper < opponent.len() && opponent[upper].0 <= stren {
-                        let oh = &opp_hands[opponent[upper].1 as usize];
-                        o_upper_card[oh.c1 as usize] += 1;
-                        o_upper_card[oh.c2 as usize] += 1;
-                        upper += 1;
-                    }
-                    debug_assert!(upper <= u16::MAX as usize);
-                    riv_rank_bounds[p].push((lower as u32) | ((upper as u32) << 16));
-                    let h = &spot.hands[p][idx as usize];
-                    let l1 = o_lower_card[h.c1 as usize] as u32;
-                    let u1 = o_upper_card[h.c1 as usize] as u32;
-                    let l2 = o_lower_card[h.c2 as usize] as u32;
-                    let u2 = o_upper_card[h.c2 as usize] as u32;
-                    riv_card_bounds[p].push(l1 | (u1 << 8) | (l2 << 16) | (u2 << 24));
-                    riv_sorted_str[p].push(stren);
-                    riv_sorted_idx[p].push(idx as u32);
-                    by_card[h.c1 as usize].push(pos as u32);
-                    by_card[h.c2 as usize].push(pos as u32);
+                let rep_child = children[d.rep as usize];
+                cc_card.push(d.blocked as u32);
+                cc_child.push(rep_child);
+                cc_perm.push(d.perm as u32);
+                if d.card == d.rep {
+                    let i = edge.next_index();
+                    chance_parents[i] = parent;
+                    chance_children[i] = child;
+                    chance_cards[i] = d.card as u32;
+                } else if d.copy {
+                    let branches = if street[ni] == 1 {
+                        &mut turn_branches
+                    } else {
+                        &mut river_branches
+                    };
+                    branches.push(Branch {
+                        from: rep_child,
+                        to: child,
+                        from_dealt: dealt.push(d.rep),
+                        to_dealt: dealt.push(d.card),
+                    });
                 }
-                for c in 0..52 {
-                    riv_card_off[p].push(riv_card_pos[p].len() as u32);
-                    riv_card_pos[p].extend(&by_card[c]);
-                }
-                riv_card_off[p].push(riv_card_pos[p].len() as u32); // 53rd: end
             }
         }
-
-        // --- Per-node scalar arrays -----------------------------------------
-        let mut node_player = vec![0i32; n];
-        let mut node_na = vec![0i32; n];
-        let mut node_data_off = vec![u64::MAX; n];
-        let mut arena_elements = [0usize; 2];
-        let own_river = opts.small.is_some_and(RiverMode::is_compact);
-        let mut river_elements = [0usize; 2];
-        let mut node_children_start = vec![0u32; n];
-        let mut node_twin = vec![0f32; n];
-        let mut node_tlose = vec![0f32; n];
-        let mut node_ttie = vec![0f32; n];
-        let mut node_cdiv = vec![0f32; n];
-        for (ni, node) in spot.tree.nodes.iter().enumerate() {
-            node_player[ni] = node.player as i32;
-            node_na[ni] = node.num_children as i32;
-            if node.has_data() && reached[ni] {
-                let p = node.player as usize;
-                let used = if own_river && node.street >= 2 {
-                    &mut river_elements[p]
-                } else {
-                    &mut arena_elements[p]
-                };
-                node_data_off[ni] = *used as u64;
-                *used += node.num_children as usize * nh[p];
-            }
-            node_children_start[ni] = node.children_start;
-            node_twin[ni] = node.t_win as f32;
-            node_tlose[ni] = node.t_lose as f32;
-            node_ttie[ni] = node.t_tie as f32;
-            if node.kind == KIND_CHANCE {
-                node_cdiv[ni] = 1.0 / (46 - node.street as i32) as f32;
-            }
-        }
-        // ICM: each player has its own payoffs, player 0's block first.
-        let mut payoff_stride = 0;
-        if let Some(icm) = &spot.icm {
-            node_twin = icm.win.concat();
-            node_tlose = icm.lose.concat();
-            node_ttie = icm.tie.concat();
-            payoff_stride = n;
-        }
+        drop(deals);
 
         // Packing adds host copy/restore work. Keep direct whole-arena DMA
         // when unreachable blocks save less than 5% of action storage.
+        let own_river = opts.small.is_some_and(RiverMode::is_compact);
         let full_elements = spot.tree.data_size[0] + spot.tree.data_size[1];
-        let packed_elements = (arena_elements[0] + arena_elements[1]) as u64;
-        if !own_river && full_elements - packed_elements < full_elements / 20 {
-            arena_elements = [
-                spot.tree.data_size[0] as usize,
-                spot.tree.data_size[1] as usize,
-            ];
-            for (ni, node) in spot.tree.nodes.iter().enumerate() {
-                node_data_off[ni] = node.data_offset;
-            }
-        }
+        let direct = !own_river && full_elements - packed_elements < full_elements / 20;
+        let mut arena_elements = if direct {
+            spot.tree.data_size.map(|size| size as usize)
+        } else {
+            [0; 2]
+        };
+        let mut river_elements = [0usize; 2];
+        let mut action_nodes = vec![0; end.action];
+        let mut chance_nodes = vec![0; end.chance];
+        let mut fold_nodes = vec![0; end.fold];
+        let mut show_nodes = vec![0; end.show];
+        let mut reach_slot = [vec![0; n], vec![0; n]];
 
-        // --- Per-hand arrays + flattened permutation tables ------------------
-        let mut hand_c1 = [Vec::new(), Vec::new()];
-        let mut hand_c2 = [Vec::new(), Vec::new()];
-        let mut hand_mask = [Vec::new(), Vec::new()];
-        let mut hand_perm_flat = [Vec::new(), Vec::new()];
+        let mut slot_of_key = vec![u32::MAX; spot.river.entries.len()];
+        let mut slots = Vec::with_capacity(slot_of_key.len().min(end.show));
+
+        // Within each span keep node order. Only packed plans overwrite the
+        // tree's original data offsets (including those of unvisited nodes).
+        let place = || {
+            for (ni, &kind) in node_kind.iter().enumerate() {
+                let mut offset = NO_DATA;
+                let level = cfv_slot[ni];
+                if level != u32::MAX {
+                    let spans = &mut levels[level as usize];
+                    match kind {
+                        KIND_ACTION => {
+                            action_nodes[spans.action.next_index()] = ni as u32;
+                            if !direct && node_data_off[ni] != NO_DATA {
+                                let p = node_player[ni] as usize;
+                                let used = if own_river && street[ni] >= 2 {
+                                    &mut river_elements[p]
+                                } else {
+                                    &mut arena_elements[p]
+                                };
+                                offset = *used as u64;
+                                *used += node_na[ni] as usize * nh[p];
+                            }
+                        }
+                        KIND_CHANCE => chance_nodes[spans.chance.next_index()] = ni as u32,
+                        KIND_TERM_FOLD => fold_nodes[spans.fold.next_index()] = ni as u32,
+                        KIND_TERM_SHOWDOWN => {
+                            show_nodes[spans.show.next_index()] = ni as u32;
+                            let key = node_river_slot[ni] as usize;
+                            let slot = &mut slot_of_key[key];
+                            if *slot == u32::MAX {
+                                *slot = slots.len() as u32;
+                                slots.push(key);
+                            }
+                            node_river_slot[ni] = *slot as i32;
+                        }
+                        _ => unreachable!(),
+                    }
+                    cfv_slot[ni] =
+                        if opts.terminal_scratch || matches!(kind, KIND_ACTION | KIND_CHANCE) {
+                            let next = &mut next_cfv[level as usize];
+                            *next += 1;
+                            *next - 1
+                        } else {
+                            cfv_blocks += 1;
+                            (cfv_blocks - 1) as u32
+                        };
+                }
+                if !direct {
+                    node_data_off[ni] = offset;
+                }
+            }
+        };
+        let ((), reach_blocks) = join_large(n, place, || {
+            assign_reaches(&reach_src, &mut reach_slot, [0; 2], |_| 0)
+        });
+        drop(node_kind);
+        let small = opts.small.map(|river| SmallPlan {
+            river,
+            river_elements,
+            node_street: street,
+        });
+        let num_slots = slots.len();
+        // Resident work is sorted by original river key. Rank the slots
+        // in that order, regardless of the order they first appeared in.
+        let mut rank = vec![0; num_slots];
+        for (i, slot) in slot_of_key
+            .into_iter()
+            .filter(|&s| s != u32::MAX)
+            .enumerate()
+        {
+            rank[slot as usize] = i as u32;
+        }
+        sort_shows(&mut show_nodes, levels.iter().map(|l| l.show), |ni| {
+            rank[node_river_slot[ni as usize] as usize]
+        });
+        drop(rank);
+        let [oop, ip] = [0, 1].map(|p| RiverTables::build(spot, &slots, p));
+
+        let action_spans = levels.iter().map(|l| l.action).collect();
+        let chance_spans = levels.iter().map(|l| l.edge).collect();
+        let chance_node_spans = levels.iter().map(|l| l.chance).collect();
+        let fold_spans = levels.iter().map(|l| l.fold).collect();
+        let show_spans = levels.iter().map(|l| l.show).collect();
+
+        let mut hand_c1 = nh.map(Vec::with_capacity);
+        let mut hand_c2 = nh.map(Vec::with_capacity);
+        let mut hand_mask = nh.map(Vec::with_capacity);
+        let mut hand_perm_flat = nh.map(|count| Vec::with_capacity(count * spot.suit_perms.len()));
         for p in 0..2 {
             for h in &spot.hands[p] {
                 hand_c1[p].push(h.c1 as u32);
@@ -634,49 +1009,19 @@ impl GpuPlan {
             }
         }
 
-        // Node IDs describe ownership; only distinct owners need storage.
-        // Visiting node zero first reserves physical slot zero for root weights.
-        let mut reach_slot = [Vec::with_capacity(n), Vec::with_capacity(n)];
-        let mut reach_blocks = [0usize; 2];
-        for p in 0..2 {
-            let mut owner_slot = vec![u32::MAX; n];
-            for &owner in &reach_src[p] {
-                let slot = &mut owner_slot[owner as usize];
-                if *slot == u32::MAX {
-                    *slot = reach_blocks[p] as u32;
-                    reach_blocks[p] += 1;
-                }
-                reach_slot[p].push(*slot);
+        // Batch cached terminals before the deepest parent reads them.
+        // Scratch slots, small numbers and flop trees keep level order.
+        if !opts.terminal_scratch && opts.small.is_none() && spot.tree.root_street != 0 {
+            for level in &mut levels {
+                level.fold = LevelSpan::default();
+                level.show = LevelSpan::default();
             }
+            let last = &mut levels[num_levels - 1];
+            last.fold.count = fold_nodes.len() as u32;
+            last.show.count = show_nodes.len() as u32;
         }
-
-        // In the resident layout every terminal has its own output slot
-        // and all its reaches are ready before the up sweep. Evaluate the
-        // two contiguous lists once, before the deepest parent reads them.
-        // Keep level order for scratch slots, small numbers and flop trees.
-        let batch = !opts.terminal_scratch && opts.small.is_none() && spot.tree.root_street != 0;
-        let terminal = |l: usize, span: LevelSpan, count: usize| {
-            if !batch {
-                span
-            } else if l + 1 == num_levels {
-                LevelSpan {
-                    start: 0,
-                    count: count as u32,
-                }
-            } else {
-                LevelSpan::default()
-            }
-        };
         let sweeps = vec![SweepSpans {
-            levels: (0..num_levels)
-                .map(|l| LevelSpans {
-                    action: action_spans[l],
-                    edge: chance_spans[l],
-                    chance: chance_node_spans[l],
-                    fold: terminal(l, fold_spans[l], fold_nodes.len()),
-                    show: terminal(l, show_spans[l], show_nodes.len()),
-                })
-                .collect(),
+            levels,
             entry: LevelSpan::default(),
         }];
 
@@ -708,11 +1053,7 @@ impl GpuPlan {
             node_na,
             node_data_off,
             arena_elements,
-            small: opts.small.map(|river| SmallPlan {
-                river,
-                river_elements,
-                node_street: spot.tree.nodes.iter().map(|node| node.street).collect(),
-            }),
+            small,
             turn_branches,
             river_branches,
             cluster_rivers: groups.map(CardGroups::into_rivers),
@@ -738,15 +1079,15 @@ impl GpuPlan {
             same_combo: [spot.same_combo[0].clone(), spot.same_combo[1].clone()],
             weights: [spot.weights[0].clone(), spot.weights[1].clone()],
             num_slots,
-            riv_off,
-            riv_cnt,
-            riv_sorted_idx,
-            riv_sorted_str,
-            riv_rank_bounds,
-            riv_card_bounds,
-            riv_card_off,
-            riv_card_pos,
-            riv_max_cnt,
+            riv_off: [oop.off, ip.off],
+            riv_cnt: [oop.cnt, ip.cnt],
+            riv_sorted_idx: [oop.idx, ip.idx],
+            riv_sorted_str: [oop.strength, ip.strength],
+            riv_rank_bounds: [oop.rank_bounds, ip.rank_bounds],
+            riv_card_bounds: [oop.card_bounds, ip.card_bounds],
+            riv_card_off: [oop.card_off, ip.card_off],
+            riv_card_pos: [oop.card_pos, ip.card_pos],
+            riv_max_cnt: [oop.max_cnt, ip.max_cnt],
         }
     }
 
@@ -769,203 +1110,147 @@ impl GpuPlan {
         if !self.groups.is_empty() || self.sweeps.len() != 1 {
             return Err("regroup needs a resident plan".into());
         }
-        let mut group_of = [usize::MAX; 52];
+        // Segment 0 stays in the root sweep. A card's segment is 1 + card.
+        let mut sweep_of = [0usize; 53];
         for (g, cards) in groups.iter().enumerate() {
             if cards.is_empty() {
                 return Err("empty card group".into());
             }
             for &c in cards {
-                if c >= 52 || group_of[c as usize] != usize::MAX {
+                if c >= 52 || sweep_of[1 + c as usize] != 0 {
                     return Err(format!("card {c} is in two groups or out of range"));
                 }
-                group_of[c as usize] = g;
+                sweep_of[1 + c as usize] = g + 1;
             }
         }
-        let mut grouped: Vec<u8> = groups.iter().flatten().copied().collect();
-        grouped.sort_unstable();
-        if grouped != layout.cards {
+        let grouped = (0..52u8).filter(|&c| sweep_of[1 + c as usize] != 0);
+        if grouped.ne(layout.cards.iter().copied()) {
             return Err(format!(
                 "groups {groups:?} do not partition the first-layer cards {:?}",
                 layout.cards
             ));
         }
-        let n = self.num_nodes;
-        let reached = |ni: usize| layout.level[ni] != u32::MAX;
-        let sweep_of = |ni: usize| -> usize {
-            match layout.seg[ni] {
-                0 => 0,
-                s => 1 + group_of[s as usize - 1],
+
+        // Level zero of a card is resident, so a group containing only
+        // terminal roots has one level even though its widths are empty.
+        let sweep = |depth| SweepSpans {
+            levels: vec![LevelSpans::default(); depth],
+            entry: LevelSpan::default(),
+        };
+        let mut sweeps = Vec::with_capacity(1 + groups.len());
+        sweeps.push(sweep(layout.root_width.len()));
+        for group in groups {
+            let depth = group
+                .iter()
+                .map(|&c| layout.card_width[c as usize].len())
+                .max()
+                .unwrap();
+            sweeps.push(sweep(depth.max(1)));
+        }
+
+        let kinds = count_grouped_nodes(spot, layout, &sweep_of, &mut sweeps)?;
+        // An edge from the root part enters the child's sweep. All other
+        // edges belong to the parent's level in its own sweep.
+        let edge_span = |parent: u32, child: u32| {
+            let p = parent as usize;
+            let s = sweep_of[layout.seg[p] as usize];
+            if s == 0 {
+                (sweep_of[layout.seg[child as usize] as usize], None)
+            } else {
+                (s, Some(layout.level[p] as usize))
             }
         };
-        let num_sweeps = 1 + groups.len();
-        let mut num_levels = vec![0usize; num_sweeps];
-        for ni in 0..n {
-            if reached(ni) {
-                let s = sweep_of(ni);
-                num_levels[s] = num_levels[s].max(layout.level[ni] as usize + 1);
-            }
+        for (&parent, &child) in self.chance_parents.iter().zip(&self.chance_children) {
+            let (s, l) = edge_span(parent, child);
+            sweeps[s].edge_span(l).count += 1;
         }
 
-        // cfv: per (sweep, level) scratch alternating between the two parity
-        // halves (sized by the widest level of either parity over all sweeps:
-        // sweeps run one after another), group roots resident after them.
-        let is_root = |ni: usize| layout.seg[ni] != 0 && layout.level[ni] == 0;
-        let mut width: Vec<Vec<usize>> = num_levels.iter().map(|&l| vec![0; l]).collect();
-        for ni in 0..n {
-            if reached(ni) && !is_root(ni) {
-                width[sweep_of(ni)][layout.level[ni] as usize] += 1;
+        // The parity halves are shared by all sweeps. Group roots stay
+        // resident above both halves, in ascending node order across groups.
+        let mut end = ListSizes::default();
+        let mut parity = [0; 2];
+        for (s, sw) in sweeps.iter_mut().enumerate() {
+            sw.entry.start_at(&mut end.edge);
+            for (l, spans) in sw.levels.iter_mut().enumerate() {
+                if s == 0 || l != 0 {
+                    parity[l % 2] = parity[l % 2].max(spans.width(true));
+                }
+                spans.start_at(&mut end);
             }
         }
-        let mut parity_max = [0usize; 2];
-        for w in &width {
-            for (l, &x) in w.iter().enumerate() {
-                parity_max[l % 2] = parity_max[l % 2].max(x);
-            }
-        }
-        let base = [0usize, parity_max[0]];
-        let mut used: Vec<Vec<usize>> = num_levels.iter().map(|&l| vec![0; l]).collect();
-        let mut cfv_slot = vec![u32::MAX; n];
-        let mut roots = 0usize;
-        for ni in 0..n {
-            if !reached(ni) {
-                continue;
-            }
-            if is_root(ni) {
-                cfv_slot[ni] = (parity_max[0] + parity_max[1] + roots) as u32;
-                roots += 1;
-            } else {
-                let (s, l) = (sweep_of(ni), layout.level[ni] as usize);
-                cfv_slot[ni] = (base[l % 2] + used[s][l]) as u32;
-                used[s][l] += 1;
-            }
-        }
-        debug_assert_eq!(roots, layout.num_roots);
+        debug_assert_eq!(end.action, self.action_nodes.len());
+        debug_assert_eq!(end.chance, self.chance_nodes.len());
+        debug_assert_eq!(end.fold, self.fold_nodes.len());
+        debug_assert_eq!(end.show, self.show_nodes.len());
+        debug_assert_eq!(end.edge, self.chance_parents.len());
 
-        // reach: the root part's owners count from 0 (node 0 first: slot 0
-        // holds the root weights); every group's from the root part's total,
-        // so all groups share one region. Owners of a group's nodes lie in
-        // that group (its entry edges rewrite both players' reach).
-        let mut reach_slot = [vec![0u32; n], vec![0u32; n]];
-        let mut reach_blocks = [0usize; 2];
-        for p in 0..2 {
-            let mut next = vec![layout.root_owners[p]; num_sweeps];
-            next[0] = 0;
-            let mut owner_slot = vec![u32::MAX; n];
-            for ni in 0..n {
-                if reached(ni) && self.reach_src[p][ni] as usize == ni {
-                    let s = sweep_of(ni);
-                    owner_slot[ni] = next[s] as u32;
-                    next[s] += 1;
+        // Reuse the resident plan's node lists and slots in place. A group's
+        // entry rewrites both reaches, so owner lookups stay in its sweep.
+        let base = [0, parity[0]];
+        let mut cfv_blocks = parity[0] + parity[1];
+        let place = || {
+            for (ni, &level) in layout.level.iter().enumerate() {
+                if level == u32::MAX {
+                    continue;
+                }
+                let s = sweep_of[layout.seg[ni] as usize];
+                let l = level as usize;
+                let spans = &mut sweeps[s].levels[l];
+                self.cfv_slot[ni] = if s != 0 && l == 0 {
+                    cfv_blocks += 1;
+                    (cfv_blocks - 1) as u32
+                } else {
+                    (base[l % 2] + spans.width(true)) as u32
+                };
+
+                let idx = ni as u32;
+                match kinds[ni] {
+                    KIND_ACTION => self.action_nodes[spans.action.next_index()] = idx,
+                    KIND_CHANCE => self.chance_nodes[spans.chance.next_index()] = idx,
+                    KIND_TERM_FOLD => self.fold_nodes[spans.fold.next_index()] = idx,
+                    KIND_TERM_SHOWDOWN => self.show_nodes[spans.show.next_index()] = idx,
+                    _ => unreachable!(),
                 }
             }
-            for ni in 0..n {
-                let slot = owner_slot[self.reach_src[p][ni] as usize];
-                debug_assert!(slot != u32::MAX);
-                reach_slot[p][ni] = slot;
-            }
-            reach_blocks[p] = next.into_iter().max().unwrap_or(0);
-        }
-
-        // Work lists, sweep by sweep, level by level (node order within).
-        let mut by: Vec<Vec<[Vec<u32>; 4]>> = num_levels
-            .iter()
-            .map(|&l| (0..l).map(|_| Default::default()).collect())
-            .collect();
-        for ni in 0..n {
-            if !reached(ni) {
-                continue;
-            }
-            let k = match spot.tree.nodes[ni].kind {
-                KIND_ACTION => 0,
-                KIND_CHANCE => 1,
-                KIND_TERM_FOLD => 2,
-                KIND_TERM_SHOWDOWN => 3,
-                _ => return Err("unknown node kind".into()),
-            };
-            by[sweep_of(ni)][layout.level[ni] as usize][k].push(ni as u32);
-        }
-        let mut edges: Vec<Vec<Vec<(u32, u32, u32)>>> =
-            num_levels.iter().map(|&l| vec![Vec::new(); l]).collect();
-        let mut entry: Vec<Vec<(u32, u32, u32)>> = vec![Vec::new(); num_sweeps];
-        for i in 0..self.chance_parents.len() {
-            let (par, child, card) = (
-                self.chance_parents[i],
-                self.chance_children[i],
-                self.chance_cards[i],
-            );
-            let e = (par, child, card);
-            if layout.seg[par as usize] == 0 {
-                entry[sweep_of(child as usize)].push(e);
-            } else {
-                edges[sweep_of(par as usize)][layout.level[par as usize] as usize].push(e);
-            }
-        }
-        let mut lists: [Vec<u32>; 4] = Default::default();
-        let (mut cp, mut cc, mut ck) = (Vec::new(), Vec::new(), Vec::new());
-        let mut push_edges = |list: &[(u32, u32, u32)]| {
-            let span = LevelSpan {
-                start: cp.len() as u32,
-                count: list.len() as u32,
-            };
-            for &(a, b, c) in list {
-                cp.push(a);
-                cc.push(b);
-                ck.push(c);
-            }
-            span
         };
-        let span_of = |out: &mut Vec<u32>, v: &[u32]| {
-            let span = LevelSpan {
-                start: out.len() as u32,
-                count: v.len() as u32,
-            };
-            out.extend_from_slice(v);
-            span
-        };
-        let mut sweeps = Vec::with_capacity(num_sweeps);
-        for s in 0..num_sweeps {
-            let mut sw = SweepSpans {
-                entry: push_edges(&entry[s]),
-                levels: Vec::with_capacity(num_levels[s]),
-            };
-            for l in 0..num_levels[s] {
-                let [a, c, f, sh] = &mut by[s][l];
-                sh.sort_unstable_by_key(|&ni| self.node_river_slot[ni as usize]);
-                sw.levels.push(LevelSpans {
-                    action: span_of(&mut lists[0], a),
-                    chance: span_of(&mut lists[1], c),
-                    fold: span_of(&mut lists[2], f),
-                    show: span_of(&mut lists[3], sh),
-                    edge: push_edges(&edges[s][l]),
-                });
-            }
-            sweeps.push(sw);
-        }
-        let [action_nodes, chance_nodes, fold_nodes, show_nodes] = lists;
-        debug_assert_eq!(action_nodes.len(), self.action_nodes.len());
-        debug_assert_eq!(cp.len(), self.chance_parents.len());
-
-        self.action_nodes = action_nodes;
-        self.chance_nodes = chance_nodes;
-        self.fold_nodes = fold_nodes;
-        self.show_nodes = show_nodes;
-        self.chance_parents = cp;
-        self.chance_children = cc;
-        self.chance_cards = ck;
-        for v in [
-            &mut self.action_spans,
-            &mut self.chance_spans,
-            &mut self.chance_node_spans,
-            &mut self.fold_spans,
-            &mut self.show_spans,
-        ] {
-            v.clear();
-        }
-        self.num_levels = num_levels.iter().copied().max().unwrap_or(0);
-        self.cfv_slot = cfv_slot;
-        self.cfv_blocks = parity_max[0] + parity_max[1] + roots;
-        self.reach_slot = reach_slot;
+        let ((), reach_blocks) = join_large(self.num_nodes, place, || {
+            assign_reaches(
+                &self.reach_src,
+                &mut self.reach_slot,
+                layout.root_owners,
+                |ni| sweep_of[layout.seg[ni] as usize],
+            )
+        });
+        debug_assert_eq!(cfv_blocks, parity[0] + parity[1] + layout.num_roots);
+        self.cfv_blocks = cfv_blocks;
         self.reach_blocks = reach_blocks;
+        drop(kinds);
+
+        let mut parents = vec![0; end.edge];
+        let mut children = vec![0; end.edge];
+        let mut cards = vec![0; end.edge];
+        for i in 0..end.edge {
+            let (parent, child) = (self.chance_parents[i], self.chance_children[i]);
+            let (s, l) = edge_span(parent, child);
+            let j = sweeps[s].edge_span(l).next_index();
+            parents[j] = parent;
+            children[j] = child;
+            cards[j] = self.chance_cards[i];
+        }
+        self.chance_parents = parents;
+        self.chance_children = children;
+        self.chance_cards = cards;
+        sort_shows(
+            &mut self.show_nodes,
+            sweeps.iter().flat_map(|s| s.levels.iter().map(|l| l.show)),
+            |ni| self.node_river_slot[ni as usize] as u32,
+        );
+        self.action_spans.clear();
+        self.chance_spans.clear();
+        self.chance_node_spans.clear();
+        self.fold_spans.clear();
+        self.show_spans.clear();
+        self.num_levels = sweeps.iter().map(|s| s.levels.len()).max().unwrap();
         self.terminal_scratch = true;
         self.sweeps = sweeps;
         self.groups = groups.to_vec();
@@ -1122,89 +1407,147 @@ fn parity_max(widths: &[usize]) -> [usize; 2] {
     m
 }
 
+// Within one group widths and owners add. Across groups each reach buffer
+// and each parity half keeps its own maximum, possibly from different groups.
+#[derive(Default)]
+struct CardGroup {
+    owners: [usize; 2],
+    widths: Vec<usize>,
+}
+
+impl CardGroup {
+    fn add(&mut self, layout: &HuLayout, card: u8) {
+        let c = card as usize;
+        for p in 0..2 {
+            self.owners[p] += layout.card_owners[c][p];
+        }
+        let widths = &layout.card_width[c];
+        if self.widths.len() < widths.len() {
+            self.widths.resize(widths.len(), 0);
+        }
+        for (sum, w) in self.widths.iter_mut().zip(widths) {
+            *sum += w;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.owners = [0; 2];
+        self.widths.clear();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GroupMax {
+    owners: [usize; 2],
+    parity: [usize; 2],
+}
+
+impl GroupMax {
+    fn root(layout: &HuLayout) -> Self {
+        Self {
+            owners: [0; 2],
+            parity: parity_max(&layout.root_width),
+        }
+    }
+
+    fn including(self, group: &CardGroup) -> Self {
+        let parity = parity_max(&group.widths);
+        Self {
+            owners: [0, 1].map(|p| self.owners[p].max(group.owners[p])),
+            parity: [0, 1].map(|p| self.parity[p].max(parity[p])),
+        }
+    }
+
+    fn blocks(self, layout: &HuLayout) -> ([usize; 2], usize) {
+        (
+            [0, 1].map(|p| layout.root_owners[p] + self.owners[p]),
+            self.parity[0] + self.parity[1] + layout.num_roots,
+        )
+    }
+}
+
 impl HuLayout {
     /// Layout of a resident plan (`build` / `build_with`) of `spot`.
     pub fn from_plan(spot: &Spot, plan: &GpuPlan) -> HuLayout {
-        let tree = &spot.tree;
         let n = plan.num_nodes;
         let mut seg = vec![0u8; n];
         let mut level = vec![u32::MAX; n];
-        let mut card_owners = vec![[0usize; 2]; 52];
-        let mut card_width: Vec<Vec<usize>> = vec![Vec::new(); 52];
-        let mut root_width: Vec<usize> = Vec::new();
-        let mut root_owners = [0usize; 2];
+        // Index by segment, including the root at 0. Count an entire
+        // decision's children together. Each action rewrites one reach and
+        // each representative deal rewrites both, including group roots.
+        let mut owners = [[0usize; 2]; 53];
+        let mut widths: [Vec<usize>; 53] = std::array::from_fn(|_| Vec::new());
         let mut num_roots = 0usize;
-        // reached = has a cfv slot (resident plans give every reached node one)
-        let reached = |ni: usize| plan.cfv_slot[ni] != u32::MAX;
         level[0] = 0;
-        let mut stack = vec![0u32];
-        while let Some(ni) = stack.pop() {
-            let ni = ni as usize;
-            let node = &tree.nodes[ni];
-            let (s, l) = (seg[ni], level[ni]);
-            let mut visit = |child: u32, first_layer_card: Option<u8>| {
-                let c = child as usize;
-                match first_layer_card {
-                    Some(card) => {
-                        seg[c] = 1 + card;
-                        level[c] = 0;
-                    }
-                    None => {
-                        seg[c] = s;
-                        level[c] = l + 1;
-                    }
-                }
-                stack.push(child);
-            };
-            match node.kind {
-                KIND_ACTION => {
-                    for a in 0..node.num_children as usize {
-                        visit(tree.children[node.children_start as usize + a], None);
-                    }
-                }
-                KIND_CHANCE => {
-                    for card in 0..52u8 {
-                        let child = tree.children[node.children_start as usize + card as usize];
-                        if child == SENTINEL || !reached(child as usize) {
-                            continue; // dealt, or a non-representative card
-                        }
-                        visit(child, (s == 0).then_some(card));
-                    }
-                }
-                _ => {}
-            }
-        }
+        owners[0] = [1, 1];
+        widths[0].push(1);
+        // In tree order the first card usually has its full width vector
+        // before the next card begins. Reserve the depth observed so far.
+        let mut card_depth = 0;
+        // Parents precede their children. Terminal and unvisited nodes have
+        // no work here, and the flat plan already has the parent metadata.
         for ni in 0..n {
             if level[ni] == u32::MAX {
                 continue;
             }
-            let (s, l) = (seg[ni] as usize, level[ni] as usize);
-            if s == 0 {
-                if root_width.len() <= l {
-                    root_width.resize(l + 1, 0);
-                }
-                root_width[l] += 1;
-            } else if l == 0 {
-                num_roots += 1;
-            } else {
-                let w = &mut card_width[s - 1];
-                if w.len() <= l {
-                    w.resize(l + 1, 0);
-                }
-                w[l] += 1;
+            let count = plan.node_na[ni];
+            if count == 0 {
+                continue;
             }
-            for p in 0..2 {
-                if plan.reach_src[p][ni] as usize == ni {
+            let s = seg[ni] as usize;
+            let l = level[ni] + 1;
+            let children =
+                &spot.tree.children[plan.node_children_start[ni] as usize..][..count as usize];
+            let mut added = 0;
+            // Even 52 children can be a decision. Only a deal has cards.
+            if count != 52 || plan.cc_count[ni] == 0 {
+                for &child in children {
+                    seg[child as usize] = s as u8;
+                    level[child as usize] = l;
+                }
+                added = children.len();
+                owners[s][plan.node_player[ni] as usize] += added;
+            } else {
+                for (card, &child) in children.iter().enumerate() {
+                    if child == SENTINEL || plan.cfv_slot[child as usize] == u32::MAX {
+                        continue;
+                    }
+                    let child = child as usize;
                     if s == 0 {
-                        root_owners[p] += 1;
+                        // These cfvs stay resident, outside the level widths.
+                        seg[child] = (1 + card) as u8;
+                        level[child] = 0;
+                        owners[1 + card][0] += 1;
+                        owners[1 + card][1] += 1;
+                        num_roots += 1;
                     } else {
-                        card_owners[s - 1][p] += 1;
+                        seg[child] = s as u8;
+                        level[child] = l;
+                        added += 1;
                     }
                 }
+                if s == 0 {
+                    continue;
+                }
+                owners[s][0] += added;
+                owners[s][1] += added;
             }
+            let w = &mut widths[s];
+            if w.len() <= l as usize {
+                if w.is_empty() {
+                    w.reserve(card_depth);
+                }
+                w.resize(l as usize + 1, 0);
+                if s != 0 {
+                    card_depth = card_depth.max(w.len());
+                }
+            }
+            w[l as usize] += added;
         }
+        let [root_owners, owners @ ..] = owners;
+        let [root_width, widths @ ..] = widths;
         let cards = (0..52u8)
-            .filter(|&c| card_owners[c as usize] != [0, 0])
+            .filter(|&c| owners[c as usize] != [0, 0])
             .collect();
         HuLayout {
             seg,
@@ -1212,8 +1555,8 @@ impl HuLayout {
             cards,
             root_owners,
             root_width,
-            card_owners,
-            card_width,
+            card_owners: owners.into(),
+            card_width: widths.into(),
             num_roots,
             nh: plan.nh,
             small: plan.small.is_some(),
@@ -1223,42 +1566,24 @@ impl HuLayout {
     /// Reach slots per player and cfv slots of the plan `regroup` builds
     /// for `groups`.
     pub fn grouped_blocks(&self, groups: &[Vec<u8>]) -> ([usize; 2], usize) {
-        let mut reach = [0usize; 2];
-        let mut pm = parity_max(&self.root_width);
-        for g in groups {
-            let mut own = [0usize; 2];
-            let mut w: Vec<usize> = Vec::new();
-            for &c in g {
-                let c = c as usize;
-                for p in 0..2 {
-                    own[p] += self.card_owners[c][p];
-                }
-                let cw = &self.card_width[c];
-                if w.len() < cw.len() {
-                    w.resize(cw.len(), 0);
-                }
-                for (l, &x) in cw.iter().enumerate() {
-                    w[l] += x;
-                }
+        let mut peak = GroupMax::root(self);
+        let mut group = CardGroup::default();
+        for cards in groups {
+            group.clear();
+            for &c in cards {
+                group.add(self, c);
             }
-            let gm = parity_max(&w);
-            for k in 0..2 {
-                reach[k] = reach[k].max(own[k]);
-                pm[k] = pm[k].max(gm[k]);
-            }
+            peak = peak.including(&group);
         }
-        (
-            [
-                self.root_owners[0] + reach[0],
-                self.root_owners[1] + reach[1],
-            ],
-            pm[0] + pm[1] + self.num_roots,
-        )
+        peak.blocks(self)
     }
 
     /// Device bytes of reach and cfv under `groups` (f32).
     pub fn grouped_staging(&self, groups: &[Vec<u8>]) -> (u64, u64) {
-        let (r, c) = self.grouped_blocks(groups);
+        self.staging(self.grouped_blocks(groups))
+    }
+
+    fn staging(&self, (r, c): ([usize; 2], usize)) -> (u64, u64) {
         let nh_max = self.nh[0].max(self.nh[1]) as u64;
         (
             (0..2)
@@ -1277,35 +1602,40 @@ impl HuLayout {
     /// the next card would overflow) finds whose reach + cfv fit `scratch`
     /// bytes; None when not even single cards do (multiway `group_cards`).
     pub fn group_cards(&self, scratch: u64) -> Option<Vec<Vec<u8>>> {
-        let fits = |g: &[Vec<u8>]| {
-            let (r, c) = self.grouped_staging(g);
+        if self.cards.is_empty() {
+            return Some(Vec::new());
+        }
+        let fits = |peak: GroupMax| {
+            let (r, c) = self.staging(peak.blocks(self));
             r + c <= scratch
         };
-        let mut groups: Vec<Vec<u8>> = Vec::new();
-        let mut cur: Vec<u8> = Vec::new();
-        for &c in &self.cards {
-            let mut next = cur.clone();
-            next.push(c);
-            let mut cand = groups.clone();
-            cand.push(next.clone());
-            if fits(&cand) {
-                cur = next;
+        let mut groups = Vec::new();
+        let mut start = 0;
+        let mut group = CardGroup::default();
+        let mut peak = GroupMax::root(self);
+        for (i, &c) in self.cards.iter().enumerate() {
+            group.add(self, c);
+            // Growing a group can only increase each of its widths and
+            // owner counts. The last accepted peak is still a lower bound.
+            let trial = peak.including(&group);
+            if fits(trial) {
+                peak = trial;
                 continue;
             }
-            if cur.is_empty() {
+            if i == start {
                 return None;
             }
-            groups.push(std::mem::take(&mut cur));
-            let mut cand = groups.clone();
-            cand.push(vec![c]);
-            if !fits(&cand) {
+            // Close the last fitting prefix and retry this card on its own.
+            groups.push(self.cards[start..i].to_vec());
+            start = i;
+            group.clear();
+            group.add(self, c);
+            peak = peak.including(&group);
+            if !fits(peak) {
                 return None;
             }
-            cur = vec![c];
         }
-        if !cur.is_empty() {
-            groups.push(cur);
-        }
+        groups.push(self.cards[start..].to_vec());
         Some(groups)
     }
 }
@@ -1397,8 +1727,8 @@ mod tests {
                             && plan.reach_blocks[1] <= resident.reach_blocks[1]
                     );
                     assert_eq!(plan.cfv_slot[0], 0);
-                    for p in 0..2 {
-                        assert_eq!(plan.reach_slot[p][0], 0);
+                    for slots in &plan.reach_slot {
+                        assert_eq!(slots[0], 0);
                     }
                     let sweep_of = |n: usize| match layout.seg[n] {
                         0 => 0,
@@ -1570,6 +1900,85 @@ mod tests {
                     assert_eq!(cards, layout.cards);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn showdown_sort_preserves_tie_order() {
+        // Small, packed ids, widely separated ids, and a level too large
+        // for packed indices. Give the comparison sort plenty of ties.
+        for (len, step) in [
+            (255u32, 1),
+            (256, 1),
+            (8192, 1),
+            (8192, 1009),
+            ((1 << 21) + 1, 1),
+        ] {
+            let base = u32::MAX - len * step;
+            let mut nodes: Vec<_> = (0..len).map(|i| base + i * step).collect();
+            let mut expected = nodes.clone();
+            let key = |n: u32| if len > 8192 { (n % 2) * 1175 } else { n % 1176 };
+            expected.sort_unstable_by_key(|&n| key(n));
+            sort_show_level(&mut nodes, &key);
+            assert_eq!(nodes, expected, "len={len} step={step}");
+        }
+    }
+
+    #[test]
+    fn cluster_copies_follow_the_chance_tables() {
+        let spot = group_spot("Td9d6h", 40.0);
+        let opts = PlanOptions {
+            clusters: Some(Clusters {
+                turns: 5,
+                rivers: 4,
+            }),
+            ..Default::default()
+        };
+        for iso in [false, true] {
+            let plan = GpuPlan::build_with(&spot, iso, &opts);
+            let layout = HuLayout::from_plan(&spot, &plan);
+            assert!(plan.cluster_rivers.is_some());
+            assert!(!plan.turn_branches.is_empty() && !plan.river_branches.is_empty());
+            let mut turns = plan.turn_branches.iter();
+            let mut rivers = plan.river_branches.iter();
+
+            // Only the extra cluster representatives need copies. Suit
+            // twins have their own permutation and all-ins deal every card.
+            let mut chances = plan.chance_nodes.clone();
+            chances.sort_unstable_by_key(|&n| plan.cc_start[n as usize]);
+            for ni in chances {
+                let ni = ni as usize;
+                let mut dealt = Dealt::default();
+                if layout.seg[ni] != 0 {
+                    dealt = dealt.push(layout.seg[ni] - 1);
+                }
+                let start = plan.node_children_start[ni] as usize;
+                let mut i = plan.cc_start[ni] as usize;
+                for c in 0..52u8 {
+                    let child = spot.tree.children[start + c as usize];
+                    if child == SENTINEL || dealt.contains(c) {
+                        continue;
+                    }
+                    if plan.cc_perm[i] == 0 && child != plan.cc_child[i] {
+                        let branch = if dealt.len == 0 {
+                            turns.next()
+                        } else {
+                            rivers.next()
+                        }
+                        .unwrap();
+                        let rep = plan.cc_card[i] as u8;
+                        assert_eq!((branch.from, branch.to), (plan.cc_child[i], child));
+                        assert_eq!(branch.from, spot.tree.children[start + rep as usize]);
+                        assert_eq!(branch.from_dealt.cards, dealt.push(rep).cards);
+                        assert_eq!(branch.to_dealt.cards, dealt.push(c).cards);
+                        assert_eq!(branch.from_dealt.len, dealt.len + 1);
+                        assert_eq!(branch.to_dealt.len, dealt.len + 1);
+                    }
+                    i += 1;
+                }
+                assert_eq!(i, (plan.cc_start[ni] + plan.cc_count[ni]) as usize);
+            }
+            assert!(turns.next().is_none() && rivers.next().is_none());
         }
     }
 
