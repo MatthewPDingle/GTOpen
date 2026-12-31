@@ -3864,12 +3864,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     // game whose gap rises again goes back to the share).
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
-                        let switch = solver::preflop::gpu::ROTATE_ABOVE_GAP;
-                        if g.rotating() && req.target_gap < switch {
-                            // rounds on a share are much quicker than the last ones
-                            lock_unpoisoned(&status).run.new_pace(start_round);
-                        }
-                        let share = total >= switch;
+                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
                         if g.can_rotate() && g.rotating() != share {
                             match g.set_rotating(share) {
                                 Ok(()) => println!(
@@ -3911,6 +3906,10 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.iteration = iteration;
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
+                    #[cfg(feature = "card")]
+                    if let Some(g) = gpu.as_ref().filter(|g| g.can_rotate()) {
+                        st.run.learns_on(g.rotating());
+                    }
                     st.checks
                         .push((iteration, total, std::time::Instant::now()));
                     st.preview_note.clear();

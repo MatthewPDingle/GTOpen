@@ -212,18 +212,9 @@ async fn a_running_solve_says_how_long_it_still_takes() {
     let state = session(serde_json::json!({"realization": "raw"}));
     assert!(http_status(&state).await["left_secs"].is_null());
     solve_until(&state, 5, 40).await;
-    // Switching to all 1024 samples resets the clock. Allow enough checks
-    // at the new pace, but fail if no estimate comes within 200 rounds.
-    let mut st = http_status(&state).await;
-    let start = std::time::Instant::now();
-    while st["left_secs"].is_null()
-        && st["state"] == "running"
-        && st["iteration"].as_u64().unwrap_or_default() < 200
-        && start.elapsed() < std::time::Duration::from_secs(30)
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        st = http_status(&state).await;
-    }
+    // it cannot meet its target: the rounds it may take, at the pace so far. On
+    // a card too, whether it learns on a share of the samples or on all.
+    let st = http_status(&state).await;
     // its rounds get quicker between two checks, so the last one is timed too
     let (_, _, status) = pf_session(&state).unwrap();
     let timed = status.lock().unwrap().round_at.is_some();

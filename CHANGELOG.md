@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.4 - 2026-12-31
+
+- Preflop Lab on a graphics card: a new game with three players or more now says about how long it still takes from its third accuracy check on, soon after the start. Before, it said nothing until its last and slowest part had begun. A six-handed 100 bb game that takes 108 seconds on a Radeon RX 9070 XT says it from second 7 on instead of second 50.
+- It is a rough guess. On the games we tried it was off by about a third on average. At worst it said a third of the time that was really left, or twice as much.
+- Solves take as long as before, and the answers are the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.132.3 - 2026-12-31
 
 - Three-player solves after the flop run faster on a graphics card. On an RTX 5090 a round of a tournament turn takes 6 milliseconds instead of 39. In cash games rivers and a big flop ran about 1.5 times as fast, and turns 1.2 to 1.5 times.

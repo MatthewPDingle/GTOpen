@@ -187,9 +187,20 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   level of a trust sweep, which do not end at the target. After a lock that is set
   while the solve runs it begins again, because the checks do.
 - ON A CARD. If the card gives up, only checks on the processor count
-  (`Run::new_pace`). In the Preflop Lab a round takes up to four times as long
-  once the gap is under `SWITCH_GAP`, so with pots of three players and more it
-  says nothing before that.
+  (`Run::new_pace`). In the Preflop Lab, with pots of three players and more, a
+  game learns on a share of the samples until its gap is under `SWITCH_GAP`, and
+  on all of them from there (`Run::learns_on`). Then a round takes about five
+  times as long as the ones before it, checks included (`SLOWER`), and the gap
+  falls to about the power 1.6 (`ALL_SAMPLES`). Both differ a lot: on ten games
+  on an RX 9070 XT (31 December 2026) the rounds took 3.3 to 7.5 times as long,
+  and the power was 1.1 to 2.1. So a game says a time from its third check on,
+  but a rougher one than on the processor. On the seven of them that took more
+  than five seconds it was off by 1.33 on average (1.36 on the three that did
+  not help to choose the two numbers), at worst 2.2 times too long, and once 3.3
+  times too short, when the gap had risen again for 300 rounds.
+  An accuracy check goes through all samples too, but it does not say how long
+  such a round will take: a round skips the lines nobody plays, so it took 0.13
+  to 0.7 of a check.
 
 To judge a change: solve with `check_every` 10 (50 in the Lab), which records the
 gap at every grid point, and play the rule on what came out.
