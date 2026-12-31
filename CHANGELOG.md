@@ -9,6 +9,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - In Setup, "Solve on" under Advanced lets you pick the card or the processor yourself. It only shows with an NVIDIA card.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 563).
 
+## 1.130.9 - 2026-12-31
+
+- A three-player flop over GTOpen's size limit is now refused at once. Before, BUILD could work for 15 seconds and take 13 GB of memory before it said no.
+- Three-player flops build faster and in less memory. One with a bet and a raise size on every street took 0.2 seconds instead of 1.4 on a computer with four threads, and its betting takes about 1 GB less. The largest flop we tried needed 5.9 GB while it was built, instead of 13.2.
+- The solve itself takes as long as before, and the answers are the same. Saves from older versions open as usual.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 640).
+
 ## 1.130.8 - 2026-12-31
 
 - Two players: solves after the flop are faster on the processor. On a PC with 16 cores a turn takes a quarter to a half less time and a flop 10 to 20% less. On a computer with four threads, turns take a third to a half less, flops up to a fifth less, and rivers gain too.
