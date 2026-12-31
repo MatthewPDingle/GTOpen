@@ -22,7 +22,7 @@ use super::{PreflopSolver, KIND_ACTION, KIND_POT_SHARE};
 use crate::hip::check::Kernels;
 use crate::{
     gpu::e,
-    gpu::PinnedBuf,
+    gpu::{KeptModule, PinnedBuf},
     preflop::equity::{class_prob, NUM_CLASSES},
 };
 
@@ -1778,11 +1778,9 @@ impl PreflopGpu {
             ));
         }
 
-        crate::gpu::ensure_cuda()?;
         allowed(s)?;
-        let ctx = CudaContext::new(0).map_err(e)?;
+        let ctx = crate::gpu::shared_context()?;
         let stream = ctx.new_stream().map_err(e)?;
-        unsafe { ctx.disable_event_tracking() };
 
         // Compile the PTX for the device we actually found: hardcoded
         // compute_86 refuses to load on an A100 (8.0) and makes newer cards
@@ -1791,21 +1789,8 @@ impl PreflopGpu {
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
         let load_module = |packed_sides: bool| {
-            static PTX: [std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>; 2] =
-                [const { std::sync::OnceLock::new() }; 2];
-            let ptx = PTX[packed_sides as usize]
-                .get_or_init(|| {
-                    crate::device::nvrtc::compile_ptx_with_opts(
-                        kernels(packed_sides),
-                        crate::device::nvrtc::CompileOptions {
-                            arch: Some(arch),
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(e)
-                })
-                .clone()?;
-            ctx.load_module(ptx).map_err(e)
+            static PROGRAMS: [KeptModule; 2] = [const { KeptModule::new() }; 2];
+            PROGRAMS[packed_sides as usize].get(&ctx, arch, kernels(packed_sides))
         };
 
         let n = s.nodes.len();

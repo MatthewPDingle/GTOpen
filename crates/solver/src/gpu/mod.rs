@@ -3060,6 +3060,71 @@ fn cuda_driver_available() -> bool {
     false
 }
 
+/// Shared CUDA context kept for the life of the process once created, so
+/// repeated solves across the two-player, three-player and preflop engines
+/// reuse one driver context. A failure is not kept: the card can be full
+/// (another program holds it) or away for a moment, and the next solve must
+/// be free to try again.
+pub(crate) fn shared_context() -> Result<Arc<CudaContext>, String> {
+    static CTX: std::sync::Mutex<Option<Arc<CudaContext>>> = std::sync::Mutex::new(None);
+    let mut slot = CTX.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(ctx) = slot.as_ref() {
+        return Ok(ctx.clone());
+    }
+    ensure_cuda()?;
+    let ctx = CudaContext::new(0).map_err(e)?;
+    // Everything in each GPU solver runs on one stream, so cudarc's
+    // cross-stream event tracking is unnecessary — and the events it
+    // records would invalidate CUDA graph capture.
+    unsafe { ctx.disable_event_tracking() };
+    *slot = Some(ctx.clone());
+    Ok(ctx)
+}
+
+/// One of the card's programs. It is compiled and loaded by the first solve
+/// that needs it and then kept for the life of the process, on
+/// [`shared_context`], so that later solves start sooner. As there, a failed
+/// load is not kept.
+pub(crate) struct KeptModule {
+    ptx: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>>,
+    module: std::sync::Mutex<Option<Arc<CudaModule>>>,
+}
+
+impl KeptModule {
+    pub(crate) const fn new() -> Self {
+        Self {
+            ptx: std::sync::OnceLock::new(),
+            module: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// `source` must be the same at every call.
+    pub(crate) fn get(
+        &self,
+        ctx: &Arc<CudaContext>,
+        arch: &'static str,
+        source: &str,
+    ) -> Result<Arc<CudaModule>, String> {
+        let mut slot = self.module.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(module) = slot.as_ref() {
+            return Ok(module.clone());
+        }
+        let ptx = self
+            .ptx
+            .get_or_init(|| {
+                let options = crate::device::nvrtc::CompileOptions {
+                    arch: Some(arch),
+                    ..Default::default()
+                };
+                crate::device::nvrtc::compile_ptx_with_opts(source, options).map_err(e)
+            })
+            .clone()?;
+        let module = ctx.load_module(ptx).map_err(e)?;
+        *slot = Some(module.clone());
+        Ok(module)
+    }
+}
+
 /// Shared CUDA context and compiled postflop module, kept for the life of
 /// the process once they exist, so repeated report/sweep solves skip
 /// PTX->SASS module loading. A failure is not kept: the card can be full
@@ -3075,12 +3140,7 @@ fn shared_context_and_module() -> Result<(Arc<CudaContext>, Arc<CudaModule>), St
     if let Some(shared) = slot.as_ref() {
         return Ok(shared.clone());
     }
-    ensure_cuda()?;
-    let ctx = CudaContext::new(0).map_err(e)?;
-    // Everything in a GpuSolver runs on one stream, so cudarc's
-    // cross-stream event tracking is unnecessary — and the events it
-    // records would invalidate CUDA graph capture.
-    unsafe { ctx.disable_event_tracking() };
+    let ctx = shared_context()?;
     // Compile the PTX for the device we actually found: hardcoded
     // compute_86 refuses to load on an A100 (8.0) and makes newer cards
     // JIT from stale PTX. (&'static is what cudarc's CompileOptions

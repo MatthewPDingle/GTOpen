@@ -49,7 +49,7 @@ use crate::{
     },
     game::HandInfo,
     gpu::e,
-    gpu::{small, RiverMode},
+    gpu::{small, KeptModule, RiverMode},
     store::{Storage, Store},
     tree::SENTINEL,
 };
@@ -2400,12 +2400,8 @@ impl MwGpuSolver {
                 }
             }
         }
-        crate::gpu::ensure_cuda()?;
-        let ctx = CudaContext::new(0).map_err(e)?;
+        let ctx = crate::gpu::shared_context()?;
         let stream = ctx.new_stream().map_err(e)?;
-        // One stream: cross-stream event tracking is unnecessary and its
-        // events would break graph capture.
-        unsafe { ctx.disable_event_tracking() };
         let budget = match opts.budget_bytes {
             Some(b) => b,
             None => {
@@ -2439,26 +2435,12 @@ impl MwGpuSolver {
 
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-        static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        static SMALL_PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        let compile = |source: &str| {
-            crate::device::nvrtc::compile_ptx_with_opts(
-                source,
-                crate::device::nvrtc::CompileOptions {
-                    arch: Some(arch),
-                    ..Default::default()
-                },
-            )
-            .map_err(e)
-        };
-        let ptx = match small {
-            None => PTX.get_or_init(|| compile(KERNELS)),
-            Some(_) => SMALL_PTX.get_or_init(|| compile(SMALL_KERNELS)),
-        }
-        .clone()?;
-        let module = ctx.load_module(ptx).map_err(e)?;
+        static PROGRAM: KeptModule = KeptModule::new();
+        static SMALL_PROGRAM: KeptModule = KeptModule::new();
+        let module = match small {
+            None => PROGRAM.get(&ctx, arch, KERNELS),
+            Some(_) => SMALL_PROGRAM.get(&ctx, arch, SMALL_KERNELS),
+        }?;
         let func = |name: &str| module.load_function(name).map_err(e);
         let ends = EndKernels::load(&module, &boards, spot.icm.is_some())?;
 

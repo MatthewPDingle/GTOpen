@@ -102,21 +102,8 @@ impl LeafNetGpu {
         if n == 0 {
             return Ok(None);
         }
-        static PTX: std::sync::OnceLock<Result<crate::device::nvrtc::Ptx, String>> =
-            std::sync::OnceLock::new();
-        let ptx = PTX
-            .get_or_init(|| {
-                crate::device::nvrtc::compile_ptx_with_opts(
-                    include_str!("leafnet.cu"),
-                    crate::device::nvrtc::CompileOptions {
-                        arch: Some(arch),
-                        ..Default::default()
-                    },
-                )
-                .map_err(e)
-            })
-            .clone()?;
-        let module = ctx.load_module(ptx).map_err(e)?;
+        static PROGRAM: KeptModule = KeptModule::new();
+        let module = PROGRAM.get(ctx, arch, include_str!("leafnet.cu"))?;
         let net = NetGpu::new(
             ctx,
             stream,

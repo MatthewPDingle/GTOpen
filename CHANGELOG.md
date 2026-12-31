@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.5 - 2027-01-01
+
+- On an NVIDIA or AMD graphics card, three-player solves and Preflop Lab solves start a few thousandths of a second sooner from the second one on, because GTOpen keeps its loaded programs on the card. You notice it at most when many small spots are solved one after the other.
+- That takes up to 5 MB of the card's memory while GTOpen runs. The answers and the speed of the solves are the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, who built it (part of pull request 666).
+
 ## 1.132.4 - 2026-12-31
 
 - Preflop Lab on a graphics card: a new game with three players or more now says about how long it still takes from its third accuracy check on, soon after the start. Before, it said nothing until its last and slowest part had begun. A six-handed 100 bb game that takes 108 seconds on a Radeon RX 9070 XT says it from second 7 on instead of second 50.
