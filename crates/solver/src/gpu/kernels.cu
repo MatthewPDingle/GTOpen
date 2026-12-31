@@ -644,14 +644,77 @@ extern "C" __global__ void up_chance(
 
 // Up sweep, action nodes: traverser nodes combine children with the current
 // sigma and apply the DCFR/CFR+ update; opponent nodes sum children.
-template<int NA>
+
+struct FoldDirectState {
+    const float* ro;
+    const float* s;
+    const float* row;
+    float total, amount;
+    const u32* pc1;
+    const u32* pc2;
+    const u32* same;
+};
+__device__ __forceinline__ float fold_direct_value(const FoldDirectState& f, int i){
+    const u32 sc=f.same[i];
+    const float same=sc!=SENTINEL?f.ro[sc]:0.f;
+    const float valid=(f.total-f.s[f.pc1[i]]-f.s[f.pc2[i]])+same;
+    return __fmul_rn(f.amount,valid);
+}
+template<int FOLD>
+__device__ __forceinline__ float fold_at(const FoldDirectState& f, int i){
+    if(FOLD==1)return f.row[i];
+    return fold_direct_value(f,i);
+}
+template<int FOLD>
+__device__ __forceinline__ FoldDirectState prepare_fold_direct(
+    u32 child,int p,const int* node_player,const float* twin,const float* lose,
+    const u32* rsrc_o,const float* reach_o,
+    const u32* pc1,const u32* pc2,const u32* card_off,const u32* card_idx,
+    const u32* same,int nh_p,int nh_o)
+{
+    extern __shared__ float work[];
+    __shared__ float sums[52],parts[BLOCK],total;
+    float* ro=work;
+    const int t=threadIdx.x;
+    const float* input=reach_o+(u64)rsrc_o[child]*nh_o;
+    float partial=0.f;
+    #pragma unroll 1
+    for(int j=t;j<nh_o;j+=BLOCK){
+        float x=input[j]; ro[j]=x;
+        partial=partial+x;
+    }
+    parts[t]=partial;
+    __syncthreads();
+    if(t<52){
+        float acc=0.f;
+        const u32 begin=card_off[t],end=card_off[t+1];
+        #pragma unroll 8
+        for(u32 i=begin;i<end;i++) acc+=ro[card_idx[i]];
+        sums[t]=acc;
+    } else if(t>=64 && t<96) {
+        const int j=t&31;
+        float v=(parts[j]+parts[j+64])+(parts[j+32]+parts[j+96]);
+        #pragma unroll
+        for(int d=16;d>0;d>>=1)v+=__shfl_down_sync(0xffffffffu,v,d);
+        if(j==0)total=v;
+    }
+    __syncthreads();
+    FoldDirectState f={ro,sums,work+nh_o,total,node_player[child]==p?lose[child]:twin[child],pc1,pc2,same};
+    if(FOLD==1){
+        for(int i=t;i<nh_p;i+=BLOCK)work[nh_o+i]=fold_direct_value(f,i);
+        __syncthreads();
+    }
+    return f;
+}
+
+template<int NA,int FOLD=0>
 __device__ __forceinline__ void up_action_impl(
     int na, bool own, const u32* __restrict__ child,
     float* reg, float* strat, // this node's rows, one per action
     const float* __restrict__ reach,
     long long loff, const float* __restrict__ lock_sigma,
     const u32* __restrict__ cfv_slot, float* cfv, float* cfv_n,
-    float pos, float neg, float ds, int nh_p, int nh_max)
+    float pos, float neg, float ds, int nh_p, int nh_max, const FoldDirectState& fold=FoldDirectState{})
 {
     constexpr int UNROLL_A = NA > 0 ? NA : 1;
     if (NA > 0) na = NA;
@@ -670,13 +733,14 @@ __device__ __forceinline__ void up_action_impl(
         if (threadIdx.x >= (u32)nh_p) return; // no barrier on this path
     }
     #define CHILD_ROW(a) (cfv + (u64)(NA > 0 ? cslot[NA > 0 ? a : 0] : small ? sh_cslot[a] : cfv_slot[child[a]]) * nh_max)
+    #define CHILD_VALUE(a,i) (FOLD && (a)==0 ? fold_at<FOLD>(fold,i) : CHILD_ROW(a)[i])
 
     if (!own) {
         #pragma unroll 1
         for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
             float acc = 0.f;
             #pragma unroll UNROLL_A
-            for (int a = 0; a < na; a++) acc += CHILD_ROW(a)[i];
+            for (int a = 0; a < na; a++) acc += CHILD_VALUE(a,i);
             cfv_n[i] = acc;
         }
         return;
@@ -688,7 +752,7 @@ __device__ __forceinline__ void up_action_impl(
         for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
             float out = 0.f;
             #pragma unroll UNROLL_A
-            for (int a = 0; a < na; a++) out += sig[a * nh_p + i] * CHILD_ROW(a)[i];
+            for (int a = 0; a < na; a++) out += sig[a * nh_p + i] * CHILD_VALUE(a,i);
             cfv_n[i] = out;
         }
         return;
@@ -703,7 +767,7 @@ __device__ __forceinline__ void up_action_impl(
         for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
             for (int a = 0; a < NA; a++) rc[a] = reg[(u64)a * nh_p + i];
             for (int a = 0; a < NA; a++) sc[a] = strat[(u64)a * nh_p + i];
-            for (int a = 0; a < NA; a++) vc[a] = CHILD_ROW(a)[i];
+            for (int a = 0; a < NA; a++) vc[a] = CHILD_VALUE(a,i);
             float r_i = reach[i];
             float sum = 0.f;
             for (int a = 0; a < NA; a++) sum += rc[a] > 0.f ? rc[a] : 0.f;
@@ -734,7 +798,7 @@ __device__ __forceinline__ void up_action_impl(
             #pragma unroll 1
             for (int a = 0; a < na; a++) {
                 u64 idx = (u64)a * nh_p + i;
-                float r = reg[idx], v = CHILD_ROW(a)[i];
+                float r = reg[idx], v = CHILD_VALUE(a,i);
                 float sig = sum > 1e-12f ? (r > 0.f ? r : 0.f) / sum : uni;
                 out += sig * v;
                 strat[idx] = strat[idx] * ds + r_i * sig;
@@ -742,13 +806,14 @@ __device__ __forceinline__ void up_action_impl(
             #pragma unroll 1
             for (int a = 0; a < na; a++) {
                 u64 idx = (u64)a * nh_p + i;
-                float r = reg[idx], v = CHILD_ROW(a)[i];
+                float r = reg[idx], v = CHILD_VALUE(a,i);
                 float d = r > 0.f ? pos : neg;
                 reg[idx] = r * d + (v - out);
             }
             cfv_n[i] = out;
         }
     }
+    #undef CHILD_VALUE
     #undef CHILD_ROW
 }
 
@@ -794,6 +859,112 @@ extern "C" __global__ BLOCKS_AT_ONCE(12) void up_action(
     else if (na == 3) up_action_impl<3>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max);
     else if (na == 4) up_action_impl<4>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max);
     else up_action_impl<0>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max);
+}
+
+extern "C" __global__ BLOCKS_AT_ONCE(4) void up_action_fold1(
+    const u32* __restrict__ nodes, int start, int count, int p,
+    const int* __restrict__ node_player, const int* __restrict__ node_na,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    float* regrets_p, float* strat_p,
+    const u32* __restrict__ rsrc_p,
+    const float* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc, // [pos, neg, strat] — device-resident so
+                                    // captured graphs stay iteration-invariant
+    int nh_p, int nh_max,
+    const float* __restrict__ twin,const float* __restrict__ lose,
+    const u32* __restrict__ rsrc_o,const float* __restrict__ reach_o,
+    const u32* __restrict__ pc1,const u32* __restrict__ pc2,
+    const u32* __restrict__ card_off,const u32* __restrict__ card_idx,
+    const u32* __restrict__ same,int nh_o)
+{
+    constexpr int FOLD=1;
+
+    if (blockIdx.x >= (u32)count) return;
+    u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const FoldDirectState fold=prepare_fold_direct<FOLD>(child[0],p,node_player,twin,lose,rsrc_o,reach_o,pc1,pc2,card_off,card_idx,same,nh_p,nh_o);
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const float* reach = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    const float pos = disc[0], neg = disc[1], ds = disc[2];
+    if (na == 1) {
+        if (threadIdx.x >= (u32)nh_p) return;
+        const float* v = cfv + (u64)cfv_slot[child[0]] * nh_max;
+        const bool locked = own && loff >= 0;
+        #pragma unroll 1
+        for (int i = threadIdx.x; i < nh_p; i += BLOCK) cfv_n[i] = locked ? lock_sigma[loff + i] * v[i] : v[i];
+        return;
+    }
+    // Compile-time common action counts keep working arrays in registers.
+    // The generic implementation retains arbitrary action-menu support.
+    float* reg = own ? regrets_p + doff : 0;
+    float* strat = own ? strat_p + doff : 0;
+    if (na == 2) up_action_impl<2,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else if (na == 3) up_action_impl<3,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else if (na == 4) up_action_impl<4,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else up_action_impl<0,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+
+}
+
+extern "C" __global__ BLOCKS_AT_ONCE(4) void up_action_fold2(
+    const u32* __restrict__ nodes, int start, int count, int p,
+    const int* __restrict__ node_player, const int* __restrict__ node_na,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    float* regrets_p, float* strat_p,
+    const u32* __restrict__ rsrc_p,
+    const float* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc, // [pos, neg, strat] — device-resident so
+                                    // captured graphs stay iteration-invariant
+    int nh_p, int nh_max,
+    const float* __restrict__ twin,const float* __restrict__ lose,
+    const u32* __restrict__ rsrc_o,const float* __restrict__ reach_o,
+    const u32* __restrict__ pc1,const u32* __restrict__ pc2,
+    const u32* __restrict__ card_off,const u32* __restrict__ card_idx,
+    const u32* __restrict__ same,int nh_o)
+{
+    constexpr int FOLD=2;
+
+    if (blockIdx.x >= (u32)count) return;
+    u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const FoldDirectState fold=prepare_fold_direct<FOLD>(child[0],p,node_player,twin,lose,rsrc_o,reach_o,pc1,pc2,card_off,card_idx,same,nh_p,nh_o);
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const float* reach = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    const float pos = disc[0], neg = disc[1], ds = disc[2];
+    if (na == 1) {
+        if (threadIdx.x >= (u32)nh_p) return;
+        const float* v = cfv + (u64)cfv_slot[child[0]] * nh_max;
+        const bool locked = own && loff >= 0;
+        #pragma unroll 1
+        for (int i = threadIdx.x; i < nh_p; i += BLOCK) cfv_n[i] = locked ? lock_sigma[loff + i] * v[i] : v[i];
+        return;
+    }
+    // Compile-time common action counts keep working arrays in registers.
+    // The generic implementation retains arbitrary action-menu support.
+    float* reg = own ? regrets_p + doff : 0;
+    float* strat = own ? strat_p + doff : 0;
+    if (na == 2) up_action_impl<2,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else if (na == 3) up_action_impl<3,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else if (na == 4) up_action_impl<4,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+    else up_action_impl<0,FOLD>(na, own, child, reg, strat, reach, loff, lock_sigma, cfv_slot, cfv, cfv_n, pos, neg, ds, nh_p, nh_max, fold);
+
 }
 
 // Copy the first n floats (used to extract the root cfv span).

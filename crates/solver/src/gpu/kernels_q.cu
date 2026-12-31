@@ -424,11 +424,74 @@ extern "C" __global__ BLOCKS_AT_ONCE(12) void down_action_u16(
 // Up sweep, a node that learns nothing: the opponent's (its strategy is in the
 // reaches, so its children add up), a locked one (sig: its fixed strategy), or
 // one with a single action.
-template<int NA>
+
+struct FoldDirectState {
+    const float* ro;
+    const float* s;
+    const float* row;
+    float total, amount;
+    const u32* pc1;
+    const u32* pc2;
+    const u32* same;
+};
+__device__ __forceinline__ float fold_direct_value(const FoldDirectState& f, int i){
+    const u32 sc=f.same[i];
+    const float same=sc!=SENTINEL?f.ro[sc]:0.f;
+    const float valid=(f.total-f.s[f.pc1[i]]-f.s[f.pc2[i]])+same;
+    return __fmul_rn(f.amount,valid);
+}
+template<int FOLD>
+__device__ __forceinline__ float fold_at(const FoldDirectState& f, int i){
+    if(FOLD==1)return f.row[i];
+    return fold_direct_value(f,i);
+}
+template<int FOLD>
+__device__ __forceinline__ FoldDirectState prepare_fold_direct(
+    u32 child,int p,const int* node_player,const float* twin,const float* lose,
+    const u32* rsrc_o,const u16* reach_o,
+    const u32* pc1,const u32* pc2,const u32* card_off,const u32* card_idx,
+    const u32* same,int nh_p,int nh_o)
+{
+    extern __shared__ float work[];
+    __shared__ float sums[52],parts[BLOCK],total;
+    float* ro=work;
+    const int t=threadIdx.x;
+    const u16* input=reach_o+(u64)rsrc_o[child]*nh_o;
+    float partial=0.f;
+    #pragma unroll 1
+    for(int j=t;j<nh_o;j+=BLOCK){
+        float x=decode_reach_u16(input[j]); ro[j]=x;
+        partial=PLAIN_SUM(partial,x);
+    }
+    parts[t]=partial;
+    __syncthreads();
+    if(t<52){
+        float acc=0.f;
+        const u32 begin=card_off[t],end=card_off[t+1];
+        #pragma unroll 8
+        for(u32 i=begin;i<end;i++) acc+=ro[card_idx[i]];
+        sums[t]=acc;
+    } else if(t>=64 && t<96) {
+        const int j=t&31;
+        float v=(parts[j]+parts[j+64])+(parts[j+32]+parts[j+96]);
+        #pragma unroll
+        for(int d=16;d>0;d>>=1)v+=__shfl_down_sync(0xffffffffu,v,d);
+        if(j==0)total=v;
+    }
+    __syncthreads();
+    FoldDirectState f={ro,sums,work+nh_o,total,node_player[child]==p?lose[child]:twin[child],pc1,pc2,same};
+    if(FOLD==1){
+        for(int i=t;i<nh_p;i+=BLOCK)work[nh_o+i]=fold_direct_value(f,i);
+        __syncthreads();
+    }
+    return f;
+}
+
+template<int NA,int FOLD=0>
 __device__ __forceinline__ void up_action_pass_impl(
     int many, const float* __restrict__ sig,
     const u32* __restrict__ child, const u32* __restrict__ cfv_slot, u32* shared,
-    const float* cfv, float* cfv_n, int nh_p, int nh_max)
+    const float* cfv, float* cfv_n, int nh_p, int nh_max, const FoldDirectState& fold=FoldDirectState{})
 {
     const int na = NA > 0 ? NA : many;
     constexpr int UNROLL = NA > 0 ? NA : 1;
@@ -438,7 +501,7 @@ __device__ __forceinline__ void up_action_pass_impl(
         for (int i = threadIdx.x; i < nh_p; i += BLOCK) {
             float out = 0.f;
             #pragma unroll UNROLL
-            for (int a = 0; a < na; a++) out = FUSED(sig[a * nh_p + i], cfv[(u64)slots[a] * nh_max + i], out);
+            for (int a = 0; a < na; a++) out = FUSED(sig[a * nh_p + i], FOLD && a==0 ? fold_at<FOLD>(fold,i):cfv[(u64)slots[a] * nh_max + i], out);
             cfv_n[i] = out;
         }
         return;
@@ -453,7 +516,7 @@ __device__ __forceinline__ void up_action_pass_impl(
         for (int a = 0; a < na; a++) {
             const float* v = cfv + ((u64)slots[a] * nh_max + i);
             #pragma unroll
-            for (int h = 0; h < 3; h++) acc[h] += i + h * BLOCK < nh_p ? v[h * BLOCK] : 0.f;
+            for (int h = 0; h < 3; h++) acc[h] += i + h * BLOCK < nh_p ? (FOLD && a==0 ? fold_at<FOLD>(fold,i+h*BLOCK) : v[h * BLOCK]) : 0.f;
         }
         #pragma unroll
         for (int h = 0; h < 3; h++) if (i + h * BLOCK < nh_p) cfv_n[i + h * BLOCK] = acc[h];
@@ -496,8 +559,8 @@ __device__ __forceinline__ float old_number(u8 q, float k) { return decode_u8_sq
 template<int NA, class R, class S>
 struct Hand { R q[NA]; S s[NA]; float v[NA]; u16 reach; };
 
-template<int NA, class R, class S>
-__device__ __forceinline__ Hand<NA, R, S> read_hand(const OwnNode<R, S>& node, const Slots<NA>& slots, int i)
+template<int NA,int FOLD=0,class R,class S>
+__device__ __forceinline__ Hand<NA, R, S> read_hand(const OwnNode<R, S>& node, const Slots<NA>& slots, int i, const FoldDirectState& fold=FoldDirectState{})
 {
     const bool is = i < node.nh_p;
     Hand<NA, R, S> hand;
@@ -506,7 +569,7 @@ __device__ __forceinline__ Hand<NA, R, S> read_hand(const OwnNode<R, S>& node, c
     #pragma unroll
     for (int a = 0; a < NA; a++) hand.s[a] = is ? node.sums[(u64)a * node.nh_p + i] : (S)0;
     #pragma unroll
-    for (int a = 0; a < NA; a++) hand.v[a] = is ? node.cfv[(u64)slots[a] * node.nh_max + i] : 0.f;
+    for (int a = 0; a < NA; a++) hand.v[a] = is ? (FOLD && a==0 ? fold_at<FOLD>(fold,i):node.cfv[(u64)slots[a] * node.nh_max + i]) : 0.f;
     hand.reach = is ? node.reach[i] : (u16)0;
     return hand;
 }
@@ -625,10 +688,10 @@ __device__ __forceinline__ void put_hand(const OwnNode<R, S>& node, const NewSca
 
 // KEEP: so many hands of a thread are read together, and keep their new numbers
 // in registers until the new scale is known. The others are worked out twice.
-template<int NA, int KEEP, class R, class S>
+template<int NA,int KEEP,int FOLD=0,class R,class S>
 __device__ __forceinline__ void up_action_learn(
     const OwnNode<R, S>& node, const u32* __restrict__ child, const u32* __restrict__ cfv_slot,
-    float (*parts)[BLOCK / 32], u32 n, u32 iteration, float* rscale_p, float* sscale_p)
+    float (*parts)[BLOCK / 32], u32 n, u32 iteration, float* rscale_p, float* sscale_p,const FoldDirectState& fold=FoldDirectState{})
 {
     const int t = threadIdx.x;
     const Slots<NA> slots(NA, child, cfv_slot, 0);
@@ -636,7 +699,7 @@ __device__ __forceinline__ void up_action_learn(
     float kept_r[KEEP][NA], kept_s[KEEP][NA];
     float most_r = 0.f, most_s = 0.f;
     #pragma unroll
-    for (int h = 0; h < KEEP; h++) hand[h] = read_hand(node, slots, t + h * BLOCK);
+    for (int h = 0; h < KEEP; h++) hand[h] = read_hand<NA,FOLD>(node, slots, t + h * BLOCK,fold);
     #pragma unroll
     for (int h = 0; h < KEEP; h++) {
         const float out = learn(hand[h], node, kept_r[h], kept_s[h], most_r, most_s);
@@ -645,7 +708,7 @@ __device__ __forceinline__ void up_action_learn(
     #pragma unroll 1
     for (int i = t + KEEP * BLOCK; i < node.nh_p; i += BLOCK) {
         float nr[NA], ns[NA];
-        node.values[i] = learn(read_hand(node, slots, i), node, nr, ns, most_r, most_s);
+        node.values[i] = learn(read_hand<NA,FOLD>(node, slots, i,fold), node, nr, ns, most_r, most_s);
     }
     const NewScale to = new_scale(most_r, most_s, parts, node.nh_p, n, iteration, rscale_p, sscale_p);
     #pragma unroll
@@ -654,7 +717,7 @@ __device__ __forceinline__ void up_action_learn(
     #pragma unroll 1
     for (int i = t + KEEP * BLOCK; i < node.nh_p; i += BLOCK) {
         float nr[NA], ns[NA];
-        learn(read_hand(node, slots, i), node, nr, ns, most_r, most_s);
+        learn(read_hand<NA,FOLD>(node, slots, i,fold), node, nr, ns, most_r, most_s);
         put_hand(node, to, i, nr, ns);
     }
 }
@@ -778,6 +841,134 @@ extern "C" __global__ BLOCKS_AT_ONCE(12) void up_action_q(
     else
         OWN(i8, u16, regrets_rv_p + doff, (u16*)strat_rv_p + doff, r_old, s_old * (1.0f / 65535.0f) * ds);
     #undef OWN
+}
+
+extern "C" __global__ BLOCKS_AT_ONCE(4) void up_action_q_fold1(
+    const u32* __restrict__ nodes, int start, int count, int p,
+    const int* __restrict__ node_player, const int* __restrict__ node_na,
+    const u8* __restrict__ node_street, int river_mode,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    short* regrets_p, float* rscale_p,
+    unsigned short* strat_p, float* sscale_p,
+    i8* regrets_rv_p, u8* strat_rv_p,
+    const u32* __restrict__ rsrc_p,
+    const u16* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc,
+    const u32* __restrict__ iter_ptr,
+    int nh_p, int nh_max,
+    const float* __restrict__ twin,const float* __restrict__ lose,
+    const u32* __restrict__ rsrc_o,const u16* __restrict__ reach_o,
+    const u32* __restrict__ pc1,const u32* __restrict__ pc2,
+    const u32* __restrict__ card_off,const u32* __restrict__ card_idx,
+    const u32* __restrict__ same,int nh_o)
+{
+    constexpr int FOLD=1;
+
+    __shared__ float parts[2][BLOCK / 32]; // each warp's largest regret and sum
+    __shared__ u32 slots[BLOCK / 32][8]; // the children's, where there are 5 to 8
+    u32* shared = slots[threadIdx.x >> 5];
+    if (blockIdx.x >= (u32)count || nh_p <= 0) return;
+    const u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const FoldDirectState fold=prepare_fold_direct<FOLD>(child[0],p,node_player,twin,lose,rsrc_o,reach_o,pc1,pc2,card_off,card_idx,same,nh_p,nh_o);
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const u16* reach = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    if (na == 1 || !own || loff >= 0) {
+        const float* sig = own && loff >= 0 ? lock_sigma + loff : 0;
+        if (na==2) up_action_pass_impl<2,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        else if (na==3) up_action_pass_impl<3,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        else up_action_pass_impl<4,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        return;
+    }
+    const float r_old = rscale_p[n], s_old = sscale_p[n];
+    const float pos = disc[0], neg = disc[1], ds = disc[2];
+    const u32 iteration = *iter_ptr;
+    #define OWN(R, S, regrets, sums, kr, ks) do { \
+        const OwnNode<R, S> node = {regrets, sums, reach, cfv_n, cfv, kr, ks, pos, neg, nh_p, nh_max}; \
+        if(na==2) up_action_learn<2,3,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); \
+        else if(na==3) up_action_learn<3,2,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); \
+        else up_action_learn<4,2,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); } while (0)
+    if (river_mode == 0 || node_street[n] < 2)
+        OWN(i16, u16, regrets_p + doff, strat_p + doff, r_old * (1.0f / 32767.0f), s_old * (1.0f / 65535.0f) * ds);
+    else if (river_mode == 1)
+        OWN(i8, u8, regrets_rv_p + doff, strat_rv_p + doff, r_old, s_old * ds);
+    else
+        OWN(i8, u16, regrets_rv_p + doff, (u16*)strat_rv_p + doff, r_old, s_old * (1.0f / 65535.0f) * ds);
+    #undef OWN
+
+}
+
+extern "C" __global__ BLOCKS_AT_ONCE(4) void up_action_q_fold2(
+    const u32* __restrict__ nodes, int start, int count, int p,
+    const int* __restrict__ node_player, const int* __restrict__ node_na,
+    const u8* __restrict__ node_street, int river_mode,
+    const u64* __restrict__ node_data_off,
+    const u32* __restrict__ node_children_start,
+    const u32* __restrict__ children,
+    short* regrets_p, float* rscale_p,
+    unsigned short* strat_p, float* sscale_p,
+    i8* regrets_rv_p, u8* strat_rv_p,
+    const u32* __restrict__ rsrc_p,
+    const u16* __restrict__ reach_p_buf,
+    const long long* __restrict__ lock_off,
+    const float* __restrict__ lock_sigma,
+    const u32* __restrict__ cfv_slot, float* cfv,
+    const float* __restrict__ disc,
+    const u32* __restrict__ iter_ptr,
+    int nh_p, int nh_max,
+    const float* __restrict__ twin,const float* __restrict__ lose,
+    const u32* __restrict__ rsrc_o,const u16* __restrict__ reach_o,
+    const u32* __restrict__ pc1,const u32* __restrict__ pc2,
+    const u32* __restrict__ card_off,const u32* __restrict__ card_idx,
+    const u32* __restrict__ same,int nh_o)
+{
+    constexpr int FOLD=2;
+
+    __shared__ float parts[2][BLOCK / 32]; // each warp's largest regret and sum
+    __shared__ u32 slots[BLOCK / 32][8]; // the children's, where there are 5 to 8
+    u32* shared = slots[threadIdx.x >> 5];
+    if (blockIdx.x >= (u32)count || nh_p <= 0) return;
+    const u32 n = nodes[start + blockIdx.x];
+    const int na = node_na[n];
+    const bool own = node_player[n] == p;
+    const u32* child = children + node_children_start[n];
+    const FoldDirectState fold=prepare_fold_direct<FOLD>(child[0],p,node_player,twin,lose,rsrc_o,reach_o,pc1,pc2,card_off,card_idx,same,nh_p,nh_o);
+    const long long loff = lock_off[n];
+    const u64 doff = node_data_off[n];
+    const u16* reach = reach_p_buf + (u64)rsrc_p[n] * nh_p;
+    float* cfv_n = cfv + (u64)cfv_slot[n] * nh_max;
+    if (na == 1 || !own || loff >= 0) {
+        const float* sig = own && loff >= 0 ? lock_sigma + loff : 0;
+        if (na==2) up_action_pass_impl<2,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        else if (na==3) up_action_pass_impl<3,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        else up_action_pass_impl<4,FOLD>(na,sig,child,cfv_slot,shared,cfv,cfv_n,nh_p,nh_max,fold);
+        return;
+    }
+    const float r_old = rscale_p[n], s_old = sscale_p[n];
+    const float pos = disc[0], neg = disc[1], ds = disc[2];
+    const u32 iteration = *iter_ptr;
+    #define OWN(R, S, regrets, sums, kr, ks) do { \
+        const OwnNode<R, S> node = {regrets, sums, reach, cfv_n, cfv, kr, ks, pos, neg, nh_p, nh_max}; \
+        if(na==2) up_action_learn<2,3,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); \
+        else if(na==3) up_action_learn<3,2,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); \
+        else up_action_learn<4,2,FOLD>(node,child,cfv_slot,parts,n,iteration,rscale_p,sscale_p,fold); } while (0)
+    if (river_mode == 0 || node_street[n] < 2)
+        OWN(i16, u16, regrets_p + doff, strat_p + doff, r_old * (1.0f / 32767.0f), s_old * (1.0f / 65535.0f) * ds);
+    else if (river_mode == 1)
+        OWN(i8, u8, regrets_rv_p + doff, strat_rv_p + doff, r_old, s_old * ds);
+    else
+        OWN(i8, u16, regrets_rv_p + doff, (u16*)strat_rv_p + doff, r_old, s_old * (1.0f / 65535.0f) * ds);
+    #undef OWN
+
 }
 
 // Evaluation, one node of the traverser: a best response takes each hand's best

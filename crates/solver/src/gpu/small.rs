@@ -31,6 +31,8 @@ pub(super) struct Small {
     down_action_i16: CudaFunction,
     down_action_u16: CudaFunction,
     up_action_q: CudaFunction,
+    up_action_fold1: CudaFunction,
+    up_action_fold2: CudaFunction,
     up_action_eval_u16: CudaFunction,
     fit_apply_i16: CudaFunction,
     restart_strat_u16: CudaFunction,
@@ -59,6 +61,8 @@ impl Small {
             down_action_i16: func("down_action_i16")?,
             down_action_u16: func("down_action_u16")?,
             up_action_q: func("up_action_q")?,
+            up_action_fold1: func("up_action_q_fold1")?,
+            up_action_fold2: func("up_action_q_fold2")?,
             up_action_eval_u16: func("up_action_eval_u16")?,
             fit_apply_i16: func("fit_apply_i16")?,
             restart_strat_u16: func("restart_strat_u16")?,
@@ -235,6 +239,74 @@ impl GpuSolver {
                 .arg(&self.nh[p])
                 .arg(&self.nh_max)
                 .launch(Self::cfg(sp.count, 0))
+                .map_err(e)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn small_up_action_fold(
+        &self,
+        small: &Small,
+        a: &UpArgs,
+        sp: LevelSpan,
+    ) -> Result<(), String> {
+        let (start, count) = (sp.start as i32, sp.count as i32);
+        let (p, pi) = (a.p, a.p as i32);
+        let river = small.river.kernel_code();
+        let strat = small.parts(p, a.strat);
+        let regrets = small.parts(p, a.regrets);
+        let shared = 4
+            * (self.nh[1 - p] as u32
+                + if self.fold_mode == 1 {
+                    self.nh[p] as u32
+                } else {
+                    0
+                });
+        unsafe {
+            self.stream
+                .launch_builder(if self.fold_mode == 1 {
+                    &small.up_action_fold1
+                } else {
+                    &small.up_action_fold2
+                })
+                .arg(&self.d_action_nodes)
+                .arg(&start)
+                .arg(&count)
+                .arg(&pi)
+                .arg(&self.d_node_player)
+                .arg(&self.d_node_na)
+                .arg(&small.d_node_street)
+                .arg(&river)
+                .arg(&self.d_node_data_off)
+                .arg(&self.d_node_children_start)
+                .arg(&self.d_children)
+                .arg(&regrets.q)
+                .arg(&regrets.scale)
+                .arg(&strat.q)
+                .arg(&strat.scale)
+                .arg(&regrets.river)
+                .arg(&strat.river)
+                .arg(&self.d_rsrc[p])
+                .arg(&a.own_reach)
+                .arg(&a.locks)
+                .arg(&self.d_lock_sigma)
+                .arg(&self.d_cfv_slot)
+                .arg(&self.d_cfv)
+                .arg(&self.d_disc)
+                .arg(&small.d_iter)
+                .arg(&self.nh[p])
+                .arg(&self.nh_max)
+                .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                .arg(&self.d_rsrc[1 - p])
+                .arg(&a.opp_reach)
+                .arg(&self.d_hand_c1[p])
+                .arg(&self.d_hand_c2[p])
+                .arg(&self.d_fold_card_off[1 - p])
+                .arg(&self.d_fold_card_idx[1 - p])
+                .arg(&self.d_same[p])
+                .arg(&self.nh[1 - p])
+                .launch(Self::cfg(sp.count, shared))
                 .map_err(e)?;
         }
         Ok(())

@@ -635,6 +635,10 @@ pub struct GpuSolver {
     prize: Option<seven_deuce::PrizeGpu>,
     f_up_chance: CudaFunction,
     f_up_action: CudaFunction,
+    f_up_action_fold: CudaFunction,
+    fold_mode: u32,
+    fold_parent_counts: Vec<Vec<u32>>,
+    fold_skip_counts: Vec<Vec<u32>>,
     f_up_action_eval: CudaFunction,
     f_fit_apply: CudaFunction,
     f_fit_dual: CudaFunction,
@@ -1182,6 +1186,74 @@ impl GpuSolver {
             plan.regroup(&solver.spot, &layout, &groups)?;
             terminal_scratch = true;
         }
+        let requested_fold_mode = match std::env::var("HU_FOLD_MODE").as_deref() {
+            Ok("shared") => 1u32,
+            Ok("direct") => 2u32,
+            Ok("auto") => {
+                if plan.small.is_some() {
+                    1u32
+                } else {
+                    2u32
+                }
+            }
+            _ => 0,
+        };
+        let fold_mode = if solver.spot.tree.root_street == 0
+            && solver.locks.is_empty()
+            && !solver.has_fits()
+            && solver.rnr_active().is_none()
+            && solver.spot.prize.is_none()
+            && plan.payoff_stride == 0
+            && plan.nh.iter().all(|&n| n > 96)
+        {
+            requested_fold_mode
+        } else {
+            0
+        };
+        let mut fold_parent_counts: Vec<Vec<u32>> = plan
+            .sweeps
+            .iter()
+            .map(|sw| vec![0; sw.levels.len()])
+            .collect();
+        let mut fold_skip_counts = fold_parent_counts.clone();
+        if fold_mode > 0 {
+            let mut total = 0usize;
+            let mut eligible = 0usize;
+            for (si, sw) in plan.sweeps.iter().enumerate() {
+                for l in 0..sw.levels.len() {
+                    let fs = sw.levels[l].fold;
+                    total += fs.count as usize;
+                    if l + 1 == sw.levels.len() {
+                        continue;
+                    }
+                    let a = sw.levels[l].action;
+                    let f = sw.levels[l + 1].fold;
+                    let fslice =
+                        &mut plan.fold_nodes[f.start as usize..(f.start + f.count) as usize];
+                    let targets: std::collections::HashSet<u32> = fslice.iter().copied().collect();
+                    let actions =
+                        &mut plan.action_nodes[a.start as usize..(a.start + a.count) as usize];
+                    let mut selected = std::collections::HashSet::new();
+                    let mut parents = std::collections::HashSet::new();
+                    for &n in actions.iter() {
+                        let node = &solver.spot.tree.nodes[n as usize];
+                        if !(2..=4).contains(&node.num_children) {
+                            continue;
+                        }
+                        let child = solver.spot.tree.children[node.children_start as usize];
+                        if targets.contains(&child) && selected.insert(child) {
+                            parents.insert(n);
+                        }
+                    }
+                    actions.sort_by_key(|n| !parents.contains(n));
+                    fslice.sort_by_key(|n| !selected.contains(n));
+                    fold_parent_counts[si][l] = parents.len() as u32;
+                    fold_skip_counts[si][l + 1] = selected.len() as u32;
+                    eligible += selected.len();
+                }
+            }
+            eprintln!("HU FoldDirect mode {fold_mode}: {eligible} / {total} terminals fused");
+        }
         let full_arenas = choice.full_arenas;
         let (ctx, module) = shared_context_and_module()?;
         let small_module = small.map(|_| small::module(&ctx)).transpose()?;
@@ -1322,6 +1394,14 @@ impl GpuSolver {
             prize: seven_deuce::PrizeGpu::new(&ctx, &solver.spot, small_module.is_some())?,
             f_up_chance: func("up_chance")?,
             f_up_action: func("up_action")?,
+            f_up_action_fold: func(if fold_mode == 1 {
+                "up_action_fold1"
+            } else {
+                "up_action_fold2"
+            })?,
+            fold_mode,
+            fold_parent_counts,
+            fold_skip_counts,
             f_up_action_eval: func("up_action_eval")?,
             f_fit_apply: func("fit_apply")?,
             f_fit_dual: func("fit_dual")?,
@@ -1932,8 +2012,13 @@ impl GpuSolver {
         let show_shared = (self.riv_max_cnt[1 - p] * 16 + nh_o as usize * 4) as u32;
         // fits exist only on single-sweep plans (with_options refuses them otherwise)
         let fits = a.eval.is_none() && self.sweeps.len() == 1;
+        let fuse = self.fold_mode > 0 && a.eval.is_none() && a.terminals;
         for (l, ls) in self.sweeps[s].levels.iter().enumerate().rev() {
-            let sp = ls.fold;
+            let skip = if fuse { self.fold_skip_counts[s][l] } else { 0 };
+            let sp = LevelSpan {
+                start: ls.fold.start + skip,
+                count: ls.fold.count - skip,
+            };
             if a.terminals && sp.count > 0 {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
@@ -2072,7 +2157,67 @@ impl GpuSolver {
                     }
                 }
             }
-            let sp = ls.action;
+            let n_fused = if fuse {
+                self.fold_parent_counts[s][l]
+            } else {
+                0
+            };
+            if n_fused > 0 {
+                let t0 = profq(prof);
+                let sp = LevelSpan {
+                    start: ls.action.start,
+                    count: n_fused,
+                };
+                if let Some(small) = &self.small {
+                    self.small_up_action_fold(small, a, sp)?;
+                } else {
+                    let start = sp.start as i32;
+                    let count = sp.count as i32;
+                    let shared =
+                        4 * (nh_o as u32 + if self.fold_mode == 1 { nh_p as u32 } else { 0 });
+                    unsafe {
+                        self.stream
+                            .launch_builder(&self.f_up_action_fold)
+                            .arg(&self.d_action_nodes)
+                            .arg(&start)
+                            .arg(&count)
+                            .arg(&pi)
+                            .arg(&self.d_node_player)
+                            .arg(&self.d_node_na)
+                            .arg(&self.d_node_data_off)
+                            .arg(&self.d_node_children_start)
+                            .arg(&self.d_children)
+                            .arg(&a.regrets)
+                            .arg(&a.strat)
+                            .arg(&self.d_rsrc[p])
+                            .arg(&a.own_reach)
+                            .arg(&a.locks)
+                            .arg(&self.d_lock_sigma)
+                            .arg(&self.d_cfv_slot)
+                            .arg(&cfv)
+                            .arg(&self.d_disc)
+                            .arg(&nh_p)
+                            .arg(&nh_max)
+                            .arg(&self.d_node_twin.slice(p * self.payoff_stride..))
+                            .arg(&self.d_node_tlose.slice(p * self.payoff_stride..))
+                            .arg(&self.d_rsrc[1 - p])
+                            .arg(&a.opp_reach)
+                            .arg(&self.d_hand_c1[p])
+                            .arg(&self.d_hand_c2[p])
+                            .arg(&self.d_fold_card_off[1 - p])
+                            .arg(&self.d_fold_card_idx[1 - p])
+                            .arg(&self.d_same[p])
+                            .arg(&nh_o)
+                            .launch(Self::cfg(sp.count, shared))
+                            .map_err(e)?;
+                    }
+                }
+                prof_acc(st, prof, 6, t0)?;
+            }
+            let sp = LevelSpan {
+                start: ls.action.start + n_fused,
+                count: ls.action.count - n_fused,
+            };
             if sp.count > 0 {
                 let start = sp.start as i32;
                 let count = sp.count as i32;
@@ -2404,6 +2549,9 @@ impl GpuSolver {
     /// average `Solver::prepare_fits` just restarted). Call after
     /// `update_locks` whenever fits change; captured graphs are rebuilt.
     pub fn update_fits(&mut self, solver: &Solver, fresh: &[u32]) -> Result<(), String> {
+        if solver.has_fits() {
+            self.fold_mode = 0;
+        }
         let entries = solver.fit_entries();
         if !self.groups.is_empty() && !entries.is_empty() {
             return Err(
@@ -2900,6 +3048,9 @@ impl GpuSolver {
     /// Re-upload the lock table after `solver.locks` changed, or after
     /// `Solver::set_trust` (the "trust the read" dial).
     pub fn update_locks(&mut self, solver: &Solver) -> Result<(), String> {
+        if !solver.locks.is_empty() || solver.rnr_active().is_some() {
+            self.fold_mode = 0;
+        }
         if !self.groups.is_empty() && (!solver.locks.is_empty() || solver.rnr_active().is_some()) {
             return Err(
                 "this tree only fits the GPU a part at a time, which cannot take node locks or trust the read"
