@@ -61,9 +61,6 @@ The same as on an NVIDIA card. These go to the processor:
 
 - A spot or game that does not fit the card's memory in any of the smaller
   forms GTOpen has.
-- Three players with very wide ranges in a tournament with prizes: such a spot
-  can need more of the card's fast shared memory than AMD cards have (64 KB for
-  a block of threads).
 - Everything, when the only AMD graphics are a small unit inside the processor.
   It would be slower than the processor itself, so GTOpen works as in a computer
   without a graphics card.
