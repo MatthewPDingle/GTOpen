@@ -2400,12 +2400,8 @@ impl MwGpuSolver {
                 }
             }
         }
-        crate::gpu::ensure_cuda()?;
-        let ctx = CudaContext::new(0).map_err(e)?;
+        let ctx = crate::gpu::shared_context()?;
         let stream = ctx.new_stream().map_err(e)?;
-        // One stream: cross-stream event tracking is unnecessary and its
-        // events would break graph capture.
-        unsafe { ctx.disable_event_tracking() };
         let budget = match opts.budget_bytes {
             Some(b) => b,
             None => {
@@ -2453,12 +2449,24 @@ impl MwGpuSolver {
             )
             .map_err(e)
         };
-        let ptx = match small {
-            None => PTX.get_or_init(|| compile(KERNELS)),
-            Some(_) => SMALL_PTX.get_or_init(|| compile(SMALL_KERNELS)),
-        }
-        .clone()?;
-        let module = ctx.load_module(ptx).map_err(e)?;
+        static MODULES: std::sync::Mutex<[Option<Arc<CudaModule>>; 2]> =
+            std::sync::Mutex::new([None, None]);
+        let small_idx = usize::from(small.is_some());
+        let module = {
+            let mut slots = MODULES.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(m) = slots[small_idx].as_ref() {
+                m.clone()
+            } else {
+                let ptx = match small {
+                    None => PTX.get_or_init(|| compile(KERNELS)),
+                    Some(_) => SMALL_PTX.get_or_init(|| compile(SMALL_KERNELS)),
+                }
+                .clone()?;
+                let m = ctx.load_module(ptx).map_err(e)?;
+                slots[small_idx] = Some(m.clone());
+                m
+            }
+        };
         let func = |name: &str| module.load_function(name).map_err(e);
         let ends = EndKernels::load(&module, &boards, spot.icm.is_some())?;
 
