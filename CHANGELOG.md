@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.2 - 2026-12-31
+
+- The Preflop Lab solves big games two to three times as fast without a graphics card. On a 16-core PC a six-handed 100 bb game took 20 seconds instead of 68, and a six-handed tournament game 6 instead of 12. On a computer with four threads they took about half as long.
+- The accuracy check gains as much. Small games with two to four players take about as long as before, and so do solves on a graphics card.
+- The answers are the same, to the last digit, and your saves open and continue as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, whose pull request 653 this comes from.
+
 ## 1.132.1 - 2026-12-31
 
 - Two players on a graphics card: a big flop that does not fit on the card in one piece gets going sooner. On the card we tried, a flop with 3.7 million decision points finished its first round after 5.5 seconds instead of 7.8, and went on after STOP in 11.2 seconds instead of 13.9.
