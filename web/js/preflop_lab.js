@@ -32,7 +32,7 @@ import { pioFolder } from './pio_folder.js';
 import { pioView } from './pio_ranges.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
-import { blockersConfig, blockersOf } from './preflop_blockers.js';
+import { blockersConfig, blockersTag } from './preflop_blockers.js';
 import { anteBy, anteConfig, anteOf, usesBbAnte } from './preflop_ante.js';
 import { createSplashBox, usesSplash } from './preflop_splash.js';
 import { createSideGame, usesSevenDeuce, usesSideGame } from './preflop_side_game.js';
@@ -509,12 +509,6 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const value = S.activeModel || 'unknown';
     const legacy = !currentModel(value);
     const builtCfg = JSON.parse(S.builtCfg || '{}');
-    // every new game has blockers; a save from before them keeps its solve
-    const blockers = blockersOf(builtCfg)
-      ? statusChip('blockers', 'The cards in a hand make some of the other players\u2019 hands less likely, and this solve counts that.')
-      : builtCfg.icm
-        ? statusChip('no blockers', 'This game was solved before blockers worked with tournament payouts. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.')
-        : statusChip('no blockers', 'This game was saved before blockers were added. RE-SOLVE continues it as it is; BUILD GAME starts a game with blockers.');
     // flops three players see, priced by the three-player net
     const three = value === 'leafnet' && !!builtCfg.leaf_net_3p;
     modelStrip.replaceChildren(
@@ -526,7 +520,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         ? statusChip(THREE_NET_LABEL, THREE_NET_TIP)
         : statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
           MULTIWAY_TIP[S.multiwayModel] || '')] : []),
-      blockers,
+      statusChip(...blockersTag(builtCfg)),
     );
   }
 
@@ -1005,7 +999,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   function model() {
     return {
       realization: NEW_GAME_MODEL, ...leafNets.config(true, icmControls.config().icm),
-      ...blockersConfig(!!icmControls.config().icm, serverLevel),
+      ...blockersConfig(!!icmControls.config().icm, serverLevel, +els.players.value),
     };
   }
 

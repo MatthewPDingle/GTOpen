@@ -15,6 +15,7 @@ fn bench_gpu_six_max() {
         leaf_net_3p: None,
         leaf_net_icm: None,
         card_removal: false,
+        folded_cards: false,
         limper_extra: 0.0,
         caller_extra: 0.0,
         raise_mults_oop: None,

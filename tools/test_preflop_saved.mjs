@@ -301,7 +301,7 @@ async function again(p) {
   return p.scenario();
 }
 /** The settings of a game that a scenario has: all but how hands are valued. (0.02 / 0.05 is not quite 0.4.) */
-const settings = ({ realization, leaf_net, leaf_net_3p, leaf_net_icm, card_removal, ...rest }) =>
+const settings = ({ realization, leaf_net, leaf_net_3p, leaf_net_icm, card_removal, folded_cards, ...rest }) =>
   JSON.parse(JSON.stringify(rest, (_, v) => (typeof v === 'number' ? +v.toPrecision(9) : v)));
 
 test('every built-in scenario is found again', async () => {

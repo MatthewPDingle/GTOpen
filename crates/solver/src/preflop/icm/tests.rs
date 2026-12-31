@@ -66,7 +66,7 @@ fn winner_take_all_reproduces_chip_ev() {
         })),
     ];
     let blockers = games.clone().map(|mut c| {
-        c.card_removal = true;
+        (c.card_removal, c.folded_cards) = (true, true);
         c
     });
     for c in games.into_iter().chain(blockers) {
@@ -628,7 +628,7 @@ fn final_table_game_solves() {
         &[],
     );
     for blockers in [false, true] {
-        c.card_removal = blockers;
+        (c.card_removal, c.folded_cards) = (blockers, blockers);
         let mut s = PreflopSolver::new(c.clone(), table()).unwrap();
         let mut first = None;
         for i in 0..60 {

@@ -27,12 +27,26 @@ fn game(n: usize, realization: &str, stacks: Option<Vec<f64>>) -> PreflopConfig 
         "positions": (0..n).map(|p| format!("P{p}")).collect::<Vec<_>>(), "stack": 30.0,
         "posts": posts, "limp": true, "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 3,
         "add_allin": true, "rake_pct": 5.0, "rake_cap": 2.0, "realization": realization,
-        "card_removal": true,
+        "card_removal": true, "folded_cards": true,
     });
     if let Some(stacks) = stacks {
         v["stacks"] = serde_json::json!(stacks);
     }
     serde_json::from_value(v).unwrap()
+}
+
+/// `game` as it was built before folded cards counted.
+fn older(mut cfg: PreflopConfig) -> PreflopConfig {
+    cfg.folded_cards = false;
+    cfg
+}
+
+/// As many opponents as there can be (OTHERS in removal.cu).
+fn all_in_or_fold(n: usize) -> PreflopConfig {
+    let mut cfg = game(n, "balanced", None);
+    (cfg.stack, cfg.limp, cfg.max_raises) = (8.0, false, 1);
+    cfg.open_raises.clear();
+    cfg
 }
 
 /// `game` with tournament payouts (and so no rake).
@@ -241,6 +255,8 @@ fn blockers_terminal_values_match_the_cpu_class_by_class() {
         ),
         // 14,000 terminals: enough for blocks of 12 (pf_removal_take)
         ("5 seats balanced", game(5, "balanced", None)),
+        ("4 seats, an older game", older(game(4, "balanced", None))),
+        ("9 seats, all-in or fold", all_in_or_fold(9)),
     ] {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
         for _ in 0..15 {

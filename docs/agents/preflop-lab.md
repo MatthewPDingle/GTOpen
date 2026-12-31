@@ -194,6 +194,20 @@ game). Config shape (see `PreflopConfig` in
   `docs/technical_reference.md`; tests in `crates/solver/src/side_game.rs`,
   `crates/solver/src/preflop/side_game_tests.rs`,
   `crates/solver/tests/side_game.rs` and `node tools/test_preflop_side_game.mjs`.
+- Folded cards: `folded_cards` (the page sends it with `card_removal` for every
+  new game of three or more players, no switch) counts what the cards of the
+  other seats do to each other, folded seats included. It is one factor per
+  terminal and traverser in `reach_chances` (`CardsOut` in
+  `preflop/removal.rs`; on the card `pf_removal_scale`): change the two together.
+  Matt's rule for it (2026-12-31): it must not make solves slower. So the ranges
+  of the seats still in are not reweighted: that doubled the time of a game with
+  payouts. Read chances through `PreflopSolver::reach_chances`, never by
+  multiplying `conditioned_mass` yourself. Saves as `GTOPREFLOPJ` (v19). The tag
+  under 4 · MODEL says what a game counts (`blockersTag` in
+  `web/js/preflop_blockers.js`). See "Folded cards" in
+  `docs/technical_reference.md`; tests in `preflop/removal.rs`,
+  `preflop/removal_tests.rs`, `gpu::removal_tests` and
+  `node tools/test_preflop_blockers.mjs`.
 - Seven-deuce (`side_game` kind `seven_deuce`) is the one side game that goes
   with the winner's cards. It has no `gains` (`SideGame::gains` is `None`,
   `s.side` and `s.icm` stay `None`): terminals price chips as in the plain
