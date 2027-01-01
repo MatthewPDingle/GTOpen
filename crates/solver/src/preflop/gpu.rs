@@ -1558,10 +1558,12 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
 /// games of 205,000 to 5.8M nodes, with the whole card and with limits of
 /// 1,500 to 8,200 MB (examples/preflop_layouts.rs). Games with prizes or
 /// different stacks gain as much (six of 217,000 to 944,000 nodes on a T4).
+/// With batches of 16 the parts won on that card from 800,000 nodes on only,
+/// but it seldom runs short of memory: on smaller ones (an RTX 3060 and a T4)
+/// they took 15 to 40% less time from 410,000 on.
 fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
     let parts_from = match mw_batch {
         32.. if !hu_cache_left_out => 2_000_000,
-        16.. => 400_000,
         8.. => 400_000,
         _ => 200_000,
     };
@@ -6388,7 +6390,5 @@ mod cdf_zero_predicate;
 mod rank_pipeline;
 
 mod sample_rotation;
-pub use sample_rotation::{
-    samples_for_gap, LEARN_SAMPLES, LEARN_SEED, MIN_ABOVE_GAP, MIN_SAMPLES, ROTATE_ABOVE_GAP,
-};
+pub use sample_rotation::{LEARN_SAMPLES, LEARN_SEED};
 mod static_cdf;

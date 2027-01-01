@@ -29,6 +29,8 @@ type ApiError = (StatusCode, String);
 
 #[cfg(any(feature = "card", test))]
 use solver::check_plan::CopyPace;
+#[cfg(feature = "card")]
+use solver::preflop::sample_steps::SampleSteps;
 
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 mod card;
@@ -3244,103 +3246,95 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                 }
                 card
             });
+            // A game that was measured goes on with the deals its gap asks for.
+            #[cfg(feature = "card")]
+            let mut sample_steps = {
+                let s = lock_unpoisoned(&solver);
+                let st = lock_unpoisoned(&status);
+                let known = st.accuracy_iteration == Some(s.iteration);
+                SampleSteps::new(s.cfg.icm.is_some(), known.then_some(st.gap_total))
+            };
             #[cfg(feature = "card")]
             // no card (or no driver for it) is the processor's job, not an error
-            let mut gpu: Option<solver::preflop::gpu::PreflopGpu> = if gpu_enabled()
-                && solver::gpu::vram_info_mb().is_some()
-            {
-                let budget = gpu_budget().0;
-                let s = lock_unpoisoned(&solver);
-                // an AMD card has to show first that it is right: some
-                // seconds, and the page says what they are for
-                let amd = solver::device::is_amd();
-                if amd {
-                    lock_unpoisoned(&status).phase = "starting".into();
-                }
-                let engine = solver::preflop::gpu::PreflopGpu::new_throughput(&s, budget);
-                if amd {
-                    lock_unpoisoned(&status).phase = "iterating".into();
-                }
-                match engine {
-                    Ok((mut g, selection)) => {
-                        // Pots with three or more players: learn on a rotating
-                        // share of the sample deals, check on all of them. The
-                        // engine says where that does not apply (the trust
-                        // dial, no such pots) and stays as it was.
-                        // A game already measured near solved starts at the
-                        // matching sample stage (32 -> 64 -> 128 -> 256 -> 512 -> 1,024).
-                        // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
-                        let start_samples = {
-                            let st = lock_unpoisoned(&status);
-                            if st.accuracy_iteration == Some(s.iteration) {
-                                solver::preflop::gpu::samples_for_gap(st.gap_total)
+            let mut gpu: Option<solver::preflop::gpu::PreflopGpu> =
+                if gpu_enabled() && solver::gpu::vram_info_mb().is_some() {
+                    let budget = gpu_budget().0;
+                    let s = lock_unpoisoned(&solver);
+                    // an AMD card has to show first that it is right: some
+                    // seconds, and the page says what they are for
+                    let amd = solver::device::is_amd();
+                    if amd {
+                        lock_unpoisoned(&status).phase = "starting".into();
+                    }
+                    let engine = solver::preflop::gpu::PreflopGpu::new_throughput(&s, budget);
+                    if amd {
+                        lock_unpoisoned(&status).phase = "iterating".into();
+                    }
+                    match engine {
+                        Ok((mut g, selection)) => {
+                            // Pots with three or more players: learn on a rotating
+                            // share of the sample deals, check on all of them. The
+                            // engine says where that does not apply (the trust
+                            // dial, no such pots) and stays as it was.
+                            // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
+                            let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
+                                Err("GTOPEN_FULL_SAMPLES is set".to_string())
                             } else {
-                                solver::preflop::gpu::MIN_SAMPLES
+                                use solver::preflop::gpu::{LEARN_SAMPLES, LEARN_SEED};
+                                g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED)
+                                    .and_then(|()| g.set_learning_samples(sample_steps.samples()))
+                            };
+                            match &rotation {
+                                Ok(()) => println!(
+                                    "preflop learning on {} of 1024 multiway samples a pass",
+                                    g.learning_samples()
+                                ),
+                                Err(why) => {
+                                    println!("preflop learning on every multiway sample: {why}")
+                                }
                             }
-                        };
-                        let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
-                            Err("GTOPEN_FULL_SAMPLES is set".to_string())
-                        } else if start_samples >= solver::preflop::multiway::SAMPLES as u32 {
-                            g.learn_on_samples(
-                                &s,
-                                solver::preflop::gpu::LEARN_SAMPLES,
-                                solver::preflop::gpu::LEARN_SEED,
-                            )
-                            .and_then(|()| g.set_rotating(false))
-                        } else {
-                            g.learn_on_samples(&s, start_samples, solver::preflop::gpu::LEARN_SEED)
-                        };
-                        match &rotation {
-                            Ok(()) => println!(
-                                "preflop learning on {} of 1024 multiway samples a pass",
-                                g.learning_samples()
-                            ),
-                            Err(why) => {
-                                println!("preflop learning on every multiway sample: {why}")
-                            }
+                            let mut st = lock_unpoisoned(&status);
+                            st.gpu = true;
+                            st.gpu_note = if selection.mode == "large_game" {
+                                "Large-game GPU mode".into()
+                            } else if selection.mode == "retained_cohorts" {
+                                "Shared GPU evaluation".into()
+                            } else if selection.static_cdf {
+                                "Memory-efficient GPU evaluation".into()
+                            } else {
+                                format!(
+                                    "Standard GPU evaluation: {}",
+                                    selection
+                                        .fallback_reason
+                                        .as_deref()
+                                        .unwrap_or("shared evaluation unavailable")
+                                )
+                            };
+                            println!(
+                                "preflop solving on GPU: {}",
+                                serde_json::to_string(&selection).unwrap()
+                            );
+                            Some(g)
                         }
-                        let mut st = lock_unpoisoned(&status);
-                        st.gpu = true;
-                        st.gpu_note = if selection.mode == "large_game" {
-                            "Large-game GPU mode".into()
-                        } else if selection.mode == "retained_cohorts" {
-                            "Shared GPU evaluation".into()
-                        } else if selection.static_cdf {
-                            "Memory-efficient GPU evaluation".into()
-                        } else {
-                            format!(
-                                "Standard GPU evaluation: {}",
-                                selection
-                                    .fallback_reason
-                                    .as_deref()
-                                    .unwrap_or("shared evaluation unavailable")
-                            )
-                        };
-                        println!(
-                            "preflop solving on GPU: {}",
-                            serde_json::to_string(&selection).unwrap()
-                        );
-                        Some(g)
+                        Err(err) => {
+                            println!("preflop gpu unavailable ({err}); solving on CPU");
+                            let mut st = lock_unpoisoned(&status);
+                            st.gpu = false;
+                            // the plan's plain reason when it saw this coming
+                            st.gpu_note = match st.size.map(|size| size.plan()) {
+                                Some(plan) if plan.engine == "cpu" => {
+                                    format!("Solving on the CPU: {}.", plan.reason)
+                                }
+                                _ => format!(
+                                    "Solving on the CPU: the GPU could not take this game ({err})."
+                                ),
+                            };
+                            None
+                        }
                     }
-                    Err(err) => {
-                        println!("preflop gpu unavailable ({err}); solving on CPU");
-                        let mut st = lock_unpoisoned(&status);
-                        st.gpu = false;
-                        // the plan's plain reason when it saw this coming
-                        st.gpu_note = match st.size.map(|size| size.plan()) {
-                            Some(plan) if plan.engine == "cpu" => {
-                                format!("Solving on the CPU: {}.", plan.reason)
-                            }
-                            _ => format!(
-                                "Solving on the CPU: the GPU could not take this game ({err})."
-                            ),
-                        };
-                        None
-                    }
-                }
-            } else {
-                None
-            };
+                } else {
+                    None
+                };
 
             // The host solver remains the last coherent published snapshot while
             // device work runs. Only the device worker advances this private clock.
@@ -3869,12 +3863,10 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
-                    // Ramp the multiway sample count as the gap falls
-                    // (32 -> 64 -> 128 -> 256 -> 512 -> 1,024), and step back
-                    // down if a Leafnet refresh lifts the gap again.
+                    // More sample deals as the gap falls, or when it no longer does.
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
-                        let want = solver::preflop::gpu::samples_for_gap(total);
+                        let want = sample_steps.measured(iteration, total);
                         if g.can_rotate() && g.learning_samples() != want {
                             match g.set_learning_samples(want) {
                                 Ok(()) => println!(
@@ -3892,6 +3884,8 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         if let Some(keep) = pf_restart_for_locks(&mut s, total, req.target_gap) {
                             start_round = s.iteration;
                             plan.restart(start_round);
+                            #[cfg(feature = "card")]
+                            sample_steps.restart();
                             lock_unpoisoned(&status).invalidate_accuracy(start_round);
                             #[cfg(feature = "card")]
                             if let Some(g) = gpu.as_mut() {
@@ -3917,8 +3911,8 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
                     #[cfg(feature = "card")]
-                    if let Some(g) = gpu.as_ref().filter(|g| g.can_rotate()) {
-                        st.run.learns_on(g.rotating());
+                    if gpu.as_ref().is_some_and(|g| g.can_rotate()) {
+                        st.run.learns_on(&sample_steps);
                     }
                     st.checks
                         .push((iteration, total, std::time::Instant::now()));

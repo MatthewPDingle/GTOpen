@@ -735,26 +735,19 @@ fn share_table_len(capacity: usize) -> usize {
     (2 * capacity).next_power_of_two()
 }
 
-/// The coarsest cut `choose` picks by itself. Measured on a 32 GB card
+/// The cut `choose` starts from for a big game. Measured on a 32 GB card
 /// (5.8M and 11.5M nodes, 8 seats): 16 and 24 parts ran as fast as or faster
 /// than 4 to 12, and held far less.
 const FIRST_CHOICE: usize = 16;
 
-/// Minimum nodes per part to aim for before capping at `FIRST_CHOICE`:
-/// smaller games in large-game mode otherwise split into tiny chunks (~25k
-/// nodes on a 434k-node game) and pay extra launch overhead for no VRAM gain.
-/// Larger games (>= ~1.9M nodes) stay at 16 parts, and `ROOMY` still walks
-/// finer up `LADDER` whenever VRAM is tight on any GPU.
-const TARGET_NODES_PER_PART: usize = 120_000;
+/// A smaller game starts from fewer parts, of about this many nodes: every part
+/// costs launches of its own. 410,000 nodes in 4 parts took 6% less time a round
+/// than in 16 on a T4, and 10% less on an RTX 3060, for a quarter more memory.
+const NODES_PER_PART: usize = 120_000;
 
-pub(super) fn first_choice(nodes: usize) -> usize {
-    let want = nodes.div_ceil(TARGET_NODES_PER_PART).max(2);
-    LADDER
-        .iter()
-        .copied()
-        .find(|&p| p >= want || p >= FIRST_CHOICE)
-        .unwrap_or(FIRST_CHOICE)
-        .min(FIRST_CHOICE)
+fn first_choice(nodes: usize) -> usize {
+    let parts = nodes.div_ceil(NODES_PER_PART).min(FIRST_CHOICE);
+    (LADDER.into_iter().find(|&p| p >= parts)).unwrap_or(FIRST_CHOICE)
 }
 
 /// Share of the budget a cut should stay under when a finer one can: a plan
@@ -762,7 +755,7 @@ pub(super) fn first_choice(nodes: usize) -> usize {
 /// system memory under Windows and ran two to three times slower.
 const ROOMY: f64 = 0.9;
 
-/// The cut for `budget_mb`: from `FIRST_CHOICE` towards finer cuts, the
+/// The cut for `budget_mb`: from `first_choice` towards finer cuts, the
 /// first that affords full 32-sample multiway batches, the heads-up equity
 /// cache and the learned nets within `ROOMY` of the budget; failing that, the
 /// one with the nets, then the largest batches (then the cache, then the

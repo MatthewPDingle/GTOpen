@@ -1,4 +1,5 @@
-//! Learning on a rotating share of the multiway samples (hidden test switch).
+//! Learning on a rotating share of the multiway samples. How many of them, the
+//! solve says from check to check (`sample_steps.rs`).
 //!
 //! Pots with three or more players are priced on 1,024 fixed sample deals.
 //! With a rotation set, a learning pass prices them on `samples` of those
@@ -35,51 +36,27 @@ struct OrigPacked {
     window_offsets: CudaSlice<u32>,
 }
 
-/// What the app learns on where the rotation applies (measured 2026-12-17 on
-/// a six-max 100 bb game: rounds 3.7 times cheaper, same closeness to a long
-/// reference solve round for round).
+/// The share a rotation is set up with, before `SampleSteps` has a say.
 pub const LEARN_SAMPLES: u32 = 64;
 /// The app's seed: results must not depend on the day or the machine.
 pub const LEARN_SEED: u64 = 90211;
-/// The app rotates while the last check's total gap (bb) is at or above this
-/// and learns on every sample while it is under (`set_rotating`). A share of
-/// the samples is noise that a nearly solved game cannot average away: on a
-/// six-max 100 bb game without Leafnet, 64 samples stood at 0.0023 bb after
-/// 400 rounds where every sample stood at 0.0005, and in time the two crossed
-/// near 0.003. Above this level the rotating rounds were ahead in every test.
-/// The rule goes both ways: a Leafnet game can read low at its first check and
-/// jump at the first refresh of the flop values, and it then rotates again.
-pub const ROTATE_ABOVE_GAP: f64 = crate::check_plan::SWITCH_GAP;
-/// Staged multiway sample count for the given total BR gap (bb):
-/// `>= 0.015 -> 32`, `>= 0.006 -> 64`, `>= 0.003 -> 128`,
-/// `>= 0.0015 -> 256`, `>= 0.0008 -> 512`, `< 0.0008 -> 1,024`.
-pub const MIN_SAMPLES: u32 = 32;
-pub const MIN_ABOVE_GAP: f64 = 0.015;
-pub const STAGE_64_ABOVE_GAP: f64 = 0.006;
-pub const STAGE_128_ABOVE_GAP: f64 = 0.003;
-pub const STAGE_256_ABOVE_GAP: f64 = 0.0015;
-pub const STAGE_512_ABOVE_GAP: f64 = 0.0008;
-
-pub fn samples_for_gap(gap: f64) -> u32 {
-    if gap >= MIN_ABOVE_GAP {
-        MIN_SAMPLES
-    } else if gap >= STAGE_64_ABOVE_GAP {
-        LEARN_SAMPLES
-    } else if gap >= STAGE_128_ABOVE_GAP {
-        128
-    } else if gap >= STAGE_256_ABOVE_GAP {
-        256
-    } else if gap >= STAGE_512_ABOVE_GAP {
-        512
-    } else {
-        SAMPLES as u32
-    }
-}
 
 /// Windows start at every `WINDOW_STEP`th sample, whatever the batch: a solve
 /// rotates over the same deals in every plan.
 const WINDOW_STEP: usize = 32;
 const WINDOWS: usize = SAMPLES / WINDOW_STEP;
+
+/// A share has to go into all samples a whole number of times, so that a cycle
+/// of windows reads each of them once.
+fn share(samples: u32) -> Result<usize, String> {
+    let n = samples as usize;
+    if !(WINDOW_STEP..SAMPLES).contains(&n) || !n.is_power_of_two() {
+        return Err(format!(
+            "a share of the samples is {WINDOW_STEP} or twice, four times ... as many, not {samples}"
+        ));
+    }
+    Ok(n)
+}
 
 /// Whether windows are made of whole batches of `batch` samples, which the
 /// packed CDF rows need.
@@ -106,23 +83,17 @@ pub(super) struct Rotation {
 /// The window of `samples` deals for a seat's update, as a multiple of
 /// `WINDOW_STEP`. A seat walks disjoint blocks that cover all 1,024 deals once
 /// per cycle of `SAMPLES / samples` rounds, in an order shuffled for every
-/// cycle, so no deal waits while others repeat. A size that does not divide
-/// `SAMPLES` draws any window.
+/// cycle, so no deal waits while others repeat.
 fn window_index(seed: u64, samples: usize, round: u32, seat: i32) -> usize {
-    let divides = SAMPLES % samples == 0;
-    let blocks = if divides { SAMPLES / samples } else { 1 };
+    let blocks = SAMPLES / samples;
     let (cycle, at) = (round as usize / blocks, round as usize % blocks);
-    let key = if divides { cycle as u64 } else { round as u64 };
     let mut z = seed
-        .wrapping_add((key << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
+        .wrapping_add(((cycle as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
         .wrapping_add(0x9e3779b97f4a7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
     z ^= z >> 31;
-    if !divides {
-        return (z % WINDOWS as u64) as usize;
-    }
-    // `blocks` is a power of two here, so an odd stride visits each block once.
+    // `blocks` is a power of two, so an odd stride visits each block once.
     let first = z as usize % blocks;
     let stride = (z >> 32) as usize | 1;
     let block = (first + stride.wrapping_mul(at)) % blocks;
@@ -210,7 +181,7 @@ impl PreflopGpu {
         seed: u64,
     ) -> Result<(), String> {
         let batch = self.mw_batch as usize;
-        if self.use_multiway == 0 || self.mw_nterms + self.sp_ncoupled == 0 {
+        if self.use_multiway == 0 || batch == 0 || self.mw_nterms + self.sp_ncoupled == 0 {
             return Err("this game has no sampled multi-player pots".into());
         }
         if self.rnr.is_some() {
@@ -223,16 +194,7 @@ impl PreflopGpu {
         if self.research.is_some() || !self.compact_cdf_compatible() {
             return Err("sample rotation cannot be combined with a research experiment".into());
         }
-        let samples_usize = samples as usize;
-        if batch == 0
-            || samples_usize == 0
-            || samples_usize >= SAMPLES
-            || samples_usize % WINDOW_STEP != 0
-        {
-            return Err(format!(
-                "sample rotation takes whole steps of {WINDOW_STEP} samples, not {samples}"
-            ));
-        }
+        let samples_usize = share(samples)?;
         // The packed CDF rows are sized for the original batches, so there a
         // window must be made of those.
         if self.static_cdf.is_some() && !whole_batches(batch) {
@@ -293,8 +255,7 @@ impl PreflopGpu {
         Ok(())
     }
 
-    /// Change the active learning sample count (`samples` must be a multiple
-    /// of `WINDOW_STEP` in `32..1024`, or `1024` to use all samples). Restores
+    /// Change the active learning sample count: a `share`, or all 1,024. Restores
     /// window 0 over the previous sample slots before switching and invalidates
     /// captured learning graphs so they re-capture with the new count.
     pub fn set_learning_samples(&mut self, samples: u32) -> Result<(), String> {
@@ -304,12 +265,7 @@ impl PreflopGpu {
         if samples == SAMPLES as u32 {
             return self.set_rotating(false);
         }
-        let samples_usize = samples as usize;
-        if samples_usize == 0 || samples_usize >= SAMPLES || samples_usize % WINDOW_STEP != 0 {
-            return Err(format!(
-                "sample rotation takes whole steps of {WINDOW_STEP} samples, not {samples}"
-            ));
-        }
+        let samples_usize = share(samples)?;
         if self
             .rotation
             .as_ref()
@@ -454,7 +410,7 @@ impl PreflopGpu {
 #[cfg(test)]
 mod tests {
     use super::super::super::multiway::CoupledDeck;
-    use super::*;
+    use super::{super::super::sample_steps::SampleSteps, *};
 
     fn rotated(d: &CoupledDeck, shift: usize) -> CoupledDeck {
         let turn = |v: &[u32]| {
@@ -774,10 +730,10 @@ mod tests {
         assert_ne!(full.arena_snapshot(), through.arena_snapshot());
     }
 
-    /// Needs a card. Rotated rounds get a game close, and the app's rule (every
-    /// sample once a check is under ROTATE_ABOVE_GAP) then solves it as far as
-    /// a full-sample solve of the same length. Rotation alone would not: this
-    /// small game stood at 0.005 bb after 60 rotated rounds, 0.0001 after 60 full.
+    /// Needs a card. Rotated rounds get a game close, and the app's rule
+    /// (`SampleSteps`) then solves it as far as a full-sample solve of the same
+    /// length. One share alone would not: this small game stood at 0.005 bb after
+    /// 60 rounds on 64 samples, at 0.0001 after 60 on all.
     #[test]
     fn rotated_rounds_then_every_sample_converge_like_full_ones() {
         let total = |g: &mut PreflopGpu| g.gaps_and_evs().unwrap().0.iter().sum::<f64>();
@@ -791,21 +747,18 @@ mod tests {
 
         let mut s = four_seats();
         let mut g = rotating(&s);
-        let mut switched_at = None;
+        let mut steps = SampleSteps::new(false, None);
+        g.set_learning_samples(steps.samples()).unwrap();
         for round in 1..=120 {
             g.iterate(&mut s).unwrap();
-            if round % 20 == 0 && switched_at.is_none() {
+            if round % 20 == 0 {
                 let gap = total(&mut g);
                 assert!(gap < 0.5, "round {round}: {gap}");
-                if gap < ROTATE_ABOVE_GAP {
-                    g.set_rotating(false).unwrap();
-                    assert!(!g.rotating() && g.can_rotate());
-                    switched_at = Some(round);
-                }
+                g.set_learning_samples(steps.measured(round, gap)).unwrap();
+                assert!(g.can_rotate());
             }
         }
-        let switched_at = switched_at.expect("the rotated rounds never got under the switch level");
-        assert!(switched_at <= 80, "switched at {switched_at}");
+        assert!(!g.rotating(), "it never got to all samples");
         let gap = total(&mut g);
         assert!(
             gap < 4.0 * full_gap + 0.0005,
@@ -862,22 +815,6 @@ mod tests {
         assert_eq!(g.gaps_and_evs().unwrap(), on);
         g.sync_to_cpu(&mut fresh).unwrap();
         assert_eq!(fresh.arena_snapshot(), kept.arena_snapshot());
-    }
-
-    #[test]
-    fn samples_for_gap_ramps_in_stages() {
-        assert_eq!(samples_for_gap(0.05), 32);
-        assert_eq!(samples_for_gap(MIN_ABOVE_GAP), 32);
-        assert_eq!(samples_for_gap(0.0149), 64);
-        assert_eq!(samples_for_gap(STAGE_64_ABOVE_GAP), 64);
-        assert_eq!(samples_for_gap(0.0059), 128);
-        assert_eq!(samples_for_gap(STAGE_128_ABOVE_GAP), 128);
-        assert_eq!(samples_for_gap(0.0029), 256);
-        assert_eq!(samples_for_gap(STAGE_256_ABOVE_GAP), 256);
-        assert_eq!(samples_for_gap(0.0014), 512);
-        assert_eq!(samples_for_gap(STAGE_512_ABOVE_GAP), 512);
-        assert_eq!(samples_for_gap(0.0007), SAMPLES as u32);
-        assert_eq!(samples_for_gap(0.0), SAMPLES as u32);
     }
 
     /// Needs a card. Ramping 64 -> 256 -> 1,024 restores window 0 cleanly

@@ -41,6 +41,7 @@ pub mod price;
 pub use price::Prices;
 pub mod removal;
 pub mod rnr;
+pub mod sample_steps;
 mod seven_deuce;
 pub mod shape;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};

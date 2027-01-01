@@ -151,7 +151,10 @@ fn preflop(args: &[String]) {
     }
     #[cfg(feature = "card")]
     if !cpu {
-        use solver::preflop::gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
+        use solver::preflop::{
+            gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED},
+            sample_steps::SampleSteps,
+        };
         let switch_every: u32 = env("TRACE_SWITCH_EVERY")
             .and_then(|v| v.parse().ok())
             .unwrap_or(50);
@@ -162,9 +165,10 @@ fn preflop(args: &[String]) {
                 free.saturating_sub(512)
             });
         let (mut g, selection) = PreflopGpu::new_throughput(&s, budget).expect("card");
+        let mut steps = SampleSteps::new(s.cfg.icm.is_some(), None);
         let rotates = g
             .learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED)
-            .and_then(|()| g.set_rotating(true));
+            .and_then(|()| g.set_learning_samples(steps.samples()));
         out.line(serde_json::json!({"event": "engine", "selection": selection, "rotates": rotates.is_ok()}));
         let mut iteration = 0u32;
         let mut synced;
@@ -236,9 +240,9 @@ fn preflop(args: &[String]) {
                 out.line(serde_json::json!({"event": "download", "round": round, "seconds": t.elapsed().as_secs_f64()}));
             }
             if round % switch_every == 0 && g.can_rotate() {
-                let share = gap >= ROTATE_ABOVE_GAP;
-                if g.rotating() != share {
-                    g.set_rotating(share).expect("sample share");
+                let samples = steps.measured(round, gap);
+                if g.learning_samples() != samples {
+                    g.set_learning_samples(samples).expect("sample share");
                     out.line(serde_json::json!({"event": "samples", "round": round, "samples": g.learning_samples()}));
                 }
             }
@@ -256,7 +260,6 @@ fn replay(args: &[String]) {
     let every: u32 = number(args, 2, 10);
     let first: u32 = number(args, 3, 1);
     let targets: Vec<f64> = args[4].split(',').map(|t| t.parse().unwrap()).collect();
-    let mark = env("REPLAY_MARK").and_then(|v| v.parse::<f64>().ok());
     let (mut time, mut same, mut solves) = (0.0, 0, 0);
     for file in &args[5..] {
         let (mut rounds, mut gaps) = (vec![0.0f64], std::collections::BTreeMap::new());
@@ -300,8 +303,7 @@ fn replay(args: &[String]) {
                 }
                 None
             };
-            let marks = [mark.unwrap_or(target).max(target), target];
-            let plan = CheckPlan::new(0, &marks, every, first);
+            let plan = CheckPlan::new(0, target, every, first);
             let (Some(a), Some(b)) = (play(plan.clone().every(0, Some(every))), play(plan)) else {
                 continue;
             };
