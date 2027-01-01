@@ -131,7 +131,7 @@ When a solve checks its accuracy (`crates/solver/src/check_plan.rs`): a check
 changes nothing in the solve but costs as much as a few rounds, so
 `CheckPlan` leaves out those that cannot be the last one. Checks stay on the
 old grid (every 10 rounds after the flop, two or three players; every 50 in the
-Preflop Lab, where Leafnet refreshes). From the last checks it works out when
+Preflop Lab, where Leafnet has just refreshed). From the last checks it works out when
 the gap will reach the target (a straight line in log round / log gap), goes 85%
 of the way there, and never further than half the rounds done or four grid
 steps. So a solve ends at the round where a check at every grid point would end
@@ -170,7 +170,9 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   to choose, 1.07 and 1.20. Not after a quick first pass or from an earlier answer.
 - IN THE PREFLOP LAB the powers are 2.2 and 1.8, with the turn at round 500. On
   the nine games they were chosen on that is off by 1.17 (1.28 with the powers
-  from after the flop).
+  from after the flop). Since 1.135.1 the nets run ten times as often and a game
+  needs about half the rounds. The powers still fit (2027-01-02): off by 1.20 on
+  two games where they say anything, and by 1.17 and 1.06 on the same two before.
   A game with six seats is hardly nearer at round 150 than at 100, so a new game
   says nothing before its third check, at round 250: from the second one the
   guesses were 2 to 4 times too long.

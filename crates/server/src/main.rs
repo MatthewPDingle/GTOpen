@@ -19,6 +19,7 @@ use solver::{
     cfr::{Algorithm, Solver},
     check_plan::{CheckPlan, POSTFLOP_EVERY, PREFLOP_EVERY},
     game::{Spot, SpotConfig},
+    preflop::REFRESH_EVERY,
     query::PathStep,
     range::Range,
     store::Storage,
@@ -3267,7 +3268,11 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             // nodes and the GPU engine between per-player sweeps, so STOP lands
             // within a fraction of an iteration instead of after a whole one
             // (plus a full accuracy pass) on big games
-            pf_solver_lock(&solver).set_stop_flag(Some(stop.clone()));
+            {
+                let mut s = pf_solver_lock(&solver);
+                s.set_stop_flag(Some(stop.clone()));
+                s.leaf_refresh_every(REFRESH_EVERY);
+            }
             // ...and cleared on every exit (normal, stopped, panic) so a later
             // browse/export/hero traversal never sees a stale "stop" and bails
             struct ClearStop(Arc<Mutex<solver::preflop::PreflopSolver>>);
@@ -3302,7 +3307,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             let mut gpu: Option<solver::preflop::gpu::PreflopGpu> =
                 if gpu_enabled() && solver::gpu::vram_info_mb().is_some() {
                     let budget = gpu_budget().0;
-                    let s = lock_unpoisoned(&solver);
+                    let mut s = lock_unpoisoned(&solver);
                     // an AMD card has to show first that it is right: some
                     // seconds, and the page says what they are for
                     let amd = solver::device::is_amd();
@@ -3345,6 +3350,9 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                 Err(why) => {
                                     println!("preflop learning on every multiway sample: {why}")
                                 }
+                            }
+                            if !g.runs_the_nets(&s) {
+                                s.leaf_refresh_every(solver::preflop::REFRESH_EVERY_APART);
                             }
                             let mut st = lock_unpoisoned(&status);
                             st.gpu = true;
@@ -3627,6 +3635,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                 st.gpu_note =
                                     format!("GPU failed mid-solve: {err} — continuing on CPU");
                             }
+                            s.leaf_refresh_every(REFRESH_EVERY);
                             // the device's pass is lost; this one decides
                             completed = s.try_iterate();
                         }
@@ -3862,6 +3871,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                     );
                                 }
                             }
+                            s.leaf_refresh_every(REFRESH_EVERY);
                             let mut st = lock_unpoisoned(&status);
                             st.gpu = false;
                             st.run.new_pace(start_round);
@@ -3948,6 +3958,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                 if let Err(err) = g.scale_averages(keep) {
                                     println!("preflop gpu: restart after the locks failed ({err}); continuing on CPU");
                                     gpu = None;
+                                    s.leaf_refresh_every(REFRESH_EVERY);
                                     let mut st = lock_unpoisoned(&status);
                                     st.gpu = false;
                                     st.gpu_note = format!("GPU failed: {err} — continuing on CPU");

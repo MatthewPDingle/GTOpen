@@ -80,6 +80,8 @@ fn run_equivalence(cfg: PreflopConfig, label: &str) {
     let mut cpu = hero_vs(cfg.clone(), 0.6);
     let mut gs = hero_vs(cfg, 0.6);
     let mut g = PreflopGpu::new(&gs, 8_000).expect("gpu init");
+    // the free play has flops of its own: the processor runs the nets for it
+    assert!(!g.runs_the_nets(&gs), "{label}");
     for _ in 0..5 {
         cpu.iterate();
         g.iterate(&mut gs).unwrap();

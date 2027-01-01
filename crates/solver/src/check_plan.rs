@@ -76,8 +76,8 @@ impl CheckPlan {
     }
 
     /// The Preflop Lab; `target` is the summed gap in bb. `slow`: every seat
-    /// still learns and Leafnet prices the flops. Its first refresh comes with
-    /// the first step and moves everything, so nothing can end there.
+    /// still learns and Leafnet prices the flops, whose values move with the
+    /// ranges, so nothing can end at the first step.
     pub fn preflop(base: u32, target: f64, slow: bool) -> CheckPlan {
         let first = if base == 0 && slow { 2 } else { 1 };
         CheckPlan::new(

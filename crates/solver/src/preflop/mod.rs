@@ -33,7 +33,9 @@ pub mod leafnet_catalog;
 mod locks;
 pub use locks::FrequencyLock;
 pub mod reference;
-pub use leaf_model::{FlopLeaf, FlopLeaf3, LeafRefresh, LeafTerminalSums};
+pub use leaf_model::{
+    FlopLeaf, FlopLeaf3, LeafRefresh, LeafTerminalSums, REFRESH_EVERY, REFRESH_EVERY_APART,
+};
 mod continuation;
 mod pairwise;
 mod pots;

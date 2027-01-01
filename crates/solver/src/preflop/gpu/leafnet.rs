@@ -167,6 +167,12 @@ impl PreflopGpu {
             && self.leaf_gpu.as_ref().is_some_and(|lg| lg.matches_net(s))
     }
 
+    /// Whether this card runs every net that prices the game itself, so that a
+    /// refresh costs next to nothing (`REFRESH_EVERY`; else `REFRESH_EVERY_APART`).
+    pub fn runs_the_nets(&self, s: &PreflopSolver) -> bool {
+        self.can_refresh_leaf_gpu(s) && (!self.has_leaf3() || self.can_refresh_leaf3_gpu(s))
+    }
+
     /// Run a net on the average strategies the card holds, at every learned
     /// flop it prices. Returns when the card is done.
     pub(super) fn refresh_learned_flops(&mut self, refresh: Refresh) -> Result<(), String> {
