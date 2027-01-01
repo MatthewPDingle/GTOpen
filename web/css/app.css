@@ -3547,10 +3547,18 @@ button.lh-step:hover { border-color: var(--accent); }
   .mh-say .acts { grid-template-columns: minmax(100px, auto) 110px 44px 66px; }
   .mh-say .acts .mh-bar { width: 110px; }
 }
-#tip .mh-tip { display: grid; grid-template-columns: auto auto auto auto; column-gap: 14px; row-gap: 2px; margin-top: 3px; }
+/* A decision's tip is as wide as its table: a long action name ("All-in 100
+   (1397%)") widens it past the usual 360 px (up to 520) instead of pushing GIVES UP out
+   of the box. The sentences wrap to that width and never set it. Where the
+   window is narrower than the table (a phone), the action's name wraps. */
+#tip:has(.mh-tip:not(.c3)) { min-width: min(360px, calc(100% - 16px)); max-width: min(520px, calc(100% - 16px)); white-space: normal; }
+#tip:has(.mh-tip:not(.c3)) :is(.rep-tip-heading > .dim, .sr-tipnote) { width: 0; min-width: 100%; }
+#tip .mh-tip { display: grid; grid-template-columns: minmax(0, auto) auto auto auto; column-gap: 14px; row-gap: 2px; margin-top: 3px; }
 #tip .mh-tip > b { font: 700 9px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); text-align: right; white-space: nowrap; }
 #tip .mh-tip > span:not(:nth-child(4n + 1)) { text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
 #tip .mh-tip > span { white-space: nowrap; }
+#tip .mh-tip:not(.c3) > span:nth-child(4n + 1) { white-space: normal; padding-left: 14px; text-indent: -14px; }
+@media (max-width: 400px) { #tip .mh-tip:not(.c3) { column-gap: 8px; } }
 #tip .mh-tip > span.me { font-weight: 600; }
 /* the list of hands needs up to 960 px, so the sessions stand above it here,
    in one row: many of them would push it far down */

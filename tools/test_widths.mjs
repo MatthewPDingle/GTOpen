@@ -115,5 +115,11 @@ only('.pr-list th', 'white-space', 'normal', [761, 900], [901, ...WIDE]);
 // "CLOSE ONES" has 122 px beside its label on the narrowest phones, and no word there breaks
 only('.pr-box .f .seg button', 'letter-spacing', '0', [320, 374]);
 only('.pr-box .f .seg button', 'letter-spacing', '.05em', [375, 390, 760]);
+// a decision's tip is as wide as its table ("All-in 100 (1397%)" is a long name), never wider than
+// the window: its sentences wrap to the table, and where the table has no room the name wraps
+only('#tip:has(.mh-tip:not(.c3))', 'max-width', 'min(520px, calc(100% - 16px))', [320, 390, 1280, 1920]);
+only('#tip:has(.mh-tip:not(.c3)) :is(.rep-tip-heading > .dim, .sr-tipnote)', 'min-width', '100%', [320, 1920]);
+assert.match(says(320, '#tip .mh-tip', 'grid-template-columns'), /^minmax\(0, auto\)/);
+only('#tip .mh-tip:not(.c3) > span:nth-child(4n + 1)', 'white-space', 'normal', [320, 1920]);
 
 console.log('widths: ok');
