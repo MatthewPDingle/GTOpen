@@ -1,8 +1,7 @@
 # Postflop solving on an Apple silicon GPU
 
-On an Apple silicon Mac `start.sh` builds with this (feature `metal`). The Mac
-app that is downloaded (`installer/build.py`) does not have it yet: it waits for
-a few people to run it on their own Macs.
+On an Apple silicon Mac `start.sh` builds with this (feature `metal`), and so
+does `installer/build.py` the Mac app that is downloaded.
 
 ## What it covers
 
@@ -18,9 +17,9 @@ a few people to run it on their own Macs.
 - The server picks the engine by the size of the tree, `WORTHWHILE` in
   `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges).
 - Needs an M1 or newer and macOS 13. On any other Mac the build solves on the
-  CPU and says nothing of it. Tested on an M1 Max with 64 GB, and on the virtual
-  M1 with 7 GB that GitHub lends (2026-12-29). Reports from other Macs are
-  collected in [issue 648](https://github.com/MatthewPDingle/GTOpen/issues/648).
+  CPU and says nothing of it. Tested by their owners on an M1 Max with 64 GB, an
+  M1 Pro with 16 GB and an M6 with 32 GB, and by us on the virtual M1 with 7 GB that
+  GitHub lends. Reports from other Macs are collected in [issue 648](https://github.com/MatthewPDingle/GTOpen/issues/648).
 
 ## How it works
 
@@ -83,6 +82,14 @@ On 2026-12-26 the same Mac gained more, up to 5.1 times on the flop of 150
 chips. Since then the GPU's rounds became 3 to 9% shorter from the small turn up,
 the CPU's about 20% on the turns and the bench flop and 39% on the flop of 150
 chips.
+
+A newer Mac gains less, because its processor is faster. On an M6 (12 processor
+cores, 12 GPU cores, 32 GB, 2027-01-01, GTOpen 1.132.6, measured by soray42,
+[issue 648](https://github.com/MatthewPDingle/GTOpen/issues/648#issuecomment-8270510973))
+Metal was 1.5 times as fast as the faster CPU on the small turn, 1.2 on the turn,
+1.3 on the flop of 150 chips and 1.1 to 1.2 on the bench flop. In the app the
+bench flop took 31 s to 0.3% of the pot against 34, and 9 to 10 GB of memory at its
+peak against 2.75.
 
 An M1 with 8 GPU cores has a quarter of these and a little more than half of
 the processor, so it should still gain on turns and flops, but less. That has

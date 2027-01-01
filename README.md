@@ -30,7 +30,7 @@ It runs in your browser from a local server, on an NVIDIA GPU (CUDA), on an AMD 
 There is a new version every week. To have every feature as soon as it is built, or to run GTOpen on Linux, [build it yourself](#build-it-yourself).
 
 - **Windows.** Open the file. Windows may say that it does not know the publisher: click **More info**, then **Run anyway**. GTOpen solves on your NVIDIA card if it has a driver from 2025 or newer, and on the processor if you have none. To solve on an [AMD card](docs/amd-cards.md), build it yourself for now.
-- **Mac.** Open the file and drag GTOpen onto Applications, then open it there. The first time, macOS says it cannot check the app: click **Done**, go to **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. Solves run on the processor.
+- **Mac.** Open the file and drag GTOpen onto Applications, then open it there. The first time, macOS says it cannot check the app: click **Done**, go to **System Settings, Privacy & Security**, scroll down and click **Open Anyway**. On Apple silicon GTOpen solves two-player turns and flops on the Mac's own GPU, and everything else on the processor.
 
 GTOpen opens in your browser and goes on running when you close the page, so a solve is not lost. To quit it, right-click its icon beside the clock (Windows, it can be behind the small arrow there) or in the Dock (Mac).
 
