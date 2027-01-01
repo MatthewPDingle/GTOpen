@@ -129,11 +129,19 @@ fn find(folder: &Path, source: &str, family: u32) -> Option<String> {
         .filter(|ptx| !ptx.is_empty() && !ptx.contains('\0'))
 }
 
-/// Every program GTOpen can need, by name.
+/// Every program GTOpen can need, by name, the ones most solves use in front
+/// ([`make_ready`] takes them in this order).
 pub fn texts() -> Result<Vec<(&'static str, String)>, String> {
-    let mut texts: Vec<(&'static str, String)> = [
-        ("two players", include_str!("kernels.cu")),
+    let mut texts = vec![("two players", include_str!("kernels.cu").to_string())];
+    texts.extend(crate::preflop::gpu::kernel_texts()?);
+    let more: [(&'static str, &str); 6] = [
         ("two players, small numbers", include_str!("kernels_q.cu")),
+        ("three players", crate::multiway::gpu::KERNELS),
+        (
+            "three players, small numbers",
+            crate::multiway::gpu::SMALL_KERNELS,
+        ),
+        ("four players", crate::multiway4::gpu::KERNELS),
         (
             "two players, seven-deuce",
             super::seven_deuce::kernels(false),
@@ -142,16 +150,8 @@ pub fn texts() -> Result<Vec<(&'static str, String)>, String> {
             "two players, seven-deuce in small numbers",
             super::seven_deuce::kernels(true),
         ),
-        ("three players", crate::multiway::gpu::KERNELS),
-        (
-            "three players, small numbers",
-            crate::multiway::gpu::SMALL_KERNELS,
-        ),
-        ("four players", crate::multiway4::gpu::KERNELS),
-    ]
-    .map(|(name, text)| (name, text.into()))
-    .into();
-    texts.extend(crate::preflop::gpu::kernel_texts()?);
+    ];
+    texts.extend(more.map(|(name, text)| (name, text.into())));
     Ok(texts)
 }
 
@@ -170,6 +170,40 @@ pub fn write(folder: &Path, families: &[u32]) -> Result<usize, String> {
         }
     }
     Ok(families.len() * texts.len())
+}
+
+/// Has all of [`texts`] made for the card that is there, so that no solve waits
+/// for it. NVIDIA's compiler and the card's driver keep what they made on disk,
+/// where every later program of this user finds it. So this belongs into a
+/// program of its own (`gto-server --prepare-card`), and nothing stays loaded.
+pub fn make_ready() -> Result<(), String> {
+    // AMD's driver is tried with a check first (hip/apart.rs), not with this.
+    if crate::device::is_amd() {
+        return Ok(());
+    }
+    super::ensure_cuda()?;
+    if !available() && !compiler_keeps() {
+        return Err("NVIDIA's compiler before 12.9 does not keep what it makes".into());
+    }
+    let ctx = super::shared_context()?;
+    let (major, minor) = ctx.compute_capability().map_err(e)?;
+    let arch: &'static str = Box::leak(format!("compute_{major}{minor}").into_boxed_str());
+    for (name, text) in texts()? {
+        let start = std::time::Instant::now();
+        let made = super::KeptModule::new().get(&ctx, arch, &text);
+        let how = made.map_or_else(|why| why, |_| "ready".into());
+        println!("{name}: {how}, {:.2} s", start.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
+/// Whether nvrtc writes what it compiled to disk: from CUDA 12.9 on. Call it
+/// only when there is one.
+fn compiler_keeps() -> bool {
+    let (mut major, mut minor) = (0, 0);
+    // SAFETY: out-pointers to two locals.
+    unsafe { cudarc::nvrtc::sys::nvrtcVersion(&mut major, &mut minor) };
+    (major, minor) >= (12, 9)
 }
 
 #[cfg(test)]
