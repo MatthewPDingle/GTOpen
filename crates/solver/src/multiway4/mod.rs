@@ -35,6 +35,7 @@ mod solver;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+mod without_locks;
 
 pub use game::{Mw4Spot, Mw4SpotConfig};
 pub use layout::{gpu_bytes, solver_gpu_bytes};

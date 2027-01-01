@@ -475,7 +475,7 @@ const { Browser } = await import('../web/js/browse.js');
 {
   const b = Object.create(Browser.prototype);
   const went = [];
-  Object.assign(b, { sizes: null, mode: 'why', line: act(0, 1, 1), lineHistory: ['kept'], lockSel: new Set(['AA']),
+  Object.assign(b, { sizes: null, locksOff: false, mode: 'why', line: act(0, 1, 1), lineHistory: ['kept'], lockSel: new Set(['AA']),
     refresh() { went.push(this.path); } });
   b.showSizes({ id: 3, row: 1, i: 1, path: act(0), name: 'BB bets 75%' });
   assert.equal(b.mode, 'strategy', 'WHY reads the loaded solve');
@@ -545,7 +545,7 @@ const { Browser } = await import('../web/js/browse.js');
     return { ok: true, json: async () => reply };
   };
   const b = Object.create(Browser.prototype);
-  Object.assign(b, { els: { matrix: { style: {} }, pot: {} }, live: { st: null, reading: 0 }, sizes: null, view: node('Ks'), path: act(0, 1), line: act(0, 1, 1), lineHistory: ['kept'],
+  Object.assign(b, { els: { matrix: { style: {} }, pot: {} }, live: { st: null, reading: 0 }, sizes: null, locksOff: false, view: node('Ks'), path: act(0, 1), line: act(0, 1, 1), lineHistory: ['kept'],
     _refreshGen: 0, _exploitGen: 0, lockSel: new Set(), lockLabels: [], lockCells: new Map(), player: 0, mode: 'strategy', filterCats: new Set(), filterSuits: new Set(),
     pendingLockEdits: 0, onNodeChange: (view, path) => told.push([view.board[0], path.length, b.sizes?.row ?? null]) });
   for (const f of ['renderEmptyState', 'renderLocksBar', 'renderHistory', 'renderVillainLocks', 'renderActions', 'renderMatrix', 'renderLegend', 'renderHandsPanel',
@@ -633,7 +633,7 @@ const { Browser } = await import('../web/js/browse.js');
   // a card of a report and a hand of Practice are lines of the loaded solve:
   // they open there, whatever sizes were on the page
   const b = Object.create(Browser.prototype);
-  Object.assign(b, { sizes: null, mode: 'strategy', line: [], lineHistory: null, lockSel: new Set(), refresh() {} });
+  Object.assign(b, { sizes: null, locksOff: false, mode: 'strategy', line: [], lineHistory: null, lockSel: new Set(), refresh() {} });
   const open = [
     app.match(/^  openLine: (path => \{[^\n]*\}),\n/m)[1], // reports
     app.match(/^function showLine\([\s\S]*?\n\}/m)[0], // Practice

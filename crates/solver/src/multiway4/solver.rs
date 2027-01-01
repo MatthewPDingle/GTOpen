@@ -25,6 +25,7 @@ use crate::{
     scratch::Buf,
     store::{decode_i16, decode_u16, Storage, Store},
     tree::Action,
+    without_locks::Kept,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,6 +115,11 @@ pub struct Mw4Solver {
     pub(super) strat: Store,
     pub(super) pred: Option<Store>,
     pub(super) locks: HashMap<u32, Vec<f32>>,
+    /// The last round played locks.
+    pub(super) solved_with_locks: bool,
+    /// The play of the last solve without locks, while this one has some
+    /// (`crate::without_locks`).
+    pub(super) unlocked: Option<Box<Kept<super::without_locks::Play>>>,
     iso: bool,
     pub(super) dirty: bool,
 }
@@ -130,6 +136,8 @@ impl Mw4Solver {
             strat,
             pred: None,
             locks: HashMap::new(),
+            solved_with_locks: false,
+            unlocked: None,
             iso: true,
             dirty: false,
         }
@@ -181,6 +189,24 @@ impl Mw4Solver {
             len,
             nh,
         }
+    }
+
+    /// Every decision on every runout: node, board, and where its numbers are
+    /// (block, offset).
+    pub(super) fn decisions(&self) -> impl ParallelIterator<Item = (usize, usize, u32, u64)> + '_ {
+        let boards = self.spot.boards.par_iter().enumerate();
+        boards.flat_map_iter(move |(b, board)| {
+            let street = self.spot.board.len() + board.dealt.len();
+            let nodes = self.spot.tree.nodes.iter().enumerate();
+            nodes
+                .filter(move |(_, n)| {
+                    matches!(n.kind, Kind::Action(_)) && n.street as usize + 3 == street
+                })
+                .map(move |(idx, n)| {
+                    let at = self.block(n, board);
+                    (idx, b, at.id, at.offset)
+                })
+        })
     }
 
     pub(super) fn lock_id(&self, idx: usize, board: usize) -> u32 {
@@ -345,6 +371,7 @@ impl Mw4Solver {
             }
         }
         self.iteration = next;
+        self.solved_with_locks = !self.locks.is_empty();
         true
     }
 

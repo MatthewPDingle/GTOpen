@@ -266,6 +266,21 @@ impl Store {
         });
     }
 
+    /// A new store of `len` shares in 16 bits, out of those of each decision
+    /// (node, offset, shares).
+    pub fn shares<S: std::ops::Deref<Target = [f32]>>(
+        len: u64,
+        nodes: usize,
+        decisions: impl ParallelIterator<Item = (u32, u64, S)>,
+    ) -> Store {
+        let new = Store::u16(len, nodes);
+        decisions.for_each(|(node, offset, shares)| {
+            // SAFETY: no two decisions share numbers.
+            unsafe { new.write_f32(node, offset, shares.len(), &shares) };
+        });
+        new
+    }
+
     /// Encode `src` into `len` entries at `offset`, refreshing the node scale.
     ///
     /// # Safety

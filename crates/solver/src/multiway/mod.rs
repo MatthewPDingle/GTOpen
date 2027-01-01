@@ -29,6 +29,7 @@ pub mod solver;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+mod without_locks;
 
 pub use game::{MwSize, MwSpot, MwSpotConfig};
 pub use solver::{MwProgress, MwSolver};

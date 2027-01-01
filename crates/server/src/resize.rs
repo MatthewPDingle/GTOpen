@@ -1105,7 +1105,7 @@ mod tests {
 
     /// What Browse is told of the solve a decision was read from.
     async fn stands(state: &Arc<AppState>) -> String {
-        let root = crate::NodeRequest { path: vec![] };
+        let root = serde_json::from_value(serde_json::json!({"path": []})).unwrap();
         let node = crate::get_node(State(state.clone()), Json(root)).await;
         node.unwrap().0.state.unwrap()
     }

@@ -68,6 +68,7 @@ pub mod tree;
 pub mod upi;
 mod values;
 pub mod warm;
+pub mod without_locks;
 
 pub use cards::*;
 pub use cfr::{Algorithm, Progress, RunOptions, Solver};

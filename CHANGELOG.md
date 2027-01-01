@@ -2,13 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.134.3 - 2027-01-02
+## 1.135.1 - 2027-01-02
 
 - Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
-- Bounty tournaments that stopped getting closer now reach their target: a solve that stands still reads more deals at once.
+- Bounty tournaments no longer get stuck short of their target: a solve that stands still reads more deals at once.
 - The time left of these solves follows the steps.
 - Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
+
+## 1.135.0 - 2027-01-02
+
+- Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.
+- While it is ON, the percentages on the actions and the EVs beside the equity graph show the old number before the new one, like "48.8% → 83.7%".
+- OFF is always the play without any lock or player model, however many you add after it. It works with two, three and four players, and a save keeps it.
+- The old play takes up to half as much memory again as the solve, in main memory only. When there is no room for it, the solve runs as before and the switch says why OFF is greyed.
+- A save that holds the old play does not open in an older GTOpen.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
 
 ## 1.134.2 - 2027-01-01
 

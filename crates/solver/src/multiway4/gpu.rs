@@ -934,6 +934,7 @@ impl Mw4GpuSolver {
         self.synchronize()?;
         s.algo = self.algo;
         s.iteration = self.iteration;
+        s.solved_with_locks = !s.locks.is_empty();
         s.dirty = self.iteration > 0 && s.uses_isomorphism() && self.spot.group.len() > 1;
         Ok(())
     }
