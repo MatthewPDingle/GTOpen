@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.1 - 2027-01-02
+
+- My Hands notices when you locked a decision in the Preflop Lab after a session was checked. CHECK THE NEW HANDS then checked only the new hands against the game with the lock and left the others as they were, so the totals added up two different games. Now it checks them all again, as it does for other raise sizes or another rake.
+- A session that was checked against a game with a lock is checked in full once more the next time you add hands to it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.135.0 - 2027-01-02
 
 - Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.

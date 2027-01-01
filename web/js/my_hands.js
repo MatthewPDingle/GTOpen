@@ -388,10 +388,11 @@ export function summaryOf(doc, rows) {
   return { ...base, checked: true, lost: sum.lost, per100: sum.per100, counted: sum.checked + sum.partly, waiting };
 }
 
-/** What makes the Lab's game the one it is: its rules and player models. A short
- *  number (FNV-1a), because it is kept with every session. */
+/** What makes the Lab's game the one it is: its rules, player models and locks. A
+ *  short number (FNV-1a), because it is kept with every session. (Without a lock it
+ *  is what it was before they counted.) */
 const rulesOf = game => {
-  const text = JSON.stringify([game.config, game.seats]);
+  const text = JSON.stringify([game.config, game.seats, ...(game.locks_mark ? [game.locks_mark] : [])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(36);

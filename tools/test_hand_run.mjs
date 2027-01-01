@@ -34,6 +34,7 @@ let card = true, gap = 0.0049;   // can the program use a graphics card; how far
 let walked = () => {};   // told of every decision of the Lab that is asked for, which waits for what it returns
 let late = null;   // the results of a running check are on their way until this promise is kept
 let config = { positions: SEATS, stack: 100, posts: [0, 0, 0, 0, 0.5, 1], ante: 0 };
+let locks_mark = null;   // the Lab's game has decisions that are locked
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
   '/api/hands': () => ({ card, sessions: [...db].map(([name, s]) => ({ name, summary: s.doc.summary })) }),
@@ -48,7 +49,7 @@ const routes = {
   '/api/hands/run': b => { running = b.name; ran = b; return { ok: true }; },
   '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
   '/api/share': () => ({ on: true, hands: true }),
-  '/api/preflop/session': () => ({ config, state: 'done', iteration: 500, seats: [], publication: { gap_total: gap } }),
+  '/api/preflop/session': () => ({ config, locks_mark, state: 'done', iteration: 500, seats: [], publication: { gap_total: gap } }),
   '/api/preflop/node': async b => { await walked(); await wait(0); return node(b.path || []); },
   '/api/preflop/action-evs': () => ({ evs: Array.from({ length: 3 * 169 }, (_, i) => Math.floor(i / 169)) }),
   '/api/preflop/export3': () => ({ ranges: ['AA,T9o', 'KK,T9o', 'QQ'], rake_pct: 5, rake_cap: 3 }),
@@ -288,6 +289,16 @@ const doneT = (ids, waiting = 0) => ({
   await press('new');
   assert.deepEqual([checked().length, checked().filter(x => x.first).length], [4, 0], 'no hand keeps a check against the other game');
   config = lab;
+  // a decision that was locked since makes it another game too, and with the same locks it is the same one
+  await press('check');
+  for (const keeps of [0, 3]) {
+    for (const x of checked()) x.first = true;
+    delete db.get('Live').doc.pre.four;
+    locks_mark = 'c0ffee';
+    await press('new');
+    assert.deepEqual([checked().length, checked().filter(x => x.first).length], [4, keeps]);
+  }
+  locks_mark = null;
 
   // one session on three pages: none writes away a hand that came in on another one, and the flop of three it has still waits
   db.get('Live').doc.hands.push(three('t1'));
