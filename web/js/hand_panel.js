@@ -193,7 +193,7 @@ export function handPanel({ level, fold }) {
         moneyLine(h, e) +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}${d.players ? ` <button type="button" class="info-dot" aria-label="About a solve of three players" data-tip="${esc(THREE_TIP)}">?</button>` : ''}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
-        note(oddsNote(d, odds, { canAdd: can(ODDS_LEVEL), whyToo: lacksWhy(d) && can(WHY_LEVEL) })) + note(whyNote(d, can(WHY_LEVEL))) +
+        note(oddsNote(d, odds, { canAdd: can(ODDS_LEVEL), whyToo: lacksWhy(d) && can(WHY_LEVEL), spot })) + note(whyNote(d, can(WHY_LEVEL))) +
         note(oldNote(d, h.cards, can(RULES_LEVEL))),
       // SIZES is as tall as two or three WHY blocks: they share a column
       under: whys || sizes ? `<div class="mh-whys">${whys && sizes ? `<div class="col">${whys}</div>` : whys}${sizes}</div>` : '',
@@ -230,7 +230,9 @@ export function handPanel({ level, fold }) {
     }).join('');
     const tip = o.bare
       ? 'This decision was not solved, so these are the sums that need no solve, with the hand’s own amounts: what a call costs, and how much of your range has to continue. The line on a bar is the number the bar has to reach.'
-      : 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
+      : o.free
+        ? 'The sums behind this decision, with the hand’s own amounts. There is no bet to call, so they are how often your cards win, what the betting to come makes of that, and how often a bluff has to get a fold. The line on the EQR bar is your equity: a bar past it earns more than the equity alone.'
+        : 'The sums behind this decision, with the hand’s own amounts: what a call costs against what your cards are worth, how much of your range has to continue, and how often a bluff has to get a fold. The line on a bar is the number the bar has to reach.';
     return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
   }
 

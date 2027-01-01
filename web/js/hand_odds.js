@@ -21,6 +21,12 @@
 //     folds needed   risk ÷ (risk + pot): how often it has to get a fold to
 //                    break even with no chance when called, beside how often
 //                    the solve's other player folds to it (`d.folds`)
+//   no bet to call (checked to, or first to act)
+//     equity     the user's cards against what the other player brings here
+//     EQR        what the cards earn from the pot by the solve's best play,
+//                as a share of what the equity alone would be worth:
+//                EV ÷ (equity × pot). Browse's EQR for one hand, and the
+//                call's EQR above with nothing to call (`freeOdds`)
 // The amounts come from the hand as it was played (`replayFrames`), the
 // values from the decision the hands worker kept (`evs`, `freqs`, `eq`,
 // `folds`; hands.rs). A hand checked before the worker kept `eq` and `folds`
@@ -35,7 +41,7 @@
 import { replayFrames } from './hand_replay.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { num } from './hand_words.js';
-import { bestAction, mixOf, MIXED } from './hand_check.js';
+import { bestAction, mixOf, inTheMix, MIXED } from './hand_check.js';
 import { decisionWhy } from './hand_why.js';
 import { PLAYED, storyGroup, sortOf } from './why.js';
 import { classify } from './classify.js';
@@ -74,6 +80,9 @@ const signed = (x, digits = 1) => `${x > 0 ? '+' : x < 0 ? '−' : ''}${Math.abs
  *   over     the part of that bet the user has too few chips to call; it
  *            is in none of the amounts above (`to` + `over` is what the
  *            other player really raised to)
+ *   checked  with nothing to call: the other players who checked to the
+ *            user on this street, in the order they did; `last` nobody acts
+ *            after the user on this street (a check by them ends its betting)
  *   street   the street of the decision; `players` how many are still in,
  *            the user among them; `stuck` one of three or more is all-in, so
  *            no bet can win the whole pot at once
@@ -93,13 +102,16 @@ export function moneyAt(hand, k) {
   const over = top - mine - call;
   // the bet faced: the last bet or raise of the street by someone else
   let who = -1, bet = 0, raise = false, to = 0, share = null, into = 0;
+  const acted = [];
   for (let i = at - 1; i > 0 && frames[i].street === f.street && !frames[i].deal; i--) {
     const s = frames[i].step;
     if (s && (s.a === 'bet' || s.a === 'raise')) {
       if (s.p !== me && call > 0) { who = s.p; bet = frames[i].added - over; raise = s.a === 'raise'; to = s.to - over; share = frames[i].share; into = frames[i - 1].live.filter(Boolean).length - 1; }
       break;
     }
+    if (s && s.p !== me && f.live[s.p]) acted.unshift(s.p);
   }
+  const quiet = !(call > 0);
   const pot = f.pot + f.put.reduce((a, b) => a + Math.min(b, cap), 0);
   // the other players still in, and what the deepest of them can call
   const others = f.live.map((on, i) => (on && i !== me ? f.put[i] + f.stacks[i] : -1));
@@ -114,6 +126,8 @@ export function moneyAt(hand, k) {
     behind: call > 0 && f.live.some((on, i) => on && i !== me && f.stacks[i] > 0.005 && f.put[i] < top - 0.005),
     sidePot: call > 0 && f.live.some((on, i) => on && i !== me && f.stacks[i] <= 0.005 && f.put[i] < Math.min(top, cap) - 0.005),
     stuck: f.live.filter(Boolean).length > 2 && f.live.some((on, i) => on && i !== me && !(f.stacks[i] > 0.005)),
+    checked: quiet ? acted : [],
+    last: quiet && f.live.every((on, i) => !on || i === me || acted.includes(i) || !(f.stacks[i] > 0.005)),
   };
 }
 
@@ -156,6 +170,35 @@ export function callOdds(d, m, spot) {
     pot: m.pot, call: m.call, total, odds: m.call / total, eq, gain, got,
     eqr: got != null && eq > 0.005 ? got / eq : null,
   };
+}
+
+/**
+ * Equity and EQR where the user has no bet to call, or null when they face
+ * one or the cards' equity was not kept (`lacksOdds`):
+ *   pot     the pot
+ *   eq      the cards' equity against what the other player brings here
+ *   best    the action the solve likes best with these cards (the user's own
+ *           when the solve takes it with them as well), `ev` what it earns
+ *           them from the pot in bb (a fold now is 0; null when the solve
+ *           has no value, or the spot pays more than its chips)
+ *   got     that as a share of the pot, by the solve's own pot (the played
+ *           one can be a little off it)
+ *   eqr     got ÷ eq: Browse's EQR (EV ÷ (equity × pot)) for this one hand,
+ *           and `callOdds`' with nothing to call
+ */
+export function freeOdds(d, m, spot) {
+  // (a tree with no bet for the user here has the check alone: the cards are
+  // worth what that check earns, so it counts though nothing is compared)
+  if (!d || d.street === 'pre' || !m || m.call > 0 || !Number.isFinite(d.eq)) return null;
+  if (!Array.isArray(d.actions) || !d.actions.some(a => a.kind === 'check')) return null;
+  // the solve's best action with these cards; the user's own where the solve
+  // takes it with them too (the two are then worth the same, to its accuracy)
+  const top = evMode(spot) ? -1 : bestAction(d, PLAYED);
+  const best = top >= 0 && inTheMix(d) && Number.isFinite(d.evs?.[d.chosen]) ? d.chosen : top;
+  const ev = best >= 0 && Number.isFinite(d.evs?.[best]) ? d.evs[best] : null;
+  const pot = d.pot > 0 ? d.pot : m.pot;
+  const got = ev != null && pot > 0 ? ev / pot : null;
+  return { pot: m.pot, eq: d.eq, best, ev, got, eqr: got != null && d.eq > 0.005 ? got / d.eq : null };
 }
 
 /**
@@ -276,6 +319,9 @@ const TIPS = {
   eqrClosed: 'Equity realization: the share of your equity that calling turns into chips. No betting is left after this call, so you get all of your equity: 100%, less rake in a game that takes it.',
   eqrRake: (rake, pot) => `Equity realization: the share of your equity that calling turns into chips. No betting is left after this call, so you get all of your equity. It is under 100% here only because of rake: about ${num(rake)} bb of the ${num(pot)} bb pot goes to rake.`,
   eqrSide: 'Equity realization: the share of your equity that calling turns into chips. No betting is left after this call, but one player is all-in for less than the bet. Your equity is against both of them and decides the main pot. The side pot is between you and the other player, and you can win it even when you lose the main pot. So before rake EQR can be over 100%.',
+  eqrFree: rake => 'Equity realization. With no bet to call, this is what your cards earn from the pot by the solve’s best play, as a share of what their equity alone is worth: EV ÷ (equity × pot), the same EQR as in Browse. Over 100%: the betting to come earns them more than their equity, by getting paid, by folds, or by acting last. Under 100%: it costs them, because they can be bet off the best hand or pay off a better one.' + (rake ? ' Rake comes off it too.' : '') + ' Facing a bet, ODDS measures the same for the call, with the call counted into the pot.',
+  eqrFreeClosed: 'Equity realization: what your cards earn from the pot as a share of what their equity alone would be worth. The solve checks these cards, and the check ends the hand, so you get all of your equity: 100%, less rake in a game that takes it.',
+  eqrFreeRake: (rake, pot) => `Equity realization: what your cards earn from the pot as a share of what their equity alone would be worth. The solve checks these cards, and the check ends the hand, so you get all of your equity. It is under 100% here only because of rake: about ${num(rake)} bb of the ${num(pot)} bb pot goes to rake.`,
   net: 'What you get less what you need, as a share of the pot with your call in it, is what the call earns more than the fold. The same difference as in the list above.',
   mdf: 'Minimum defence frequency. If your whole range folded more often than this allows, the other player would profit by betting any two cards. It is about your range, not this one hand. A solve can defend less (the bettor’s range is strong, or rake) or more (a bluff that is called still has outs).',
   bluff: 'A bet with no chance when called breaks even when it gets a fold this often: it risks the bet to win the pot. A hand that can still win when called, such as a draw, needs fewer folds. Beside it, how often the solve’s other player folds to this bet when you hold these cards.',
@@ -300,8 +346,9 @@ function chipBenchmarks(rows) {
 
 /**
  * Everything the ODDS block of a decision shows, or null when there is
- * nothing to show: `{ head, rows, held }` (`held`: the user's cards as the
- * texts write them, for a page that draws cards its own way) with rows of
+ * nothing to show: `{ head, rows, held, free }` (`held`: the user's cards as
+ * the texts write them, for a page that draws cards its own way; `free`: no
+ * bet to call, the equity and EQR rows are `freeOdds`') with rows of
  *   key     'odds' | 'eq' | 'eqr' | 'net' | 'mdf' | 'bluff'
  *   label   the row's name, `value` its number as text
  *   fill    0..1, the bar; `mark` 0..1, the line on it the bar is read against
@@ -311,9 +358,8 @@ function chipBenchmarks(rows) {
  * the checked decision.
  */
 export function oddsOf(hand, k, d, spot) {
-  if (!priced(d)) return null;
   const m = moneyAt(hand, k);
-  if (!m) return null;
+  if (!m || !(priced(d) || freeOdds(d, m, spot))) return null;
   const pos = p => hand.seats[p]?.pos || 'the other player';
   const they = pos(m.other), more = m.players > 2;
   // of several other players: the ones beside the bettor, and all of them
@@ -358,6 +404,27 @@ export function oddsOf(hand, k, d, spot) {
         text: `${num(f.before)} pot ÷ (${num(f.before)} + ${num(f.bet)} ${m.raise ? 'raise' : 'bet'}) · the solve continues ${pct(f.defends)} of your range` });
     }
   }
+  const w = c ? null : freeOdds(d, m, spot);
+  if (w) {
+    // who checked to the user, or nobody yet
+    const quiet = m.checked.map(pos);
+    head = `${quiet.length ? `${quiet.join(' and ')} ${quiet.length > 1 ? 'check' : 'checks'} to you` : 'you are first to act'}, pot ${num(w.pot)}`;
+    const whole = quiet.length === m.others.length;
+    rows.push({ key: 'eq', label: 'Equity', value: pct(w.eq), fill: w.eq, mark: null, over: null, tip: more ? TIPS.eqMore : TIPS.eq,
+      text: `${held} against ${whole ? `what ${all} ${more ? 'check' : 'checks'} with` : `every hand ${all} ${more ? 'have' : 'has'} here`}, if no more chips went in` });
+    if (w.eqr != null) {
+      // A check that ends the hand leaves no betting that could change what
+      // the equity is worth: what is missing from 100% is the rake, as after
+      // a river call (one of three all-in leaves a side pot the equity
+      // against both does not price, so nothing is claimed there)
+      const closed = m.street === 2 && m.last && d.actions[w.best].kind === 'check' && !m.stuck;
+      const raked = closed && +spot?.rake_pct > 0 && Math.round(w.eqr * 100) < 100;
+      const play = d.actions[w.best].kind === 'check' ? 'checking' : w.best === d.chosen ? `your ${d.actions[w.best].kind}` : d.actions[w.best].label;
+      rows.push({ key: 'eqr', label: 'EQR', value: pct(w.eqr), fill: Math.max(0, Math.min(1, w.got)), mark: w.eq, over: w.got >= w.eq,
+        tip: raked ? TIPS.eqrFreeRake((1 - w.eqr) * w.pot, w.pot) : closed ? TIPS.eqrFreeClosed : TIPS.eqrFree(+spot?.rake_pct > 0),
+        text: `${pct(w.eq)} equity × ${pct(w.eqr)}${raked ? ' after rake' : ''} = ${pct(w.got)} of the ${num(w.pot)} pot: ${play} earns ${num(w.got * w.pot)} bb` });
+    }
+  }
   for (const b of bluffsOf(d, m, hand.cards)) {
     const what = b.mine ? `your ${d.actions[b.a].kind}` : b.label;
     const reply = b.folds != null ? ` · the solve’s ${more ? `${all} ${m.others.length > 2 ? 'all' : 'both'} fold` : `${they} folds`} ${pct(b.folds)}` : '';
@@ -367,7 +434,7 @@ export function oddsOf(hand, k, d, spot) {
   if (!rows.length) return null;
   if (!head) head = mode ? `bluffing against ${all}` : `how often a bluff has to get ${more ? 'folds' : 'a fold'} from ${all}`;
   if (mode) chipBenchmarks(rows);
-  return { head, rows, held, nonChipEv: !!mode };
+  return { head, rows, held, nonChipEv: !!mode, free: !!w };
 }
 
 /**
@@ -409,11 +476,18 @@ export function bareOdds(hand, k, e, spot) {
 /** A sentence for a decision whose ODDS lack the numbers the worker keeps
  *  since level 28, or ''. `canAdd`: the running server keeps them, so the
  *  button under the hand can get them; `whyToo`: the hand lacks WHY as well,
- *  and the note about that already says to press the button. */
-export function oddsNote(d, odds, { canAdd = true, whyToo = false } = {}) {
-  if (!odds || !lacksOdds(d) || !canAdd || whyToo) return '';
-  const bluff = odds.rows.some(r => r.key === 'bluff'), call = odds.rows.some(r => r.key === 'odds');
-  if (call && odds.nonChipEv && !bluff) return 'ODDS: your equity was not kept when this hand was checked. Press ODDS under the hand to add it.';
-  const what = [call ? (odds.nonChipEv ? 'your equity' : 'your equity and EQR') : '', bluff ? 'how often the other player folds' : ''].filter(Boolean).join(' and ');
+ *  and the note about that already says to press the button. `odds` is null
+ *  where there is no bet to call and no bluff: the whole block is missing
+ *  then, and `spot` says whether it would have an EQR. */
+export function oddsNote(d, odds, { canAdd = true, whyToo = false, spot = null } = {}) {
+  if (!lacksOdds(d) || !canAdd || whyToo) return '';
+  const free = !odds && d.actions.some(a => a.kind === 'check');
+  if (!odds && !free) return '';
+  const bluff = !!odds && odds.rows.some(r => r.key === 'bluff'), call = !!odds && odds.rows.some(r => r.key === 'odds');
+  const chips = odds ? !odds.nonChipEv : !evMode(spot);
+  // with no bet to call the equity and EQR are missing beside a bluff row too
+  const mine = call || free || d.actions.some(a => a.kind === 'check');
+  if (mine && !chips && !bluff) return 'ODDS: your equity was not kept when this hand was checked. Press ODDS under the hand to add it.';
+  const what = [mine ? (chips ? 'your equity and EQR' : 'your equity') : '', bluff ? 'how often the other player folds' : ''].filter(Boolean).join(' and ');
   return `ODDS: ${what} were not kept when this hand was checked. Press ODDS under the hand to add them.`;
 }

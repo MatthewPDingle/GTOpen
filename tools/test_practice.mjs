@@ -188,13 +188,16 @@ assert.deepEqual(buttonsOf(hand, { street: 0, actions: [{ kind: 'check' }, { kin
   const nine = { ...three, cards: ['KsQs', 'AhJh', '9c8c'] };
   h = solveHand(nine, [act(0, 0, 0, ['check', 0]), act(0, 1, 0, ['check', 0])], FLOP);
   o = oddsOf(answered(h, B, 1), 0, graded(B, 1));
-  assert.match(o.head, /folds from SB and BB/); assert.match(o.rows[0].text, /SB and BB both fold 30%/);
+  // (nothing to call: the cards' equity and EQR lead the block, the bluff follows)
+  assert.equal(o.head, 'SB and BB check to you, pot 30'); assert.match(o.rows.find(r => r.key === 'bluff').text, /SB and BB both fold 30%/);
+  assert.deepEqual(o.rows.map(r => r.key), ['eq', 'eqr', 'bluff']);
+  assert.match(o.rows[0].text, /against what SB and BB check with/);
   // 40% of a pot three play for is more than a share of it: no bluff
-  assert.equal(oddsOf(answered(h, B, 1), 0, graded({ ...B, eq: 0.4 }, 1)), null);
+  assert.deepEqual(oddsOf(answered(h, B, 1), 0, graded({ ...B, eq: 0.4 }, 1)).rows.map(r => r.key), ['eq', 'eqr']);
   // nobody can bluff a player who is all-in
   h = solveHand(nine, [act(0, 0, 1, ['check', 0], ['bet', 40]), act(0, 1, 1, ['fold', 0], ['call', 40]), act(0, 2, 1, ['fold', 0], ['call', 40]), { kind: 'card' }, act(1, 1, 0, ['check', 0])], [...FLOP, '2c']);
   assert.deepEqual(plainOdds(h, { ...B, street: 1 }), []);
-  assert.equal(oddsOf(answered(h, { ...B, street: 1 }, 1), 1, graded({ ...B, street: 1 }, 1)), null);
+  assert.ok(!oddsOf(answered(h, { ...B, street: 1 }, 1), 1, graded({ ...B, street: 1 }, 1)).rows.some(r => r.key === 'bluff'));
 
   // a call on the river with a player behind it does not end the betting
   const R = { ...D, street: 2, freqs: [0.6, 0.02, 0.38], mine: [1, 0, 0] };

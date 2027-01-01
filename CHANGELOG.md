@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.133.0 - 2027-01-01
+
+- My Hands: ODDS now also shows at a decision with no bet to call, when the other player checks to you or you are first to act after the flop. It has your equity and your EQR, with the sum written out: "66% equity × 95% = 62% of the 39.5 pot: your bet earns 24.7 bb".
+- EQR here is what your cards earn from the pot by the solve's best play, as a share of what their equity alone is worth. It is the same EQR as in Browse. Over 100% means the betting to come earns your cards more than their equity, under 100% means it costs them. The tooltip on EQR says so.
+- A river check that ends the hand gets all of its equity, so its EQR is 100% less rake, and the line says "after rake".
+- Practice shows the same two lines after your answer.
+- Nothing to restart: refresh the page. A hand checked before version 1.53 gets the lines from the ODDS button under the hand.
+
 ## 1.132.6 - 2027-01-01
 
 - My Hands: the tip on "The solve" no longer cuts off its last column. With a long action name, such as "All-in 100 (1397%)", the "Gives up" numbers ran out of the box. The tip now grows as wide as its table needs, and on a phone the action's name wraps.

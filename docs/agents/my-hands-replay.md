@@ -163,6 +163,25 @@ less (`sidePot`): equity against both players does not price the side pot,
 so EQR is over 100% before rake and has a tip of its own (`TIPS.eqrSide`).
 Before the river the betting to come stays the reason given.
 
+ODDS WITH NO BET TO CALL (Matt, 2027-01-01, of a turn where the other
+player checked to him and the block was missing: "show what my equity and EQR
+are when I'm facing a decision point like this"; `freeOdds` in
+`hand_odds.js`, page only). Checked to, or first to act, the block has two
+rows: Equity (`d.eq`, against what the other player checks with, or every
+hand they have when the user acts first) and EQR = EV ÷ (equity × pot), with
+the EV of the solve's best action for the cards (the user's own action when
+the solve takes it with them too, `inTheMix`). That is Browse's EQR for one
+hand, and the call's EQR above with nothing to call, so the two never
+disagree; the tooltip says both. The bar is the share of the pot the cards
+get, the line on it their equity. The heading says who checked ("SB checks to
+you, pot 39.5") and stays when a bluff row follows. A river check that ends
+the hand (`moneyAt(...).last`, and the solve checks the cards) is 100% less
+rake and says "after rake" as the river call does. A tree with no bet for the
+user (no donk size) has the check alone and still gets the rows. With payouts
+or a side game only Equity shows. Practice gets the same rows through
+`oddsOf`. A hand checked before level 28 has no `eq`: no block, and the note
+under the decision points at the ODDS button.
+
 ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
 all-in the solve makes 0% of the time: "I still would have liked to see my
 odds here to make this all-in call"; `bareOdds` in `hand_odds.js`, server
