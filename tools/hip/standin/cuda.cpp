@@ -29,15 +29,18 @@ struct Track {
     bool kernels = false;
     std::deque<Op> ops;
     size_t asked = 0, done = 0, gone = 0;
+    bool busy = false;  // in the middle of a step, which nobody may take a second time
     Track(Tracks& a, bool g) : all(a), again(g) {}
     void push(Op op) { ops.push_back(std::move(op)); asked++; }
     Op& next() { return ops[done - gone]; }
     void step()
     {
+        busy = true;
         Op op = next();
         if (op.on) op.on->finish(op.upto);
         else op.run();
         done++;
+        busy = false;
         if (!again) ops.pop_front(), gone++;
         run_ahead(all);
     }
@@ -48,7 +51,8 @@ static void run_ahead(Tracks& all)
     static bool early = env("STANDIN_ORDER") == "early";
     for (size_t i = 0; early && i < all.size(); i++) {
         Track& t = *all[i];
-        while (!t.kernels && t.done < t.asked && !(t.next().on && t.next().on->done < t.next().upto))
+        while (!t.kernels && !t.busy && t.done < t.asked
+               && !(t.next().on && t.next().on->done < t.next().upto))
             t.step();
     }
 }
