@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.3 - 2027-01-02
+
+- Preflop Lab: games with pots of three or more players solve two to four times faster on a graphics card (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
+- Bounty tournaments that stopped getting closer now reach their target: a solve that stands still reads more deals at once.
+- The time left of these solves follows the steps.
+- Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
+
 ## 1.134.2 - 2027-01-01
 
 - With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.
