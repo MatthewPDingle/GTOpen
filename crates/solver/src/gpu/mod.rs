@@ -3125,6 +3125,15 @@ impl KeptModule {
     }
 }
 
+/// Initialize the shared CUDA context and compile/load the postflop kernel
+/// module ahead of the first solve so short solves and river resolves avoid
+/// the multi-second cold-start penalty.
+pub fn warmup() -> Result<(), String> {
+    ensure_cuda()?;
+    let _ = shared_context_and_module()?;
+    Ok(())
+}
+
 /// Shared CUDA context and compiled postflop module, kept for the life of
 /// the process once they exist, so repeated report/sweep solves skip
 /// PTX->SASS module loading. A failure is not kept: the card can be full
