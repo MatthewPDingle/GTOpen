@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.2 - 2027-01-01
+
+- Preflop Lab solves on an NVIDIA graphics card reach tight accuracy targets much faster by stepping through more sample deals gradually as the solve settles (32, 64, 128, 256, 512, then 1,024) instead of jumping straight from 64 to 1,024.
+- Each seat now cycles through every sample deal once per cycle in a freshly shuffled order rather than drawing random windows, reducing noise between rounds.
+- Restart GTOpen to pick up the new server part.
+
 ## 1.134.0 - 2027-01-01
 
 - My Hands: a decision that says NOT CHECKED, because the solve hardly ever makes the bet or raise you faced, now has a CHECK IT ANYWAY button. It answers your decision against two kinds of player: a balanced one, who makes that bet with strong hands and bluffs, and one who makes it with strong hands only.

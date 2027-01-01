@@ -103,19 +103,36 @@ pub(super) struct Rotation {
     on: bool,
 }
 
-fn window_index(seed: u64, windows: usize, round: u32, seat: i32) -> usize {
+/// The window of `samples` deals for a seat's update, as a multiple of
+/// `WINDOW_STEP`. A seat walks disjoint blocks that cover all 1,024 deals once
+/// per cycle of `SAMPLES / samples` rounds, in an order shuffled for every
+/// cycle, so no deal waits while others repeat. A size that does not divide
+/// `SAMPLES` draws any window.
+fn window_index(seed: u64, samples: usize, round: u32, seat: i32) -> usize {
+    let divides = SAMPLES % samples == 0;
+    let blocks = if divides { SAMPLES / samples } else { 1 };
+    let (cycle, at) = (round as usize / blocks, round as usize % blocks);
+    let key = if divides { cycle as u64 } else { round as u64 };
     let mut z = seed
-        .wrapping_add(((round as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
+        .wrapping_add((key << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
         .wrapping_add(0x9e3779b97f4a7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-    ((z ^ (z >> 31)) % windows as u64) as usize
+    z ^= z >> 31;
+    if !divides {
+        return (z % WINDOWS as u64) as usize;
+    }
+    // `blocks` is a power of two here, so an odd stride visits each block once.
+    let first = z as usize % blocks;
+    let stride = (z >> 32) as usize | 1;
+    let block = (first + stride.wrapping_mul(at)) % blocks;
+    block * (samples / WINDOW_STEP)
 }
 
 impl Rotation {
-    /// The window of seat `seat`'s update in round `round` (SplitMix64 of the three).
+    /// The window of seat `seat`'s update in round `round`.
     fn window(&self, round: u32, seat: i32) -> usize {
-        window_index(self.seed, WINDOWS, round, seat)
+        window_index(self.seed, self.samples as usize, round, seat)
     }
 }
 
@@ -302,22 +319,21 @@ impl PreflopGpu {
         }
         self.rotate_samples(None)?;
         let batch = self.mw_batch as usize;
-        let new_offsets = if let (Some(k), Some(r)) =
-            (self.static_cdf.as_ref(), self.rotation.as_ref())
-        {
-            if let Some(orig) = r.orig_packed.as_ref() {
-                let (window_offsets, needed) =
-                    build_window_offsets(&orig.orig_offsets, batch, samples_usize);
-                if needed > k.stride {
-                    return Err("sample rotation: a rotated batch outgrows the CDF rows".into());
+        let new_offsets =
+            if let (Some(k), Some(r)) = (self.static_cdf.as_ref(), self.rotation.as_ref()) {
+                if let Some(orig) = r.orig_packed.as_ref() {
+                    let (window_offsets, needed) =
+                        build_window_offsets(&orig.orig_offsets, batch, samples_usize);
+                    if needed > k.stride {
+                        return Err("sample rotation: a rotated batch outgrows the CDF rows".into());
+                    }
+                    Some(self.stream.clone_htod(&window_offsets).map_err(e)?)
+                } else {
+                    None
                 }
-                Some(self.stream.clone_htod(&window_offsets).map_err(e)?)
             } else {
                 None
-            }
-        } else {
-            None
-        };
+            };
         if let Some(r) = self.rotation.as_mut() {
             if let (Some(orig), Some(buf)) = (r.orig_packed.as_mut(), new_offsets) {
                 orig.window_offsets = buf;
@@ -907,22 +923,25 @@ mod tests {
     }
 
     #[test]
-    fn every_window_start_is_drawn() {
-        let win = |round: u32, seat: i32| window_index(1, 32, round, seat);
-        let mut seen = [0u32; 32];
-        for round in 0..534 {
-            for seat in 0..6 {
-                seen[win(round, seat)] += 1;
+    fn a_cycle_uses_every_deal_once() {
+        for samples in [32usize, 64, 128, 256, 512] {
+            let blocks = SAMPLES / samples;
+            for seat in 0..8 {
+                for cycle in 0..50 {
+                    let mut seen = vec![0u32; SAMPLES];
+                    for at in 0..blocks {
+                        let round = (cycle * blocks + at) as u32;
+                        let start = window_index(1, samples, round, seat) * WINDOW_STEP;
+                        seen[start..start + samples]
+                            .iter_mut()
+                            .for_each(|n| *n += 1);
+                    }
+                    assert!(
+                        seen.iter().all(|&n| n == 1),
+                        "{samples} samples, seat {seat}"
+                    );
+                }
             }
         }
-        assert!(seen.iter().all(|&n| n > 50 && n < 150), "{seen:?}");
-        // a seat must not be tied to a few windows, nor a round to one
-        for seat in 0..6 {
-            let mut own = [false; 32];
-            (0..534).for_each(|round| own[win(round, seat)] = true);
-            assert!(own.iter().all(|&x| x));
-        }
-        assert!((0..6).any(|seat| win(9, seat) != win(9, 0)));
-        assert_eq!(win(40, 3), win(40, 3));
     }
 }
