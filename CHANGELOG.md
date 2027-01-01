@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.1 - 2027-01-01
+
+- The first GPU solve after starting GTOpen (including preflop builds and river resolves) starts faster: GTOpen now prepares the graphics card and compiles both the preflop and postflop GPU kernels in the background right after startup, without blocking the app from opening.
+- Restart GTOpen to pick up the new server part.
+
 ## 1.134.0 - 2027-01-01
 
 - My Hands: a decision that says NOT CHECKED, because the solve hardly ever makes the bet or raise you faced, now has a CHECK IT ANYWAY button. It answers your decision against two kinds of player: a balanced one, who makes that bet with strong hands and bluffs, and one who makes it with strong hands only.
