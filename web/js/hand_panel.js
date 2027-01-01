@@ -16,6 +16,7 @@ import { decisionWhys, lacksWhy, whyNote, oldNote } from './hand_why.js';
 import { oddsOf, oddsNote } from './hand_odds.js';
 import { WHO_LEVEL, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
 import { sizesOf } from './hand_sizes.js';
+import { answerOf } from './hand_answer.js';
 import { WHY_COLORS, WHY_COST, WHO_COST } from './why.js';
 import { THREE_TIP } from './hand_three.js';
 
@@ -157,7 +158,7 @@ export function decisionTip(hand, e) {
 /**
  * The blocks of the panel for a page: `level()` is the running server's level
  * (what it can work out again), `fold` which blocks the user folded to one
- * line (`{ odds, why, sizes }`, changed by the page's own click handler on
+ * line (`{ odds, why, sizes, answer }`, changed by the page's own click handler on
  * `[data-act="fold"]`).
  */
 export function handPanel({ level, fold }) {
@@ -236,7 +237,7 @@ export function handPanel({ level, fold }) {
     return blockHtml('odds', 'ODDS', tip, esc(o.head), '', o.rows.map(r => [r.label, r.value]), `<div class="rows">${rows}</div>`);
   }
 
-  // A block of the opened hand (ODDS, a WHY, SIZES): a band with its name on a tag
+  // A block of the opened hand (ODDS, a WHY, SIZES, ANSWER): a band with its name on a tag
   // and what it is about, the rows under it. A click on the band folds the
   // block to the band alone, which then carries the block's main numbers
   // (`sums`: pairs of a name and a number); it stays folded from step to
@@ -360,6 +361,44 @@ export function handPanel({ level, fold }) {
     return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-click`;
   }
 
+  // What to do against a bet the solve hardly ever makes (answerOf), or ''
+  // when it was not asked for: a row for each kind of player who could make
+  // it, a column per choice. `who`: the other player's seat name.
+  function answerBlock(cut, who) {
+    const m = answerOf(cut);
+    if (!m) return '';
+    const does = /^bet/i.test(cut.action) ? 'bets' : /^all-in/i.test(cut.action) ? 'goes all-in' : 'raises', part = `${Math.round(m.share * 100)}%`;
+    const head = m.cols.map(c => `<span class="h" data-tip="${esc(c.label)}">${c.kind === 'fold' ? 'Fold' : c.kind === 'call' ? 'Call' : c.jam ? 'All-in' : 'Raise'}` +
+      `<small>${c.you ? '<span class="yt">YOU</span>' : c.kind === 'fold' ? '&nbsp;' : num(c.to)}</small></span>`).join('');
+    const KIND = {
+      balanced: ['Strong hands and bluffs', `The ${part} of their hands a balanced player would do it with, as the solve picks them. (In the solve itself ${who} ${does} here ${pc(cut.freq)} of the time.)`],
+      strong: ['Strong hands only', `The strongest ${part} of their hands, and no bluffs.`],
+    };
+    const rows = m.rows.map(r => {
+      const [name, words] = KIND[r.key];
+      const cells = r.over.map((x, i) => `<span class="ov${i === r.best ? ' best' : ''}">${x == null ? `<span data-tip="${esc('The solve hardly ever makes this play here, so it has no value.')}">–</span>` : m.cols[i].kind === 'fold' ? '0' : `${x < -0.05 ? '−' : x > 0.05 ? '+' : ''}${Math.abs(x).toFixed(1)}`}</span>`).join('');
+      const note = r.gives ? `you gave up ${r.gives.toFixed(1)} bb` : r.even ? `about even with ${r.even === 'all-in' ? 'an' : 'a'} ${r.even}` : 'your play is fine';
+      return `<span class="l"><button type="button" class="sz-link" ${handsTip(r, `${who} ${does} with ${name.toLowerCase()}`, words)}>${name}</button><em>${esc(note)}</em></span>${cells}`;
+    }).join('');
+    const tip = `What your choices earn with your cards, in bb more than a fold, if ${who} does make this play. The solve hardly ever makes it, so the answer depends on the hands ${who} makes it with: point at a name to see them. Each row is a solve of its own. It does not change what the hand counts as lost.`;
+    return blockHtml('answer', 'ANSWER', tip, esc(m.head), '', [], `<div class="sz" style="--n:${m.cols.length}"><span class="l top dim">If ${esc(who)} ${does} with</span>${head}${rows}</div>`);
+  }
+
+  // The tip of a row of ANSWER: the hands the bet is made with, as a chart
+  // and by kind.
+  function handsTip(r, title, words) {
+    const m = r.hands, eq = Number.isFinite(r.eq) ? ` Your cards win ${pc(r.eq)} of the time against them.` : '';
+    const chart = m.cells.map(c => (c.tall > 0 ? `<i style="--h:${Math.round(14 + 86 * c.tall)};--w:100">${c.label}</i>` : `<i class="no">${c.label}</i>`)).join('');
+    const kinds = [...m.kinds.map(k => [k.name, k.share]), ...(m.rest ? [[m.rest.kinds === 1 ? 'One more kind of hand' : `${m.rest.kinds} more kinds of hand`, m.rest.share]] : [])];
+    const about = words + eq;
+    const html = `<div class="rep-tip-heading"><b>${esc(title)}</b><span class="dim">${esc(about)}</span></div>` +
+      `<div class="mh-who" style="--c:${WHO_COST}"><div class="g">${chart}</div><div><div class="k c2"><b></b><b>OF THESE HANDS</b>` +
+      kinds.map(([n, x]) => `<span>${esc(n)}</span><span>${sharePct(x)}</span>`).join('') +
+      `</div><div class="dim key"><span><i class="on"></i>in these hands (taller: more of it)</span></div></div></div>`;
+    const text = [`${title}: ${about}`, ...kinds.map(([n, x]) => `${n}: ${sharePct(x)}`)].join('\n');
+    return `data-tip="${esc(text)}" data-tip-html="${esc(html)}" data-tip-click`;
+  }
+
   // The last step: who took the pot, the cards that were shown, what the user made.
   function endPanel(h, f) {
     const w = endWords(h, f);
@@ -377,5 +416,5 @@ export function handPanel({ level, fold }) {
       `${out ? ' · a cash-out is paid by the site, not from the pot' : ''}</div>`;
   }
 
-  return { decision, end: endPanel, odds: oddsBlock, why: whyBlock, money: moneyLine };
+  return { decision, end: endPanel, odds: oddsBlock, why: whyBlock, money: moneyLine, answer: answerBlock };
 }

@@ -5304,7 +5304,7 @@ fn board_play<'a>(
                             let base = solver.iteration;
                             match gpu_run_loop(
                                 &mut gpu,
-                                &solver,
+                                &mut solver,
                                 base,
                                 max_iterations,
                                 target,
@@ -5406,7 +5406,7 @@ fn board_play<'a>(
                             let base = gpu.iteration;
                             match gpu_run_loop(
                                 &mut gpu,
-                                &solver,
+                                &mut solver,
                                 base,
                                 max_iterations / 2,
                                 target,
@@ -6014,13 +6014,19 @@ fn card_accuracy_roundoff_is_not_stop() {
     assert_eq!(card_accuracy_pct(f64::NAN), None);
 }
 
+/// Every least-exploitable fit of a solve plays its actions as often as it
+/// should (true without one): until then a solve is not done.
+fn fits_on_target(solver: &Solver) -> bool {
+    solver.fit_max_error() <= solver::fit::FIT_TOLERANCE
+}
+
 /// Run an existing `GpuSolver` for up to `max_iterations` additional rounds or
 /// until exploitability reaches `target` (% pot), without syncing or dropping
 /// the device engine.
 #[cfg(feature = "card")]
 fn gpu_run_loop(
     gpu: &mut solver::gpu::GpuSolver,
-    solver: &Solver,
+    solver: &mut Solver,
     base: u32,
     max_iterations: u32,
     target: f64,
@@ -6052,7 +6058,16 @@ fn gpu_run_loop(
                 return GpuRun::Failed(format!("invalid card accuracy: {raw}% of the pot"));
             };
             seen(it, pct);
-            if pct <= target || it >= max_iterations {
+            if solver.has_fits() {
+                // (their line's arenas and prices, which are tiny)
+                let fits = gpu
+                    .sync_fit_lines(solver)
+                    .and_then(|()| gpu.download_fits(solver));
+                if let Err(e) = fits {
+                    return GpuRun::Failed(format!("the card's numbers could not be read: {e}"));
+                }
+            }
+            if (pct <= target && fits_on_target(solver)) || it >= max_iterations {
                 return GpuRun::Done(gpu.iteration, pct);
             }
         }
@@ -6218,7 +6233,7 @@ fn report_solve_cpu(
             // Nothing left to gain can round to a hair under zero here too.
             let pct = if pct < 0.0 { 0.0 } else { pct };
             seen(it, pct);
-            if pct <= target || it >= max_iterations {
+            if (pct <= target && fits_on_target(solver)) || it >= max_iterations {
                 return (solver.iteration, pct, "cpu");
             }
         }

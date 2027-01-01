@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.0 - 2027-01-01
+
+- My Hands: a decision that says NOT CHECKED, because the solve hardly ever makes the bet or raise you faced, now has a CHECK IT ANYWAY button. It answers your decision against two kinds of player: a balanced one, who makes that bet with strong hands and bluffs, and one who makes it with strong hands only.
+- The new ANSWER block shows what each choice earns with your cards against either player, in bb more than a fold, and says what to do: "fold either way", or "call if they bluff too, fold if they only have strong hands". Point at the name of a row to see the hands it is about, and how often your cards win against them.
+- It solves the hand's flop again and then your decision twice, so it takes a few times as long as one hand of a check. It does not change what the hand counts as lost. Flops that three players saw do not have it.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.133.1 - 2027-01-01
 
 - Other solvers are no longer named in GTOpen. Everything you could bring over still works, under plainer names: "Folder of ranges…" in the Preflop Lab, "Tree from another solver…" in Setup, and AGGREGATION CSV in Reports.

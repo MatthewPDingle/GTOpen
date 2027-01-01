@@ -33,11 +33,12 @@ import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
 import { lacksWhy, oldRules } from './hand_why.js';
-import { lacksOdds, bareOdds, lacksCutEq, CUT_EQ_LEVEL } from './hand_odds.js';
+import { lacksOdds, bareOdds, lacksCutEq, moneyAt, CUT_EQ_LEVEL } from './hand_odds.js';
 import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { THREE_LEVEL, browseThree, spotOf, threeJob, threeOnFlop } from './hand_three.js';
 import { SIZES_LEVEL, lacksSizes } from './hand_sizes.js';
+import { ANSWER_LEVEL, canAnswer } from './hand_answer.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import { NUMBERS, FEW, poolOf, median, modelOf } from './hand_pool.js';
 import {
@@ -239,7 +240,7 @@ export function readOpts(text) {
 export function readFold(text) {
   let o = {};
   try { o = JSON.parse(text || '{}') || {}; } catch { /* nothing folded */ }
-  return { odds: o.odds === true, why: o.why === true, sizes: o.sizes === true };
+  return { odds: o.odds === true, why: o.why === true, sizes: o.sizes === true, answer: o.answer === true };
 }
 /** The server level that takes the order and GPU only with a run. */
 export const OPTS_LEVEL = 18;
@@ -1111,8 +1112,10 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
    *  players saw; and WHY for one that was checked before the check kept it:
    *  its flop is solved again, and the result takes the old one's place. If
    *  that fails the old one stays and the hand says so (refreshNote). It is
-   *  not offered to SHARE SOLVES a second time (no Lab export named). */
-  async function solveOne(id) {
+   *  not offered to SHARE SOLVES a second time (no Lab export named).
+   *  `answer`: CHECK IT ANYWAY, also for a hand that has its answer: the new
+   *  result would be without. */
+  async function solveOne(id, answer = false) {
     if (S.run || !S.rows.some(r => r.hand.id === id && (r.job || r.of3))) return;
     const name = S.name;
     stopAsked = false;
@@ -1125,7 +1128,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       if (hand && !doc.jobs?.[id] && threeOnFlop(hand, doc.pre?.[id])) await addThree(name, doc, [hand]);
       const job = doc.jobs?.[id];
       if (!job || stopAsked) { S.run = null; return void await finish(name); }
-      await api.handsRun(name, [unpackJob(job, doc.ranges || [], false)], canChoose() ? { order: 'file', gpu_only: gpuOnly() } : {});
+      const asked = answer || results?.[id]?.cut?.answer ? { answer: true } : {};
+      await api.handsRun(name, [{ ...unpackJob(job, doc.ranges || [], false), ...asked }], canChoose() ? { order: 'file', gpu_only: gpuOnly() } : {});
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -1312,11 +1316,28 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       const add = r.job && S.level >= CUT_EQ_LEVEL && lacksCutEq(h, f.mine, e);
       return {
         say: head(`<span class="v none">NOT CHECKED</span>`) + (odds ? panel.money(h, e) : '') + note(r.why || 'The check has not reached this decision.') +
-          (odds ? panel.odds(odds, h) : '') + note(add ? 'ODDS: your equity against this bet was not kept when this hand was checked. Press ODDS under the hand to add it.' : ''),
+          (odds ? panel.odds(odds, h) : '') + note(add ? 'ODDS: your equity against this bet was not kept when this hand was checked. Press ODDS under the hand to add it.' : '') +
+          answerPart(r, e, f.mine),
         under: '',
       };
     }
     return panel.decision(h, f, e, { what, spot: spotOf(r.job) });
+  }
+
+  // Under a reply the check left out because the solve hardly makes the bet
+  // before it: what it should be against two kinds of player, or the button
+  // that works it out (hand_answer.js).
+  function answerPart(r, e, k) {
+    if (!canAnswer(e)) return '';
+    const who = r.hand.seats[moneyAt(r.hand, k)?.who]?.pos || 'the other player', failed = e.cut.answer?.failed;
+    const block = panel.answer(e.cut, who);
+    if (block || !r.job || S.level < ANSWER_LEVEL) return block;
+    const mine = S.run?.one === r.hand.id;
+    return `<div class="mh-ask"><span ${S.run && !mine ? 'data-tip="Hands are being checked. This can be worked out when that ends."' : ''}>` +
+      `<button type="button" class="btn primary sm" data-act="answer" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
+      `data-tip="Works out what to do here against two kinds of player: one who makes this play with a mix of strong hands and bluffs, and one who makes it with strong hands only. It solves the hand’s flop again and then each of the two, so it takes a few times as long as one hand of a check.">` +
+      `${mine ? 'WORKING IT OUT…' : 'CHECK IT ANYWAY'}</button></span>` +
+      (failed && !mine ? `<div class="dim sm-note">It could not be worked out: ${esc(failed)}</div>` : '') + `</div>`;
   }
 
   // a street's name in the arrows line, in the parts a narrow column drops:
@@ -1412,7 +1433,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     const cell = els.main.querySelector('.mh-openrow > td');
     if (!r || !cell) return;
     drawOpen(r, cell);
-    cell.querySelector(`${kind === 'odds' ? '.mh-say' : '.mh-under'} [data-act="fold"][data-v="${kind}"]`)?.focus();
+    cell.querySelector(`${kind === 'odds' || kind === 'answer' ? '.mh-say' : '.mh-under'} [data-act="fold"][data-v="${kind}"]`)?.focus();
   }
 
   function openHtml(r) { return `<tr class="mh-openrow"><td colspan="10">${openInner(r)}</td></tr>`; }
@@ -2276,6 +2297,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     if (act === 'browse') return void browse(t.closest('[data-act]').dataset.id);
     if (act === 'why') return void solveOne(t.closest('[data-act]').dataset.id);
     if (act === 'flop3') return void solveOne(t.closest('[data-act]').dataset.id);
+    if (act === 'answer') return void solveOne(t.closest('[data-act]').dataset.id, true);
     if (act === 'goto') return void (S.run && select(S.run.name));
     if (act === 'order') { S.opts.order = t.closest('[data-act]').dataset.v === 'file' ? 'file' : 'quickest'; keepOpts(); renderRun(); return; }
     if (act === 'gpuonly') { S.opts.gpuOnly = !!t.closest('[data-act]').checked; keepOpts(); renderRun(); return; }

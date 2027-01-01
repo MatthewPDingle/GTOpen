@@ -46,6 +46,8 @@ use solver::reasons::PLAYED;
 
 use super::*;
 
+#[path = "hands_answer.rs"]
+mod answer;
 #[path = "hands_three.rs"]
 mod three;
 
@@ -127,6 +129,10 @@ struct HandJob {
     /// cards as an extra). Only SHARE SOLVES reads it; the check does not.
     #[serde(default)]
     lab: Option<share::LabRef>,
+    /// Also answer the decision the check leaves out because the solve hardly
+    /// ever makes the other player's bet before it (`answer`).
+    #[serde(default)]
+    answer: bool,
 }
 
 /// A hand to check: its flop has two players or three.
@@ -961,6 +967,8 @@ pub(crate) fn answer_whys(
 struct Walked {
     decisions: Vec<serde_json::Value>,
     cut: serde_json::Value,
+    /// The decision at the cut, when it is to be answered.
+    ask: Option<answer::Ask>,
     aside_rounds: u32,
 }
 
@@ -983,12 +991,16 @@ fn walk_hand(
     let mut out = Walked {
         decisions: Vec::new(),
         cut: serde_json::Value::Null,
+        ask: None,
         aside_rounds: 0,
     };
-    for step in &job.steps {
+    // what was played on this street so far
+    let mut line: Vec<answer::Played> = Vec::new();
+    for (n, step) in job.steps.iter().enumerate() {
         let (who, action, to) = match step {
             Step::Card { card } => {
                 path.push(PathStep::Card { card: card.clone() });
+                line.clear();
                 continue;
             }
             Step::Action { who, action, to } => (*who, action.as_str(), *to),
@@ -1016,6 +1028,7 @@ fn walk_hand(
                 break;
             }
         };
+        line.push(answer::Played::of(&view, who, chosen));
         if who != job.hero {
             if freqs[chosen] < PLAYED as f64 {
                 // No solved range makes this play, so the user's answer to
@@ -1033,6 +1046,10 @@ fn walk_hand(
                     "action": view.actions[chosen].label, "freq": freqs[chosen],
                     "eq": eq,
                 });
+                if job.answer {
+                    let next = job.steps.get(n + 1);
+                    out.ask = answer::Ask::of(solver, job, &path, &view, line, next);
+                }
                 break;
             }
             path.push(PathStep::Action { index: chosen });
@@ -1281,9 +1298,19 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
     if check.stop.load(Ordering::Relaxed) {
         return Err(JobErr::Stopped);
     }
+    let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
+    set_up(check, cfg, check.batch.map(|(room, _)| room))
+}
+
+/// A spot's tree and arenas. `room`: where its memory is claimed, among the
+/// other hands of the check.
+fn set_up<'a>(
+    check: &Check<'a>,
+    cfg: SpotConfig,
+    room: Option<&'a pipeline::Room>,
+) -> Result<Flop<'a>, JobErr> {
     let cap_mb = check.cap_mb;
     let policy = storage_policy();
-    let cfg = job.spot.to_spot_config().map_err(JobErr::Failed)?;
     let node_cap = node_budget(cap_mb, &cfg, policy.budget_storage());
     let built = Spot::new_with_limit(cfg, Some(node_cap)).map_err(JobErr::Failed)?;
     let card_mb = check
@@ -1297,9 +1324,7 @@ fn set_up_job<'a>(check: &Check<'a>, job: &HandJob) -> Result<Flop<'a>, JobErr> 
             ))
         })?;
     let need_mb = built.vram_estimate_bytes() as f64 / 1e6;
-    let room = check
-        .batch
-        .map(|(room, _)| room.claim(arena_mb + batch_tree_mb(&built), cap_mb));
+    let room = room.map(|room| room.claim(arena_mb + batch_tree_mb(&built), cap_mb));
     let solver = Solver::with_storage(Arc::new(built), storage);
     let card = CardStart::of(&solver, card_mb.is_some());
     Ok(Flop {
@@ -1364,11 +1389,16 @@ fn read_job(check: &Check, job: &HandJob, flop: Flop) -> Result<serde_json::Valu
         );
     }
     let card = check.batch.map(|(_, card)| card);
-    let Some(walked) =
+    let Some(mut walked) =
         walk_hand(&mut solver, job, pct, check.stop, card).map_err(JobErr::Failed)?
     else {
         return Err(JobErr::Stopped);
     };
+    if let Some(ask) = walked.ask {
+        // in the memory the flop had (and `_room` still holds)
+        drop(solver);
+        walked.cut["answer"] = answer::answer(check, &ask)?;
+    }
     Ok(serde_json::json!({
         "ok": true,
         "iterations": iterations,
@@ -2218,7 +2248,7 @@ mod tests {
         );
     }
 
-    fn job(steps: serde_json::Value, hero: usize, combo: &str) -> HandJob {
+    pub(super) fn job(steps: serde_json::Value, hero: usize, combo: &str) -> HandJob {
         serde_json::from_value(serde_json::json!({
             "id": "1",
             "hero": hero,
