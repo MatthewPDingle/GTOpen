@@ -193,9 +193,7 @@ impl Mw4Solver {
 
     /// Every decision on every runout: node, board, and where its numbers are
     /// (block, offset).
-    pub(super) fn decisions(
-        &self,
-    ) -> impl ParallelIterator<Item = (usize, usize, u32, u64)> + '_ {
+    pub(super) fn decisions(&self) -> impl ParallelIterator<Item = (usize, usize, u32, u64)> + '_ {
         let boards = self.spot.boards.par_iter().enumerate();
         boards.flat_map_iter(move |(b, board)| {
             let street = self.spot.board.len() + board.dealt.len();

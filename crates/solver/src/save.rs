@@ -386,7 +386,8 @@ impl Solver {
         let tree = &self.spot.config.tree;
         let rnr = self.rnr_active();
         let without_locks = SavedPlay::of(self);
-        let kept = (self.unlocked.as_ref()).filter(|_| without_locks.is_some_and(SavedPlay::is_kept));
+        let kept =
+            (self.unlocked.as_ref()).filter(|_| without_locks.is_some_and(SavedPlay::is_kept));
         let magic = if kept.is_some() {
             MAGIC_UNLOCKED_SMALL
         } else if tree.has_lines() {

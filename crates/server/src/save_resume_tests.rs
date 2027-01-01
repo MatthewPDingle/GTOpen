@@ -343,7 +343,14 @@ async fn save_and_load_child() {
     for card in ["2h", "2s"] {
         let was = lock_unpoisoned(&solver).node_view(&river(card)).unwrap();
         let path = river(card);
-        let now = get_node(State(state.clone()), Json(NodeViewRequest { path, also_without_locks: false })).await;
+        let now = get_node(
+            State(state.clone()),
+            Json(NodeViewRequest {
+                path,
+                also_without_locks: Also::No,
+            }),
+        )
+        .await;
         let now = now.unwrap().0.view;
         let mut played = 0;
         for (was, now) in was.players[0].hands.iter().zip(&now.players[0].hands) {

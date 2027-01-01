@@ -1,8 +1,10 @@
 //! The play from before the locks, beside a solve that has some
 //! (`solver::without_locks`): what a status says of it, and whether there is
-//! memory for it. Browse gets it along with each decision (`also`).
+//! memory for it. Browse gets it along with each decision (`both`).
 
-use serde::Serialize;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 use solver::without_locks::KeepsPlay;
 
 /// What a status says of it. Nothing where the solve has no locks, or never ran
@@ -47,17 +49,39 @@ fn of(s: &impl KeepsPlay) -> Option<WithoutLocks> {
     Some(WithoutLocks::Kept { pct: kept.pct })
 }
 
-/// What `look` finds in the play from before the locks, if that is `wanted` and
-/// there is one.
-pub(crate) fn also<S: KeepsPlay, R>(
+/// Whether the play from before the locks goes along with a decision.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Also {
+    #[default]
+    No,
+    /// Unless it is slow to work out, as on the flop of a big solve of four.
+    IfQuick,
+    Yes,
+}
+
+/// A decision that takes longer than this is not worked out twice unasked.
+const QUICK: Duration = Duration::from_secs(2);
+
+/// What `look` finds in the solve, and in the play from before its locks where
+/// that is kept and `also` wants it.
+pub(crate) fn both<S: KeepsPlay, R>(
     s: &mut S,
-    wanted: bool,
-    look: impl FnOnce(&mut S) -> Result<R, String>,
-) -> Result<Option<R>, String> {
-    match wanted {
-        true => s.without_locks(look).transpose(),
-        false => Ok(None),
-    }
+    also: Also,
+    look: impl Fn(&mut S) -> Result<R, String>,
+) -> Result<(R, Option<R>), String> {
+    let start = Instant::now();
+    let now = look(s)?;
+    let wanted = match also {
+        Also::No => false,
+        Also::IfQuick => start.elapsed() < QUICK,
+        Also::Yes => true,
+    };
+    let before = match wanted {
+        true => s.without_locks(look).transpose()?,
+        false => None,
+    };
+    Ok((now, before))
 }
 
 /// Why a question about it alone gets no answer.

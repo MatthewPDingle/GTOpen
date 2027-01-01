@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use super::Mw4Solver;
 use crate::{
     store::Store,
-    without_locks::{Kept, KeepsPlay},
+    without_locks::{KeepsPlay, Kept},
 };
 
 /// All that says what four players play.
@@ -46,9 +46,9 @@ impl KeepsPlay for Mw4Solver {
 
     fn copy_play(&self) -> Play {
         let tree = &self.spot.tree;
-        let decisions = self.decisions().map(|(idx, board, id, offset)| {
-            (id, offset, self.solved(idx, board))
-        });
+        let decisions = self
+            .decisions()
+            .map(|(idx, board, id, offset)| (id, offset, self.solved(idx, board)));
         Play::of(Store::shares(tree.entries, tree.blocks as usize, decisions))
     }
 

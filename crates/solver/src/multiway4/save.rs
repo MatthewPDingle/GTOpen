@@ -219,8 +219,7 @@ impl Mw4Solver {
         s.iteration = h.iteration;
         s.algo = h.algo;
         s.locks = h.locks.into_iter().collect();
-        s.solved_with_locks =
-            !s.locks.is_empty() && h.without_locks != Some(SavedPlay::Averages);
+        s.solved_with_locks = !s.locks.is_empty() && h.without_locks != Some(SavedPlay::Averages);
         s.pred = h.prediction.then(|| s.regrets.duplicate());
         for (i, store) in [&mut s.regrets, &mut s.strat]
             .into_iter()

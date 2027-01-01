@@ -117,7 +117,7 @@ const browser = (over = {}) => {
       actionList: { contains: el => el?.box === 'lock', querySelectorAll: () => { b.greyed = true; return []; } } },
     live: { st: { state: 'running', solves: 1, shown_pct: 1.2, history: [] }, target: 0.3, shown: 3, ended: 0, last: 0, took: 0, read: null, reading: 0, timer: null },
     path: [{ type: 'action', index: 0 }], line: [{ type: 'action', index: 0 }], lineHistory: [],
-    view: node(0.2), _refreshGen: 0, _exploitGen: 0, lockSel: new Set(['0,0']), lockLabels: [], lockCells: new Map(),
+    view: node(0.2), locksOff: false, _refreshGen: 0, _exploitGen: 0, lockSel: new Set(['0,0']), lockLabels: [], lockCells: new Map(),
     player: 0, mode: 'ev', actionFilter: 1, blockerSort: { col: 1, dir: 1 }, selectedCell: [0, 0],
     filterCats: new Set(['tp']), filterSuits: new Set(), handsTab: 'filters', pendingLockEdits: 0, pathLabels: ['Check'],
     liveNoteEl: box, said: () => box.innerHTML.replace(/(<[^>]+>)+/g, ' ').trim(),

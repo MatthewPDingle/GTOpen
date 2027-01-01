@@ -63,7 +63,7 @@ mod why;
 mod why_three;
 mod without_locks;
 use solver::without_locks::KeepsPlay;
-use without_locks::{also, WithoutLocks, GONE};
+use without_locks::{both, Also, WithoutLocks, GONE};
 
 #[cfg(all(
     test,
@@ -2694,7 +2694,7 @@ struct NodeViewRequest {
     path: Vec<PathStep>,
     /// Send the play from before the locks along, where it is kept.
     #[serde(default)]
-    also_without_locks: bool,
+    also_without_locks: Also,
 }
 
 /// A node as Browse shows it.
@@ -2722,13 +2722,13 @@ async fn get_node(
     let stands = resize::standing(&state);
     let view = tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
-        let look = |s: &mut Solver| {
+        let (view, without_locks) = both(&mut *s, req.also_without_locks, |s| {
             s.ensure_symmetric();
             s.node_view(&req.path)
-        };
+        })?;
         Ok::<_, String>(NodeReply {
-            view: look(&mut s)?,
-            without_locks: also(&mut *s, req.also_without_locks, look)?,
+            view,
+            without_locks,
             drill: s.can_deal_at(&req.path)?,
             solve,
             state: stands,
@@ -7572,7 +7572,7 @@ async fn hand_runouts(
         let look = |s: &mut Solver| s.hand_runouts(&req.path, req.player, &req.hand);
         let mut s = browse_lock(&solver);
         match req.without_locks {
-            true => also(&mut *s, true, look)?.ok_or_else(|| GONE.into()),
+            true => s.without_locks(look).ok_or(GONE)?,
             false => look(&mut s),
         }
     })

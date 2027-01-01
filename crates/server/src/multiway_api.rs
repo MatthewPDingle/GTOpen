@@ -40,7 +40,7 @@ use solver::{
 use crate::practice_three::solve_name;
 use crate::{
     bad_request, lock_unpoisoned, panic_msg, share, time_left,
-    without_locks::{self, also, WithoutLocks},
+    without_locks::{self, both, Also, WithoutLocks},
     ApiError, AppState,
 };
 
@@ -1669,7 +1669,7 @@ struct NodeViewRequest {
     strategy_only: bool,
     /// Send the play from before the locks along, where it is kept.
     #[serde(default)]
-    also_without_locks: bool,
+    also_without_locks: Also,
 }
 
 /// A node as Browse shows it.
@@ -1723,16 +1723,15 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiEr
     let (solver, gen) = session_solver_with_gen()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
-        let look = |s: &mut MwSolver| {
+        let (view, without_locks) = both(&mut *s, req.also_without_locks, |s| {
             s.ensure_symmetric();
             if req.strategy_only {
                 strategy_view(s, &req.path)
             } else {
                 node_view(s, &req.path)
             }
-        };
-        let view = look(&mut s).map_err(bad_request)?;
-        let without_locks = also(&mut *s, req.also_without_locks, look).map_err(bad_request)?;
+        })
+        .map_err(bad_request)?;
         let drill = s.can_deal_at(&req.path).map_err(bad_request)?;
         let st = lock_unpoisoned(&MW.status);
         if st.session_gen != gen {
@@ -3500,7 +3499,7 @@ mod lock_api_tests {
         let Json(nv) = node(Json(NodeViewRequest {
             path: vec![],
             strategy_only: false,
-            also_without_locks: false,
+            also_without_locks: Also::No,
         }))
         .await
         .unwrap();

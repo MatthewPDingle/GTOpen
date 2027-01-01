@@ -53,7 +53,7 @@ impl Spot<'_> {
     async fn plays(&self) -> (Vec<f64>, Vec<f64>) {
         let (mut now, mut old) = (vec![], vec![]);
         for path in [&[][..], &[0]] {
-            let ask = json!({"path": actions(path), "also_without_locks": true});
+            let ask = json!({"path": actions(path), "also_without_locks": "if_quick"});
             let view = self.send("node", ask).await;
             now.extend(shares(&view));
             if let Some(view) = view.get("without_locks") {
@@ -80,7 +80,10 @@ fn shares(view: &Value) -> Vec<f64> {
 
 fn apart(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
-    a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0., f64::max)
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0., f64::max)
 }
 
 async fn kept_through_locks_and_a_save(api: &'static str, game: Value, file: &str) {

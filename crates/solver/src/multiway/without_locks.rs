@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     store::Store,
-    without_locks::{Kept, KeepsPlay},
+    without_locks::{KeepsPlay, Kept},
 };
 
 /// All that says what three players play.

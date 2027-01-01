@@ -24,8 +24,8 @@ use solver::{
 };
 
 use crate::{
-    bad_request, browse_lock, keep_play, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual, panic_msg,
-    resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
+    bad_request, browse_lock, keep_play, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual,
+    panic_msg, resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -314,7 +314,8 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
         let retained = lock_unpoisoned(&st.subgame.undo)
             .as_ref()
             .map_or(0, |p| p.blocks.bytes());
-        room = room.saturating_sub(s.arena_bytes() + s.kept_bytes() + s.spot.tree_bytes() + retained);
+        room =
+            room.saturating_sub(s.arena_bytes() + s.kept_bytes() + s.spot.tree_bytes() + retained);
     }
     let sub = Subgame::new(&mut s, &req.path, room).map_err(bad_request)?;
     let info = Info {

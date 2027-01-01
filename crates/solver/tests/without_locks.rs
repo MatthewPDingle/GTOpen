@@ -41,7 +41,10 @@ fn apart(a: &Value, b: &Value, of: &str) -> f64 {
     };
     let (a, b) = (all(a), all(b));
     assert_eq!(a.len(), b.len());
-    a.iter().zip(&b).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+    a.iter()
+        .zip(&b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
 }
 
 /// The same play: shares and EVs (chips) as close as 16 bits keep them, or as
@@ -49,7 +52,10 @@ fn apart(a: &Value, b: &Value, of: &str) -> f64 {
 fn same_play(kept: &[Value], before: &[Value], saved: bool) {
     let (share, chips) = if saved { (0.02, 1.0) } else { (1e-4, 0.05) };
     for (i, (kept, before)) in kept.iter().zip(before).enumerate() {
-        assert_eq!((&kept["locked"], &kept["actions"]), (&before["locked"], &before["actions"]));
+        assert_eq!(
+            (&kept["locked"], &kept["actions"]),
+            (&before["locked"], &before["actions"])
+        );
         for (of, most) in [("strategy", share), ("reach", share), ("ev", chips)] {
             let apart = apart(kept, before, of);
             assert!(apart < most, "view {i}: {of} is {apart} apart");
@@ -125,8 +131,12 @@ fn the_play_without_locks_stays_what_it_was() {
 
         // on one of the river cards that are alike, read before the next solve
         // starts: the others hold the lock too from then on
-        s.lock_node(&[a(0), a(0), card("3h")], range(&[0.2, 0.8]), "river".into())
-            .unwrap();
+        s.lock_node(
+            &[a(0), a(0), card("3h")],
+            range(&[0.2, 0.8]),
+            "river".into(),
+        )
+        .unwrap();
         views(&mut s);
         assert!(!s.keep_play(None, |_| false) && s.kept().is_none());
         let mut bytes = 0;
@@ -184,8 +194,12 @@ fn a_save_holds_both_plays() {
     let mut s = two_players(Storage::F32);
     rounds(&mut s, 60);
     let before = views(&mut s);
-    s.lock_node(&[a(0), a(0), card("3h")], range(&[0.2, 0.8]), "river".into())
-        .unwrap();
+    s.lock_node(
+        &[a(0), a(0), card("3h")],
+        range(&[0.2, 0.8]),
+        "river".into(),
+    )
+    .unwrap();
 
     // saved between the lock and the next solve: that one still keeps it
     let mut early = through_file(&s, "early", true);
@@ -217,7 +231,12 @@ fn three_players() {
     }))
     .unwrap();
     let mut s = MwSolver::new(Arc::new(MwSpot::new(config).unwrap()), Storage::F32);
-    let lines = [vec![], vec![a(0)], vec![a(0), a(1)], vec![a(0), a(0), a(0), card("2c")]];
+    let lines = [
+        vec![],
+        vec![a(0)],
+        vec![a(0), a(1)],
+        vec![a(0), a(0), a(0), card("2c")],
+    ];
     let views = |s: &mut MwSolver| -> Vec<Value> {
         s.ensure_symmetric();
         let view = |line: &Vec<PathStep>| multiway::query::node_view(s, line).unwrap();
@@ -226,7 +245,8 @@ fn three_players() {
     };
     (0..40).for_each(|_| s.iterate());
     let before = views(&mut s);
-    s.lock_node(&[a(0)], range(&[0.1, 0.9]), "one".into()).unwrap();
+    s.lock_node(&[a(0)], range(&[0.1, 0.9]), "one".into())
+        .unwrap();
     assert!(s.keep_play(Some(0.5), |_| true));
     s.restart_after_locks(s.iteration);
     (0..20).for_each(|_| s.iterate());
@@ -256,7 +276,12 @@ fn four_players() {
     config.tree.max_raises = 1;
     let spot = Arc::new(Mw4Spot::new(config).unwrap());
     let mut s = Mw4Solver::new(spot, Storage::F32);
-    let lines = [vec![], vec![a(0)], vec![a(1)], vec![a(0), a(0), a(0), a(0), card("3c")]];
+    let lines = [
+        vec![],
+        vec![a(0)],
+        vec![a(1)],
+        vec![a(0), a(0), a(0), a(0), card("3c")],
+    ];
     let views = |s: &mut Mw4Solver| -> Vec<Value> {
         let views = lines.iter().map(|line| s.node_view(line).unwrap());
         views.map(|v| serde_json::to_value(v).unwrap()).collect()

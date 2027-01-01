@@ -732,9 +732,11 @@ textarea {
 }
 .at-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; }
 .at-pct {
+  display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 3px 5px;
   font-family: var(--font-data); font-size: 19px; line-height: 1;
   text-shadow: 0 1px 2px rgba(0,0,0,.45);
 }
+.at-pct small { font-size: 12px; opacity: .85; } /* what it was before the locks */
 .at-combos {
   font-family: var(--font-data); font-size: 10px; text-align: right;
   line-height: 1.15; opacity: .9; text-shadow: 0 1px 2px rgba(0,0,0,.45);
@@ -1541,7 +1543,8 @@ textarea {
 .eqstat-head i { width: 9px; height: 9px; border-radius: 50%; }
 .eqstat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
 .eqstat-grid label { display: block; font-size: 9px; color: var(--ink-faint); letter-spacing: .08em; text-transform: uppercase; }
-.eqstat-grid div { font-family: var(--font-data); font-size: 13px; font-weight: 400; }
+.eqstat-grid div { font-family: var(--font-data); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.eqstat-grid div small { font-size: 10.5px; color: var(--ink-dim); margin-right: -3px; }
 
 /* Compare tab: the ranges side by side, bars growing out from the row's name */
 .cmp-row { display: grid; grid-template-columns: 54px 1fr 112px 1fr 54px; gap: 0 8px; align-items: center; }
@@ -1687,6 +1690,30 @@ button.lb-go:hover { background: var(--panel2); }
 }
 .lb-x:hover { color: var(--red); background: var(--panel2); }
 .lb-note { color: var(--ink-dim); }
+/* LOCKS ON / OFF: the play with the locks, or from before them. OFF has a tag
+   on the action panel's title and an edge round the grid, and greys what works
+   on the solve itself: a line of text over the grid would push it down */
+.lb-head:has(+ .lb-seg) { margin-right: 0; }
+.lb-seg button { padding: 4px 6px; font-size: 10px; letter-spacing: .03em; }
+.lb-seg button[aria-disabled] { opacity: .4; cursor: default; }
+.lb-seg kbd {
+  margin-left: 4px; padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px;
+  font: 400 10px var(--font-data); color: var(--ink-dim);
+}
+.locks-off .lb-chip { opacity: .45; }
+.locks-off .hist-lock { visibility: hidden; }
+.locks-off .matrix-panel { box-shadow: inset 0 0 0 1px var(--accent); }
+.locks-off #panel-actions [inert] { opacity: .35; }
+.locks-off #actions-title { position: relative; }
+.locks-off #actions-title::after {
+  content: 'WITHOUT LOCKS'; position: absolute; margin: -1px 0 0 10px; padding: 1px 6px; border-radius: 3px;
+  font-size: 9px; letter-spacing: .12em; white-space: nowrap;
+  color: var(--accent); border: 1px solid var(--accent); background: var(--panel);
+}
+@media (max-width: 760px) {
+  .lb-seg button { padding: 7px 14px; }
+  .locks-off #actions-title::after { right: 0; top: -17px; } /* no room behind the title */
+}
 .lb-next { display: inline-flex; align-items: center; gap: 6px; }
 /* the next step after a lock change: the button that brings the solve up to date */
 .btn.due, .seg button.due { border-color: #f5c542; color: #f5c542; }

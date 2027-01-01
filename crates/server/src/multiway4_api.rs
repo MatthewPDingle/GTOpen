@@ -38,7 +38,7 @@ use crate::{
         SolveRequest, MAX_NODES,
     },
     panic_msg, replace_postflop, share, time_left,
-    without_locks::{self, also, WithoutLocks},
+    without_locks::{self, both, WithoutLocks},
     ApiError, AppState, NodeViewRequest,
 };
 
@@ -1112,7 +1112,9 @@ async fn with_game<T: Send + 'static>(
 /// spot takes this one's place, or the page hung up to ask for something
 /// else, which drops this future.
 async fn price<T: Send + 'static>(
-    f: impl FnOnce(&mut Mw4Solver, &(dyn Fn() -> bool + Sync)) -> Result<Option<T>, String> + Send + 'static,
+    f: impl FnOnce(&mut Mw4Solver, &(dyn Fn() -> bool + Sync)) -> Result<Option<T>, String>
+        + Send
+        + 'static,
 ) -> Result<Json<T>, ApiError> {
     struct HungUp(Arc<AtomicBool>);
     impl Drop for HungUp {
@@ -1124,8 +1126,7 @@ async fn price<T: Send + 'static>(
     let _hung_up = HungUp(gone.clone());
     with_game(false, move |game, session| {
         let quit = || gone.load(Ordering::Relaxed) || session.discard.load(Ordering::Relaxed);
-        f(&mut game.solver, &quit)?
-            .ok_or_else(|| "nobody waits for this decision".into())
+        f(&mut game.solver, &quit)?.ok_or_else(|| "nobody waits for this decision".into())
     })
     .await
 }
@@ -1144,24 +1145,23 @@ struct NodeReply {
 async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
     price(move |solver, quit| {
         let history = history(solver.spot(), &req.path)?;
-        let look = |s: &mut Mw4Solver| {
+        let (view, before) = both(solver, req.also_without_locks, |s| {
             let mut view = s.node_view_until(&req.path, quit)?;
             if let (Some(view), Some(here)) = (&mut view, history.last()) {
                 view.street = here.street;
             }
             Ok(view)
-        };
-        let Some(view) = look(solver)? else {
+        })?;
+        let Some(view) = view else {
             return Ok(None);
         };
-        let without_locks = also(solver, req.also_without_locks, look)?.flatten();
         let dead = parse_cards(&solver.spot().config().dead)?
             .into_iter()
             .map(card_to_string)
             .collect();
         Ok(Some(NodeReply {
             view,
-            without_locks,
+            without_locks: before.flatten(),
             history,
             dead,
         }))

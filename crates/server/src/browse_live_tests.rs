@@ -88,10 +88,16 @@ async fn solved(look: bool, lock: bool) -> (StatusInfo, Vec<String>, Vec<StatusI
     let node = |path: &Vec<PathStep>| {
         let (state, path) = (state.clone(), path.clone());
         async move {
-            let view = get_node(State(state), Json(super::NodeViewRequest { path, also_without_locks: false }))
-                .await
-                .unwrap()
-                .0;
+            let view = get_node(
+                State(state),
+                Json(super::NodeViewRequest {
+                    path,
+                    also_without_locks: Also::No,
+                }),
+            )
+            .await
+            .unwrap()
+            .0;
             serde_json::to_string(&view).unwrap()
         }
     };
