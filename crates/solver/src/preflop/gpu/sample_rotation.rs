@@ -27,6 +27,9 @@ use super::{super::multiway::SAMPLES, *};
 struct OrigPacked {
     prefix: CudaSlice<u32>,
     hand: CudaSlice<u32>,
+    /// Window-0 offsets (`SAMPLES + 1` entries) kept on host so ramping
+    /// between sample counts can rebuild `window_offsets`.
+    orig_offsets: Vec<u32>,
     /// Packed per-window prefix offsets: window `w` occupies
     /// `[w * (samples + 1) .. (w + 1) * (samples + 1)]`.
     window_offsets: CudaSlice<u32>,
@@ -47,6 +50,31 @@ pub const LEARN_SEED: u64 = 90211;
 /// The rule goes both ways: a Leafnet game can read low at its first check and
 /// jump at the first refresh of the flop values, and it then rotates again.
 pub const ROTATE_ABOVE_GAP: f64 = crate::check_plan::SWITCH_GAP;
+/// Staged multiway sample count for the given total BR gap (bb):
+/// `>= 0.015 -> 32`, `>= 0.006 -> 64`, `>= 0.003 -> 128`,
+/// `>= 0.0015 -> 256`, `>= 0.0008 -> 512`, `< 0.0008 -> 1,024`.
+pub const MIN_SAMPLES: u32 = 32;
+pub const MIN_ABOVE_GAP: f64 = 0.015;
+pub const STAGE_64_ABOVE_GAP: f64 = 0.006;
+pub const STAGE_128_ABOVE_GAP: f64 = 0.003;
+pub const STAGE_256_ABOVE_GAP: f64 = 0.0015;
+pub const STAGE_512_ABOVE_GAP: f64 = 0.0008;
+
+pub fn samples_for_gap(gap: f64) -> u32 {
+    if gap >= MIN_ABOVE_GAP {
+        MIN_SAMPLES
+    } else if gap >= STAGE_64_ABOVE_GAP {
+        LEARN_SAMPLES
+    } else if gap >= STAGE_128_ABOVE_GAP {
+        128
+    } else if gap >= STAGE_256_ABOVE_GAP {
+        256
+    } else if gap >= STAGE_512_ABOVE_GAP {
+        512
+    } else {
+        SAMPLES as u32
+    }
+}
 
 /// Windows start at every `WINDOW_STEP`th sample, whatever the batch: a solve
 /// rotates over the same deals in every plan.
@@ -211,6 +239,7 @@ impl PreflopGpu {
                 Some(OrigPacked {
                     prefix: dup_dtod(&self.stream, &k.prefix)?,
                     hand: dup_dtod(&self.stream, &k.hand)?,
+                    orig_offsets,
                     window_offsets: self.stream.clone_htod(&window_offsets).map_err(e)?,
                 })
             }
@@ -240,6 +269,62 @@ impl PreflopGpu {
         self.rotate_samples(None)?;
         if let Some(r) = self.rotation.as_mut() {
             r.on = on;
+        }
+        for graph in &mut self.learning_graphs {
+            *graph = None;
+        }
+        Ok(())
+    }
+
+    /// Change the active learning sample count (`samples` must be a multiple
+    /// of `WINDOW_STEP` in `32..1024`, or `1024` to use all samples). Restores
+    /// window 0 over the previous sample slots before switching and invalidates
+    /// captured learning graphs so they re-capture with the new count.
+    pub fn set_learning_samples(&mut self, samples: u32) -> Result<(), String> {
+        if self.rotation.is_none() {
+            return Ok(());
+        }
+        if samples == SAMPLES as u32 {
+            return self.set_rotating(false);
+        }
+        let samples_usize = samples as usize;
+        if samples_usize == 0 || samples_usize >= SAMPLES || samples_usize % WINDOW_STEP != 0 {
+            return Err(format!(
+                "sample rotation takes whole steps of {WINDOW_STEP} samples, not {samples}"
+            ));
+        }
+        if self
+            .rotation
+            .as_ref()
+            .is_some_and(|r| r.on && r.samples == samples)
+        {
+            return Ok(());
+        }
+        self.rotate_samples(None)?;
+        let batch = self.mw_batch as usize;
+        let new_offsets = if let (Some(k), Some(r)) =
+            (self.static_cdf.as_ref(), self.rotation.as_ref())
+        {
+            if let Some(orig) = r.orig_packed.as_ref() {
+                let (window_offsets, needed) =
+                    build_window_offsets(&orig.orig_offsets, batch, samples_usize);
+                if needed > k.stride {
+                    return Err("sample rotation: a rotated batch outgrows the CDF rows".into());
+                }
+                Some(self.stream.clone_htod(&window_offsets).map_err(e)?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(r) = self.rotation.as_mut() {
+            if let (Some(orig), Some(buf)) = (r.orig_packed.as_mut(), new_offsets) {
+                orig.window_offsets = buf;
+            }
+            r.samples = samples;
+            r.on = true;
+            r.current = 0;
         }
         for graph in &mut self.learning_graphs {
             *graph = None;
@@ -761,6 +846,64 @@ mod tests {
         assert_eq!(g.gaps_and_evs().unwrap(), on);
         g.sync_to_cpu(&mut fresh).unwrap();
         assert_eq!(fresh.arena_snapshot(), kept.arena_snapshot());
+    }
+
+    #[test]
+    fn samples_for_gap_ramps_in_stages() {
+        assert_eq!(samples_for_gap(0.05), 32);
+        assert_eq!(samples_for_gap(MIN_ABOVE_GAP), 32);
+        assert_eq!(samples_for_gap(0.0149), 64);
+        assert_eq!(samples_for_gap(STAGE_64_ABOVE_GAP), 64);
+        assert_eq!(samples_for_gap(0.0059), 128);
+        assert_eq!(samples_for_gap(STAGE_128_ABOVE_GAP), 128);
+        assert_eq!(samples_for_gap(0.0029), 256);
+        assert_eq!(samples_for_gap(STAGE_256_ABOVE_GAP), 256);
+        assert_eq!(samples_for_gap(0.0014), 512);
+        assert_eq!(samples_for_gap(STAGE_512_ABOVE_GAP), 512);
+        assert_eq!(samples_for_gap(0.0007), SAMPLES as u32);
+        assert_eq!(samples_for_gap(0.0), SAMPLES as u32);
+    }
+
+    /// Needs a card. Ramping 64 -> 256 -> 1,024 restores window 0 cleanly
+    /// and matches a fresh engine started at 256 samples.
+    #[test]
+    fn ramped_samples_match_fresh_engine() {
+        let mut kept = four_seats();
+        let mut g = rotating(&kept);
+        for _ in 0..4 {
+            g.iterate(&mut kept).unwrap();
+        }
+        g.set_learning_samples(256).unwrap();
+        assert_eq!(g.learning_samples(), 256);
+        assert!(g.rotating());
+        for _ in 0..3 {
+            g.iterate(&mut kept).unwrap();
+        }
+        let mid = g.gaps_and_evs().unwrap();
+        g.sync_to_cpu(&mut kept).unwrap();
+        let mid_arena = kept.arena_snapshot();
+        g.set_learning_samples(SAMPLES as u32).unwrap();
+        assert_eq!(g.learning_samples(), SAMPLES as u32);
+        assert!(!g.rotating());
+        let full = g.gaps_and_evs().unwrap();
+        drop(g);
+
+        let mut fresh = four_seats();
+        let mut g = rotating(&fresh);
+        for _ in 0..4 {
+            g.iterate(&mut fresh).unwrap();
+        }
+        g.sync_to_cpu(&mut fresh).unwrap();
+        drop(g);
+        let (mut g, _) = PreflopGpu::new_throughput(&fresh, 2000).unwrap();
+        g.learn_on_samples(&fresh, 256, LEARN_SEED).unwrap();
+        for _ in 0..3 {
+            g.iterate(&mut fresh).unwrap();
+        }
+        assert_eq!(g.gaps_and_evs().unwrap(), mid);
+        assert_eq!(g.gaps_and_evs().unwrap(), full);
+        g.sync_to_cpu(&mut fresh).unwrap();
+        assert_eq!(fresh.arena_snapshot(), mid_arena);
     }
 
     #[test]
