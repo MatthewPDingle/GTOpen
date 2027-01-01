@@ -165,7 +165,7 @@ mod gpu {
         let init = Instant::now();
         let (mut g, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
         g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
-        let mut steps = SampleSteps::new(s.cfg.icm.is_some(), None);
+        let mut steps = SampleSteps::new(s.cfg.icm.is_some());
         g.set_learning_samples(steps.samples()).unwrap();
         assert!(g.rotating() && g.can_refresh_leaf_gpu(&s));
         assert!(!g.has_leaf3() || g.can_refresh_leaf3_gpu(&s));

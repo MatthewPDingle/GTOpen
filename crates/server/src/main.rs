@@ -424,6 +424,10 @@ struct PreflopStatus {
     left_secs: Option<f64>,
     #[serde(skip)]
     run: time_left::Run,
+    /// How the last solve on a card read the sample deals.
+    #[cfg(feature = "card")]
+    #[serde(skip)]
+    sample_steps: Option<SampleSteps>,
     #[serde(skip)]
     checks: Vec<time_left::Check>,
     /// When the round of `iteration` was over.
@@ -3246,13 +3250,18 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                 }
                 card
             });
-            // A game that was measured goes on with the deals its gap asks for.
+            // A game that was measured goes on with the deals its gap asks for,
+            // and with what its solve before this one learned about it.
             #[cfg(feature = "card")]
             let mut sample_steps = {
                 let s = lock_unpoisoned(&solver);
                 let st = lock_unpoisoned(&status);
-                let known = st.accuracy_iteration == Some(s.iteration);
-                SampleSteps::new(s.cfg.icm.is_some(), known.then_some(st.gap_total))
+                let new = SampleSteps::new(s.cfg.icm.is_some());
+                if st.accuracy_iteration == Some(s.iteration) {
+                    (st.sample_steps.clone().unwrap_or(new)).go_on(st.gap_total)
+                } else {
+                    new
+                }
             };
             #[cfg(feature = "card")]
             // no card (or no driver for it) is the processor's job, not an error
@@ -3913,6 +3922,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     #[cfg(feature = "card")]
                     if gpu.as_ref().is_some_and(|g| g.can_rotate()) {
                         st.run.learns_on(&sample_steps);
+                        st.sample_steps = Some(sample_steps.clone());
                     }
                     st.checks
                         .push((iteration, total, std::time::Instant::now()));

@@ -747,7 +747,7 @@ mod tests {
 
         let mut s = four_seats();
         let mut g = rotating(&s);
-        let mut steps = SampleSteps::new(false, None);
+        let mut steps = SampleSteps::new(false);
         g.set_learning_samples(steps.samples()).unwrap();
         for round in 1..=120 {
             g.iterate(&mut s).unwrap();

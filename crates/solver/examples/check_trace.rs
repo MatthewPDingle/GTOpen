@@ -165,7 +165,7 @@ fn preflop(args: &[String]) {
                 free.saturating_sub(512)
             });
         let (mut g, selection) = PreflopGpu::new_throughput(&s, budget).expect("card");
-        let mut steps = SampleSteps::new(s.cfg.icm.is_some(), None);
+        let mut steps = SampleSteps::new(s.cfg.icm.is_some());
         let rotates = g
             .learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED)
             .and_then(|()| g.set_learning_samples(steps.samples()));

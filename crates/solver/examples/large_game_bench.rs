@@ -152,7 +152,7 @@ fn main() {
         .filter(|&n| n > 0);
     let mut steps = std::env::var_os("BENCH_SAMPLE_STEPS")
         .is_some()
-        .then(|| SampleSteps::new(s.cfg.icm.is_some(), None));
+        .then(|| SampleSteps::new(s.cfg.icm.is_some()));
     if let Some(steps) = steps.as_ref().filter(|_| g.can_rotate()) {
         g.set_learning_samples(steps.samples()).expect("samples");
     }

@@ -47,20 +47,26 @@ pub struct SampleSteps {
 }
 
 impl SampleSteps {
-    /// For a solve that starts, or goes on from a check that found `gap`.
-    pub fn new(prizes: bool, gap: Option<f64>) -> SampleSteps {
+    /// For a game that was not solved yet, for prizes or not.
+    pub fn new(prizes: bool) -> SampleSteps {
         let fewest = if prizes {
             FEWEST_FOR_PRIZES
         } else {
             STEPS[0].1
         };
-        let mut steps = SampleSteps {
+        SampleSteps {
             fewest,
             samples: fewest,
             seen: Vec::new(),
-        };
-        steps.samples = steps.at(gap.unwrap_or(f64::INFINITY));
-        steps
+        }
+    }
+
+    /// For a solve that goes on from a check that found `gap`. What the one
+    /// before it learned about the game still holds.
+    pub fn go_on(mut self, gap: f64) -> SampleSteps {
+        self.samples = self.at(gap);
+        self.seen.clear();
+        self
     }
 
     /// What its rounds read now.
@@ -136,14 +142,14 @@ mod tests {
             (1400, 0.0063),
             (1600, 0.0054),
         ];
-        let mut steps = SampleSteps::new(false, None);
+        let mut steps = SampleSteps::new(false);
         assert_eq!(steps.samples(), 32);
         assert_eq!(
             asked(&mut steps, &six),
             [32, 32, 32, 32, 32, 64, 64, 64, 64, 128]
         );
         // for prizes never fewer than 64
-        let mut steps = SampleSteps::new(true, None);
+        let mut steps = SampleSteps::new(true);
         assert_eq!(steps.samples(), 64);
         assert_eq!(
             asked(&mut steps, &six),
@@ -173,14 +179,19 @@ mod tests {
             (1400, 0.0062),
             (1600, 0.0053),
         ];
-        let mut steps = SampleSteps::new(true, None);
+        let mut steps = SampleSteps::new(true);
         assert_eq!(
             asked(&mut steps, &mystery),
             [64, 64, 128, 128, 128, 256, 256, 256, 256, 256]
         );
-        // it never goes back to fewer, and the steps go on from there
-        assert_eq!(steps.at(0.02), 256);
-        assert_eq!(steps.at(0.001), 512);
+        // it never goes back to fewer, and the steps go on from there: also
+        // after STOP
+        for steps in [steps.clone(), steps.clone().go_on(0.01)] {
+            assert_eq!(
+                [0.02, 0.01, 0.001].map(|gap| steps.at(gap)),
+                [256, 256, 512]
+            );
+        }
         // one that no number of deals gets nearer reads all of them in the end
         let stuck: Vec<_> = (1..20).map(|n| (200 * n, 0.02)).collect();
         assert_eq!(asked(&mut steps, &stuck).last(), Some(&1024));
@@ -188,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_gap_that_wobbles_keeps_its_deals_and_one_that_jumps_does_not() {
-        let mut steps = SampleSteps::new(false, None);
+        let mut steps = SampleSteps::new(false);
         assert_eq!(asked(&mut steps, &[(50, 0.005), (100, 0.008)]), [128, 128]);
         // Leafnet priced the flops anew
         assert_eq!(asked(&mut steps, &[(150, 0.3)]), [32]);
@@ -196,9 +207,9 @@ mod tests {
 
     #[test]
     fn a_measured_solve_goes_on_where_it_was() {
-        assert_eq!(SampleSteps::new(false, Some(0.004)).samples(), 128);
-        assert_eq!(SampleSteps::new(true, Some(0.1)).samples(), 64);
-        let mut steps = SampleSteps::new(false, Some(0.02));
+        assert_eq!(SampleSteps::new(false).go_on(0.004).samples(), 128);
+        assert_eq!(SampleSteps::new(true).go_on(0.1).samples(), 64);
+        let mut steps = SampleSteps::new(false).go_on(0.02);
         steps.measured(600, 0.02);
         // a restart takes the round count back
         steps.restart();

@@ -479,7 +479,7 @@ mod tests {
     fn on_a_card(prizes: bool, target: f64, seen: &[(u32, f64, f64)]) -> (Run, Vec<Check>) {
         let began = Instant::now();
         let mut run = lab_run(target);
-        let mut steps = SampleSteps::new(prizes, None);
+        let mut steps = SampleSteps::new(prizes);
         let (mut before, mut since) = (steps.samples(), began);
         let mut all = vec![];
         for &(round, gap, secs) in seen {
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn rounds_count_from_the_check_that_changed_how_it_learns() {
         let mut run = lab_run(0.005);
-        let mut steps = SampleSteps::new(false, None);
+        let mut steps = SampleSteps::new(false);
         let mut learns = |round, gap| {
             steps.measured(round, gap);
             run.learns_on(&steps);

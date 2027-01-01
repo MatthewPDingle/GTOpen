@@ -391,7 +391,7 @@ fn check_packed_games(to_gap: bool) {
                 }
                 g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
                 let mut plan = crate::check_plan::CheckPlan::preflop(0, 0.005, true);
-                let mut steps = SampleSteps::new(true, None);
+                let mut steps = SampleSteps::new(true);
                 let (gaps, evs) = loop {
                     if !to_gap && s.iteration == 20 {
                         g.set_rotating(false).unwrap();
