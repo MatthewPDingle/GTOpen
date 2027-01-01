@@ -1572,7 +1572,7 @@ fn multiway_terminal_key_stats(s: &PreflopSolver, sources: &[u32], terms: &[u32]
 fn slower_than_parts(nodes: usize, mw_batch: usize, hu_cache_left_out: bool) -> Option<String> {
     let parts_from = match mw_batch {
         32.. if !hu_cache_left_out => 2_000_000,
-        16.. => 800_000,
+        16.. => 400_000,
         8.. => 400_000,
         _ => 200_000,
     };
