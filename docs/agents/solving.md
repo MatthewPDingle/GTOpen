@@ -1,6 +1,6 @@
 # How solves start, stop and compare sizes
 
-Size sweeps, warm starts, the quick first pass, accuracy checks, and re-solves after a change. Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+Size sweeps, warm starts, the quick first pass, accuracy checks, re-solves after a change, and how the graphics card is made ready. Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## Size sweeps
 
@@ -417,6 +417,40 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   flop `preflop_lock_tests.rs` in the server and the tests with `lock` in their
   name in `tests/preflop.rs`, `preflop_gpu.rs`, `preflop_gpu_rnr.rs`. Manual bench,
   old against new with a long solve as the judge: `tests/resolve_bench.rs`.
+
+## The card's programs after an update
+
+- NVIDIA's compiler (NVRTC) and the card's driver turn each `.cu` file into the
+  card's own code the first time a solve needs it, and keep that on disk, in the
+  folder `CUDA_CACHE_PATH` names. So the wait is there once: after an update that
+  changed the files, after a new driver, on a new PC.
+- `card_ready.rs` in the server makes them all right after the start, in a second,
+  hidden run of the same program (`gto-server --prepare-card`, and
+  `programs::make_ready` in the solver). Seconds to the end of the first round on
+  a Tesla T4 in the cloud, January 2027, with nothing on disk:
+
+  | | built here, before | after | installed, before | after |
+  |---|---|---|---|---|
+  | six-max Preflop Lab game | 14.4 | 0.4 | 6.6 | 0.07 |
+  | the same, 4 s after the start | 14.4 | LAB4SRC | 6.6 | LAB4INST |
+  | river | 1.4 | 0.07 | 0.6 | 0.01 |
+
+  All 25 programs take 66 s there (installed 30 s), the ones most games need first.
+  When all is on disk the second run ends after 1.5 s (0.2 s), and every other
+  start is as quick as before.
+- It is not done in the server itself. Pull request 677 began that way: the driver
+  let a solve started meanwhile wait for its other work (an installed GTOpen's
+  river 2.6 s instead of 0.6), a program that could not be made stayed missing
+  until a restart, and on AMD a crash of the compiler closed GTOpen.
+- `share::make_way` ends the second run before anything the user starts. The solve
+  makes what is still missing, the next start the rest. A new way to start a solve
+  must call `make_way`, as for what is solved in the background.
+- NVRTC before CUDA 12.9 keeps nothing, so nothing is prepared with it in a
+  checkout: every start would do all the work again. The files of an installed
+  GTOpen only need the driver. AMD cards are left alone (next section).
+- To see it: `gto-server --prepare-card` in a terminal prints every program and its
+  time, or why nothing was prepared. An empty `CUDA_CACHE_PATH` is a PC after an
+  update.
 
 ## AMD cards
 

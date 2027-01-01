@@ -32,6 +32,8 @@ use solver::check_plan::CopyPace;
 
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 mod card;
+#[cfg(feature = "gpu")]
+mod card_ready;
 mod hands;
 #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
 mod metal;
@@ -8097,7 +8099,8 @@ fn init_rayon() {
 
 /// The installed app (crates/desktop) starts this server and holds the other
 /// end of its standard input. That end closes when the app quits, or is ended,
-/// so no server stays behind without an icon to close it.
+/// so no server stays behind without an icon to close it. A server does the
+/// same with its second run (`card_ready`).
 fn end_with_the_app() {
     std::thread::spawn(|| {
         std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).ok();
@@ -8168,7 +8171,10 @@ fn write_card_programs() {
 #[tokio::main]
 async fn main() {
     #[cfg(feature = "gpu")]
-    write_card_programs();
+    {
+        write_card_programs();
+        card_ready::run_if_asked();
+    }
     // (before all else: that other run is to do nothing more)
     #[cfg(feature = "rocm")]
     try_amd_card_apart();
@@ -8388,14 +8394,8 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    #[cfg(feature = "card")]
-    if gpu_enabled() {
-        std::thread::spawn(|| {
-            if let Err(err) = solver::gpu::warmup() {
-                eprintln!("gpu warmup skipped: {err}");
-            }
-        });
-    }
+    #[cfg(feature = "gpu")]
+    card_ready::start();
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("server error: {error}");
         std::process::exit(1);

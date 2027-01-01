@@ -97,19 +97,6 @@ mod terminal_tiles;
 #[cfg(test)]
 mod three_way_tests;
 
-static PREFLOP_PROGRAMS: [KeptModule; 2] = [const { KeptModule::new() }; 2];
-
-/// Compile PTX and load SASS for both preflop kernel module variants
-/// (`packed_sides` false/true) ahead of the first solve.
-pub(crate) fn warmup() -> Result<(), String> {
-    let ctx = crate::gpu::shared_context()?;
-    let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
-    let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
-    let _ = PREFLOP_PROGRAMS[0].get(&ctx, arch, kernels(false))?;
-    let _ = PREFLOP_PROGRAMS[1].get(&ctx, arch, kernels(true))?;
-    Ok(())
-}
-
 /// The engine's kernels. With `packed_sides` pots of three and more are left to
 /// the packed tables (static_cdf/side_pots.cu).
 fn kernels(packed_sides: bool) -> &'static str {
@@ -121,7 +108,8 @@ fn kernels(packed_sides: bool) -> &'static str {
 }
 
 /// Every kernel text the app's engine has compiled, by name, for the check of
-/// AMD cards (hip/check.rs): some are put together here from several files.
+/// AMD cards (hip/check.rs) and for `gpu::programs`: some are put together here
+/// from several files. Those most games need come first.
 pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
     let narrow = |wide: &str| narrow_offsets::source(wide, true);
     let (shared, cohorts) = (
@@ -129,29 +117,12 @@ pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
         cohort_reuse::kernel_source(true)?,
     );
     Ok(vec![
+        // (the first seven are what a cash game with equal stacks takes)
         ("preflop", kernels(false).into()),
-        ("preflop, different stacks", kernels(true).into()),
         ("preflop, equal ranges once", narrow(&shared)?),
-        ("preflop, equal ranges once, 64-bit", shared),
         ("preflop, one check for all seats", narrow(&cohorts)?),
-        ("preflop, one check for all seats, 64-bit", cohorts),
         ("preflop, packed tables", static_cdf::integrated_source()?),
-        (
-            "preflop, packed tables for any game",
-            static_cdf::ordinary::kernel_source()?,
-        ),
-        (
-            "preflop, packed tables for different stacks",
-            static_cdf::ordinary::side_pot_source()?,
-        ),
         ("preflop, blockers", include_str!("gpu/removal.cu").into()),
-        ("preflop, tournaments", icm::kernels(false).into()),
-        (
-            "preflop, tournaments, odds worked out once",
-            icm::kernels(true).into(),
-        ),
-        ("preflop, trust dial", include_str!("gpu/rnr.cu").into()),
-        ("preflop, any net", include_str!("gpu/net.cu").into()),
         (
             "preflop, two-player net",
             include_str!("gpu/leafnet.cu").into(),
@@ -161,13 +132,31 @@ pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
             include_str!("gpu/leaf3.cu").into(),
         ),
         (
+            "preflop, packed tables for any game",
+            static_cdf::ordinary::kernel_source()?,
+        ),
+        ("preflop, different stacks", kernels(true).into()),
+        (
+            "preflop, packed tables for different stacks",
+            static_cdf::ordinary::side_pot_source()?,
+        ),
+        ("preflop, tournaments", icm::kernels(false).into()),
+        (
+            "preflop, tournaments, odds worked out once",
+            icm::kernels(true).into(),
+        ),
+        (
             "preflop, payout net",
             leaf_icm::kernel_source(leaf_icm::SHIPPED.0, leaf_icm::SHIPPED.1),
         ),
+        ("preflop, trust dial", include_str!("gpu/rnr.cu").into()),
         (
             "preflop, seven-deuce",
             include_str!("gpu/seven_deuce.cu").into(),
         ),
+        ("preflop, any net", include_str!("gpu/net.cu").into()),
+        ("preflop, equal ranges once, 64-bit", shared),
+        ("preflop, one check for all seats, 64-bit", cohorts),
     ])
 }
 
@@ -1802,7 +1791,8 @@ impl PreflopGpu {
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
         let load_module = |packed_sides: bool| {
-            PREFLOP_PROGRAMS[packed_sides as usize].get(&ctx, arch, kernels(packed_sides))
+            static PROGRAMS: [KeptModule; 2] = [const { KeptModule::new() }; 2];
+            PROGRAMS[packed_sides as usize].get(&ctx, arch, kernels(packed_sides))
         };
 
         let n = s.nodes.len();
