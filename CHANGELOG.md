@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.2 - 2027-01-01
+
+- Preflop Lab solves on an NVIDIA graphics card reach tight accuracy targets much faster by stepping through more sample deals gradually as the solve settles (32, 64, 128, 256, 512, then 1,024) instead of jumping straight from 64 to 1,024.
+- Each seat now cycles through every sample deal once per cycle in a freshly shuffled order rather than drawing random windows, reducing noise between rounds.
+- Restart GTOpen to pick up the new server part.
+
 ## 1.134.1 - 2027-01-01
 
 - The first GPU solve after starting GTOpen (including preflop builds and river resolves) starts faster: GTOpen now prepares the graphics card and compiles both the preflop and postflop GPU kernels in the background right after startup, without blocking the app from opening.

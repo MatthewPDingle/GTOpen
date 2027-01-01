@@ -3868,8 +3868,9 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
-                    // Ramp the multiway sample count as the gap falls (64 -> 256 -> 1,024),
-                    // and step back down if a Leafnet refresh lifts the gap again.
+                    // Ramp the multiway sample count as the gap falls
+                    // (32 -> 64 -> 128 -> 256 -> 512 -> 1,024), and step back
+                    // down if a Leafnet refresh lifts the gap again.
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
                         let want = solver::preflop::gpu::samples_for_gap(total);
