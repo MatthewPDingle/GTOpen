@@ -251,6 +251,15 @@ fn room_for(
     }
 }
 
+/// GPU memory a solve that needs `need` bytes may take: what is free now
+/// (`budget`), or in a moment (`room_for`), less what the CPU's copy will still
+/// take of it.
+pub fn room_to_solve(solver: &Solver, need: u64) -> Option<u64> {
+    let copy = copy_to_come(solver);
+    let gone = *GONE.lock().unwrap_or_else(|p| p.into_inner());
+    Some(room_for(need + copy, gone, budget)?.saturating_sub(copy))
+}
+
 /// Whether a tree is big enough for the GPU to be the faster engine.
 pub fn worthwhile(spot: &Spot) -> bool {
     tree_work(spot) >= WORTHWHILE
@@ -314,15 +323,18 @@ impl MetalSolver {
         MetalSolver::with_budget(solver, u64::MAX)
     }
 
-    /// The solver of a solve in the app: as `new`, within the memory that is
-    /// free now (`budget`), or in a moment (`room_for`), less what the CPU's
-    /// copy will still take of it.
+    /// The solver of a solve in the app: as `new`, within `room_to_solve`.
     pub fn for_solve(solver: &Solver) -> Result<MetalSolver, String> {
-        let copy = copy_to_come(solver);
-        MetalSolver::within(solver, |need| {
-            let gone = *GONE.lock().unwrap_or_else(|p| p.into_inner());
-            Some(room_for(need + copy, gone, budget)?.saturating_sub(copy))
-        })
+        MetalSolver::within(solver, |need| room_to_solve(solver, need))
+    }
+
+    /// The bytes of GPU buffers a solve of this tree holds (`bytes`). This lays
+    /// the whole solve out to count them: `Spot::vram_estimate_bytes` is the
+    /// quick guess, on the high side.
+    pub fn need(solver: &Solver) -> u64 {
+        let iso = solver.use_isomorphism;
+        let plan = GpuPlan::build_with(&solver.spot, iso, &PlanOptions::default());
+        buffer_bytes(&plan, solver)
     }
 
     /// Refuses a solve that needs more than `budget` bytes of GPU buffers, or
@@ -342,9 +354,7 @@ impl MetalSolver {
         let device = Device::open()?;
         let spot = &*solver.spot;
         let plan = GpuPlan::build_with(spot, solver.use_isomorphism, &PlanOptions::default());
-        let arenas = 2 * (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 4;
-        let locks: u64 = solver.locks.values().map(|s| s.len() as u64 * 4).sum();
-        let bytes = arenas + plan.staging_bytes() + river_bytes(&plan) + plan.table_bytes() + locks;
+        let bytes = buffer_bytes(&plan, solver);
         let room = room(bytes)
             .ok_or("no Apple silicon GPU")?
             .min(device.working_set());
@@ -751,6 +761,13 @@ fn hands_by_card(masks: &[u64]) -> (Vec<u32>, Vec<u32>) {
         off.push(idx.len() as u32);
     }
     (off, idx)
+}
+
+/// Bytes of GPU buffers a solve laid out as `plan` holds.
+fn buffer_bytes(plan: &GpuPlan, solver: &Solver) -> u64 {
+    let arenas = 2 * (plan.arena_elements[0] + plan.arena_elements[1]) as u64 * 4;
+    let locks: u64 = solver.locks.values().map(|s| s.len() as u64 * 4).sum();
+    arenas + plan.staging_bytes() + river_bytes(plan) + plan.table_bytes() + locks
 }
 
 /// Bytes of the padded river tables beyond what `GpuPlan::table_bytes` counts.

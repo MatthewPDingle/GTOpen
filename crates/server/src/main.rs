@@ -730,14 +730,16 @@ struct TreeInfo {
     /// Estimated VRAM (MB) to solve this spot on the GPU.
     #[serde(default)]
     vram_mb: f64,
-    /// The least VRAM (MB) the GPU can solve this spot in, a part at a time;
-    /// 0 when the spot fits whole (not worked out) or there is no GPU.
+    /// The least VRAM (MB) the GPU can solve this spot in, a part at a time
+    /// (a Mac's solves it whole or not at all); 0 when the spot fits whole
+    /// (not worked out) or there is no GPU.
     #[serde(default)]
     gpu_min_mb: f64,
     /// VRAM ceiling (MB); a spot above `gpu_min_mb` and this runs on the CPU.
     #[serde(default)]
     gpu_cap_mb: u64,
     /// Whether the GPU solver is compiled in and enabled (SOLVER_GPU != 0).
+    /// On a Mac: whether it solves this spot.
     #[serde(default)]
     gpu_available: bool,
     hands_oop: usize,
@@ -1129,10 +1131,7 @@ fn gpu_budget() -> (u64, bool) {
 /// and estimated VRAM footprint plus the live GPU budget for this spot.
 fn tree_info(solver: &Solver) -> TreeInfo {
     let spot = &solver.spot;
-    let plan = gpu_budget();
-    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
-    let plan = metal::plan_mb(solver).map_or(plan, |mb| (mb, true));
-    let (gpu_cap_mb, gpu_available) = plan;
+    let (gpu_cap_mb, gpu_available) = gpu_budget();
     let vram_mb = spot.vram_estimate_bytes() as f64 / 1e6;
     // Only a spot that may not fit whole pays for the second plan.
     #[cfg(feature = "card")]
@@ -1144,7 +1143,7 @@ fn tree_info(solver: &Solver) -> TreeInfo {
     };
     #[cfg(not(feature = "card"))]
     let gpu_min_mb = 0.0;
-    TreeInfo {
+    let info = TreeInfo {
         nodes: spot.tree.nodes.len(),
         action_nodes: spot.num_action_nodes(),
         arena_mb: solver.arena_bytes() as f64 / 1e6,
@@ -1156,7 +1155,10 @@ fn tree_info(solver: &Solver) -> TreeInfo {
         hands_ip: spot.hands[1].len(),
         board: spot.config.board.clone(),
         script_lines: spot.config.tree.has_lines(),
-    }
+    };
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    let info = metal::plan(solver, info);
+    info
 }
 
 /// Solver-arena RAM cap (MB): SOLVER_MEM_MB override, else 80% of currently
