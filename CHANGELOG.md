@@ -2,13 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.134.2 - 2027-01-01
+## 1.134.3 - 2027-01-01
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 28% of hands instead of 16%. Counting every way the three hands can be dealt gives 29%.
 - A smaller error stays in such pots, mostly because a split pot between three players still counts as part of a win. Cash games and winner-take-all payouts play as before.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.134.2 - 2027-01-01
+
+- With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.
+- It takes one to two minutes after an update, or the first time on a new computer. Every other start is as quick as before. You can press SOLVE at any time: GTOpen then stops preparing and gives the solve the whole card.
+- If you build GTOpen yourself, this needs NVIDIA's compiler 12.9 or newer, because older ones forget what they made. To get the newest, run the README's `pip install` line for it once more, with `--upgrade` at the end.
+- The answers and the speed of the solves are the same. Nothing changes on AMD cards, on a Mac or without a graphics card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 677 this comes from.
 
 ## 1.134.1 - 2027-01-01
 
