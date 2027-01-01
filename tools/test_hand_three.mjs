@@ -210,7 +210,13 @@ const result = (extra = {}) => ({ ok: true, players: 3, menu: 0, decisions: [flo
   assert.equal(bluffsOf(bet(0.4), moneyAt(b, 1), b.cards).length, 0);
   const said = JSON.stringify(oddsOf(b, 1, bet(0.25)));
   assert.match(said, /BTN and SB both fold 30%/);
-  assert.match(said, /has to get folds from BTN and SB/);
+  // (with nothing to call the cards' equity against both comes first, the
+  // player behind named with the one who checked)
+  assert.match(said, /"head":"SB checks to you, pot 33"/);
+  assert.match(said, /against every hand BTN and SB have here/);
+  // a hand checked before the equity was kept has the bluff alone, under its own heading
+  const { eq: gone, ...older } = bet(0.25);
+  assert.match(oddsOf(b, 1, older).head, /has to get folds from BTN and SB/);
 
   // on the river the last to answer closes the betting: less rake, all of the equity
   const end = hand({ hero: 1, cards: ['Td', '9s'], flop: ['check', 'check', 'check'].map((a, i) => ({ p: [2, 3, 1][i], a })), turn: ['check', 'check', 'check'].map((a, i) => ({ p: [2, 3, 1][i], a })),
