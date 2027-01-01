@@ -25,6 +25,7 @@ use crate::{
     scratch::Buf,
     store::{Storage, Store},
     tree::SENTINEL,
+    without_locks::{KeepsPlay, Kept},
 };
 
 /// The three players' reaches, once or several times over: a walk gives a row
@@ -246,7 +247,12 @@ pub struct MwSolver {
     /// A lock was set, changed or removed since the last solve step: what the
     /// averages hold answers another game (`restart_after_locks`).
     pub(crate) locks_moved: bool,
-    sym_dirty: bool,
+    /// The last solve step played locks.
+    pub(super) solved_with_locks: bool,
+    /// The play of the last solve without locks, while this one has some
+    /// (`crate::without_locks`).
+    pub(super) unlocked: Option<Box<Kept<super::without_locks::Play>>>,
+    pub(super) sym_dirty: bool,
     shelves: Vec<Shelf>,
 }
 
@@ -258,6 +264,20 @@ fn new_store(spot: &MwSpot, storage: Storage, p: usize, signed: bool) -> Store {
         Storage::Compressed if signed => Store::i16(len, spot.tree.nodes.len()),
         Storage::Compressed => Store::u16(len, spot.tree.nodes.len()),
     }
+}
+
+/// Where the numbers of player `p`'s decisions are: node, offset, length.
+pub(super) fn blocks(
+    spot: &MwSpot,
+    p: usize,
+) -> impl ParallelIterator<Item = (u32, u64, usize)> + '_ {
+    let nodes = spot.tree.nodes.par_iter().enumerate();
+    nodes
+        .filter(move |(_, n)| n.kind == KIND_ACTION && n.player as usize == p)
+        .map(move |(i, n)| {
+            let len = n.num_children as usize * spot.hands[p].len();
+            (i as u32, n.data_offset, len)
+        })
 }
 
 impl MwSolver {
@@ -278,6 +298,8 @@ impl MwSolver {
             models: Default::default(),
             lock_history: Default::default(),
             locks_moved: false,
+            solved_with_locks: false,
+            unlocked: None,
             sym_dirty: false,
             shelves: (0..SHELVES).map(|_| Shelf::default()).collect(),
         }
@@ -339,7 +361,9 @@ impl MwSolver {
                 !exit.left()
             })
         });
-        if !done {
+        if done {
+            self.solved_with_locks = self.has_locks();
+        } else {
             self.iteration -= 1;
             self.locks_moved = moved;
             if self.iteration == 0 {
@@ -1319,7 +1343,15 @@ impl MwSolver {
 
     /// The change of the locks needs no restart: the solve goes on as it is.
     pub fn accept_locks(&mut self) {
-        self.locks_moved = false;
+        self.set_locks_moved(false);
+    }
+
+    /// What the averages hold answers the locks there are now, unless `moved`.
+    pub(super) fn set_locks_moved(&mut self, moved: bool) {
+        self.locks_moved = moved;
+        if !moved {
+            self.solved_with_locks = self.has_locks();
+        }
     }
 
     /// Mark locks as pending a restart.
@@ -1361,13 +1393,13 @@ impl MwSolver {
         self.iteration = fresh.iteration;
         self.regrets_ahead = fresh.regrets_ahead;
         self.algo = fresh.algo;
-        self.locks_moved = fresh.locks_moved;
         self.adopt_locks(
             &fresh.locks,
             &fresh.lock_labels,
             &fresh.models,
             fresh.use_isomorphism,
         );
+        self.set_locks_moved(fresh.locks_moved);
         if fresh.sym_dirty || !self.locks.is_empty() {
             self.sym_dirty = true;
         }
@@ -1407,14 +1439,7 @@ impl MwSolver {
         let change = |stores: &mut [Store; NP], signed: bool| {
             for (p, store) in stores.iter_mut().enumerate() {
                 let new = new_store(&spot, storage, p, signed);
-                let nodes = spot.tree.nodes.par_iter().enumerate();
-                let blocks = nodes
-                    .filter(|(_, n)| n.kind == KIND_ACTION && n.player as usize == p)
-                    .map(|(i, n)| {
-                        let len = n.num_children as usize * spot.hands[p].len();
-                        (i as u32, n.data_offset, len)
-                    });
-                new.take_over(store, blocks);
+                new.take_over(store, blocks(&spot, p));
                 *store = new;
             }
         };

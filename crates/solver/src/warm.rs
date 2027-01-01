@@ -41,6 +41,7 @@ use crate::{
     rnr::Kept,
     store::Store,
     tree::{Action, Node, Tree, TreeConfig, KIND_ACTION, KIND_CHANCE, SENTINEL},
+    without_locks::KeepsPlay,
 };
 
 /// Where the discount clock of a warm-started solve begins.
@@ -441,7 +442,13 @@ impl Solver {
 
     /// The change of the locks needs no restart: the solve goes on as it is.
     pub fn accept_locks(&mut self) {
+        self.took_in_locks();
+    }
+
+    /// What the averages hold answers the locks there are now.
+    pub(crate) fn took_in_locks(&mut self) {
         self.locks_moved = false;
+        self.solved_with_locks = self.has_locks();
     }
 
     /// Mark locks as pending a restart (used if a device update refuses them
@@ -483,7 +490,7 @@ impl Solver {
                 self.regrets_ahead = warm_ahead(self.spot.board.len());
             }
         }
-        self.locks_moved = false;
+        self.took_in_locks();
     }
 
     /// Bytes of this solve's regret data: what a warm source of it holds.

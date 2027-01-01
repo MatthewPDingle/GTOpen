@@ -2,8 +2,12 @@
 //! the original arenas, including quantization scales and PCFR+ predictions.
 //! Bump the magic if the betting or runout block order ever changes.
 
-use super::{solver::valid_strategy, tree::Kind, Mw4Solver, Mw4Spot};
-use crate::{store::Store, Algorithm, Storage};
+use super::{solver::valid_strategy, tree::Kind, without_locks::Play, Mw4Solver, Mw4Spot};
+use crate::{
+    store::Store,
+    without_locks::{KeepsPlay, Kept, SavedPlay},
+    Algorithm, Storage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -29,6 +33,10 @@ struct Header {
     iso: bool,
     prediction: bool,
     locks: BTreeMap<u32, Vec<f32>>,
+    /// Where the play without the locks is, if it is in the file. A program
+    /// that does not know it refuses one that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without_locks: Option<SavedPlay>,
 }
 
 // Even a one-bit change in a stack or bet size can change the tree rebuilt on
@@ -80,10 +88,47 @@ fn read<T, const N: usize>(
     Ok(())
 }
 
+fn write_store(w: &mut impl Write, store: &Store) -> io::Result<()> {
+    let floats = match store {
+        Store::F32(v) => v,
+        Store::I16 { q, scale } => {
+            write(w, q.as_slice(), i16::to_le_bytes)?;
+            scale
+        }
+        Store::U16 { q, scale } => {
+            write(w, q.as_slice(), u16::to_le_bytes)?;
+            scale
+        }
+    };
+    write(w, floats.as_slice(), f32::to_le_bytes)
+}
+
+/// Fill `store`. Numbers that are not `signed` cannot be negative.
+fn read_store(r: &mut impl Read, store: &mut Store, signed: bool) -> io::Result<()> {
+    let (floats, signed) = match store {
+        Store::F32(v) => (v, signed),
+        Store::I16 { q, scale } => {
+            read(r, q.as_mut_slice(), i16::from_le_bytes)?;
+            (scale, false)
+        }
+        Store::U16 { q, scale } => {
+            read(r, q.as_mut_slice(), u16::from_le_bytes)?;
+            (scale, false)
+        }
+    };
+    read(r, floats.as_mut_slice(), f32::from_le_bytes)?;
+    let mut all = floats.as_slice().iter();
+    match all.any(|&v| !v.is_finite() || (!signed && v < 0.0)) {
+        true => Err(invalid("invalid arena value")),
+        false => Ok(()),
+    }
+}
+
 impl Mw4Solver {
     /// Write one self-contained checkpoint. No re-encoding of compressed blocks.
     pub fn save(&mut self, writer: impl Write) -> io::Result<()> {
         self.ensure_symmetric();
+        let without_locks = SavedPlay::of(self);
         let mut config = serde_json::to_value(&self.spot.config)?;
         swap_floats(&mut config);
         let header = serde_json::to_vec(&Header {
@@ -96,6 +141,7 @@ impl Mw4Solver {
             iso: self.uses_isomorphism(),
             prediction: self.pred.is_some(),
             locks: self.locks.iter().map(|(&id, s)| (id, s.clone())).collect(),
+            without_locks,
         })?;
         if header.len() > MAX_HEADER {
             return Err(invalid("four-player checkpoint header too large"));
@@ -104,22 +150,15 @@ impl Mw4Solver {
         w.write_all(MAGIC)?;
         w.write_all(&(header.len() as u32).to_le_bytes())?;
         w.write_all(&header)?;
+        let kept = (self.unlocked.iter())
+            .filter(|_| without_locks.is_some_and(SavedPlay::is_kept))
+            .map(|kept| &kept.play.strat);
         for store in [&self.regrets, &self.strat]
             .into_iter()
             .chain(self.pred.iter())
+            .chain(kept)
         {
-            let floats = match store {
-                Store::F32(v) => v,
-                Store::I16 { q, scale } => {
-                    write(&mut w, q.as_slice(), i16::to_le_bytes)?;
-                    scale
-                }
-                Store::U16 { q, scale } => {
-                    write(&mut w, q.as_slice(), u16::to_le_bytes)?;
-                    scale
-                }
-            };
-            write(&mut w, floats.as_slice(), f32::to_le_bytes)?;
+            write_store(&mut w, store)?;
         }
         w.flush()
     }
@@ -180,30 +219,26 @@ impl Mw4Solver {
         s.iteration = h.iteration;
         s.algo = h.algo;
         s.locks = h.locks.into_iter().collect();
+        s.solved_with_locks =
+            !s.locks.is_empty() && h.without_locks != Some(SavedPlay::Averages);
         s.pred = h.prediction.then(|| s.regrets.duplicate());
         for (i, store) in [&mut s.regrets, &mut s.strat]
             .into_iter()
             .chain(s.pred.iter_mut())
             .enumerate()
         {
-            let (floats, signed) = match store {
-                Store::F32(v) => (v, i != 1),
-                Store::I16 { q, scale } => {
-                    read(&mut r, q.as_mut_slice(), i16::from_le_bytes)?;
-                    (scale, false)
-                }
-                Store::U16 { q, scale } => {
-                    read(&mut r, q.as_mut_slice(), u16::from_le_bytes)?;
-                    (scale, false)
-                }
-            };
-            read(&mut r, floats.as_mut_slice(), f32::from_le_bytes)?;
-            if floats
-                .as_slice()
-                .iter()
-                .any(|&v| !v.is_finite() || (!signed && v < 0.0))
-            {
-                return Err(invalid("invalid arena value"));
+            read_store(&mut r, store, i != 1)?;
+        }
+        if let Some(SavedPlay::Kept { pct }) = h.without_locks {
+            let size = s.play_bytes();
+            if s.arena_bytes().saturating_add(size) <= max_arena_bytes {
+                let mut play = Store::u16(s.spot.tree.entries, s.spot.tree.blocks as usize);
+                read_store(&mut r, &mut play, false)?;
+                let play = Play::of(play);
+                s.unlocked = Some(Box::new(Kept { play, pct }));
+            } else {
+                // no room for it beside the solve
+                io::copy(&mut r.by_ref().take(size), &mut io::sink())?;
             }
         }
         if r.read(&mut [0])? != 0 {
