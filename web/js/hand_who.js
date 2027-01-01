@@ -96,6 +96,23 @@ export function cellLabel(i, j) {
 /** How many combos a cell is: 6 for a pair, 4 suited, 12 offsuit. */
 export const cellCombos = (i, j) => (i === j ? 6 : i < j ? 4 : 12);
 
+/** A range as the 169 cells of its chart, from a flat list [cell, share, ...]:
+ *  { cell, label, held: the share of the range it is, tall: its weight beside
+ *  the fullest cell's (0 to 1) }. */
+export function chartOf(flat) {
+  const held = new Map(pairs(flat, 2).map(([c, s]) => [c, s / 1e4]));
+  const cells = [];
+  for (let i = 0; i < 13; i++) {
+    for (let j = 0; j < 13; j++) {
+      const cell = whoCell(i, j), h = held.get(cell) || 0;
+      cells.push({ cell, label: cellLabel(i, j), held: h, tall: h / cellCombos(i, j) });
+    }
+  }
+  const fullest = Math.max(...cells.map(c => c.tall));
+  for (const c of cells) c.tall = fullest > 0 ? c.tall / fullest : 0;
+  return cells;
+}
+
 /** A decision after the flop whose WHY was kept without the hands behind
  *  its lines (checked before WHO_LEVEL): the hand's flop has to be solved
  *  again to get them. */
@@ -177,20 +194,9 @@ export function whoOf(d, w, k, part, { own = null, closes = false } = {}) {
     ? { amount: others.reduce((s, r) => s + r.amount, 0), share: others.reduce((s, r) => s + r.share, 0), kinds: others.length }
     : null;
   // the chart: each cell's weight in the range, and how much of it is in the line
-  const held = new Map(pairs(d.opp.cells, 2).map(([c, s]) => [c, s / 1e4]));
   const inPart = new Map();
   for (const [c, s] of pairs(f[1], 2)) inPart.set(c, (inPart.get(c) || 0) + s / 1e4);
-  const cells = [];
-  let fullest = 0;
-  for (let i = 0; i < 13; i++) {
-    for (let j = 0; j < 13; j++) {
-      const c = whoCell(i, j), h = held.get(c) || 0;
-      const dense = h / cellCombos(i, j);
-      fullest = Math.max(fullest, dense);
-      cells.push({ label: cellLabel(i, j), held: h, part: Math.min(h, inPart.get(c) || 0), tall: dense });
-    }
-  }
-  for (const c of cells) c.tall = fullest > 0 ? c.tall / fullest : 0;
+  const cells = chartOf(d.opp.cells).map(({ cell, ...c }) => ({ ...c, part: Math.min(c.held, inPart.get(cell) || 0) }));
   // a line about calls that raises feed too says so
   const reply = closes ? null : REPLY[part] || null;
   const raised = reply === 'calls' && (f[2] || 0) / 1e4 >= Math.max(0.0005, RAISES * share);

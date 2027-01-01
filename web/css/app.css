@@ -3194,9 +3194,10 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 #tip .mh-who .g i::after { width: calc(var(--w, 0) * 1%); background: var(--c); }
 #tip .mh-who .k { display: grid; grid-template-columns: minmax(0, auto) auto auto auto; column-gap: 14px; row-gap: 2px; align-items: baseline; }
 #tip .mh-who .k.c3 { grid-template-columns: minmax(0, auto) auto auto; }
+#tip .mh-who .k.c2 { grid-template-columns: minmax(0, auto) auto; }
 #tip .mh-who .k > b { font: 700 9px var(--font-disp); letter-spacing: .12em; color: var(--ink-dim); text-align: right; white-space: nowrap; padding-bottom: 2px; }
 #tip .mh-who .k > span { white-space: nowrap; text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
-#tip .mh-who .k.c4 > span:nth-child(4n + 1), #tip .mh-who .k.c3 > span:nth-child(3n + 1) { text-align: left; font-family: inherit; font-weight: 600; white-space: normal; }
+#tip .mh-who .k.c4 > span:nth-child(4n + 1), #tip .mh-who .k.c3 > span:nth-child(3n + 1), #tip .mh-who .k.c2 > span:nth-child(odd) { text-align: left; font-family: inherit; font-weight: 600; white-space: normal; }
 #tip .mh-who .k > span.sub { font-size: 11px; line-height: 1.35; color: #b4b4b4; }
 #tip .mh-who .k.c4 > span.sub:nth-child(4n + 1), #tip .mh-who .k.c3 > span.sub:nth-child(3n + 1) { padding-left: 12px; font-weight: 400; }
 /* a window too narrow for chart and table side by side (a phone): the table
@@ -3206,6 +3207,7 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
   #tip .mh-who { flex-direction: column; }
   #tip .mh-who .k { column-gap: 9px; grid-template-columns: minmax(0, 1fr) repeat(3, min-content); }
   #tip .mh-who .k.c3 { grid-template-columns: minmax(0, 1fr) repeat(2, min-content); }
+  #tip .mh-who .k.c2 { grid-template-columns: minmax(0, 1fr) min-content; }
   #tip .mh-who .k > b { white-space: normal; align-self: end; line-height: 1.3; }
 }
 /* the tip of SIZES: the user's range as a chart, each hand in the colours of
@@ -3266,6 +3268,15 @@ table.sr-table tr[data-card]:hover td { background: var(--panel2); }
 .sz .rp em { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 600 11px var(--font-data); font-variant-numeric: tabular-nums; color: #fff; }
 .sz .pill { height: 20px; border-radius: 3px; text-align: center; font: 600 11px/20px var(--font-data); font-variant-numeric: tabular-nums; background: #262b28; color: #b4b4b4; white-space: nowrap; }
 .sz .pill.best { line-height: 20px; color: #fff; }
+/* ANSWER, under a decision the check left out: a column per choice, a row per
+   kind of player, and the button that works it out (.mh-ask) */
+.mh-ask { margin-top: 8px; }
+.mh-answer { margin: 8px 0 10px; container-type: inline-size; }
+.mh-answer .bh b { background: #e3c98a; }
+.mh-answer .sz [data-tip] { cursor: help; }
+.mh-answer .sz-link { border-color: #e3c98a; font-size: 12px; color: #e3c98a; }
+.sz .ov { padding: 3px 0; border-radius: 3px; text-align: center; font: 600 12.5px var(--font-data); font-variant-numeric: tabular-nums; color: #b4b4b4; background: #262b28; white-space: nowrap; }
+.sz .ov.best { color: #fff; background: #35a562; }
 .sz-link { padding: 0; border: 0; border-bottom: 1px dotted #8ccfc3; background: none; font: 11px var(--font-body); color: #8ccfc3; cursor: help; }
 /* no room for the names beside the columns: each name over its row */
 @container (max-width: 459px) {

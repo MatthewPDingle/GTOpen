@@ -117,24 +117,21 @@ struct River<'a> {
     ranges: [String; 2],
     board: String,
     pot: f64,
-    stack: f64,
     stop: &'a AtomicBool,
 }
 
-/// A hand's reach at the decision as a range's text, the fullest hand 1.
-fn range_text(view: &NodeView, p: usize, keep: Option<(u8, u8)>) -> String {
-    let hands = &view.players[p].hands;
-    let most = hands.iter().fold(0f32, |m, h| m.max(h.reach));
-    if most <= 0.0 && keep.is_none() {
-        return String::new();
-    }
-    let kept = |c1, c2| keep.is_some_and(|want| same_combo((c1, c2), want));
-    // the user's hand is in the range even where the solve has it nowhere
-    let missing = keep.filter(|_| !hands.iter().any(|h| kept(h.c1, h.c2)));
+/// Hands with their weights as a range's text, the fullest hand 1. `keep`:
+/// hands that are in it even where the solve has them nowhere.
+pub(crate) fn range_text(hands: &[(u8, u8, f32)], keep: &[(u8, u8)]) -> String {
+    let most = hands.iter().fold(0f32, |m, h| m.max(h.2));
+    let kept = |c1, c2| keep.iter().any(|want| same_combo((c1, c2), *want));
+    let missing = keep
+        .iter()
+        .filter(|want| !hands.iter().any(|h| same_combo((h.0, h.1), **want)));
     hands
         .iter()
-        .map(|h| (h.c1, h.c2, h.reach))
-        .chain(missing.map(|(c1, c2)| (c1, c2, 0.0)))
+        .copied()
+        .chain(missing.map(|&(c1, c2)| (c1, c2, 0.0)))
         .filter_map(|(c1, c2, reach)| {
             let mut w = if most > 0.0 { reach / most } else { 0.0 };
             if kept(c1, c2) {
@@ -145,6 +142,35 @@ fn range_text(view: &NodeView, p: usize, keep: Option<(u8, u8)>) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// What a player brings to a decision: their hands, each with its reach.
+pub(crate) fn reach_of(view: &NodeView, p: usize) -> Vec<(u8, u8, f32)> {
+    let hands = view.players[p].hands.iter();
+    hands.map(|h| (h.c1, h.c2, h.reach)).collect()
+}
+
+/// `base` taken up where a later street starts: its board, the pot there, and
+/// the ranges that come to it (texts). The bet sizes of each street stay.
+pub(crate) fn spot_from(
+    base: &SpotConfig,
+    board: &str,
+    pot: f64,
+    ranges: [String; 2],
+) -> SpotConfig {
+    let mut cfg = base.clone();
+    let tree = &mut cfg.tree;
+    // what each player has put in since `base` starts
+    let since = (pot - tree.starting_pot) / 2.0;
+    if let Some(icm) = &mut tree.icm {
+        let behind = icm.behind_for(2, tree.effective_stack);
+        icm.behind = Some(behind.iter().map(|b| b - since).collect());
+    }
+    tree.starting_pot = pot;
+    tree.effective_stack -= since;
+    cfg.board = board.to_string();
+    [cfg.range_oop, cfg.range_ip] = ranges;
+    cfg
 }
 
 /// What a solve of the river with some sizes says at the decision.
@@ -165,7 +191,7 @@ impl River<'_> {
     }
 
     fn config(&self, sizes: &[Size]) -> SpotConfig {
-        let mut cfg = self.base.clone();
+        let mut cfg = spot_from(&self.base, &self.board, self.pot, self.ranges.clone());
         let tree = &mut cfg.tree;
         let bets = sizes.iter().map(|s| match s.all_in {
             true => BetSize::AllIn,
@@ -185,15 +211,6 @@ impl River<'_> {
             raise: RAISES.to_vec(),
             donk: Vec::new(),
         };
-        let put = tree.starting_pot / 2.0;
-        // the chips in the pot since the flop, by each player
-        let since = self.pot / 2.0 - put;
-        if let Some(icm) = &mut tree.icm {
-            let behind = icm.behind_for(2, tree.effective_stack);
-            icm.behind = Some(behind.iter().map(|b| b - since).collect());
-        }
-        tree.starting_pot = self.pot;
-        tree.effective_stack = self.stack;
         // every size as it is: `sizes_for` left out what is all but all-in
         tree.allin_threshold = 1.0;
         tree.add_allin = false;
@@ -203,9 +220,6 @@ impl River<'_> {
         };
         tree.oop[2] = oop;
         tree.ip[2] = ip;
-        cfg.board = self.board.clone();
-        cfg.range_oop = self.ranges[0].clone();
-        cfg.range_ip = self.ranges[1].clone();
         cfg
     }
 
@@ -329,10 +343,12 @@ pub(crate) fn compare(
         base,
         who,
         want,
-        ranges: [0, 1].map(|p| range_text(view, p, (p == who).then_some(want))),
+        ranges: [0, 1].map(|p| {
+            let keep: &[(u8, u8)] = if p == who { &[want] } else { &[] };
+            range_text(&reach_of(view, p), keep)
+        }),
         board: view.board.concat(),
         pot: view.pot,
-        stack,
         stop,
     };
     let board = solver::cards::parse_cards(&river.board)?;

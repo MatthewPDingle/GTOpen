@@ -1,6 +1,6 @@
 # My Hands: the opened hand
 
-The replay, WHY, ODDS, which hands a WHY line means, SIZES, the layout and OPEN IN BROWSE. The check itself is in [my-hands.md](my-hands.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
+The replay, WHY, ODDS, ANSWER, which hands a WHY line means, SIZES, the layout and OPEN IN BROWSE. The check itself is in [my-hands.md](my-hands.md). Part of the notes for agents; the rules for every change are in [AGENTS.md](../../AGENTS.md).
 
 ## The replay
 
@@ -197,8 +197,35 @@ says so in its visible words, not only in the tooltip. Do not present it as
 the equity against the betting range, and do not add EQR or "call − fold"
 there: both need solved play after the bet. A hand cut before level 40 has
 no `eq` in its cut (`lacksCutEq`): the ODDS button under the hand runs its
-job again. Not built: the range the solve WOULD bet with if it had to make
-the bet (a locked frequency, solved on), which would be the better answer.
+job again. What to do against the bet is ANSWER, the next part.
+
+## An answer where nothing was checked
+
+ANSWER (Matt, 2027-01-01, of a fold to a raise the solve makes 4% of the
+time: "is there any way I could check it from here?", and "How would you go
+about deciding which hands BTN decides to raise some of the time?"; the
+pick was "Build it with two answers"; server level 87, `ANSWER_LEVEL`). CHECK IT
+ANYWAY under such a decision runs the hand's job again with `answer: true`,
+and the worker (`crates/server/src/hands_answer.rs`, its `cargo test -p
+server answer::tests`) solves the decision against two players, in the cut as
+`cut.answer` (`balanced`, `strong`): one who makes the bet with 12% of their
+hands, which the solve picks (a least-exploitable fit), and one who makes it
+with their strongest 12% by equity and never bluffs. Two players and not
+several frequencies: tried on 28 real hands, 5%, 12% and 25% gave the same
+answer except where it was close anyway, while the two players often differ.
+Each is a spot of its own that starts at THAT STREET with the ranges the flop
+solve brings to the bet and holds what was played before it, so the accuracy
+is the decision's (the flop's own solve hardly visits the line, and the values
+it has behind such a bet were wrong by 10 bb and more). The ranges must be the
+same for hands that differ by suit alone (`alike`): a card's rounding noise
+would cost the next solve the flop's suit symmetry. A flop goes to the card, a
+turn or river to the processor (well under a second). The page part is
+`web/js/hand_answer.js` (pure, `node tools/test_hand_answer.mjs`) and
+`answerBlock` in `hand_panel.js`: per player what each choice earns more than
+a fold, and on the row's name which hands they bet. It never counts as lost
+bb, and the decisions after it stay not checked. A rerun of the hand (WHY,
+ODDS) keeps its answer (`solveOne` sends the flag again). Only bets and raises
+of a flop of two: not a rare check or call, not three players.
 
 ## Sizes as a share of the pot
 
@@ -397,7 +424,7 @@ block is `blockHtml`: a band (`.bh`, a button) with the name on a lit tag
 and what the block is about in plain ink, the rows under it. The band must
 not be called `.hd`: `.mh-open .hd` is the street table's header and its
 small spaced capitals were what made the headers blend in. A click on a
-band folds ODDS, SIZES or every WHY block to the band alone with the block's
+band folds ODDS, SIZES, ANSWER or every WHY block to the band alone with the block's
 main numbers on it (`S.fold`, `readFold`, kept in the browser under
 `gtopen-hands-fold`; open by default). Not tooltips: too much to read in
 a box that goes away, and two WHY blocks could not be compared. In ODDS a
