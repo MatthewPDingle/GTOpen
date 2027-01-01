@@ -194,7 +194,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
       filterCats: new Set(),
       filterSuits: new Set(),
       lockSel: new Set(),
-      actionColors: () => ['#5ca75f'],
+      actionColors: () => ['#5ca65f'],
       renderStaleNote() {},
       renderFilterState() {},
       lockNodeLabel: () => '',

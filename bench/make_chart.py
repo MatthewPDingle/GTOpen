@@ -18,10 +18,10 @@ PANEL = "#2a2e34"
 FG = "#d7dade"
 GRID = "#3a3f46"
 GREEN = "#2fc26e"
-BLUE = "#4a78c8"
-RED = "#e8484c"
-ORANGE = "#f28c26"
-CYAN = "#8edced"
+BLUE = "#4a78c9"
+RED = "#e8484d"
+ORANGE = "#f28c27"
+CYAN = "#8edbed"
 
 
 def parse_log(name):

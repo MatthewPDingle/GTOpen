@@ -1643,7 +1643,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
 
   // ------------------------------------------------------- preflop chart --
 
-  const CHART_COLOR = { raise: '#c24345', call: '#5ca75f', check: '#5ca75f', fold: '#4a78c8' };
+  const CHART_COLOR = { raise: '#c24346', call: '#5ca65f', check: '#5ca65f', fold: '#4a78c9' };
   const CHART_DOES = { raise: 'raises', call: 'calls', check: 'checks', fold: 'folds' };
   const CHART_TIPS = {
     solve: 'What the solve does with each hand, over the very times you were dealt it in this spot. A hand you were not dealt here is dark in both charts.',
