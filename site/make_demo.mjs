@@ -16,8 +16,8 @@ const round = x => Math.round(x * 1000) / 1000;
 const action = i => ({ type: 'action', index: i });
 
 // the app's colors for these actions (ACTION_COLORS and BET_SHADES in browse.js)
-const COLORS = { fold: '#4a78c8', check: '#5ca75f', call: '#5ca75f' };
-const betColor = share => (share < 0.5 ? '#e8484c' : share < 1.01 ? '#c24345' : '#a23a3c');
+const COLORS = { fold: '#4a78c9', check: '#5ca65f', call: '#5ca65f' };
+const betColor = share => (share < 0.5 ? '#e8484d' : share < 1.01 ? '#c24346' : '#a23a3d');
 
 // WHY's seven gains, as the five the page has room to name
 const REASONS = [

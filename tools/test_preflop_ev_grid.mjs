@@ -228,7 +228,7 @@ test('EV stays on along the line, asks for each decision once and leaves flops a
   await chips(1)[1].click(); // and BB too: the flop
   await until('the flop', () => /^FLOP/.test(els.nodeTitle.textContent));
   assert.ok(seg.classList.contains('hidden'), 'a flop has a range, not a decision');
-  assert.match(look(AA).bars, /#f28c26/);
+  assert.match(look(AA).bars, /#f28c27/);
   assert.match(legend(), /range at the flop/);
   await els.ribbon.querySelectorAll('.hist-seg')[0].click();
   await until('SB again', () => acting() === 'SB' && look(5).text === '0.0');

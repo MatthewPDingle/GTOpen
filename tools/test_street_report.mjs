@@ -143,7 +143,7 @@ assert.equal(SR.sizeSplit([0.95, 0.05, 0], actions, 10).word, 'hardly bets');
 assert.equal(SR.sizeSplit([0, 0.05, 0.95], actions, 10).word, '125%');
 const cols = SR.actionColors([...actions, { label: 'All-in 90', kind: 'bet', amount: 90 }]);
 assert.equal(new Set(cols).size, 4, 'every action its own colour');
-assert.equal(SR.actionColors([{ kind: 'fold' }, { kind: 'call' }, { kind: 'raise', amount: 3 }])[0], '#4a78c8');
+assert.equal(SR.actionColors([{ kind: 'fold' }, { kind: 'call' }, { kind: 'raise', amount: 3 }])[0], '#4a78c9');
 
 // packNode: reach x valid weights, the actor's hands, both players' numbers
 const view = { player: 1, players: [

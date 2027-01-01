@@ -30,23 +30,23 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 // Strategy color palette.
 const ACTION_COLORS = {
-  fold: '#4a78c8',
-  check: '#5ca75f',
-  call: '#5ca75f',
+  fold: '#4a78c9',
+  check: '#5ca65f',
+  call: '#5ca65f',
 };
 // Bet/raise reds by size category (Small / Medium / Large / Overbet),
 // classified by the wager as a fraction of the pot.
 const BET_SHADES = {
-  small: '#e8484c',
-  medium: '#c24345',
-  large: '#a23a3c',
-  overbet: '#7c3134',
+  small: '#e8484d',
+  medium: '#c24346',
+  large: '#a23a3d',
+  overbet: '#7c3135',
 };
 // Player colors: OOP light cyan, IP green; with three players the first to
 // act is cyan, the second amber, the last green.
-const EQ_COLORS = ['#8edced', '#46b556'];
-const EQ_COLORS_3 = ['#8edced', '#f2a23a', '#46b556'];
-const EQ_COLORS_4 = ['#8edced', '#f2a23a', '#c2a4ff', '#46b556'];
+const EQ_COLORS = ['#8edbed', '#47b556'];
+const EQ_COLORS_3 = ['#8edbed', '#f2a23a', '#47b556'];
+const EQ_COLORS_4 = ['#8edbed', '#f2a23a', '#c2a4ff', '#47b556'];
 const playerColor = (p, np) => (np === 4 ? EQ_COLORS_4 : np === 3 ? EQ_COLORS_3 : EQ_COLORS)[p];
 /** "BB", "BB and CO": names in a sentence. */
 const joinNames = names => names.length <= 1 ? (names[0] || '')
@@ -3550,7 +3550,7 @@ export class Browser {
           // not the actor: range-weight presence as a vertical orange bar
           bars.style.opacity = 0;
           fill.style.height = `${(intensity * 100).toFixed(1)}%`;
-          fill.style.background = '#f28c26';
+          fill.style.background = '#f28c27';
           fill.style.opacity = agg.reach > 1e-9 ? 0.9 : 0;
           sub.textContent = '';
         } else if (effMode === 'ev') {
@@ -3656,7 +3656,7 @@ export class Browser {
                       <span class="key"><i style="background:hsl(65 75% 52%)"></i>50%</span>
                       <span class="key"><i style="background:hsl(130 75% 52%)"></i>100%</span>`;
     } else {
-      el.innerHTML = `<span class="key"><i style="background:#f28c26"></i>range weight</span>`;
+      el.innerHTML = `<span class="key"><i style="background:#f28c27"></i>range weight</span>`;
     }
     // the grid can show one player's hands at the other player's decision
     if (this.view.node_type === 'action' && this.view.player !== this.player) {

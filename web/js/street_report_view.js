@@ -897,7 +897,7 @@ export function initStreetReports(el, ctx) {
             const base = ALL[i][j];
             const d = base.w > 0 ? SR.leadShare(o.f, lead) - SR.leadShare(base.f, lead) : 0;
             const al = (0.18 + 0.82 * Math.min(1, Math.abs(d) / 0.35)).toFixed(2);
-            const bg = Math.abs(d) < 0.04 ? '#2a2a2a' : d > 0 ? `rgba(232,72,76,${al})` : `rgba(74,120,200,${al})`;
+            const bg = Math.abs(d) < 0.04 ? '#2a2a2a' : d > 0 ? `rgba(232,72,77,${al})` : `rgba(74,120,201,${al})`;
             const tip = `${full} · ${lead.verb} ${pc(SR.leadShare(o.f, lead))} here, ${pc(SR.leadShare(base.f, lead))} on the average card`;
             const rich = () => richTip({ title: full, sub: on, facts: [[`${upper1(lead.verb)} here`, pc(SR.leadShare(o.f, lead))],
               [`${upper1(lead.verb)} on the average card`, pc(SR.leadShare(base.f, lead))], ['Change', `${d >= 0 ? '+' : '−'}${Math.round(100 * Math.abs(d))} points`]] });
@@ -952,7 +952,7 @@ export function initStreetReports(el, ctx) {
     return { main, made, tips };
     };
     const key = S.mode === 'strategy' ? keyHtml(lvl)
-      : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,76,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,200,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
+      : S.mode === 'change' ? `<div class="sr-key"><span><i style="background:rgba(232,72,77,.9)"></i>${lead.verb} more than on the average card</span><span><i style="background:rgba(74,120,201,.9)"></i>${lead.verb} less</span><span><i style="background:#2a2a2a"></i>about the same</span><span>the number is the change in points</span></div>`
       : S.mode === 'why' ? `<div class="sr-key">` + whyKeyHtml(gainsKey({ told, river: board.length === 4 }), { rest: 'does not make this bet' }) +
         (left ? `<span>${left} card${left === 1 ? '' : 's'} left out <button type="button" class="info-dot" data-tip-click data-tip="On those cards ${esc(pos(lvl.actor))} makes this bet (or the check) less than 5% of the time, so the solve has too little there to say why.">?</button></span>` : '') + `</div>`
       : evMode(r.spot) ? `<div class="sr-key"><span>${evTip(evMode(r.spot), everyone().length)} Greener hands have higher EV in this grid.</span></div>`
@@ -1396,7 +1396,7 @@ export function initStreetReports(el, ctx) {
         const moved = SR.whatMoved(wa, wb, pos(1 - lvl.actor));
         const max = Math.max(1e-9, ...moved.rows.map(x => Math.abs(x.d)), Math.abs(moved.total));
         const drow = (label, d, strong) => `<tr><td class="nm${strong ? ' strong' : ''}">${esc(label)}</td><td class="wide"><div class="sr-diff"><u></u>` +
-          `<i style="${d >= 0 ? 'left:50%' : 'right:50%'};width:${(48 * Math.abs(d) / max).toFixed(1)}%;background:${d >= 0 ? '#2fc26e' : '#c24345'}"></i></div></td><td class="word">${bb(d)} bb</td></tr>`;
+          `<i style="${d >= 0 ? 'left:50%' : 'right:50%'};width:${(48 * Math.abs(d) / max).toFixed(1)}%;background:${d >= 0 ? '#2fc26e' : '#c24346'}"></i></div></td><td class="word">${bb(d)} bb</td></tr>`;
         why = `<div class="sr-ph accent">WHY HERE AND NOT THERE<span>what the bet earns on ${esc(A.words)}, minus what it earns on ${esc(B.words)}</span></div>` +
           `<table class="sr-map">${moved.rows.map(x => drow(x.label, x.d)).join('')}${drow('All together', moved.total, true)}</table>` +
           `<div class="sr-note">${esc(SR.movedText(moved, { hand, a: A.words, b: B.words, bet: SR.sizeLabel(lvl.actions[S.target], lvl.pot) + ' bet' }))}</div>`;

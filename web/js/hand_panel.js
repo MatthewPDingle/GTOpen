@@ -44,21 +44,21 @@ export const RULES_LEVEL = 37;
 
 // ------------------------------------------------------------- colours --
 
-const FOLD = '#4a78c8';
+const FOLD = '#4a78c9';
 /** What a reply to a bet is drawn in, in SIZES: fold, call, raise. */
 const REPLY_COLORS = [FOLD, '#4f9a54', '#d9484b'];
 /** One colour per size in the chart of SIZES, small to big, and its ends. */
 const SIZE_RAMP = ['#f0b98d', '#e9936c', '#df6f55', '#c9423f', '#982b33', '#651d2b'];
 const BRIGHT = new Set(SIZE_RAMP.slice(0, 3));
 const SIZE_CHECK = '#3f7a45', SIZE_JAM = '#8a4bb5';
-const REDS = ['#e8484c', '#c24345', '#a23a3c', '#7c3134'];
+const REDS = ['#e8484d', '#c24346', '#a23a3d', '#7c3135'];
 /** One colour per action: fold blue, check / call green, bets and raises a
  *  ramp of reds by size, an all-in purple (as in the reports). */
 export function actionColors(actions) {
   let k = 0;
   return actions.map(a => {
     if (a.kind === 'fold') return FOLD;
-    if (a.kind === 'check' || a.kind === 'call') return '#5ca75f';
+    if (a.kind === 'check' || a.kind === 'call') return '#5ca65f';
     if (a.kind === 'jam' || /all-?in/i.test(a.label || '')) return '#7d3ca3';
     return REDS[Math.min(k++, REDS.length - 1)];
   });
