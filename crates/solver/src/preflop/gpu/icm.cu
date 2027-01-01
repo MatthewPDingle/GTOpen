@@ -13,6 +13,10 @@
 // The chip kernels then return ICM values unchanged. The original amounts
 // are not needed again: the chip kernels are their only readers.
 //
+// With side pots V[t] is less what losing everything is worth when pot t goes to
+// somebody who did not win the pot before it, and more V[j] (icm_lost_later() on
+// the CPU): the chance to first win a side pot comes off those ways to lose.
+//
 // A pot that sees the flop with chips behind may end all-in for them
 // (preflop/icm.rs StackOff): its value blends in the all-in's win-all and
 // lose-all values, still linear in the flop pot share.
@@ -300,6 +304,7 @@ __device__ __forceinline__ float icm_reached(u32 nd, int p, int np,
 #define STEP_WON 3u // the pot falls to a seat: one more factor for this way
 #define STEP_SURE 4u // no pot to weigh
 #define STEP_KEEP(s) (((s) >> 10) & 31u) // where a product is kept, a pot's sum next; the sum
+#define STEP_LATER (1u << 15) // with STEP_VALUE: the average for the next side pot's losers
 #define STEP_DEPTH(s) (((s) >> 18) & 7u) // how many pots fell before this one
 #define STEP_WAY (1u << 21) // all pots have fallen: the prize this way
 #define STEP_VALUE (1u << 22) // that was the last way: the average prize
@@ -364,12 +369,13 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
             for (int m = 0; m < 6; m++) pair[k + m][own] = number[m] == ICM_NONE ? 0.f : odds[number[m]];
         }
     }
-    // The averages as they come: V[0] .. V[j] with side pots; else V[0] (it wins)
+    // The averages as they come: V[0] .. V[j] with side pots and those for the
+    // losers of pots 1 .. j - 1; else V[0] (it wins)
     // and V[1] (it loses) or, for a folded seat, V[0] alone, and the same again
     // for the all-in that a flop pot may end in. (They are told apart by hand below:
     // counting through them would put them out of the registers.)
     float v[4] = {0.f, 0.f, 0.f, 0.f}, before = 0.f;
-    int done = 0, among = 0;
+    int done = 0, among = 0, later = 0;
     float product = 1.f, total = 0.f, num = 0.f, den = 0.f, q = 1.f;
     for (; i < end; i++) {
         u32 s = steps[i], kind = STEP_KIND(s);
@@ -405,7 +411,13 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
         }
         if (s & STEP_VALUE) {
             float average = den > 0.f ? num / den : 0.f;
-            if (sides) {
+            if (s & STEP_LATER) {
+                // (after all the others: `before` is V[j])
+                float more = den > 0.f ? average - before : 0.f;
+                float* amount = sp_amount + sp_base[t] + later++;
+                amount[0] += more;
+                amount[1] -= more;
+            } else if (sides) {
                 if (done) sp_amount[sp_base[t] + done - 1] = before - average;
                 before = average;
             } else {

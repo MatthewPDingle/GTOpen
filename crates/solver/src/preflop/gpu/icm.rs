@@ -297,6 +297,7 @@ impl Steps {
     const POT: u32 = 2 << 7;
     const WON: u32 = 3 << 7;
     const SURE: u32 = 4 << 7;
+    const LATER: u32 = 1 << 15;
     const WAY: u32 = 1 << 21;
     const VALUE: u32 = 1 << 22;
     /// Of a program: it looks at pairs.
@@ -324,16 +325,24 @@ impl Steps {
         let mut way = 0;
         for (masks, ways) in parts {
             let j = masks.iter().take_while(|&mask| mask & me != 0).count();
-            let first_wins = match j {
+            // the averages it takes: the pot the traverser first wins, and of the
+            // ways to win nothing those where pot `later` goes to a new winner
+            let mut averages: Vec<(usize, Option<usize>)> = match j {
                 _ if masks.is_empty() => vec![],
-                _ if sides => (0..=j).collect(),
-                0 => vec![0],
-                _ => vec![0, j],
+                _ if sides => (0..=j).map(|t| (t, None)).collect(),
+                0 => vec![(0, None)],
+                _ => vec![(0, None), (j, None)],
             };
-            for t in first_wins {
+            if sides && weigh && !masks.is_empty() {
+                averages.extend((1..j).map(|later| (j, Some(later))));
+            }
+            for (t, later) in averages {
                 let mut last = Vec::new();
                 let mut fits = false;
                 for (w, &won) in ways.iter().enumerate() {
+                    if later.is_some_and(|k| masks[k] & (1 << (won >> (4 * (k - 1)) & 15)) != 0) {
+                        continue;
+                    }
                     let Some(mut fallen) = fallen(masks, won, me, t, j) else {
                         continue;
                     };
@@ -372,7 +381,8 @@ impl Steps {
                 if !fits {
                     self.all.push(Self::SURE);
                 }
-                *self.all.last_mut().unwrap() |= Self::VALUE;
+                let of = if later.is_some() { Self::LATER } else { 0 };
+                *self.all.last_mut().unwrap() |= Self::VALUE | of;
             }
             way += ways.len() as u32;
         }
@@ -1175,13 +1185,25 @@ mod same_bits {
         }
 
         /// Seat p's average prize when it first wins pot t of the j it is in
-        /// (t = j: none), as `icm_v` in preflop/icm.rs.
-        fn average(&mut self, node: usize, ways: Ways, p: usize, t: usize, weigh: bool) -> f32 {
+        /// (t = j: none), as `icm_v` in preflop/icm.rs; with `later` only over the
+        /// ways in which that pot goes to a new winner, as `icm_lost_later`.
+        fn average(
+            &mut self,
+            node: usize,
+            ways: Ways,
+            p: usize,
+            t: usize,
+            later: Option<usize>,
+            weigh: bool,
+        ) -> Option<f32> {
             let (n, me) = (self.s.n, 1u32 << p);
             let j = ways.masks.iter().take_while(|&&m| m & me != 0).count();
             let (mut num, mut den) = (0f32, 0f32);
             'ways: for (w, won) in ways.winners.iter().enumerate() {
                 let winner = |k: usize| (won >> (4 * k) & 15) as usize;
+                if later.is_some_and(|k| ways.masks[k] & (1 << winner(k - 1)) != 0) {
+                    continue;
+                }
                 let mut q = 1f32;
                 for (k, &mask) in ways.masks.iter().enumerate() {
                     if k > 0 && mask & (1 << winner(k - 1)) != 0 {
@@ -1206,17 +1228,14 @@ mod same_bits {
                 }
                 let value = ways.values[w * n + p];
                 if !weigh {
-                    return value;
+                    return Some(value);
                 }
                 if q > 0.0 {
                     num = q.mul_add(value, num);
                     den += q;
                 }
             }
-            match den > 0.0 {
-                true => num / den,
-                false => 0.0,
-            }
+            (den > 0.0).then(|| num / den)
         }
 
         /// The product of the other seats' masses.
@@ -1259,12 +1278,20 @@ mod same_bits {
                 let weigh = flat.needs_odds[t] & me != 0 && (live & !me).count_ones() > 1;
                 let its = |ways: Ways| ways.masks.iter().take_while(|&&m| m & me != 0).count();
                 let j = its(main);
-                let v: Vec<f32> = (0..=j)
-                    .map(|first| self.average(node, main, p, first, weigh))
-                    .collect();
+                let mut first = |ways: Ways, t: usize| {
+                    self.average(node, ways, p, t, None, weigh).unwrap_or(0.0)
+                };
+                let v: Vec<f32> = (0..=j).map(|t| first(main, t)).collect();
                 if flat.kinds[t] == 2 && j > 0 {
+                    let amounts = &mut amounts[sides[&nd]..];
                     for (k, v) in v.windows(2).enumerate() {
-                        amounts[sides[&nd] + k] = v[0] - v[1];
+                        amounts[k] = v[0] - v[1];
+                    }
+                    for k in (1..j).filter(|_| weigh) {
+                        if let Some(lost) = self.average(node, main, p, j, Some(k), weigh) {
+                            amounts[k - 1] += lost - v[j];
+                            amounts[k] -= lost - v[j];
+                        }
                     }
                     *invested = -v[j];
                     continue;
@@ -1275,11 +1302,11 @@ mod same_bits {
                 };
                 if !all_in.masks.is_empty() {
                     let (w, last) = (flat.weight[t], its(all_in));
-                    let win = self.average(node, all_in, p, 0, weigh);
+                    let win = first(all_in, 0);
                     let mut lose = win;
                     let mut end = win;
                     if last > 0 {
-                        lose = self.average(node, all_in, p, last, weigh);
+                        lose = first(all_in, last);
                         let part = flat.commit[tp] / flat.wins[tp];
                         end = part.mul_add(win - lose, lose);
                     }

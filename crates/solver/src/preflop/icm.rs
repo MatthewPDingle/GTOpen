@@ -22,13 +22,16 @@
 //! side-pot shares the chip-EV game already uses. Who else wins the pots
 //! the seat loses is weighted by the other seats' range-against-range
 //! chances, which do not depend on the seat's own hand: an approximation
-//! that only matters with three or more live seats. Because prize equity is
-//! concave in chips (nobody busts in a split pot), half a win and half a loss
-//! undervalues a tie; all-ins between two players therefore get a correction,
-//! `P(split) * (V_split - (V_win + V_lose) / 2)`, with the exact chance of a
-//! split (`TieTable`), whenever the extra value is non-zero (skipped for
-//! winner-take-all payouts without bounties). With three or more players all
-//! in, and in pots with chips behind, ties still count as fractional wins.
+//! that only matters with three or more live seats. With side pots those
+//! chances do count that the seat did not win a later pot either
+//! (`icm_lost_later`). Because prize equity is concave in chips (nobody
+//! busts in a split pot), half a win and half a loss undervalues a tie;
+//! all-ins between two players therefore get a correction, `P(split) *
+//! (V_split - (V_win + V_lose) / 2)`, with the exact chance of a split
+//! (`TieTable`), whenever the extra value is non-zero (skipped for
+//! winner-take-all payouts without bounties). With three or more players
+//! all in, and in pots with chips behind, ties still count as fractional
+//! wins.
 //!
 //! Terminals that see a flop with chips behind are priced as a pot lottery:
 //! the continuation model's share of the pot becomes the chance of winning
@@ -1380,6 +1383,9 @@ impl PreflopSolver {
             // (t = j: wins nothing), over how the other pots fall.
             let use_odds = (term.needs_odds & (1u16 << p)) != 0;
             let mut v_t = [0f64; 10];
+            // What losing everything is worth to it when pot t goes to somebody who did
+            // not win the pot before it, beyond losing in general (`icm_lost_later`).
+            let mut later = [0f64; 10];
             let (mut base, c) = {
                 let mut odds_len = 0usize;
                 let mut odds_of = |set: u32| -> [f64; 9] {
@@ -1396,6 +1402,12 @@ impl PreflopSolver {
                 };
                 for (t, slot) in v_t.iter_mut().enumerate().take(j + 1) {
                     *slot = icm_v(pots, &term.outcomes, p, t, j, use_odds, &mut odds_of);
+                }
+                if use_odds {
+                    for (t, slot) in later.iter_mut().enumerate().take(j).skip(1) {
+                        *slot = icm_lost_later(pots, &term.outcomes, p, t, j, &mut odds_of)
+                            .map_or(0.0, |v| v - v_t[j]);
+                    }
                 }
                 // A flop pot that may end all-in: blend in the all-in's values.
                 let (mut base, mut c) = if j == 0 {
@@ -1434,7 +1446,8 @@ impl PreflopSolver {
                 return;
             }
             // The value is linear in b[t][h], the chance class h holds the best
-            // hand among pot t's seats: V[j] + sum over t < j of b[t] (V[t] - V[t+1]).
+            // hand among pot t's seats: V[j] + sum over t < j of b[t] (V[t] - V[t+1]),
+            // and with side pots what `later` adds to V[t] and takes off it.
             // The GPU prices it with the chip-EV kernels by swapping the pot
             // amounts for those coefficients, so the two must stay identical.
             if nd.side_pots.is_empty() {
@@ -1497,7 +1510,7 @@ impl PreflopSolver {
                         &several
                     }
                 };
-                let c = v_t[t] - v_t[t + 1];
+                let c = v_t[t] - v_t[t + 1] - later[t] + later[t + 1];
                 for h in 0..NUM_CLASSES {
                     value[h] += b[h] * c;
                 }
@@ -1674,54 +1687,19 @@ fn icm_v(
     use_odds: bool,
     odds_of: &mut dyn FnMut(u32) -> [f64; 9],
 ) -> f64 {
-    let me = 1u32 << p;
     let (mut num, mut den) = (0f64, 0f64);
     for (w, value) in outcomes {
-        let mut q = 1f64;
-        for (k, &(_, mask)) in pots.iter().enumerate() {
-            let wk = w[k] as usize;
-            if k > 0 && mask & (1 << w[k - 1]) != 0 {
-                if w[k] != w[k - 1] {
-                    q = 0.0;
-                    break;
-                }
-                continue;
-            }
-            let cand = if mask & me != 0 {
-                if k == t {
-                    if wk != p {
-                        q = 0.0;
-                        break;
-                    }
-                    continue;
-                }
-                if t == j {
-                    mask & !me
-                } else if k < t {
-                    mask & !pots[t].1 & !me
-                } else {
-                    0 // the traverser already won a larger pot it is in
-                }
-            } else {
-                mask
-            };
-            if cand & (1 << wk) == 0 {
-                q = 0.0;
-                break;
-            }
-            if use_odds && cand.count_ones() > 1 {
-                q *= odds_of(cand)[wk];
-            }
-            if q == 0.0 {
-                break;
-            }
-        }
-        if q > 0.0 {
+        let chance = if use_odds {
+            way_odds(pots, w, p, t, j, odds_of)
+        } else {
+            way_odds(pots, w, p, t, j, &mut |_| [1.0; 9])
+        };
+        if chance > 0.0 {
             if !use_odds {
                 return value[p] as f64;
             }
-            num += q * value[p] as f64;
-            den += q;
+            num += chance * value[p] as f64;
+            den += chance;
         }
     }
     if den > 0.0 {
@@ -1729,6 +1707,86 @@ fn icm_v(
     } else {
         0.0
     }
+}
+
+/// The traverser's average prize change when it wins nothing and the winner of
+/// pot `t - 1` is not in pot `t`, so that somebody else wins that one (0 < t < j).
+/// None when that cannot happen.
+///
+/// Only then can the traverser still win pot `t`, so the chance that it does comes
+/// off this average, and not off the one over all the ways to win nothing. In other
+/// words, a seat that loses a side pot as well has lost it to a hand that more often
+/// won the main pot too: the short stack then won the main pot less often than by its
+/// range alone, and more often busted in the same hand.
+fn icm_lost_later(
+    pots: &[(f64, u32)],
+    outcomes: &[(Vec<u8>, Vec<f32>)],
+    p: usize,
+    t: usize,
+    j: usize,
+    odds_of: &mut dyn FnMut(u32) -> [f64; 9],
+) -> Option<f64> {
+    let (mut num, mut den) = (0f64, 0f64);
+    for (w, value) in outcomes {
+        if pots[t].1 & (1 << w[t - 1]) != 0 {
+            continue;
+        }
+        let chance = way_odds(pots, w, p, j, j, odds_of);
+        num += chance * value[p] as f64;
+        den += chance;
+    }
+    (den > 0.0).then(|| num / den)
+}
+
+/// How likely the pots fall to the winners `w` when traverser `p` first wins pot
+/// `t` of the `j` it is in, by the other seats' range odds: 0 when that does not
+/// go together.
+fn way_odds(
+    pots: &[(f64, u32)],
+    w: &[u8],
+    p: usize,
+    t: usize,
+    j: usize,
+    odds_of: &mut dyn FnMut(u32) -> [f64; 9],
+) -> f64 {
+    let me = 1u32 << p;
+    let mut q = 1f64;
+    for (k, &(_, mask)) in pots.iter().enumerate() {
+        let wk = w[k] as usize;
+        if k > 0 && mask & (1 << w[k - 1]) != 0 {
+            if w[k] != w[k - 1] {
+                return 0.0;
+            }
+            continue;
+        }
+        let cand = if mask & me != 0 {
+            if k == t {
+                if wk != p {
+                    return 0.0;
+                }
+                continue;
+            }
+            if t == j {
+                mask & !me
+            } else if k < t {
+                mask & !pots[t].1 & !me
+            } else {
+                0 // the traverser already won a larger pot it is in
+            }
+        } else {
+            mask
+        };
+        if cand & (1 << wk) == 0 {
+            return 0.0;
+        }
+        if cand.count_ones() > 1 {
+            q *= odds_of(cand)[wk];
+        }
+        if q == 0.0 {
+            return 0.0;
+        }
+    }
+    q
 }
 
 /// Dot product in eight independent lanes, so it vectorizes.
