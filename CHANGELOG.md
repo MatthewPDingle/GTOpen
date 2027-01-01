@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.1 - 2027-01-02
+
+- My Hands counts the seven-deuce prize after the flop. Checked against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize, and nothing said so. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it is always a raise. Other hands hardly change. Flops sent to Setup and "New flops" in Practice had the prize already.
+- For a session you checked against such a game, press CHECK AGAIN.
+
 ## 1.135.0 - 2027-01-02
 
 - Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.

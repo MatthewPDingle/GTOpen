@@ -156,6 +156,12 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.deepEqual(job.steps.at(-1), { kind: 'action', who: 0, action: 'fold' });
   assert.equal(job.steps.filter(s => s.kind === 'card').length, 2);
 
+  // the money of a side game goes along, and so does the prize for 7-2
+  for (const extra of [{ side_gains: [[2.5, -0.5], [-0.25, 1.5]] }, { seven_deuce: { gain: 25, pay: 5, suited: false } }]) {
+    const more = flopJob(river, { ...exp, ...extra }, { held: pre.end.held });
+    assert.deepEqual(more, { ...job, spot: { ...job.spot, ...extra } });
+  }
+
   // cards the range does not hold are added at a small weight
   const out = flopJob(river, exp, { held: [0, 0, 0, 0.4, 0, 0.001], offset: 0 });
   assert.equal(out.added, true);
