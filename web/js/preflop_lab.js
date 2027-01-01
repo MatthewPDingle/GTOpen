@@ -50,8 +50,8 @@ import { actionKeys, pressed, walkByKeys } from './line_keys.js';
 // Same key as the Browse matrix (browse.js): fold blue, check/call green,
 // raises in the postflop bet reds — small / medium / large by size rank,
 // jams in the overbet shade.
-const COLORS = { fold: '#4a78c8', check: '#5ca75f', call: '#5ca75f' };
-const RAISE_SHADES = ['#e8484c', '#c24345', '#a23a3c', '#7c3134'];
+const COLORS = { fold: '#4a78c9', check: '#5ca65f', call: '#5ca65f' };
+const RAISE_SHADES = ['#e8484d', '#c24346', '#a23a3d', '#7c3135'];
 // The balanced model alone: games built with it through the API, and
 // tournament games from before 1.44.0.
 const DEFAULT_REALIZATION = 'balanced';
@@ -2137,7 +2137,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.add('hidden');
       paintGrid();
       els.gridCap.textContent = v.label;
-      els.legend.innerHTML = '<span class="key"><i style="background:#f28c26"></i>Bar height = how much of each hand took this action</span>';
+      els.legend.innerHTML = '<span class="key"><i style="background:#f28c27"></i>Bar height = how much of each hand took this action</span>';
     } else if (v.kind === 'fold_win') {
       const wi = v.live.findIndex(x => x);
       els.nodeTitle.textContent = `everyone folded — ${shown(v.positions[wi])} takes ${v.pot.toFixed(1)} bb`;
@@ -2148,7 +2148,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.add('hidden'); // one range and one way to show it: nothing to pick
       paintGrid();
       els.legend.innerHTML =
-        `<span class="key"><i style="background:#f28c26"></i>${esc(shown(v.positions[wi]))}'s range when everyone folds. Bar height = how much of each hand gets here</span>`;
+        `<span class="key"><i style="background:#f28c27"></i>${esc(shown(v.positions[wi]))}'s range when everyone folds. Bar height = how much of each hand gets here</span>`;
       els.gridCap.innerHTML = '';
     } else {
       const live = v.positions.filter((_, i) => v.live[i]).map(shown);
@@ -2176,7 +2176,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       els.fillSeg.classList.remove('hidden');
       paintGrid();
       els.legend.innerHTML =
-        `<span class="key"><i style="background:#f28c26"></i>${esc(shown(v.positions[S.rangeSeat]))}'s range at the flop. Bar height = how much of each hand gets here</span>`;
+        `<span class="key"><i style="background:#f28c27"></i>${esc(shown(v.positions[S.rangeSeat]))}'s range at the flop. Bar height = how much of each hand gets here</span>`;
       els.gridCap.innerHTML = '';
       if (v.continuation) {
         const estimate = v.continuation;
@@ -2327,7 +2327,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   // ----- 4 · MODEL THE PLAYERS -----
 
-  const PCOLORS = { fold: '#4a78c8', call: '#5ca75f', raise: '#e8484c', jam: '#7d3ca3' };
+  const PCOLORS = { fold: '#4a78c9', call: '#5ca65f', raise: '#e8484d', jam: '#7d3ca3' };
   const BUCKET_NAMES = ['UNOPENED', 'VS LIMPS', 'VS RAISE', 'SQUEEZE', 'VS 3-BET+'];
   const BUCKET_TIPS = [
     'Nobody has entered yet: open-limp, open-raise, or fold.',
@@ -2355,7 +2355,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   // Reuse a color for every seat using the same named model. Keep existing
   // assignments when another seat changes, and recycle unused palette entries.
-  const modelPalette = ['#7dd3fc', '#fbbf75', '#c4a1ff', '#5ee0bc', '#f59fc4',
+  const modelPalette = ['#7cd3fc', '#fbbf75', '#c4a1ff', '#5ee0bc', '#f59fc4',
     '#e3dc78', '#93b2ff', '#f28f83', '#c1dba0'];
   const modelColors = new Map();
   const modelKey = m => m?.mode === 'ruled' ? (m.label || m.profile?.name || 'Custom') : null;
@@ -4165,7 +4165,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
             }
           }
         } else {
-          segs.push('<div style="width:100%;background:#f28c26"></div>');
+          segs.push('<div style="width:100%;background:#f28c27"></div>');
         }
         bars.innerHTML = segs.join('');
         bars.style.height = `${(fillH(reach) * 100).toFixed(1)}%`;

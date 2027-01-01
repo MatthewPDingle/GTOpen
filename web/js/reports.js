@@ -201,10 +201,10 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   // action colors: the app's semantic palette (fold blue, check/call green,
   // bets by size in reds, jam purple) — same mapping as every other view
   function actionColor(kind, label, idx, n) {
-    if (kind === 'fold') return '#4a78c8';
-    if (kind === 'check' || kind === 'call') return '#5ca75f';
+    if (kind === 'fold') return '#4a78c9';
+    if (kind === 'check' || kind === 'call') return '#5ca65f';
     if (/All-in/i.test(label)) return '#7d3ca3';
-    const reds = ['#e8484c', '#c73e55', '#a4335f'];
+    const reds = ['#e8484d', '#c73e55', '#a4335f'];
     return reds[Math.min(idx, reds.length - 1)];
   }
   function stratColors(strat) {
@@ -2191,7 +2191,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const num = r => facing ? r.freqs[fold] : r.bets;
     const line = (r, whole) => {
       const d = r.ev[pool.actor] - pool.all.ev[pool.actor];
-      const tone = whole ? '' : d > 0.05 ? 'color:#5ca75f' : d < -0.05 ? 'color:#e8484c' : '';
+      const tone = whole ? '' : d > 0.05 ? 'color:#5ca65f' : d < -0.05 ? 'color:#e8484d' : '';
       return `<div class="combo-row${whole ? ' rep-turn-all' : ''}"><span class="cname" style="flex:0 0 310px">${esc(r.title)}${r.note ? ` <span class="dim rep-turn-note">${esc(r.note)}</span>` : ''}</span>` +
         `<span class="cnum" style="min-width:56px">${whole ? '' : `${(100 * r.share).toFixed(0)}%`}</span>` +
         `<span class="cbar">${bar(r.freqs)}</span><span class="cnum">${(100 * num(r)).toFixed(0)}%</span>` +

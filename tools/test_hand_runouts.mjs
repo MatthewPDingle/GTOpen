@@ -39,7 +39,7 @@ assert.deepEqual(runoutPath({ steps: [null, 0, 1] }, { path: [act(0), act(0)], p
 // ----- colours -----
 const kinds = (...ks) => lineColors(ks.map(kind => ({ kind })));
 assert.equal(new Set(kinds('check', 'check', 'check', 'bet', 'bet', 'call', 'fold', 'raise')).size, 8, 'eight lines, eight colours');
-assert.deepEqual(kinds('fold', 'bet'), ['#4a78c8', '#c24345'], 'fold and bet as Browse paints them');
+assert.deepEqual(kinds('fold', 'bet'), ['#4a78c9', '#c24346'], 'fold and bet as Browse paints them');
 const many = kinds(...Array(12).fill('bet'));
 assert.equal(new Set(many).size, 5, 'when the shades run out the rest share one');
 assert.equal(new Set(many.slice(4)).size, 1);

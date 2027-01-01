@@ -6,7 +6,7 @@ import { Browser } from '../web/js/browse.js';
 
 // ----- colours -----
 assert.deepEqual(parseColor('#fff'), [255, 255, 255, 1]);
-assert.deepEqual(parseColor('#5ca75f'), [92, 167, 95, 1]);
+assert.deepEqual(parseColor('#5ca65f'), [92, 166, 95, 1]);
 assert.deepEqual(parseColor('rgb(217, 204, 38)'), [217, 204, 38, 1]);
 assert.deepEqual(parseColor('rgba(0, 0, 0, 0.5)'), [0, 0, 0, 0.5]);
 assert.deepEqual(parseColor('hsl(0 100% 50%)').map(Math.round), [255, 0, 0, 1]);
@@ -17,7 +17,7 @@ assert.deepEqual(over([255, 255, 255], 0.5, [0, 0, 0]), [127.5, 127.5, 127.5]);
 
 // ----- black or white on one colour -----
 // the action colours and the dark cell: white, as on the strategy tiles
-for (const c of ['#4a78c8', '#5ca75f', '#e8484c', '#c24345', '#a23a3c', '#7c3134', '#7d3ca3', '#1a1a1a', '#3d3d3d']) {
+for (const c of ['#4a78c9', '#5ca65f', '#e8484d', '#c24346', '#a23a3d', '#7c3135', '#7d3ca3', '#1a1a1a', '#3d3d3d']) {
   assert.equal(textOn(c), WHITE, `white on ${c}`);
 }
 // the EV and EQ scales: white on the reds, black from gold to green
@@ -31,7 +31,7 @@ assert.equal(textOn(eq(0.1)), WHITE);
 assert.equal(textOn(eq(0.47)), BLACK);
 assert.equal(textOn(eq(0.9)), BLACK);
 // the other player's range bar (orange at 90% on the cell), the editor's orange
-assert.equal(textOn(over(parseColor('#f28c26'), 0.9, [26, 26, 26])), WHITE);
+assert.equal(textOn(over(parseColor('#f28c27'), 0.9, [26, 26, 26])), WHITE);
 assert.equal(textOn(over(parseColor('#ec8c29'), 0.85, [26, 26, 26])), WHITE);
 // a colour that cannot be read falls back to white
 assert.equal(textOn('eq(0.473)'), WHITE);
@@ -39,7 +39,7 @@ assert.ok(contrast(true, [26, 26, 26]) > 100 && contrast(false, [26, 26, 26]) ==
 assert.ok(contrast(false, [255, 255, 255]) > 100 && contrast(true, [255, 255, 255]) === 0);
 
 // ----- one piece of text on a cell -----
-const yellow = parseColor(ev(0.5)), red = parseColor('#e8484c'), green = parseColor('#5ca75f');
+const yellow = parseColor(ev(0.5)), red = parseColor('#e8484d'), green = parseColor('#5ca65f');
 const whole = rgb => [{ x0: 0, x1: 1, y0: 0, y1: 1, rgb }];
 const fromBottom = (h, rgb) => [{ x0: 0, x1: 1, y0: 1 - h, y1: 1, rgb }];
 const name = { x0: 0.07, x1: 0.43, y0: 0.10, y1: 0.24 };   // top left
@@ -97,15 +97,15 @@ const round = rs => rs.map(r => ({ ...r, x0: +r.x0.toFixed(3), x1: +r.x1.toFixed
 {
   const cell = el('cell', {}, [
     el('bars', { opacity: '1', height: '60.0%' }, [
-      el('', { width: '25%', backgroundColor: 'rgb(232, 72, 76)' }),
-      el('', { width: '75%', backgroundColor: 'rgb(92, 167, 95)' }),
+      el('', { width: '25%', backgroundColor: 'rgb(232, 72, 77)' }),
+      el('', { width: '75%', backgroundColor: 'rgb(92, 166, 95)' }),
     ]),
     el('fill', { height: '0', opacity: '0' }),
     el('tag'), el('sub'),
   ]);
   assert.deepEqual(round(cellRegions(cell)), [
-    { x0: 0, x1: 0.25, y0: 0.4, y1: 1, rgb: [232, 72, 76] },
-    { x0: 0.25, x1: 1, y0: 0.4, y1: 1, rgb: [92, 167, 95] },
+    { x0: 0, x1: 0.25, y0: 0.4, y1: 1, rgb: [232, 72, 77] },
+    { x0: 0.25, x1: 1, y0: 0.4, y1: 1, rgb: [92, 166, 95] },
   ]);
 }
 // per-combo columns, each with its own height, one stacked from the top

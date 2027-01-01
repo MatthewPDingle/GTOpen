@@ -17,7 +17,7 @@ export const COSTS = ['lost', 'pays', 'bloat', 'raised'];
 /** Every part: what the sums and rows go over. */
 const ALL_PARTS = [...GAINS, ...COSTS];
 
-export const WHY_COLORS = { value: '#c24345', bluff: '#7a5cc9', later: '#9d80dc', denial: '#b8691f', draw: '#1e96a6', block: '#3a7046', split: '#8a8f3a' };
+export const WHY_COLORS = { value: '#c24346', bluff: '#7a5cc9', later: '#9d80dc', denial: '#b8691f', draw: '#1e96a6', block: '#3a7046', split: '#8a8f3a' };
 WHY_COLORS.pot = WHY_COLORS.bluff;
 /** The part of a hand that does not bet, and a bet whose reasons are not in yet. */
 export const WHY_REST = '#262d27';

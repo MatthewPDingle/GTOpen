@@ -386,16 +386,16 @@ export function gridOf(level, cards, board, pick = null) {
 /** Colours of a decision's actions for these pages: Browse's green and blue,
  *  and the bets as one ramp of reds, light for the smallest to dark for the
  *  biggest, so two sizes side by side can be told apart at a glance. */
-const RAMPS = { 1: ['#c24345'], 2: ['#e8545a', '#96303a'], 3: ['#ee6a66', '#c0404a', '#7c2832'], 4: ['#f07a70', '#d64f52', '#a5363f', '#6f232c'] };
+const RAMPS = { 1: ['#c24346'], 2: ['#e8545a', '#96303a'], 3: ['#ee6a66', '#c0404a', '#7c2832'], 4: ['#f07a70', '#d64f52', '#a5363f', '#6f232c'] };
 export function actionColors(actions) {
   const bets = actions.map((a, k) => k).filter(k => actions[k].kind === 'bet' || actions[k].kind === 'raise')
     .sort((x, y) => actions[x].amount - actions[y].amount);
   const ramp = RAMPS[Math.min(4, bets.length)] || [];
   return actions.map((a, k) => {
-    if (a.kind === 'fold') return '#4a78c8';
-    if (a.kind === 'check' || a.kind === 'call') return '#5ca75f';
+    if (a.kind === 'fold') return '#4a78c9';
+    if (a.kind === 'check' || a.kind === 'call') return '#5ca65f';
     const at = bets.indexOf(k);
-    return ramp[Math.min(ramp.length - 1, Math.round(at * (ramp.length - 1) / Math.max(1, bets.length - 1)))] || '#c24345';
+    return ramp[Math.min(ramp.length - 1, Math.round(at * (ramp.length - 1) / Math.max(1, bets.length - 1)))] || '#c24346';
   });
 }
 

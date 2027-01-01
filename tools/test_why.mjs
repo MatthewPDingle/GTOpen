@@ -370,7 +370,7 @@ assert.equal(partLabel('later', { closes: true }), 'Bluffs later');
   // the key as the page shows it: the same in Browse and in the reports
   const html = keyHtml([{ part: 'value', label: 'Value', note: 'worse hands put money in' }, { part: 'bluff', label: 'A<b', note: 'x&y' }], { rest: 'checks' });
   assert.equal(html.match(/class="why-key[ "]/g).length, 3, 'a line per colour, and one for the hands that do not bet');
-  assert.match(html, /^<div class="why-keybox"><div class="why-keys"><span class="why-key" style="--line:1"><i style="background:#c24345"><\/i><b>Value<\/b><span>worse hands put money in<\/span><\/span>/);
+  assert.match(html, /^<div class="why-keybox"><div class="why-keys"><span class="why-key" style="--line:1"><i style="background:#c24346"><\/i><b>Value<\/b><span>worse hands put money in<\/span><\/span>/);
   assert.match(html, /<b>A&lt;b<\/b><span>x&amp;y<\/span>/, 'names and meanings are text');
   assert.match(html, /<span class="why-key why-key2" style="--line:1"><i class="rest" [^>]*><\/i><span class="why-rest">checks<\/span>/);
   assert.ok(!keyHtml(gainsKey()).includes('why-rest'), 'no such line where the view does not draw those hands');
