@@ -27,19 +27,22 @@ import { chartOf, pairs, readKind } from './hand_who.js';
 export const ANSWER_LEVEL = 87;
 /** An action counts as solved from this share of the range (`PLAYED`). */
 const PLAYED = 0.05;
-/** A choice within this share of the pot of the best is no mistake here: the
- *  hands the bet is made with are a guess, not a solve. */
-const CLOSE = 0.01;
-/** At most this many kinds of hand are listed, the rest in one last row. */
-const KINDS = 8;
+/** A choice within this share of the pot of the best is no mistake here: two
+ *  solves of the same hand differ by about as much (28 hands, 2027-01-01). */
+const CLOSE = 0.02;
+/** At most this many kinds of hand are listed, none under this share: the
+ *  rest goes in one last row. */
+const KINDS = 8, KIND_MIN = 0.01;
+/** A cell of the chart is lit from this share of the fullest one. */
+const CELL_MIN = 0.05;
 
 /** The user's reply that CHECK IT ANYWAY can answer: the check ended at the
  *  bet or raise before it (`e.cut`, `rowsOf`), and two players saw the flop. */
 export const canAnswer = e => !!e && !e.d && !!e.cut && e.cut.seat == null && /^(bet|raise|all-in)/i.test(e.cut.action || '');
 
-const NOUN = { fold: 'fold', call: 'call', raise: 'raise' };
 const isJam = a => /^all-in/i.test(a.label || '');
-const verb = a => (isJam(a) ? 'go all-in' : NOUN[a.kind]);
+const noun = a => (isJam(a) ? 'all-in' : a.kind);
+const verb = a => (isJam(a) ? 'go all-in' : a.kind);
 
 /** Which hands the bet is made with: the kinds of hand, most of them first,
  *  and the chart. */
@@ -50,11 +53,11 @@ function handsOf(opp) {
     by.set(story, (by.get(story) || 0) + share / 1e4);
   }
   const all = [...by].sort((a, b) => b[1] - a[1]).map(([story, share]) => ({ name: GROUPS[story]?.[1] || 'Other hands', share }));
-  const rest = all.slice(KINDS);
+  const shown = all.filter((k, i) => i < KINDS && k.share >= KIND_MIN), rest = all.slice(shown.length);
   return {
-    kinds: all.slice(0, KINDS),
+    kinds: shown,
     rest: rest.length ? { kinds: rest.length, share: rest.reduce((s, k) => s + k.share, 0) } : null,
-    cells: chartOf(opp.cells),
+    cells: chartOf(opp.cells).map(c => ({ label: c.label, tall: c.tall >= CELL_MIN ? c.tall : 0 })),
   };
 }
 
@@ -64,8 +67,9 @@ function handsOf(opp) {
  *   cols   the choices: { kind, jam, to, you }
  *   rows   against each player: { key, over: bb more than a fold per choice
  *          (null: the solve hardly makes it), best: the best choice's place,
- *          gives: what the user's choice gives up, 0 when it is as good as
- *          the best, eq, hands }
+ *          gives: what the user's choice gives up, 0 when it is no mistake,
+ *          even: the best choice when the two are about as good (or null), eq,
+ *          hands }
  */
 export function answerOf(cut) {
   const a = cut?.answer;
@@ -80,14 +84,15 @@ export function answerOf(cut) {
       key, best,
       over: actions.map((_, i) => (known(i) ? d.evs[i] - d.evs[fold] : null)),
       gives: off <= near ? 0 : off,
+      even: off > NOISE_BB && off <= near ? noun(actions[best]) : null,
       eq: d.eq,
       hands: handsOf(d.opp),
     };
   });
-  const [one, two] = rows, did = NOUN[actions[chosen].kind];
+  const [one, two] = rows;
   const plan = r => verb(actions[r.gives ? r.best : chosen]);
   const head = plan(one) !== plan(two) ? `${plan(one)} if they bluff too, ${plan(two)} if they only have strong hands`
-    : one.gives || two.gives ? `${plan(one)} either way` : `your ${isJam(actions[chosen]) ? 'all-in' : did} is fine either way`;
+    : one.gives || two.gives ? `${plan(one)} either way` : `your ${noun(actions[chosen])} is fine either way`;
   return {
     head,
     share: a.share,

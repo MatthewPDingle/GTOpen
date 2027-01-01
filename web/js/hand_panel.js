@@ -377,7 +377,7 @@ export function handPanel({ level, fold }) {
     const rows = m.rows.map(r => {
       const [name, words] = KIND[r.key];
       const cells = r.over.map((x, i) => `<span class="ov${i === r.best ? ' best' : ''}">${x == null ? `<span data-tip="${esc('The solve hardly ever makes this play here, so it has no value.')}">–</span>` : m.cols[i].kind === 'fold' ? '0' : `${x < -0.05 ? '−' : x > 0.05 ? '+' : ''}${Math.abs(x).toFixed(1)}`}</span>`).join('');
-      const note = r.gives ? `you gave up ${r.gives.toFixed(1)} bb` : 'your play is fine';
+      const note = r.gives ? `you gave up ${r.gives.toFixed(1)} bb` : r.even ? `about even with ${r.even === 'all-in' ? 'an' : 'a'} ${r.even}` : 'your play is fine';
       return `<span class="l"><button type="button" class="sz-link" ${handsTip(r, `${who} ${does} with ${name.toLowerCase()}`, words)}>${name}</button><em>${esc(note)}</em></span>${cells}`;
     }).join('');
     const tip = `What your choices earn with your cards, in bb more than a fold, if ${who} does make this play. The solve hardly ever makes it, so the answer depends on the hands ${who} makes it with: point at a name to see them. Each row is a solve of its own. It does not change what the hand counts as lost.`;
@@ -388,7 +388,7 @@ export function handPanel({ level, fold }) {
   // and by kind.
   function handsTip(r, title, words) {
     const m = r.hands, eq = Number.isFinite(r.eq) ? ` Your cards win ${pc(r.eq)} of the time against them.` : '';
-    const chart = m.cells.map(c => (c.held > 0 ? `<i style="--h:${Math.round(14 + 86 * c.tall)};--w:100">${c.label}</i>` : `<i class="no">${c.label}</i>`)).join('');
+    const chart = m.cells.map(c => (c.tall > 0 ? `<i style="--h:${Math.round(14 + 86 * c.tall)};--w:100">${c.label}</i>` : `<i class="no">${c.label}</i>`)).join('');
     const kinds = [...m.kinds.map(k => [k.name, k.share]), ...(m.rest ? [[m.rest.kinds === 1 ? 'One more kind of hand' : `${m.rest.kinds} more kinds of hand`, m.rest.share]] : [])];
     const about = words + eq;
     const html = `<div class="rep-tip-heading"><b>${esc(title)}</b><span class="dim">${esc(about)}</span></div>` +

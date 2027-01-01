@@ -55,10 +55,12 @@ const cut = (balanced, strong, extra = {}) => ({
   assert.equal(m.rows[1].gives, 0);
 }
 
-// ----- within 1% of the pot of the best is no mistake -----
+// ----- within 2% of the pot of the best is no mistake -----
 {
-  assert.equal(answerOf(cut([10, 10.6, 9], [10, -1.4, -20])).head, 'your fold is fine either way');
-  assert.equal(answerOf(cut([10, 10.7, 9], [10, 11, -20])).head, 'call either way');
+  const m = answerOf(cut([10, 11.3, 9], [10, -1.4, -20]));
+  assert.equal(m.head, 'your fold is fine either way');
+  assert.deepEqual(m.rows.map(r => [r.best, r.gives, r.even]), [[1, 0, 'call'], [0, 0, null]]);
+  assert.equal(answerOf(cut([10, 11.4, 9], [10, 12, -20])).head, 'call either way');
   assert.equal(answerOf(cut([10, 9, 12], [10, 9, 12], { chosen: 2 })).head, 'your all-in is fine either way');
 }
 
@@ -77,6 +79,7 @@ const cut = (balanced, strong, extra = {}) => ({
   for (const t of ['If BTN raises with', '+3.0', '−11.4', 'you gave up 3.0 bb', 'your play is fine', 'YOU']) assert.ok(html.includes(t), t);
   // every choice, and the two players, explain themselves
   assert.ok(html.includes('The 12% of their hands') && html.includes('raises here 4% of the time') && html.includes('Your cards win 41% of the time'), html);
+  assert.ok(panel.answer(cut([10, 11, 9], [10, -1.4, -20]), 'BTN').includes('about even with a call'));
   assert.equal(panel.answer({ street: 0 }, 'BTN'), '');
   fold.answer = true;
   const shut = panel.answer(cut([10, 13, 9], [10, -1.4, -20]), 'BTN');
