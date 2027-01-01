@@ -233,6 +233,7 @@ impl LockBook {
             redo: labels(&self.redo),
             profile_players: vec![],
             locked_nodes: self.len(),
+            locks_moved: None,
         }
     }
 

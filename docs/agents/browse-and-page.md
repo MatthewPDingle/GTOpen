@@ -28,6 +28,10 @@ the private result. On application and undo, refresh whichever node the
 user is viewing and restart the main status poll to retire older replies.
 Reset the row on a session change. A line solved further after a lock change
 is no longer an OLD SOLVE (`covers`), the rest of the spot still is.
+With two players OLD SOLVE goes by `locks_moved` of `/api/locks/history`
+(`setLockHistory`, `node tools/test_old_solve_note.mjs`), with more by that of the
+status: the page's own count of edits knows nothing of a refresh, a save or
+another window.
 It is not there until the spot was solved once, nor while the page shows
 [other bet sizes](#the-other-bet-sizes-box): starting it drops those.
 See [the API notes](postflop.md#solve-further-from-a-node).

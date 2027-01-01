@@ -1000,12 +1000,13 @@ export class Browser {
     } catch (e) { this.fail(e); }
   }
 
-  /** Clear the note once a solve has finished past the edits' baseline.
+  /** Clear the note once a solve has finished past the edits' baseline. (With
+   *  two players for an older server only: see setLockHistory.)
    *  In multiway sessions, the server's `locks_moved` flag is checked on
    *  every refresh so loaded saves, multi-tab edits, stopped solves, and
    *  completed re-solves always stay in sync. */
   clearPendingAfterSolve() {
-    if (!this.multiway && (!this.pendingLockEdits || this._pendingBase == null)) return;
+    if (!this.multiway && (!this.pendingLockEdits || this._pendingBase == null || this.lockHistory?.locks_moved !== undefined)) return;
     const base = this._pendingBase;
     const gen = this._refreshGen;
     api.status().then(st => {
@@ -2466,6 +2467,17 @@ export class Browser {
     this.lockHistory = h;
     this.paintLockHistory(this.els.actionList?.querySelector('.lock-history'));
     this.paintLockBadge(); // composition may include a range base from the history
+    // Is the solve from before the last lock change? With two players the history
+    // says so, also after a page refresh, of a save, and of a lock that was set in
+    // another window. (With three the status does: clearPendingAfterSolve.) A solve
+    // that runs has taken the locks up: the note stays until it has ended.
+    if (h.locks_moved === false && this.pendingLockEdits && !this.solveInfo?.().running) this.locksSolved();
+    if (!h.locks_moved || this.pendingLockEdits) return;
+    this.pendingLockEdits = 1;
+    this.renderLocksBar();
+    if (!this.before) return;
+    this.renderTiles(); // what the locks changed is not known until they are solved with
+    this.renderEqStats();
   }
 
   /** Undo / redo buttons in the lock panel head, labelled with the edit
