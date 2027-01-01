@@ -796,8 +796,9 @@ function collectSizes(who) {
 // ---- memory / GPU-eligibility readout -------------------------------------
 function gpuPlanText(info) {
   if (info.gpu_available === undefined) return ''; // server too old to report it
-  // (a Mac whose GPU this spot is too big for says what it would need)
-  if (!info.gpu_available && !info.gpu_min_mb) return 'no GPU in use: solves on the CPU';
+  // (a Mac whose GPU this spot is too big for says what it would need; with
+  // three players a server says that without a GPU too)
+  if (!info.gpu_available && (info.hands || !info.gpu_min_mb)) return 'no GPU in use: solves on the CPU';
   const budget = (info.gpu_cap_mb / 1000).toFixed(1);
   if (!info.vram_mb) return `${budget} GB of GPU memory free`;
   if (info.vram_mb <= info.gpu_cap_mb) return `fits the GPU (${budget} GB free)`;

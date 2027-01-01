@@ -37,6 +37,8 @@ assert.deepEqual(says({ ...start, tree: { ...flop, hands: [9, 9, 9, 9] } }), ['C
 const none = { ...flop, gpu_available: false, gpu_cap_mb: 20000 };
 assert.match(memSummary(none), / · no GPU in use: solves on the CPU$/);
 assert.deepEqual(says({ ...start, tree: none }), ['CPU · iter 0', 'computing on CPU']);
+// three players: the server says what a card would need, and a budget, without one
+assert.match(memSummary({ ...none, hands: [160, 119, 71], vram_mb: 8968, gpu_min_mb: 1984 }), / · no GPU in use: solves on the CPU$/);
 
 // ----- too big for the GPU: said before the solve, in the same words on every machine -----
 const TOO_BIG = / · GPU memory up to about 34\.38 GB · too big for the GPU \(23\.8 GB free\): solves on the CPU$/;
