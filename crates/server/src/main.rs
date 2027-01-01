@@ -3262,23 +3262,32 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                             // share of the sample deals, check on all of them. The
                             // engine says where that does not apply (the trust
                             // dial, no such pots) and stays as it was.
-                            // A game already measured as close to solved starts on
-                            // every sample, as the check below switches a running one.
+                            // A game already measured near solved starts at the
+                            // matching sample stage (32 -> 64 -> 128 -> 256 -> 512 -> 1,024).
                             // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
-                            let close = {
+                            let start_samples = {
                                 let st = lock_unpoisoned(&status);
-                                st.accuracy_iteration == Some(s.iteration)
-                                    && st.gap_total < solver::preflop::gpu::ROTATE_ABOVE_GAP
+                                if st.accuracy_iteration == Some(s.iteration) {
+                                    solver::preflop::gpu::samples_for_gap(st.gap_total)
+                                } else {
+                                    solver::preflop::gpu::MIN_SAMPLES
+                                }
                             };
                             let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
                                 Err("GTOPEN_FULL_SAMPLES is set".to_string())
-                            } else {
+                            } else if start_samples >= solver::preflop::multiway::SAMPLES as u32 {
                                 g.learn_on_samples(
                                     &s,
                                     solver::preflop::gpu::LEARN_SAMPLES,
                                     solver::preflop::gpu::LEARN_SEED,
                                 )
-                                .and_then(|()| g.set_rotating(!close))
+                                .and_then(|()| g.set_rotating(false))
+                            } else {
+                                g.learn_on_samples(
+                                    &s,
+                                    start_samples,
+                                    solver::preflop::gpu::LEARN_SEED,
+                                )
                             };
                             match &rotation {
                                 Ok(()) => println!(
@@ -3859,14 +3868,13 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
-                    // A share of the samples gets a game close; the last stretch
-                    // needs all of them (ROTATE_ABOVE_GAP says why, and why a
-                    // game whose gap rises again goes back to the share).
+                    // Ramp the multiway sample count as the gap falls (64 -> 256 -> 1,024),
+                    // and step back down if a Leafnet refresh lifts the gap again.
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
-                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
-                        if g.can_rotate() && g.rotating() != share {
-                            match g.set_rotating(share) {
+                        let want = solver::preflop::gpu::samples_for_gap(total);
+                        if g.can_rotate() && g.learning_samples() != want {
+                            match g.set_learning_samples(want) {
                                 Ok(()) => println!(
                                     "preflop learning on {} of 1024 multiway samples a pass from round {iteration} (gap {total:.5})",
                                     g.learning_samples()

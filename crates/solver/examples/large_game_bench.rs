@@ -151,6 +151,15 @@ fn main() {
     let switch_gap: Option<f64> = std::env::var("BENCH_SWITCH_GAP")
         .ok()
         .and_then(|v| v.parse().ok());
+    let ramp = std::env::var_os("BENCH_RAMP").is_some();
+    let schedule: Option<Vec<(f64, u32)>> = std::env::var("BENCH_SCHEDULE").ok().map(|raw| {
+        raw.split(',')
+            .filter_map(|part| {
+                let (g, n) = part.split_once(':')?;
+                Some((g.parse().ok()?, n.parse().ok()?))
+            })
+            .collect()
+    });
     let leaf_gpu = std::env::var("BENCH_LEAF_GPU").is_ok();
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
     let (mut learning, mut checking) = (0f64, 0f64);
@@ -176,7 +185,31 @@ fn main() {
                 "gaps": gaps, "seconds": seconds, "learning_seconds": learning, "checking_seconds": checking,
                 "learning_samples": g.learning_samples()})
             );
-            if let Some(level) = switch_gap {
+            if let Some(sched) = &schedule {
+                let want = sched
+                    .iter()
+                    .find(|(min_gap, _)| total >= *min_gap)
+                    .map(|&(_, n)| n)
+                    .unwrap_or(1024);
+                if g.can_rotate() && g.learning_samples() != want {
+                    g.set_learning_samples(want).expect("sample schedule");
+                    println!(
+                        "{}",
+                        serde_json::json!({"event": "sample_share", "iteration": s.iteration, "gap_total": total,
+                        "learning_samples": g.learning_samples()})
+                    );
+                }
+            } else if ramp {
+                let want = solver::preflop::gpu::samples_for_gap(total);
+                if g.can_rotate() && g.learning_samples() != want {
+                    g.set_learning_samples(want).expect("sample ramp");
+                    println!(
+                        "{}",
+                        serde_json::json!({"event": "sample_share", "iteration": s.iteration, "gap_total": total,
+                        "learning_samples": g.learning_samples()})
+                    );
+                }
+            } else if let Some(level) = switch_gap {
                 let share = total >= level;
                 if g.can_rotate() && g.rotating() != share {
                     g.set_rotating(share).expect("sample share");

@@ -6398,5 +6398,7 @@ mod cdf_zero_predicate;
 mod rank_pipeline;
 
 mod sample_rotation;
-pub use sample_rotation::{LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP};
+pub use sample_rotation::{
+    samples_for_gap, LEARN_SAMPLES, LEARN_SEED, MIN_ABOVE_GAP, MIN_SAMPLES, ROTATE_ABOVE_GAP,
+};
 mod static_cdf;
