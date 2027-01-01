@@ -4,9 +4,19 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.134.2 - 2027-01-01
 
-- Preflop Lab solves on an NVIDIA graphics card reach tight accuracy targets much faster by stepping through more sample deals gradually as the solve settles (32, 64, 128, 256, 512, then 1,024) instead of jumping straight from 64 to 1,024.
-- Each seat now cycles through every sample deal once per cycle in a freshly shuffled order rather than drawing random windows, reducing noise between rounds.
-- Restart GTOpen to pick up the new server part.
+- With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.
+- It takes one to two minutes after an update, or the first time on a new computer. Every other start is as quick as before. You can press SOLVE at any time: GTOpen then stops preparing and gives the solve the whole card.
+- If you build GTOpen yourself, this needs NVIDIA's compiler 12.9 or newer, because older ones forget what they made. To get the newest, run the README's `pip install` line for it once more, with `--upgrade` at the end.
+- The answers and the speed of the solves are the same. Nothing changes on AMD cards, on a Mac or without a graphics card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 677 this comes from.
+
+## 1.134.1 - 2027-01-01
+
+- On an Apple silicon Mac, BUILD TREE now says when a tree is too big for the Mac's GPU: "too big for the GPU (22.3 GB free): solves on the CPU". Before, the page said "no GPU in use", and it also said so for some big trees that the GPU then solved.
+- On such a Mac, a hand from My Hands that you open in Browse can now get more bet sizes, because GTOpen counts more exactly what fits the GPU.
+- While the GPU gets ready for a solve, the top bar and the line under SOLVE no longer say "CPU". They name the GPU or the CPU once one of them has started. This also goes for graphics cards.
+- Three players with "Solve on" set to CPU, on a computer with a graphics card: the line under SOLVE no longer says "starting GPU…" for the whole solve.
+- The first two arrive the next time GTOpen is restarted (it rebuilds itself).
 
 ## 1.134.0 - 2027-01-01
 

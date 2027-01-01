@@ -17,27 +17,52 @@ use std::{
 
 use solver::{
     check_plan::{CheckPlan, CopyPace},
-    metal::{budget, copy_to_come, not_covered, worthwhile, MetalSolver},
+    metal::{budget, not_covered, room_to_solve, worthwhile, MetalSolver},
     Solver,
 };
 
 use crate::{
     end_sweep, finish_level, lock_unpoisoned, measure_at_stop, rate, record_last_measurement,
-    restart_for_locks, solve_in_full, AppState, HistoryPoint, SolveRequest,
+    restart_for_locks, solve_in_full, AppState, HistoryPoint, SolveRequest, TreeInfo,
 };
 
 fn enabled() -> bool {
     std::env::var("SOLVER_GPU").as_deref() != Ok("0")
 }
 
-/// GPU memory (MB) a solve of this tree may use, when it would run there: what
-/// the CPU's copy, in the same memory, leaves of it.
-pub(crate) fn plan_mb(solver: &Solver) -> Option<u64> {
+/// `info` with what the page says of the GPU before a solve. It stays as it is
+/// for a tree that is the CPU's whatever memory is free.
+pub(crate) fn plan(solver: &Solver, info: TreeInfo) -> TreeInfo {
     let spot = &solver.spot;
-    let there = enabled() && worthwhile(spot) && not_covered(spot).is_none();
-    let room = budget().filter(|_| there)?;
-    let room = room.saturating_sub(copy_to_come(solver));
-    (spot.vram_estimate_bytes() <= room).then_some(room / 1_000_000)
+    if !enabled() || !worthwhile(spot) || not_covered(spot).is_some() {
+        return info;
+    }
+    plan_in(solver, info, |need| room_to_solve(solver, need))
+}
+
+/// `plan` with the `room` for a solve, given how many bytes it needs. What a
+/// tree needs is counted before the page calls it too big: the quick estimate
+/// in `info` is for every suit, and a flop in one suit needs a quarter of it.
+pub(crate) fn plan_in(
+    solver: &Solver,
+    mut info: TreeInfo,
+    room: impl Fn(u64) -> Option<u64>,
+) -> TreeInfo {
+    let Some(free) = room(0) else {
+        return info; // no Apple silicon GPU
+    };
+    let fits = |info: &TreeInfo| info.vram_mb <= info.gpu_cap_mb as f64;
+    info.gpu_cap_mb = free / 1_000_000;
+    if !fits(&info) {
+        let need = MetalSolver::need(solver);
+        info.vram_mb = need as f64 / 1e6;
+        info.gpu_cap_mb = room(need).unwrap_or(free) / 1_000_000;
+    }
+    info.gpu_available = fits(&info);
+    if !info.gpu_available {
+        info.gpu_min_mb = info.vram_mb;
+    }
+    info
 }
 
 /// Run a solve on the GPU. False when the CPU has to run it, or the rest of

@@ -108,7 +108,8 @@ fn kernels(packed_sides: bool) -> &'static str {
 }
 
 /// Every kernel text the app's engine has compiled, by name, for the check of
-/// AMD cards (hip/check.rs): some are put together here from several files.
+/// AMD cards (hip/check.rs) and for `gpu::programs`: some are put together here
+/// from several files. Those most games need come first.
 pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
     let narrow = |wide: &str| narrow_offsets::source(wide, true);
     let (shared, cohorts) = (
@@ -116,29 +117,12 @@ pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
         cohort_reuse::kernel_source(true)?,
     );
     Ok(vec![
+        // (the first seven are what a cash game with equal stacks takes)
         ("preflop", kernels(false).into()),
-        ("preflop, different stacks", kernels(true).into()),
         ("preflop, equal ranges once", narrow(&shared)?),
-        ("preflop, equal ranges once, 64-bit", shared),
         ("preflop, one check for all seats", narrow(&cohorts)?),
-        ("preflop, one check for all seats, 64-bit", cohorts),
         ("preflop, packed tables", static_cdf::integrated_source()?),
-        (
-            "preflop, packed tables for any game",
-            static_cdf::ordinary::kernel_source()?,
-        ),
-        (
-            "preflop, packed tables for different stacks",
-            static_cdf::ordinary::side_pot_source()?,
-        ),
         ("preflop, blockers", include_str!("gpu/removal.cu").into()),
-        ("preflop, tournaments", icm::kernels(false).into()),
-        (
-            "preflop, tournaments, odds worked out once",
-            icm::kernels(true).into(),
-        ),
-        ("preflop, trust dial", include_str!("gpu/rnr.cu").into()),
-        ("preflop, any net", include_str!("gpu/net.cu").into()),
         (
             "preflop, two-player net",
             include_str!("gpu/leafnet.cu").into(),
@@ -148,13 +132,31 @@ pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
             include_str!("gpu/leaf3.cu").into(),
         ),
         (
+            "preflop, packed tables for any game",
+            static_cdf::ordinary::kernel_source()?,
+        ),
+        ("preflop, different stacks", kernels(true).into()),
+        (
+            "preflop, packed tables for different stacks",
+            static_cdf::ordinary::side_pot_source()?,
+        ),
+        ("preflop, tournaments", icm::kernels(false).into()),
+        (
+            "preflop, tournaments, odds worked out once",
+            icm::kernels(true).into(),
+        ),
+        (
             "preflop, payout net",
             leaf_icm::kernel_source(leaf_icm::SHIPPED.0, leaf_icm::SHIPPED.1),
         ),
+        ("preflop, trust dial", include_str!("gpu/rnr.cu").into()),
         (
             "preflop, seven-deuce",
             include_str!("gpu/seven_deuce.cu").into(),
         ),
+        ("preflop, any net", include_str!("gpu/net.cu").into()),
+        ("preflop, equal ranges once, 64-bit", shared),
+        ("preflop, one check for all seats, 64-bit", cohorts),
     ])
 }
 
