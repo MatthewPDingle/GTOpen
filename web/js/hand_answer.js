@@ -20,7 +20,7 @@
 // `node tools/test_hand_answer.mjs`.
 
 import { GROUPS } from './why.js';
-import { bestAction, NOISE_BB } from './hand_check.js';
+import { NOISE_BB } from './hand_check.js';
 import { chartOf, pairs, readKind } from './hand_who.js';
 
 /** The server level whose worker answers such a decision. */
@@ -77,9 +77,11 @@ export function answerOf(cut) {
   const { actions, chosen } = a, fold = actions.findIndex(x => x.kind === 'fold');
   const near = Math.max(NOISE_BB, CLOSE * a.pot);
   const rows = ['balanced', 'strong'].map(key => {
-    const d = { ...a[key], actions, chosen };
-    const best = bestAction(d, PLAYED), off = d.evs[best] - d.evs[chosen];
+    const d = a[key];
+    // (the worker has a call and the user's own choice made in any case)
     const known = i => i === chosen || i === fold || actions[i].kind === 'call' || d.freqs[i] >= PLAYED;
+    const best = actions.reduce((b, _, i) => (known(i) && d.evs[i] > d.evs[b] ? i : b), fold);
+    const off = d.evs[best] - d.evs[chosen];
     return {
       key, best,
       over: actions.map((_, i) => (known(i) ? d.evs[i] - d.evs[fold] : null)),

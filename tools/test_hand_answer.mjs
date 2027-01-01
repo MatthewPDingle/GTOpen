@@ -61,6 +61,11 @@ const cut = (balanced, strong, extra = {}) => ({
   assert.equal(m.head, 'your fold is fine either way');
   assert.deepEqual(m.rows.map(r => [r.best, r.gives, r.even]), [[1, 0, 'call'], [0, 0, null]]);
   assert.equal(answerOf(cut([10, 11.4, 9], [10, 12, -20])).head, 'call either way');
+  // the best is the highest number shown, also a call the range hardly makes;
+  // a raise it hardly makes has none
+  const rare = cut([10, 15, 14], [10, 12, 30]);
+  rare.answer.balanced.freqs = [0.5, 0.01, 0.49];
+  assert.deepEqual(answerOf(rare).rows.map(r => r.best), [1, 1]);
   assert.equal(answerOf(cut([10, 9, 12], [10, 9, 12], { chosen: 2 })).head, 'your all-in is fine either way');
 }
 
