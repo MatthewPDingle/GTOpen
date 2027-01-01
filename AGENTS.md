@@ -25,7 +25,7 @@ to run, which choices are the owner's and what went wrong before.
 | My Hands, the opened hand: replay, WHY, ODDS, SIZES, layout, OPEN IN BROWSE | [my-hands-replay.md](docs/agents/my-hands-replay.md) |
 | Practice | [practice.md](docs/agents/practice.md) |
 | Share solves, its relay and what may be sent | [share-solves.md](docs/agents/share-solves.md) |
-| Size comparisons, warm starts, the first pass, accuracy checks, re-solves | [solving.md](docs/agents/solving.md) |
+| Size comparisons, warm starts, the first pass, accuracy checks, re-solves, the card's programs after a start | [solving.md](docs/agents/solving.md) |
 | Solving on a Mac's GPU: what it covers, its limits, its tests | [metal.md](docs/metal.md) |
 | Solving on an AMD card, a new kernel file, a new CUDA call | [solving.md](docs/agents/solving.md#amd-cards), for players [amd-cards.md](docs/amd-cards.md) |
 | The installed app, its folders, the installers, the weekly release | [releases.md](docs/agents/releases.md) |

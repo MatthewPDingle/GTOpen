@@ -789,9 +789,11 @@ pub(crate) fn offer_hand(share: &ShareState, lab: &LabRef) {
 // --------------------------------------------------------------- worker --
 
 /// Something the user started wants the solver: end what is solved in the
-/// background, a shared flop or a practice round's next one, and wait until it
-/// has let go.
+/// background, a shared flop or a practice round's next one, and what prepares
+/// the card, and wait until it has let go.
 pub(crate) fn make_way(app: &AppState) {
+    #[cfg(feature = "gpu")]
+    crate::card_ready::end();
     app.share.stand_down();
     app.flops.stand_down();
 }
