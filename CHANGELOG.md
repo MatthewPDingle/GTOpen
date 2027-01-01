@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.0 - 2027-01-01
+
+- Preflop Lab: tournament games now count the blinds to come. When somebody at the table has 12 bb or less, a new game plays the next three hands before it shares out the prizes. Before, 6 bb were worth the same to the player about to post the big blind as to the one who had just posted it.
+- So a short stack shoves more hands right before its blinds. An example with nine players left, 6 to 12 bb: first to act with 6 bb, it shoves about 24% of hands now and 15% before.
+- It switches on by itself. The tag "next 3 hands counted" under 4 · MODEL says when a game has it, and its tooltip says what it does. Games with bounties or a straddle do not have it yet, and saved games keep what they were solved with.
+- BUILD GAME takes a few seconds longer for such a game, the solve does not.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.134.1 - 2027-01-01
 
 - On an Apple silicon Mac, BUILD TREE now says when a tree is too big for the Mac's GPU: "too big for the GPU (22.3 GB free): solves on the CPU". Before, the page said "no GPU in use", and it also said so for some big trees that the GPU then solved.
