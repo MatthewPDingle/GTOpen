@@ -51,7 +51,7 @@ postflop references are unsettled, so their new value estimates are not validate
 At the earlier BB decision, total calling barely changed (40.50% to 40.40%).
 Individual hands changed more than that aggregate suggests. The SB also shifted
 from raising toward limping. None of these movements alone establishes better
-real-poker ranges or agreement with GTO Wizard.
+real-poker ranges or agreement with the reference solver.
 
 ## Why the improvement did not carry back cleanly
 

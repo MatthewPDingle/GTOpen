@@ -17,7 +17,7 @@ The entry spot is BB facing a BTN min-raise after SB folds, with 0.5bb dead mone
 5% rake capped at 2bb. The inherited 200bb BTN entry range is held constant at
 every depth to isolate continuation effects. It is not an optimized opening
 range at each stack. This is neither a complete multiway game nor an external
-accuracy comparison against GTO Wizard or observed player histories.
+accuracy comparison against the reference solver or observed player histories.
 
 ## Evidence required before interpreting outcomes
 

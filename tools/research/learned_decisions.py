@@ -177,7 +177,7 @@ def analyze():
         text.append(f"| {name} | {100*r['balanced'][idx]:.2f}% | {100*r['candidate'][idx]:.2f}% |")
     root=rows[0]
     text+=['',f"The first opener raised {root['balanced'][1]*100:.2f}% with Balanced and {root['candidate'][1]*100:.2f}% with the candidate.",
-           '', 'These are partial solves, not converged reference ranges. They do not establish improvement over Wizard or full postflop solving. The original source family was also represented in training, so this is not a new independent generalization test.','',
+           '', 'These are partial solves, not converged reference ranges. They do not establish improvement over the reference solver or full postflop solving. The original source family was also represented in training, so this is not a new independent generalization test.','',
            '![Diagnostic comparison](comparison.png)','',
            '## Same-policy pricing examples','',
            'The following holds each preflop policy fixed and changes only continuation pricing. Values are bb relative to folding at the selected node, with opponent prefix mass divided out. They diagnose sensitivity to the value model; neither column is an independent truth reference.','',

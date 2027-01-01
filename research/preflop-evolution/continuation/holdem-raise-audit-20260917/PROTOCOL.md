@@ -62,7 +62,7 @@ retuning, selective hand deletion, or change in these gates after labels.
 
 This evaluates two first actions with frozen later preflop policies and
 separately solved postflop continuations. It is not a full-game best response,
-a new equilibrium, proof of optimal mixing, or a Wizard comparison. A changed
+a new equilibrium, proof of optimal mixing, or a reference solver comparison. A changed
 3-bet strategy could change the opponent's best response; this audit does
 not model that adaptation. All references use one finite postflop abstraction.
 The boards are reused intentionally, not a fresh board-disjoint holdout.

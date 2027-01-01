@@ -1,6 +1,6 @@
 # Hold’em call-versus-fold accuracy audit
 
-The frozen experimental model has **0 clear call/fold sign disagreements** under the predeclared evidence rules in this one heads-up spot. This is a local accuracy result, not full-game exploitability or a comparison with GTO Wizard.
+The frozen experimental model has **0 clear call/fold sign disagreements** under the predeclared evidence rules in this one heads-up spot. This is a local accuracy result, not full-game exploitability or a comparison with the reference solver.
 
 ![Call values](call-values.png)
 

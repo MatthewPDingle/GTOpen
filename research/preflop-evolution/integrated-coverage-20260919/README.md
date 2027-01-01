@@ -83,7 +83,7 @@ integration must share strategies across those unobserved possibilities.
    opportunities as well as private-card priors. Investigate board-group
    processing to fit memory, using the current resident game as a reference.
 3. Keep the reserved ten-board panel untouched until a new validation
-   protocol is registered. No accuracy claim against Wizard is justified yet.
+   protocol is registered. No accuracy claim against the reference solver is justified yet.
 4. Incorporate folded-card uncertainty into the connected game without
    revealing hidden cards or replacing the joint posterior by marginals.
 
@@ -116,7 +116,7 @@ python tools/research/integrated_coverage_review.py summary
 `freeze.json`, `fold-freeze.json` and `control-freeze.json` record the original
 protocol, inputs and executable digests. A rebuild with a different digest
 requires an explicitly documented new run registration; do not replace the
-old freeze silently. No reserved Wizard case is opened by these commands.
+old freeze silently. No reserved reference solver case is opened by these commands.
 
 See [coverage-audit.json](coverage-audit.json), [fold-review.json](fold-review.json),
 [PROTOCOL.md](PROTOCOL.md), [FOLD-PROTOCOL.md](FOLD-PROTOCOL.md) and

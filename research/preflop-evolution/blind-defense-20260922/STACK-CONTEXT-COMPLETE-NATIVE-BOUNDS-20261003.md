@@ -72,5 +72,5 @@ Only afterward can sufficiently sampled independent stability/payoff research
 be registered. K2/F4 resource checks cannot establish poker accuracy.
 
 Full preflop accuracy, stack-specific openings, five-bets, additional positions,
-multiway/Wizard validation and deployment remain outstanding. Production on
+multiway/reference solver validation and deployment remain outstanding. Production on
 56708 is unchanged. No GitHub push or deployment is part of this publication.

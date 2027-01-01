@@ -58,7 +58,7 @@ becomes significant, or replace the registered interval after viewing results.
 
 Report the two-seed root-range consistency comparison separately. It describes
 reproducibility, not accuracy. Even favorable payoff and consistency results do
-not establish an equilibrium or agreement with GTO Wizard. Opponent coverage,
+not establish an equilibrium or agreement with the reference solver. Opponent coverage,
 blind defenses, other positions, stack depths, and the quality of the postflop
 continuation model remain part of the wider preflop research objective.
 

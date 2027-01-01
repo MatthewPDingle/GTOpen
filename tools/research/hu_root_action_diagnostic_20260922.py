@@ -1,6 +1,6 @@
 """Post-hoc root action diagnosis on the frozen 190-board evaluation.
 
-No training, policy edits, new panel selection, or Wizard accuracy claim.
+No training, policy edits, new panel selection, or reference solver accuracy claim.
 """
 import os
 os.environ['OPENBLAS_NUM_THREADS'] = '1'

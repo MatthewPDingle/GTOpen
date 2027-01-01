@@ -3,8 +3,7 @@
 An equilibrium can be checked from inside: the solver works out what a perfect opponent would win against it
 (exploitability). That says nothing about the rules it plays by. A wrong hand rank, a card that is not removed or a
 bet that is paid out wrongly would give a perfect answer to another game. So the same spots were solved by a program
-that shares no code with GTOpen: [postflop-solver](https://github.com/b-inary/postflop-solver), the engine of WASM
-Postflop and Desktop Postflop, at its last version (`9d1509f`).
+that shares no code with GTOpen: an independent open-source solver for two players, at its last version.
 
 Both got the same board, ranges, pot, stacks, rake and sizes, with every setting off that adds or drops a size, and
 solved to 0.1% of the pot. In a game for chips the value of the whole game is one number, the same for every
@@ -34,8 +33,8 @@ equilibrium, so two answers that are both nearly perfect must nearly agree on it
 
 ## Push or fold before the flop
 
-With one bet, all-in, a preflop game of two players has one answer, and it was published: the tables of
-[HoldemResources](https://www.holdemresources.net/hune) say for every stack which hands the small blind pushes and
+With one bet, all-in, a preflop game of two players has one answer, and it was published: tables from
+2012 say for every stack which hands the small blind pushes and
 which the big blind calls with. The Preflop Lab, with its "blocker" correction on as in every new game, gets the same
 hands:
 
@@ -65,27 +64,6 @@ anything.
 
 ## In the tests
 
-`crates/solver/tests/other_solver.rs` has the river and turn spots with the values postflop-solver found at 0.01% of
+`crates/solver/tests/other_solver.rs` has the river and turn spots with the values the other solver found at 0.01% of
 the pot, and wants GTOpen's within 0.03%. It also has how many hands are pushed and
 called with 3 to 20 big blinds. It runs with the other solver tests.
-
-## Doing it again
-
-You need Rust and Node. GTOpen has to be running; the spot that is open in it is replaced. Cargo gets postflop-solver
-from its own repository (it is under the AGPL, and nothing of it is in GTOpen).
-
-```bash
-cargo build --release --manifest-path tools/compare_solver/other/Cargo.toml
-node tools/compare_solver/compare.mjs                 # all of them; the flops take minutes there
-node tools/compare_solver/compare.mjs river turn      # some of them
-```
-
-Other spots can be added to the list at the top of `compare.mjs`. It ends with an error where the two did not get the
-same thing: other bets at the start, other hands, or hands that come up more often in one of them.
-
-For push or fold, get `holdemresources_hu_equilibrium.zip` from the page above, unpack it into a folder and give that
-folder to the script:
-
-```bash
-node tools/compare_solver/push_fold.mjs FOLDER
-```

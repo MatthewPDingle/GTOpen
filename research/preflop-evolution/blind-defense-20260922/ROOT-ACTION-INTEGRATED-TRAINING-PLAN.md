@@ -78,4 +78,4 @@ If justified, a later broader root-response test needs a separate prospective
 protocol with fresh, uninspected physical training/test deals and its own resource
 admission. There is no automatic wider evaluation or production promotion here.
 No inference is made about other positions, stack depths, sizing menus, multiway
-play, or GTO Wizard agreement from this single context.
+play, or reference solver agreement from this single context.

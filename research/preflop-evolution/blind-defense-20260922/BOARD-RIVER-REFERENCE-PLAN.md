@@ -63,7 +63,7 @@ For equity E=(wins+ties/2)/990, predict the Call-minus-Fold value as
 `E*(P+C-R)-C`. Compare it with the original saved network's prediction
 `training_scale*(score_call-score_fold)` and with predicting zero difference.
 Do not use the actual sampled opponent cards, hidden future cards, target
-values or GTO Wizard outputs to construct the uniform reference.
+values or reference solver outputs to construct the uniform reference.
 
 This uniform-opponent calculation intentionally omits the real opponent's
 incoming range and betting-history selection. It is not ground truth, GTO,

@@ -121,4 +121,4 @@ resource admission and interpretation. No production changes were made.
 
 Scope remains BB versus a BTN 2 bb open, 200 bb effective, 5% rake capped at
 2 bb. No conclusion about other positions, stacks, multiway trees or agreement
-with GTO Wizard follows from this experiment.
+with the reference solver follows from this experiment.

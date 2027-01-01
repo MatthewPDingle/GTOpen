@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.133.1 - 2027-01-01
+
+- Other solvers are no longer named in GTOpen. Everything you could bring over still works, under plainer names: "Folder of ranges…" in the Preflop Lab, "Tree from another solver…" in Setup, and AGGREGATION CSV in Reports.
+- Nothing to restart: refresh the page.
+
 ## 1.133.0 - 2027-01-01
 
 - My Hands: ODDS now also shows at a decision with no bet to call, when the other player checks to you or you are first to act after the flop. It has your equity and your EQR, with the sum written out: "66% equity × 95% = 62% of the 39.5 pot: your bet earns 24.7 bb".
@@ -99,7 +104,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.130.4 - 2026-12-31
 
-- Preflop Lab, PioSOLVER folder: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
+- Preflop Lab, folder of ranges: a folder picked from inside a set of ranges could open as the wrong play. With `vs_3bet` picked by itself, the button's 4-bet showed as an open and its call as a limp. GTOpen now skips files that do not fit the name of the folder you picked.
 - Some folders look the same inside a set and at its top, like `BTN`. The window then asks you to pick the bigger folder, if there is one. Picking the top folder always worked, and still does.
 - It also reads a few more names, like `RFI/BTN_fold.txt`.
 - Refresh the page to get this.
@@ -132,7 +137,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.129.0 - 2026-12-30
 
-- Preflop Lab: open a folder of your own preflop ranges, as PioSOLVER keeps them, one `.txt` file per action. Pick **PioSOLVER folder…** under "Ranges from", choose the folder or drop it in, check what was found, and press OPEN RANGES. Then follow the hand action by action, as with a solve.
+- Preflop Lab: open a folder of your own preflop ranges, one `.txt` file per action. Pick **Folder of ranges…** under "Ranges from", choose the folder or drop it in, check what was found, and press OPEN RANGES. Then follow the hand action by action, as with a solve.
 - GTOpen reads the line of play from the names of the files and folders, in the ways players and range libraries write it: `BB_vs_BTN_call.txt`, `BTN_2.5bb_BB_Call.txt`, `UTG/Raise/BTN/3bet.txt`, `LJ2bets/HJfolds/CO_raise.txt`. A file whose name it cannot read is skipped, and the window says why.
 - **copy range** takes a range to Setup with every single combo. COPY CHART FOR A PLAYER MODEL lets you paste a chart into a player's ranges.
 - Your own solve stays as it was, and you can switch back to it at any time. The folder stays open until you reload the page.
@@ -142,7 +147,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 - Postflop Reports: the small arrow beside FLOPS AS CSV has two more files for a spreadsheet, for two players.
 - COMBOS AS CSV has a line for every exact hand of both players on each flop: how often it gets there, its EV and equity, and how often it takes each action and what each is worth. It is there at the start of the flop and after the first check. A report made before this version has to be run again for it.
-- PIO-STYLE CSV has a line per flop in the column order of PioViewer's report, for sheets and scripts made for that. It works at every decision on the flop, on older reports too.
+- AGGREGATION CSV has a line per flop in the column order of other solvers' aggregation reports, for sheets and scripts made for those. It works at every decision on the flop, on older reports too.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Atatapupu, who built it (pull request 628).
 
 ## 1.127.2 - 2026-12-30
@@ -161,7 +166,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.127.0 - 2026-12-30
 
-- For people who write scripts: the text commands of the command-line tool can now set single bets, in trees for two players. `add_line` gives a player a bet at one decision only, `remove_line` takes one away, and `clear_lines` starts over. The amounts are chips put in since the start, as in PioSOLVER. Without these commands nothing changes: the same trees, answers and saves.
+- For people who write scripts: the text commands of the command-line tool can now set single bets, in trees for two players. `add_line` gives a player a bet at one decision only, `remove_line` takes one away, and `clear_lines` starts over. The amounts are chips put in since the start. Without these commands nothing changes: the same trees, answers and saves.
 - If `remove_line` finds no such bet, `build_tree` says so, so a mistyped amount does not go unnoticed.
 - A save with such bets opens in the app like any other: Browse, WHY, solving on and SAVE keep them. The line under the SOLVE button says that a script set some of the bets, because SETUP cannot show them and a rebuild leaves them out. GTOpen before this version cannot open such a save.
 - On a graphics card, a time limit in a script (`go 10 seconds`) now counts from when the card is ready to solve. Very short limits used to end before the first round.
@@ -555,7 +560,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.107.0 - 2026-12-29
 
-- For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names follow PioSOLVER's.
+- For people who write scripts: the solver can now be run line by line. A script sends one text command at a time (board, pot, ranges, bet sizes, solve, show a strategy or EVs, lock a decision, save) and reads the answer before it sends the next one. The command names are those study scripts already use (UPI).
 - It is part of the command-line tool, solves spots for two players, and uses your NVIDIA card by itself where that is faster. A save made this way opens in the app, and the other way round. The manual, with an example in Python, is docs/upi.md. The tool is not in the installers: build it as the manual says.
 - Nothing in the app itself changes, so there is nothing to refresh or restart. Thanks to Atatapupu, who built it (pull request 455).
 
@@ -617,7 +622,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - `2e` does it over two streets, this one and the next. `e150` is `e` with a limit of 150% of the pot.
 - With 100 big blinds `e` is about 116% of the pot in a single-raised pot, 54% in a 3-bet pot and 30% in a 4-bet pot.
 - With three or four players it counts one call a street. When more players call, the next bet is a smaller share of the pot. With different stacks it counts what the deepest opponent can still call.
-- A tree opened from PioSOLVER keeps its geometric sizes, such as "2e" and "3e". They used to be left out.
+- A tree opened from another solver keeps its geometric sizes, such as "2e" and "3e". They used to be left out.
 - "Find best size", in Browse and in the reports, compares percentages. A letter in its box, such as "e" or "a", was left out without a word. Now GTOpen says that it needs numbers there.
 - Solves with this size are not shared with the data pool, which does not know it. An older GTOpen shows an error for a save that has it, and keeps the spot you have open.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 443).
@@ -690,9 +695,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.95.0 - 2026-12-29
 
-- Setup: open a tree from PioSOLVER. Copy the tree's settings in PioSOLVER and paste them into the range box, or pick "PioSOLVER tree…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
+- Setup: open a tree from another solver. Paste the tree's settings, copied as text, into the range box, or pick "Tree from another solver…", the last entry of the list beside the range tabs, which also opens a .txt file. Ranges, board, pot, stacks, rake, all-in threshold and bet sizes are filled in, for two players. Tournament payouts or a side game of the spot before are switched off.
 - A link under the ranges says what is not the same in GTOpen: a size it does not have ("2e" for example), a rule not to 3-bet, lines taken out by hand.
-- A new bet size, "a300": all-in, but only where that is at most 300% of the pot. PioSOLVER's trees have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
+- A new bet size, "a300": all-in, but only where that is at most 300% of the pot. Trees from other solvers can have such a limit, and it is handy on its own: no shove for ten times the pot. Any number works, with two, three and four players. A solve with such a size is not sent by Share solves, and a save of it needs this version or a newer one.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 435).
 
 ## 1.94.1 - 2026-12-29
@@ -862,7 +867,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.83.0 - 2026-12-28
 
-- Setup: paste ranges from other tools as they are. The range box now also reads one weight for several hands, "[50]AA,KK[/50]" (GTO+, Flopzilla), a space after the colon, "KcQc: 0.56" (GTO Wizard), and a percent sign, "AKs:75%". PioSOLVER's "AA:0.5,AKs:1" and Equilab's "22+,A2s+,KTo+" worked already.
+- Setup: paste ranges from other tools as they are. The range box now also reads one weight for several hands, "[50]AA,KK[/50]", a space after the colon, "KcQc: 0.56", and a percent sign, "AKs:75%". "AA:0.5,AKs:1" and "22+,A2s+,KTo+" worked already.
 - A number between square brackets is always a percentage: "[0.5]" is half a percent, "[50]" is half the time.
 - When a part of the text cannot be read, the message names it and your range stays as it was.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, who built it (pull request 410).

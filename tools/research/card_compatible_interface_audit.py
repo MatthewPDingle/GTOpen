@@ -4,7 +4,7 @@ import subprocess
 import sys
 import numpy as np
 import card_compatible_hu as ref
-import wizard_continuation_study as s
+import reference_continuation_study as s
 
 OUT=ref.OUT
 BINARY=s.ROOT/'target/release/examples/card_compatible_interface_audit.exe'

@@ -1,6 +1,6 @@
 // REPORTS "as CSV": the point of the hand on the screen as a table for a
 // spreadsheet. The ordinary flop and hand class files start with the page's
-// own average. Pio's table ends with it. Exact hands are read only on a click.
+// own average. The aggregation table ends with it. Exact hands are read only on a click.
 // No DOM here; tools/test_report_csv.mjs.
 //
 // Percentages are numbers from 0 to 100, an EV is in the units of the pot or
@@ -152,30 +152,30 @@ export async function combosCsv(rows, what, read) {
   return new Blob(parts, { type: 'text/csv;charset=utf-8' });
 }
 
-/** PioViewer writes the action in chips, including the amount of a shove.
+/** The aggregation table has the action in chips, including the amount of a shove.
  *  Its kind tells a bet from a raise even when both are called "All-in". */
-function pioAction(node, i) {
+function chipAction(node, i) {
   const kind = node.kinds[i].toUpperCase();
   const amount = node.actions[i].match(/[\d.]+/);
   return amount && (kind === 'BET' || kind === 'RAISE') ? kind + ' ' + +amount[0] : kind;
 }
 
-/** PioViewer 3 multi-flop report.csv. Readers skip exactly three physical
+/** An aggregation table, as other solvers write one over many flops. Readers skip exactly three physical
  *  lines and drop the last row. Global % is the chance of reaching this line
  *  on THIS board, not the board's share of the filtered report. */
-export function pioCsv(rows, { name, history, line }) {
+export function aggregateCsv(rows, { name, history, line }) {
   const [all, ...flops] = rows;
-  // The PioViewer table uses the matched pot for the player facing a bet.
+  // This table uses the matched pot for the player facing a bet.
   // A raise first pays the previous call. Use the pots, not rounded labels.
   let call = 0;
   const path = line ? line.split(',').map((step, d) => {
     call = history[d + 1].pot - history[d].pot - call;
-    return pioAction(history[d], +step.slice(1));
+    return chipAction(history[d], +step.slice(1));
   }) : [];
   const menu = all.strat;
   const actions = actionsOf([all]);
   const head = ['Flop', 'Global %', 'OOP Equity', 'OOP EV', 'OOP EQR', 'IP Equity', 'IP EV', 'IP EQR',
-    ...apart(menu.actions.map((_, i) => pioAction(menu, i))).reverse().map(a => a + ' freq')];
+    ...apart(menu.actions.map((_, i) => chipAction(menu, i))).reverse().map(a => a + ' freq')];
   const root = flops.reduce((sum, r) => sum + r.rootW * (r.weight || 1), 0);
   const row = r => {
     const first = r === all ? root : r.rootW;
@@ -183,7 +183,7 @@ export function pioCsv(rows, { name, history, line }) {
     const player = (p, i) => {
       if (p.w === 0 && p.ev === 0) return [null, null, null];
       const eq = p.hasEq === false ? null : p.eq;
-      // Pio pools the EV and equity before dividing, not the individual ratios.
+      // It pools the EV and equity before dividing, not the individual ratios.
       const pot = i === menu.actor ? r.pot - call : r.pot;
       let eqr = null;
       if (eq > 0.02 && pot > 0) {

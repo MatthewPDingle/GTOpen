@@ -131,7 +131,7 @@ full-game accuracy.
 This is a best response only at BTN's specified fold/call decision, with BB's
 policy and both incoming ranges fixed. It is not a full-game best response,
 joint equilibrium, postflop quality test or proof that the preflop ranges match
-GTO Wizard. Earlier folded players' cards remain omitted by this fixed context.
+the reference solver. Earlier folded players' cards remain omitted by this fixed context.
 BB's non-all-in choices still involve learned postflop behavior and require
 separate evaluation; the improved stratified training method remains relevant
 there. Equity results can be reused at other stack depths, but policy quality

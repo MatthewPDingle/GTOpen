@@ -10,7 +10,7 @@ error was exactly0.
 The minimum-private-card feature is checked independently by enumerating every
 best five-card subset and counting the private cards it contains. Production
 feature code instead compares the board-only, board-plus-one and full ranks.
-No opponent hands, equity labels, unseen cards or GTO Wizard data enter features.
+No opponent hands, equity labels, unseen cards or reference solver data enter features.
 Qualification boards remain excluded from future fitting and fresh tests.
 
 The CPU-only control used four owned hidden workers and completed in41.578s

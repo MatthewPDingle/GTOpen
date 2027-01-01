@@ -20,7 +20,7 @@ The candidate is the complete fresh 78-generation bank, using linear weights
 The spot is BB versus a BTN 2bb open at 200bb, with fold, call to 2bb, raise to
 6bb, and shove; configured rake is 5% capped at 2bb. Incoming ranges, omitted
 folded-player cards, the limited action tree, and all later play remain fixed.
-It does not reproduce the original eight-handed straddled Wizard comparison.
+It does not reproduce the original eight-handed straddled reference solver comparison.
 
 Response training used 256 deals for each of 169 BB classes: 43,264 deals.
 Fold and shove values use the exact admitted physical-pair endpoints. Call and
@@ -38,7 +38,7 @@ fixed alternatives, with total family error probability 0.025.
 | Always shove | -12.82359 | [-13.00702, -12.64017] |
 
 These are gains relative to the same frozen candidate, not comparisons to
-GTO Wizard. The upper interval endpoint bounds this one tested deviation's
+the reference solver. The upper interval endpoint bounds this one tested deviation's
 gain; it is **not** an upper bound on the best possible deviation or on
 full-game exploitability. The four deliberately crude always-action rules
 losing does not establish that the baseline is good.

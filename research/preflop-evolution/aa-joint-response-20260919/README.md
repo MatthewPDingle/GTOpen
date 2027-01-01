@@ -35,7 +35,7 @@ At the positive registered call frequencies, the opponent response and the jam v
 
 ## Consequence
 
-A useful replacement must update all relevant preflop ranges and postflop continuations coherently. This experiment rejects the shortcut of inserting the rare-AA postflop value as a fixed calling bonus. It does not show that explicit postflop values alone will reproduce Wizard, nor certify these restricted response frequencies for play.
+A useful replacement must update all relevant preflop ranges and postflop continuations coherently. This experiment rejects the shortcut of inserting the rare-AA postflop value as a fixed calling bonus. It does not show that explicit postflop values alone will reproduce the reference solver, nor certify these restricted response frequencies for play.
 
 The next implementation experiment should use a controlled small game with both calling and raising continuations active, a consistent card prior, and continuation values evaluated at each current range state. Validate the backed-up decisions and both players' responses together before attempting a full-game deployment.
 

@@ -122,7 +122,7 @@
           <button class="rtab only-4" data-player="6" data-tip="Acts second on every street.">BB</button>
           <button class="rtab only-4" data-player="7" data-tip="Acts third on every street.">CO</button>
           <button class="rtab only-4" data-player="8" data-tip="Acts last on every street.">BTN</button>
-          <select id="preset-select" aria-label="Load a Preflop Lab spot or a PioSOLVER tree" data-tip="Loads the ranges, pot, stacks and rake from a Preflop Lab export. The last entry opens a PioSOLVER tree, bet sizes included."><option value="">from Preflop Lab…</option></select>
+          <select id="preset-select" aria-label="Load a Preflop Lab spot or a tree from another solver" data-tip="Loads the ranges, pot, stacks and rake from a Preflop Lab export. The last entry opens a tree from another solver, given as text, bet sizes included."><option value="">from Preflop Lab…</option></select>
         </div>
         <div class="range-editor-wrap">
           <div id="range-matrix" class="matrix editor"></div>
@@ -135,7 +135,7 @@
               <button id="range-clear" class="btn ghost">clear</button>
               <button id="range-all" class="btn ghost">fill 100%</button>
             </div>
-            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab can be pasted as they are. A whole PioSOLVER tree pasted here opens as one." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
+            <textarea id="range-text" aria-label="Range text" spellcheck="false" data-tip="Examples: AA · TT+ · A5s-A2s · 99-66 · ATs+ · KQo · AhKh (exact combo) · QQ:0.5 (50% weight) · [50]QQ,JJ[/50] (50% for all of them). Later entries overwrite earlier ones. Ranges copied from most other poker tools can be pasted as they are. A whole tree from another solver, with lines like #Range0# and #Pot#, opens as one when pasted here." placeholder="AA,AKs,KQs:0.5,A5s-A2s,JJ-88…"></textarea>
             <div class="btn-row">
               <button id="range-apply-text" class="btn" data-tip="Replaces this player's entire range with the text. If a part of it cannot be read, the range stays as it was and the part is named.">apply text</button>
               <button type="button" id="range-undo" class="btn ghost" disabled>↶ undo</button>
@@ -419,12 +419,12 @@
         <div id="rep-csv-tools" class="hidden">
           <button type="button" id="rep-csv" class="btn ghost xs hidden">FLOPS AS CSV</button>
           <details id="rep-csv-more">
-            <summary class="btn ghost xs" aria-label="More files for a spreadsheet" data-tip="Two more files for a spreadsheet: every single hand, or a table laid out like PioViewer's report.">▾</summary>
+            <summary class="btn ghost xs" aria-label="More files for a spreadsheet" data-tip="Two more files for a spreadsheet: every single hand, or a table in the layout of an aggregation report.">▾</summary>
             <div class="rep-csv-menu">
               <button type="button" id="rep-csv-combos" class="btn ghost xs" aria-describedby="rep-combo-note" data-tip="Every exact hand of both players on each flop on show: how often it gets here, its EV and equity, and for the player to act how often it takes each action and what each is worth. A long file: about 700 to 1,000 lines per flop with wide ranges. Excel opens about a million lines, so filter the flops first when a report has more than a thousand.">COMBOS AS CSV</button>
               <span id="rep-combo-note"></span>
-              <button type="button" id="rep-csv-pio" class="btn ghost xs" aria-describedby="rep-pio-note" data-tip="For a spreadsheet or script made for PioViewer's report.csv: the same column order, OOP and IP instead of seats, bets in chips. &quot;Global %&quot; is how often the hand gets to this point on that flop. The EQR of a player facing a bet leaves that bet out of the pot, so it is higher than on this page.">PIO-STYLE CSV</button>
-              <span id="rep-pio-note"></span>
+              <button type="button" id="rep-csv-aggregate" class="btn ghost xs" aria-describedby="rep-aggregate-note" data-tip="For a spreadsheet or script made for another solver's aggregation report: one row per flop, OOP and IP instead of seats, bets in chips. &quot;Global %&quot; is how often the hand gets to this point on that flop. The EQR of a player facing a bet leaves that bet out of the pot, so it is higher than on this page.">AGGREGATION CSV</button>
+              <span id="rep-aggregate-note"></span>
             </div>
           </details>
         </div>
@@ -459,11 +459,11 @@
     <div class="pfl-layout">
       <section class="panel pfl-side">
         <h2>PREFLOP GAME <span class="pill">· 2 to 9 players</span> <button type="button" class="info-dot" aria-label="About the Preflop Lab" data-tip="Solves preflop play for 2 to 9 players. It doesn't play out the flop, turn and river. Instead the Leafnet model, a neural net trained on real flop solves, estimates what each hand is worth on a two-player flop. Bigger pots and all-in pots use a simpler estimate. Treat close decisions as approximate. When a line reaches the flop with two or three players, you can send it on to the postflop solver.">?</button></h2>
-        <label class="pfl-row pfl-source" data-tip="Where the charts come from: a solve of the game you set up, ready-made charts, or a folder of your own ranges saved from PioSOLVER.">Ranges from
-          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option><option value="pio">PioSOLVER folder…</option></select></label>
+        <label class="pfl-row pfl-source" data-tip="Where the charts come from: a solve of the game you set up, ready-made charts, or a folder of your own ranges, one .txt file for each action.">Ranges from
+          <select id="pfl-source" style="flex:1"><option value="solve">GTOpen's solver (Leafnet model)</option><option value="canonical">Pre-solved GTO charts</option><option value="folder">Folder of ranges…</option></select></label>
         <div id="pfl-source-hint" class="dim">GTOpen works out the ranges for the game you set up below.</div>
         <div class="pfl-step hidden">1 · CHOOSE THE CHARTS</div>
-        <div id="pfl-pio" class="hidden">
+        <div id="pfl-folder" class="hidden">
           <div class="btn-row"><span></span><button type="button" class="btn ghost xs" data-tip="Shows the ranges of another folder in place of these.">OPEN ANOTHER FOLDER…</button></div>
         </div>
         <div id="pfl-canon" class="hidden">
@@ -560,7 +560,7 @@
         </div>
 
         <div class="pfl-step">5 · SET UP THE PREFLOP ACTION</div>
-        <div id="pfl-pio-walk" class="hidden">
+        <div id="pfl-folder-walk" class="hidden">
           <label class="pfl-row" data-tip="Every decision the folder has a chart for, with the actions before it. The last seat is the one to act.">Decision <select></select></label>
           <p class="dim">Pick a decision or click an action above the chart to follow the hand. Where the charts end, you see the hands that took that action.</p>
           <button type="button" class="btn ghost xs" data-tip="Copies this decision. Switch back to GTOpen’s solver, edit a player model and press paste on the chart you want to change.">COPY CHART FOR A PLAYER MODEL</button>

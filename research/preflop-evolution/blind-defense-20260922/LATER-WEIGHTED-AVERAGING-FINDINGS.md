@@ -61,7 +61,7 @@ Total study time including audits was about 172 minutes.
 
 This is one seed, one incoming-range context, one stack size and restricted
 first-decision deviations. It does not certify ordinary calling/raising,
-postflop strategy, other positions/stacks, or agreement with GTO Wizard.
+postflop strategy, other positions/stacks, or agreement with the reference solver.
 Production 56708 and the preview were not changed.
 
 ## Next decision

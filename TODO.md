@@ -303,7 +303,7 @@ a three-player flop.
 
 ## 7. Flop reports — DONE 2026-07-09 (phases 1-3 shipped); AGGREGATED (any-node) REPORTS DONE 2026-09-06
 
-GTO-Wizard-style aggregated reports (2026-09-06, home 3090): every report
+Aggregated reports (2026-09-06, home 3090): every report
 board now writes a summary of every recorded node — `solver::report`, one
 two-player traversal per board (~3.5 s) recording pair-mass-weighted
 action frequencies, per-player EV/EQ/EQR and hand-class breakdowns
@@ -517,8 +517,8 @@ same exploitability, before keeping any of them.
 - **A text interface for scripts, the rest.** `solve-cli upi`
   (`docs/upi.md`) covers two and three players, trees given line by line
   (`add_line`) with two. Open: the tool in the installers.
-- **A same-machine benchmark against PioSOLVER**, speed and equilibrium
+- **A same-machine benchmark against a commercial solver**, speed and equilibrium
   EVs on a few standard trees, published in `docs/`. Professional players
   ask for exactly this before they trust a new solver. The EVs of nine
-  spots are checked against postflop-solver
+  spots are checked against another solver
   (`docs/checked_against.md`); the speed is not compared with anybody.

@@ -95,7 +95,7 @@ def prepare():
         interval=old['interval'],comparisons=old['comparisons'],chance=old['chance'],
         arithmetic=old['arithmetic'],
         stopping='All fixed counts or two-hour total ceiling including CPU numerical controls; stop on production activity, resources, integrity or numerical failure. No retry or partial quality claim.',
-        scope='Fresh-deal BB root-deviation test of the direct-preflop hybrid candidate. Fixed incoming ranges and later behavior; limited betting menu, earlier folded cards omitted. New chance seeds relative to the inspected pilot evaluation. No BR upper bound, joint-equilibrium or Wizard-equivalence certificate.',
+        scope='Fresh-deal BB root-deviation test of the direct-preflop hybrid candidate. Fixed incoming ranges and later behavior; limited betting menu, earlier folded cards omitted. New chance seeds relative to the inspected pilot evaluation. No BR upper bound, joint-equilibrium or reference-equivalence certificate.',
         production_modified=False)
     assert reg['config'] == dict(training_deals=8192,evaluation_deals=16384,batch_size=16,minimum_training_deals=16,train_seed=69101,test_seed=69102)
     save(output('registration'),reg)

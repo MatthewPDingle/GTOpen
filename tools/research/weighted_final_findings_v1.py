@@ -109,7 +109,7 @@ best-response or exploitability certificate.
 
 These findings require scientific interpretation before a next experiment is
 chosen. No automatic promotion or deployment follows this report. Other positions,
-stacks, sizing menus, multiway pots and agreement with GTO Wizard remain unproven.
+stacks, sizing menus, multiway pots and agreement with the reference solver remain unproven.
 Production was not changed by this research report.
 '''
 

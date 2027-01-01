@@ -12,4 +12,4 @@ After a full replay audit, evaluation retains the original seeds 99101/99102, 8,
 
 The post-reboot app has no preflop session. The new activity probe accepts that state only when status reports empty state and zero iterations and the session endpoint independently returns HTTP 400 with the exact absence message. Running solves, reports, unknown states and connection failures continue to block research. The existing production binary was restarted; no experimental model was deployed.
 
-Strategic conclusions require completed evaluations and both independent reviews. Finishing training or reproducing a checkpoint does not establish accurate ranges, equilibrium, cross-stack generalization or GTO Wizard equivalence.
+Strategic conclusions require completed evaluations and both independent reviews. Finishing training or reproducing a checkpoint does not establish accurate ranges, equilibrium, cross-stack generalization or reference solver equivalence.

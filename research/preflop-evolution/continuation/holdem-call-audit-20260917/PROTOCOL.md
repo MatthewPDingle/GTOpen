@@ -55,7 +55,7 @@ reference hand passes the 0.025bb BR-gain screen. Otherwise mark it uncertain.
 This tests call versus fold only; a profitable call may still be worse than a
 3-bet. Postflop best responses evaluate the reference opponent policy, not an
 independent best response against the entire saved preflop game. Do not turn
-this local audit into a full-game exploitability claim or a matching-Wizard claim.
+this local audit into a full-game exploitability claim or a claim to match the reference solver.
 
 ## Isolation and retention
 

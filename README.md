@@ -155,7 +155,7 @@ Build a 2 to 9 handed game and solve it, then click through the action to read e
 
 ### 1 · Setup/Solve Postflop
 
-Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from PioSOLVER, GTO+, GTO Wizard, Flopzilla or Equilab), or load them from a Preflop Lab spot. A whole PioSOLVER tree opens too, bet sizes included. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
+Paint the ranges or paste them as text (`AA,KQs:0.5,A5s-A2s,AhKh`, or as copied from most other poker tools), or load them from a Preflop Lab spot. A whole tree from another solver, saved as text, opens too, bet sizes included. Undo (Ctrl+Z) takes back each change of a range, also when a spot you opened replaced it. Pick a flop, turn or river board, then set the pot, effective stack, rake and cap. The **Players** switch at the top right chooses a heads-up, three-player or four-player spot.
 
 ![Setup/Solve Postflop: ranges, board, pot, bet sizes and the solve on one page](docs/screenshots/setup-solve.png)
 
@@ -211,7 +211,7 @@ Solve the setup across a 47, 95, 184 or 1,755 flop subset and read strategy, EV,
 - **Compare** puts two reports side by side at the same node, for example two size menus or two rake structures.
 - **Against a player model** runs the report against a player model, with the same trust dial.
 - **Find the best bet size** finds the best single size on each flop, marks the sizes the solves cannot separate, and shows the EV given up by always using one size.
-- **As CSV.** Save the flops or the hand classes at the node you are reading for a spreadsheet, every exact hand at the first decisions of the flop, or a table in the layout of PioViewer's report.
+- **As CSV.** Save the flops or the hand classes at the node you are reading for a spreadsheet, every exact hand at the first decisions of the flop, or an aggregation table.
 - **Queue.** One report runs at a time. More can be added while it runs, and the form says about how long a new one will take and warns when some of its flops do not fit on the graphics card.
 
 ![Postflop Reports, Why view: what the bets gain and cost by hand class over the 47 flops](docs/screenshots/reports-why.png)

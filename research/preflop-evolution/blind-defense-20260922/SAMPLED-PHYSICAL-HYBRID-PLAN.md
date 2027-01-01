@@ -21,7 +21,7 @@ isolates the policy representation rather than also changing the fitting loss.
 After each completed update, group retained preflop visits by exact visible
 information set. Use their count-weighted mean advantages directly for regret
 matching. Unobserved preflop rows retain the neural fallback. All postflop rows
-retain neural predictions. No hand-family smoothing, Wizard targets, hand edits,
+retain neural predictions. No hand-family smoothing, reference solver targets, hand edits,
 or inspected test outcomes enter these tables. The reservoir's sampling error
 remains; this is not an exact tabular-CFR solve.
 
@@ -48,7 +48,7 @@ and 69102 for 16,384 held-out deals, minimum 16 observations per root class. The
 are reserved only when the training registration is written. Freeze the responder
 before test sampling. Use the same five comparisons and bounded paired intervals,
 one final look, and fresh CPU/CUDA numerical controls. A smaller measured root
-deviation would support progress, not certify full equilibrium or Wizard parity.
+deviation would support progress, not certify full equilibrium or reference solver parity.
 
 Neither production nor the range preview changes as part of this experiment.
 

@@ -18,7 +18,7 @@ at 2 BB. Preserve each depth's actual action geometry. Fit 20/40/100/200/400 BB,
 and hold 60/150 BB out of fitting. The retained 200 BB BTN entry range is held
 constant across depths to isolate continuation effects; it is not an optimal
 opening range for every depth. This is heads-up continuation research, not a
-complete multiway preflop solution or a matched GTO Wizard accuracy claim.
+complete multiway preflop solution or a matched reference solver accuracy claim.
 
 ## Fixed training design
 

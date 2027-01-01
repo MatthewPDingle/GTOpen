@@ -1,7 +1,7 @@
 # Chance-only board-sampling audit
 
 This is an independent combinatorial diagnostic. It reads no strategy results,
-action values or Wizard outcomes, and does not solve reserved boards. It does
+action values or reference solver outcomes, and does not solve reserved boards. It does
 not change the already registered solve panels.
 
 Enumerate the retained two-player entry support from the frozen subtree and

@@ -13,9 +13,9 @@ no limps, Balanced realization and Solver in every seat. Full configuration
 and input weights are in `fixtures.json`; `decision-node.json` records the
 current response node. The live game and postflop session were preserved.
 
-GTOpen UTG1 is Wizard UTG; GTOpen MP is Wizard LJ. The first-open response
-menus inspected in Wizard match the intended 18bb IP / 24bb SB / 27bb BB /
-30bb straddler 3-bets. This study does not claim that every later Wizard
+GTOpen UTG1 is the reference solver's UTG; GTOpen MP is the reference solver's LJ. The first-open response
+menus inspected in the reference solver match the intended 18bb IP / 24bb SB / 27bb BB /
+30bb straddler 3-bets. This study does not claim that every later reference solver
 branch or its postflop abstraction is identical. It compares **GTOpen's own
 fixed incoming ranges** under two different ways of valuing future play.
 
@@ -31,7 +31,7 @@ runouts for 40 sampled flops, using both 50%-pot and 75%-pot bet menus. Each
 street permits one raise with a 100%-pot raise size. Both players can lead;
 there is no additional always-available jam action. Stack caps and automatic
 jam conversion still apply. These are restricted postflop references, not
-full-game Wizard solutions.
+full-game reference solver solutions.
 
 ## Main results
 
@@ -72,7 +72,7 @@ Monte Carlo equity cache. They are exploratory, not multiplicity-adjusted.
 ## Does this affect the preflop decision?
 
 The corrected-SB solve still folds 93.708% at MP's first response, versus
-Wizard's previously observed 92.1%. The updated configuration also changed
+the reference solver's previously observed 92.1%. The updated configuration also changed
 the straddler's later multiplier; this is not an isolated SB-only experiment.
 
 To measure the importance of the continuation error, `sensitivity.json`

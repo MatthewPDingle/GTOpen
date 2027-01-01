@@ -84,7 +84,7 @@ Keep this exact evaluator as an acceptance test for the bounded approximation
 candidate. A learned representation must produce policies whose independently
 evaluated gap improves; low supervised training loss alone is insufficient.
 Then qualify it on actual poker before making any new claim about BB defenses,
-UTG calling hands or similarity to Wizard. The full target remains unchanged.
+UTG calling hands or similarity to the reference solver. The full target remains unchanged.
 
 Artifacts use prefix `sampled-convergence-v1`. Registration SHA256:
 `d24cb9b472dd01e2b88dd944044cc71d38a7d16010a1cd3644ca19475bbf94a3`.

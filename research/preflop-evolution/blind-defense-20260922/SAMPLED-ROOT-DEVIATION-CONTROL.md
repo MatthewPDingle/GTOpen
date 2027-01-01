@@ -56,4 +56,4 @@ uncertainty across complete deals, including unsupported-class fallback coverage
 
 The eight-deal fixture above has already been inspected and must not become
 that fresh test. This evaluator is a restricted deviation test, not an upper
-bound on best-response gain, a new joint equilibrium, or a Wizard comparison.
+bound on best-response gain, a new joint equilibrium, or a reference solver comparison.

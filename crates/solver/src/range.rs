@@ -5,9 +5,8 @@
 //! - Suited/offsuit/both: `AKs`, `AKo`, `AK`, `ATs+`, `A5s-A2s`, `T9s-54s` (same-gap run)
 //! - Specific combos: `AhKh`, `AsAd`
 //! - Weights: `AA:0.5` or `AA:50` (values > 1 are treated as percentages),
-//!   `AA:50%`, and a space beside the colon (`KcQc: 0.5`, GTO Wizard)
+//!   `AA:50%`, and a space beside the colon (`KcQc: 0.5`)
 //! - One weight for several hands, always a percentage: `[50]AA,KK[/50]`
-//!   (GTO+, Flopzilla)
 //!
 //! Later tokens overwrite earlier ones for the combos they cover.
 
@@ -146,7 +145,7 @@ enum Piece {
 }
 
 /// Cut the text at commas, semicolons, spaces, line breaks and `[marks]`. A
-/// space beside a colon cuts nothing: GTO Wizard writes `KcQc: 1`.
+/// space beside a colon cuts nothing: some tools write `KcQc: 1`.
 fn pieces(text: &str) -> Result<Vec<Piece>, String> {
     let mut out = Vec::new();
     let mut hands = String::new();
@@ -467,11 +466,11 @@ mod tests {
 
     #[test]
     fn reads_what_other_tools_copy() {
-        // PioSOLVER, and GTO Wizard with its space after the colon
+        // a weight behind a colon, also with a space after it
         same("AA:0.5,AKs:1,AhKd:0.25", "AA:50,AKs,AhKd:25");
         same("KcQc: 1,AcAd: 0.5597,5c4c: 0", "KcQc,AcAd:0.5597");
         same("AA :0.5 , KK : 0.25", "AA:0.5,KK:0.25");
-        // GTO+ and Flopzilla: one weight for several hands
+        // one weight for several hands
         same("[50]AA,KK[/50]", "AA:0.5,KK:0.5");
         same(
             "QQ+,[50.0]AKs, TdTh[/50.0],[25.00]77-55 A5s[/25]",
@@ -481,7 +480,7 @@ mod tests {
         same("[100]AA[/100],[0]KK[/0]", "AA");
         // always a percentage between brackets
         same("[0.5]AA[/0.5],[1]KK[/1]", "AA:0.5%,KK:1%");
-        // Equilab
+        // runs and plus signs, with spaces
         same(
             "22+, A2s+, K9s+, T9s, AJo+, KQo",
             "AA-22,AKs-A2s,KQs-K9s,T9s,AKo-AJo,KQo",
@@ -523,7 +522,7 @@ mod tests {
             ("AA:150%", "weight out of range in token \"AA:150%\""),
             ("AA:nan", "weight out of range in token \"AA:nan\""),
             ("AA,XX:0.5", "invalid range token: \"XX\""),
-            // Power-Equilab's own text has the weight first; read the other
+            // some tools write the weight first; read the other
             // way round, 22:77 would silently be another range
             ("100:KK+,50:QQ-JJ", "invalid weight in token \"100:KK+\""),
         ] {
@@ -531,7 +530,7 @@ mod tests {
         }
     }
 
-    /// SETUP opens a pasted PioSOLVER tree as one (web/js/pio_tree.js). Its
+    /// SETUP opens another solver's pasted tree as one (web/js/tree_text.js). Its
     /// lines are never hands, so where that is missed the text is refused.
     #[test]
     fn a_solver_tree_is_not_a_range() {

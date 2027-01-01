@@ -26,4 +26,4 @@ Aggregate terminal counterfactual values over all 190 boards before maximizing a
 
 The principal comparison is weighted versus equal weighting; comparison with the earlier 47-board policy is a secondary baseline. Report exact differences and paired leave-one-board-out sensitivity after completion. A rank reversal or a small unstable difference is an inconclusive finding to retain, not a reason to tune this validation set. Keep this new panel out of subsequent fitting unless its role is explicitly changed to development data and a separate test is reserved.
 
-No result here alone authorizes production promotion, a full multiway claim, or GTO Wizard equivalence. Use the result to choose the next separately designed coverage, training-update ablation or context-transfer experiment.
+No result here alone authorizes production promotion, a full multiway claim, or reference solver equivalence. Use the result to choose the next separately designed coverage, training-update ablation or context-transfer experiment.

@@ -44,7 +44,7 @@ def main():
            'predeclared families; older BB trials have alpha .05 and their BTN checks were post-hoc. '
            'No paired cross-candidate significance or best-response upper bound. All 169 classes '
            'retained; per-hand outcomes are diagnostics, not training targets or edits. '
-           'No production/preview change, Wizard equivalence, or UTG/LJ transfer claim.')
+           'No production/preview change, reference solver equivalence, or UTG/LJ transfer claim.')
     result=dict(source_sha256=sha(Path(__file__)),reader_sha256=sha(ROOT/'tools/research/hu_sampled_physical_dense_comparison_20260922.py'),
         candidates=candidates,training_configs=configs,class_changes=changes,
         btn=dict(evidence={str(p):sha(p) for p in btnpaths.values()},result=btn['result']),

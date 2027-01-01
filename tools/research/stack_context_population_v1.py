@@ -145,7 +145,7 @@ def main():
         save(STORE / 'admission.json', accounting)
         save(REG, dict(inputs=identities, depths=list(DEPTHS), workers=4, maximum_seconds=900,
              maximum_new_bytes=256_000_000, entry_source_sha256=sha(ENTRY), fixed_entry_across_stacks=True,
-             entry_population_origin='Retained 200bb GTOpen approximation, not player data or Wizard',
+             entry_population_origin='Retained 200bb GTOpen approximation, not player data or the reference solver',
              cache_sha256=review['cache_sha256'], training=False, fresh_scientific_test_draws=0))
         save(ATTEMPT, dict(pid=os.getpid(), process_created=psutil.Process().create_time(), registration_sha256=sha(REG)))
         records = {}

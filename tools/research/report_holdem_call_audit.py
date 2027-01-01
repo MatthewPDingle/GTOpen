@@ -114,7 +114,7 @@ def main():
     clear = [r for r in result['records'] if r['decision'].startswith('clear_')]
     counts = result['counts']; mae = result['pair_weighted_mae_bb']
     lines = ['# Hold’em call-versus-fold accuracy audit', '',
-             f"The frozen experimental model has **{len(clear)} clear call/fold sign disagreements** under the predeclared evidence rules in this one heads-up spot. This is a local accuracy result, not full-game exploitability or a comparison with GTO Wizard.", '',
+             f"The frozen experimental model has **{len(clear)} clear call/fold sign disagreements** under the predeclared evidence rules in this one heads-up spot. This is a local accuracy result, not full-game exploitability or a comparison with the reference solver.", '',
              '![Call values](call-values.png)', '', '## What was tested', '',
              'BB faces SB’s 2.5bb open at 40bb, with zero rake. The model prices a call using its predicted postflop value. We compared that value with 50 separately solved flops, using the same opening and calling ranges and the model’s postflop action menu. Calling costs another 1.5bb; folding is the zero baseline in this comparison.', '',
              'The N15 model and N20 GPU interface are frozen research versions. Neither was installed in the app. The Balanced comparison below also uses that research interface and the same ranges.', '',

@@ -133,6 +133,6 @@ After representative resource qualification, register a stability comparison
 with sufficient board sampling, independent runs, supported-hand diagnostics
 and fresh payoff evaluation. The current K2/F4 profile is insufficient for that
 claim. Five-bet expansion, stack-appropriate opening ranges, other positions,
-multiway accuracy and matched GTO Wizard comparisons remain outstanding.
+multiway accuracy and matched reference solver comparisons remain outstanding.
 The original failed improvement finding and all original scientific evidence
 remain unchanged. The broad research goal remains active.

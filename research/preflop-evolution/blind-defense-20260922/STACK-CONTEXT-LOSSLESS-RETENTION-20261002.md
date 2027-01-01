@@ -81,6 +81,6 @@ resource measurements should the stability comparison's board sampling,
 independent runs and fresh payoff evaluation be registered.
 
 The original failed improvement finding remains unchanged. Five-bets,
-stack-appropriate opening ranges, other positions, multiway accuracy, GTO Wizard
+stack-appropriate opening ranges, other positions, multiway accuracy, reference solver
 comparisons and production readiness remain outstanding. Production on 56708
 was not changed, and nothing was pushed to GitHub or deployed.

@@ -646,7 +646,7 @@ fn main() {
             let out = json!({"manifest":manifest,"boards":game.boards,"board_weights":game.board_weights,"suit_orbits":game.orbit,
                 "frozen_preflop_source":a[4],"preflop_unchanged":true,"workspace_bytes":game.workspace.bytes(),"transferred_bytes":game.continuations.iter().flatten().map(|c|c.gpu.transferred_bytes).sum::<u64>(),
                 "root_normalizer":game.z,"entry_cutoff":0.00001,"records":records,
-                "note":"Weighted finite board panel, all suit relabelings. Earlier folded cards omitted. Not a full-deck or Wizard accuracy certificate."});
+                "note":"Weighted finite board panel, all suit relabelings. Earlier folded cards omitted. Not a full-deck or reference solver accuracy certificate."});
             let tmp = format!("{}.tmp", a[2]);
             std::fs::write(&tmp, serde_json::to_vec_pretty(&out).unwrap()).unwrap();
             std::fs::rename(&tmp, &a[2]).unwrap();

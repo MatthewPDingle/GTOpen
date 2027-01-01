@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the FREEPIO optimization benchmark chart from bench/*.log files."""
+"""Render the GTOpen optimization benchmark chart from bench/*.log files."""
 import json
 import os
 import re
@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# FREEPIO UI palette
+# GTOpen UI palette
 BG = "#23262b"
 PANEL = "#2a2e34"
 FG = "#d7dade"
@@ -97,7 +97,7 @@ gs = fig.add_gridspec(
 )
 
 fig.suptitle(
-    "FREEPIO solver optimizations — bench_spot.json (Ks7h2d, 100bb SRP, 1.25M nodes, 257v319 combos, 16 threads)",
+    "GTOpen solver optimizations — bench_spot.json (Ks7h2d, 100bb SRP, 1.25M nodes, 257v319 combos, 16 threads)",
     fontsize=13,
     fontweight="bold",
     y=0.975,

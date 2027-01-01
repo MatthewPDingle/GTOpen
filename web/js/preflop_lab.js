@@ -28,8 +28,8 @@ import { createLimps, limpConfig, usesLimpSeats } from './preflop_limps.js';
 import { renderModelEvidence, renderEvidenceLink } from './model_evidence.js';
 import { editPostflopBoxes, hasContextualBetting, postflopBoxes, usualFoldToPot } from './postflop_context.js';
 import { defaultGame } from './rangelab_ref.js';
-import { pioFolder } from './pio_folder.js';
-import { pioView } from './pio_ranges.js';
+import { rangeFolder } from './range_folder_window.js';
+import { folderView } from './range_folder.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersTag } from './preflop_blockers.js';
@@ -196,7 +196,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const canon = {
     source: 'solve', lines: {}, summary: null, tag: null, variant: null, depth: null,
     get on() { return this.source !== 'solve'; },
-    get pio() { return this.source === 'pio'; },
+    get folder() { return this.source === 'folder'; },
   };
   // Early strategy previews are always on (a learned strategy after 2
   // iterations, then every 10): the PREVIEW tag above the grid marks them,
@@ -308,7 +308,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const RAIL = {
     solve: ['scenario', 'build', 'solve', 'model', 'walk', 'send'],
     canonical: ['charts', 'walk', 'send'],
-    pio: ['charts', 'walk'],
+    folder: ['charts', 'walk'],
   };
   const railOrder = () => RAIL[canon.source];
   function renderStepRail() {
@@ -373,9 +373,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   exportCard.append(exportBody, els.exportBtn);
   els.exportBtn.textContent = 'SEND';
   function renderExportCard(continuation = null) {
-    exportCard.classList.toggle('hidden', canon.pio);
-    els.exportState.classList.toggle('hidden', canon.pio);
-    if (canon.pio) { els.exportBtn.disabled = true; return; }
+    exportCard.classList.toggle('hidden', canon.folder);
+    els.exportState.classList.toggle('hidden', canon.folder);
+    if (canon.folder) { els.exportBtn.disabled = true; return; }
     const v = S.view;
     if (!v) {
       exportBody.innerHTML = `<div class="pfl-step" style="margin:0 0 4px">POSTFLOP SETUP</div>` +
@@ -1699,7 +1699,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   /** What to do next, in the chart's place while there is no chart. Where the
    *  line above it says what is wrong, that is enough. */
   function renderNoChart() {
-    const say = S.view || canon.pio || (S.staleGame && !canon.on) ? null : noChart({
+    const say = S.view || canon.folder || (S.staleGame && !canon.on) ? null : noChart({
       canonical: canon.on, charts: canon.summary?.total,
       doing: switching, empty: S.noGame, built: S.built,
       running: solveAsked || starting || S.solveRunning, iteration: lastIter, button: els.solve.textContent,
@@ -1845,10 +1845,10 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   async function refresh() {
     lockBox.suspend();
-    if (canon.pio) {
+    if (canon.folder) {
       ++refreshSeq;
-      S.view = pioView(folderCharts, folderRoot, S.cursor);
-      S.lineHist = S.cursor.length === S.lineP.length ? S.view.history : pioView(folderCharts, folderRoot, S.lineP).history;
+      S.view = folderView(folderCharts, folderRoot, S.cursor);
+      S.lineHist = S.cursor.length === S.lineP.length ? S.view.history : folderView(folderCharts, folderRoot, S.lineP).history;
       decision.value = S.view.id ?? '';
       copyForModel.classList.toggle('hidden', S.view.kind !== 'action' || S.view.partial);
       drawNode();
@@ -1969,7 +1969,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
           : adaptive ? '↔ ' : locked ? '🔒 ' : '';
         if (point) seg.classList.add('pfl-point-lock');
         head.innerHTML = `<span>${badge}${esc(shown(h.actor_pos))}</span>` +
-          (h.forced ? '<b class="no-chart">no chart</b>' : canon.pio ? '' : `<b>${h.pot.toFixed(1)}</b>`);
+          (h.forced ? '<b class="no-chart">no chart</b>' : canon.folder ? '' : `<b>${h.pot.toFixed(1)}</b>`);
         const position = head.querySelector('span');
         position.dataset.modelSeat = si;
         position.style.color = seatModelColor(si);
@@ -2014,7 +2014,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
             : `${shown(h.actor_pos)}: ${a.label} ${frequencyDetail(a.freq)} of the time. Click to ${h.chosen == null ? 'take' : 'branch the line onto'} this action.`;
           if (h.strategy_note) chip.dataset.tip = h.strategy_note;
           else if (h.forced) chip.dataset.tip = autoFoldTip(h.actor_pos);
-          else if (a.freq === 0 && !canon.pio) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
+          else if (a.freq === 0 && !canon.folder) chip.dataset.tip += ' Never played here, so the spots after it may not be solved.';
           else if (rare) chip.dataset.tip += ` The solution has all but dropped this action, so the spots after it are not solved. To study them, take this action and click "${HOW_LABEL}" above the chart.`;
           if (a.sizingHint) chip.dataset.tip += ` ${a.sizingHint}`;
           if (keys[k]) chip.dataset.tip += ` Its key is ${keys[k]}.`;
@@ -2115,7 +2115,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         els.gridCap.innerHTML = '<div class="pfl-hand"></div>';
         handLine.show(els.gridCap.firstElementChild, S.cursor.join('/'),
           `Showing <b>${esc(shown(v.actor_pos))}</b>. Point at a hand, or tap it, for exact numbers.`);
-      } else if (canon.pio) {
+      } else if (canon.folder) {
         els.gridCap.textContent = v.label + (v.partial ? ' · Only some hands are listed. Percentages are for those hands alone.' : '');
       } else {
         els.gridCap.innerHTML =
@@ -4087,7 +4087,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const lineWords = steps => steps.map(s => `${s.pos} ${s.label}`).join(' · ') || 'root';
 
   els.exportBtn.addEventListener('click', async () => {
-    if (canon.pio) return;
+    if (canon.folder) return;
     if (S.view && S.view.exportable3 && !canon.on) {
       try {
         const ex = await api.pfExport3(S.cursor);
@@ -4214,7 +4214,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const v = S.view, acts = v?.kind === 'action';
     if (!v || els.grid.classList.contains('hidden')) return []; // no chart (yet)
     // The chart averages the suits, but a copied range can keep every combo.
-    if (canon.pio) return [
+    if (canon.folder) return [
       { name: `all of ${v.actor_pos}'s hands here`, entries: [...v.weights.entries()] },
       ...v.actions.map(a => ({
         name: `${v.actor_pos}: ${a.label}`, entries: [...a.weights.entries()],
@@ -4246,26 +4246,26 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   // ----- A FOLDER OF RANGES as the chart source -----
   let folderCharts = [], folderRoot = 0;
-  const decision = els.pioWalk.querySelector('select');
-  const copyForModel = els.pioWalk.querySelector('button');
-  const openFolder = pioFolder({
+  const decision = els.folderWalk.querySelector('select');
+  const copyForModel = els.folderWalk.querySelector('button');
+  const openFolder = rangeFolder({
     parseRange: text => api.parseRange(text),
     apply({ charts, name }) {
       folderCharts = charts;
       folderRoot = 0;
-      els.pioBox.querySelector('span').textContent = `${name} · ${charts.length} chart${charts.length === 1 ? '' : 's'}`;
+      els.folderBox.querySelector('span').textContent = `${name} · ${charts.length} chart${charts.length === 1 ? '' : 's'}`;
       const pick = new Option('Pick a decision…', '');
       pick.disabled = true;
       decision.replaceChildren(pick, ...charts.map(c => new Option(c.label, c.id)));
       // A second folder starts a new line, even when the first is on screen.
-      if (canon.pio) { S.cursor = []; S.lineP = []; }
-      else delete canon.lines.pio;
-      setSource('pio');
+      if (canon.folder) { S.cursor = []; S.lineP = []; }
+      else delete canon.lines.folder;
+      setSource('folder');
     },
   });
-  els.pioBox.querySelector('button').addEventListener('click', openFolder);
+  els.folderBox.querySelector('button').addEventListener('click', openFolder);
   decision.addEventListener('change', () => {
-    if (!canon.pio || decision.value === '') return;
+    if (!canon.folder || decision.value === '') return;
     const chart = folderCharts[+decision.value];
     folderRoot = chart.root;
     S.cursor = [...chart.path];
@@ -4274,7 +4274,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   });
   copyForModel.addEventListener('click', () => {
     const v = S.view;
-    if (!canon.pio || v?.kind !== 'action' || v.partial) return;
+    if (!canon.folder || v?.kind !== 'action' || v.partial) return;
     const policy = {};
     v.actions.forEach((a, i) => {
       // In a player model the call share also holds a blind's free check.
@@ -4282,7 +4282,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const share = v.strategy.slice(i * 169, (i + 1) * 169);
       policy[key] = policy[key]?.map((x, h) => x + share[h]) ?? share; // two raise sizes are one there
     });
-    chartClip = { chart: copyChart(policy), from: v.label, who: 'PioSOLVER' };
+    chartClip = { chart: copyChart(policy), from: v.label, who: 'your folder' };
     toast('Chart copied. Switch to GTOpen’s solver, edit a player model and press paste.');
   });
 
@@ -4296,7 +4296,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   els.canonRakePct.value = canonPrefs.rakePct ?? els.rakePct.value;
   els.canonRakeCap.value = canonPrefs.rakeCap ?? els.rakeCap.value;
   function saveCanonPrefs() {
-    if (canon.pio) return; // the folder belongs to this page only
+    if (canon.folder) return; // the folder belongs to this page only
     try {
       localStorage.setItem(CANON_KEY, JSON.stringify({ on: canon.on, tag: canon.tag, variant: canon.variant, depth: canon.depth,
         rakePct: els.canonRakePct.value, rakeCap: els.canonRakeCap.value }));
@@ -4309,7 +4309,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const SOURCE_HINT = {
     solve: els.sourceHint.textContent,
     canonical: 'Ready-made charts for a few standard games. Nothing to solve.',
-    pio: 'Your ranges, open in this tab. The game in the solver stays as it was.',
+    folder: 'Your ranges, open in this tab. The game in the solver stays as it was.',
   };
   const nearestBy = (list, key, x) => list.reduce((a, b) => Math.abs(key(b) - x) < Math.abs(key(a) - x) ? b : a);
 
@@ -4393,8 +4393,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       canon.source = source;
     }
     els.canonBox.classList.toggle('hidden', source !== 'canonical');
-    els.pioBox.classList.toggle('hidden', !canon.pio);
-    els.pioWalk.classList.toggle('hidden', !canon.pio);
+    els.folderBox.classList.toggle('hidden', !canon.folder);
+    els.folderWalk.classList.toggle('hidden', !canon.folder);
     els.solveSetup.classList.toggle('hidden', canon.on);
     els.solveSaved.classList.toggle('hidden', canon.on);
     // charts have no solve to explain: the rail renumbers instead
@@ -4404,7 +4404,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderModelStrip();
     renderApplyState();
     renderExportCard();
-    if (pill) pill.textContent = canon.pio ? '· PioSOLVER ranges' : canon.on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
+    if (pill) pill.textContent = canon.folder ? '· ranges from your folder' : canon.on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
     saveCanonPrefs();
     if (source === 'canonical' && !canon.summary) loadCanon();
     clearRightPanel();
@@ -4413,7 +4413,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   const restartCanonLine = () => { S.cursor = []; S.lineP = []; saveCanonPrefs(); refresh(); };
   els.source.addEventListener('change', () => {
-    if (els.source.value === 'pio' && !folderCharts.length) {
+    if (els.source.value === 'folder' && !folderCharts.length) {
       els.source.value = canon.source;
       openFolder();
       return;

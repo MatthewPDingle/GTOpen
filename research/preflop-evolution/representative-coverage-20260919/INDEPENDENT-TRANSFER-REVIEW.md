@@ -62,7 +62,7 @@ gates and 09:00 deadline unchanged. No source has earned production promotion.
 This remains a restricted two-player continuation with fixed incoming ranges,
 one postflop size menu, omitted earlier folded cards and configured rake.
 It is progress toward robust preflop valuation, not a replacement for the full
-multiway preflop game or evidence that we now match GTO Wizard.
+multiway preflop game or evidence that we now match the reference solver.
 
 Evidence: independent-transfer-summary.json, the four held-*-result-review.json
 files, validation95-report47-{board,decision}-diagnostics.{json,md}, and

@@ -53,6 +53,9 @@ How the engine works is in `docs/technical_reference.md`, the data pool in
   asking.
 - The app picks the best way to solve by itself: no technical settings for
   users. Variables such as `SOLVER_WARM` are switches for tests.
+- Do not name other solvers anywhere on GitHub: files and their names, pictures,
+  commits, pull requests, replies (the owner's wish, 2027-01-01). Say what the
+  thing is instead: "another solver", "a folder of ranges", "a tree as text".
 - This repository is public. The ready-made charts (`cache/rangelab/`) and
   everything a user keeps in `saves/` never go into it.
 - A new note goes on the page of its part, not here. Add a line here only when

@@ -106,5 +106,5 @@ These checks share the native poker engine; they are not an independent poker
 implementation or a best-response/exploitability certificate.
 
 Scientific interpretation remains required before choosing the next experiment.
-Other seats, stacks, bet sizes, multiway pots and agreement with GTO Wizard remain
+Other seats, stacks, bet sizes, multiway pots and agreement with the reference solver remain
 unproven. No deployment or automatic promotion follows this report.

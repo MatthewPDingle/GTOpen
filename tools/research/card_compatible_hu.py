@@ -5,7 +5,7 @@ os.environ['OMP_NUM_THREADS']='1'
 import time
 import numpy as np
 from scipy.optimize import linprog
-import wizard_continuation_study as s
+import reference_continuation_study as s
 
 OUT=s.OUT.parent/'card-compatible-hu-20260919'
 

@@ -13,7 +13,7 @@ The first run is a small **river-panel game**, not a realistic preflop solution.
 Preflop actions occur before the board is revealed, then a complete board is
 revealed and the players can bet. This makes an inexpensive, fully specified
 integration test. It omits flop/turn betting and restricts the public boards.
-Its ranges must not be described as full-deck ranges or compared to Wizard.
+Its ranges must not be described as full-deck ranges or compared to the reference solver.
 
 Use KhQd9d2c7s and 8c7c4hJs2d, initially 500 iterations. All 1,326 private
 combos are represented; entry weights come from the frozen conditional subtree.

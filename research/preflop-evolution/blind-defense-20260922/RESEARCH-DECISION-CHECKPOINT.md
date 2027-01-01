@@ -70,7 +70,7 @@ failure from evaluation weakness before further full-budget self-play trials.
 This is a diagnostic reference, not a replacement definition of the user's goal.
 
 The separate native stack geometry checks support future implementation, but
-they do not justify training a broad stack model yet. Likewise, Wizard is a
+they do not justify training a broad stack model yet. Likewise, the reference solver is a
 valuable matched-scenario reference; visual resemblance is not the optimization
 target, and differences in trees or incoming ranges must remain explicit.
 

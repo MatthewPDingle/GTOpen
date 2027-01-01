@@ -105,7 +105,7 @@ Keep separate evidence for held-out continuation prediction, actual complete
 policy value on common physical deals, and upstream preflop decisions. Evaluate
 complete played mixtures with own-history reach weights and keep rare costly
 mistakes visible. Fixed-opponent value gains are not an equilibrium certificate;
-a GTO Wizard range comparison requires genuinely matched game assumptions.
+a reference solver range comparison requires genuinely matched game assumptions.
 Predeclare acceptance and uncertainty rules after the implementation/runtime
 qualification, before scientific labels are created. No implied pass is claimed
 by this plan.

@@ -10,7 +10,7 @@ now adapts preflop decisions and both postflop branches together. The
 validates suit reuse and measures physical folded-card effects. The completed
 [board comparisons](integrated-coverage-20260919/RESULTS.md) converge numerically
 but show substantial sensitivity to sparse rank and suit coverage. These
-remain offline experiments, not ranges validated against GTO Wizard or
+remain offline experiments, not ranges validated against the reference solver or
 changes to the ordinary app. Earlier learned-predictor and GPU investigations
 remain preserved under `continuation/`.
 

@@ -7,7 +7,7 @@ on port 56708 is unchanged.
 This follows the [fixed-range audit](../balanced-sb05-20260915/README.md),
 which found that Balanced mispriced several hands at heads-up preflop leaves.
 Here we train a small hand-level value predictor and test it on the saved
-game that motivated the audit. We do not fit to Wizard's displayed ranges.
+game that motivated the audit. We do not fit to the reference solver's displayed ranges.
 
 ## Results
 

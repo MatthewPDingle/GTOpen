@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'research/preflop-evolution/ssd-storage-20260920'
 OLD=OUT.parent/'representative-coverage-20260919/combined-population-164.json'
-FIXTURE=ROOT/'research/preflop-evolution/wizard-continuation-20260919/fixtures.json'
+FIXTURE=ROOT/'research/preflop-evolution/reference-continuation-20260919/fixtures.json'
 TRAIN_SEED='stored-expansion-full-population-20260920-v1'
 TEST_SEED='stored-expansion-reserved95-20260920-v1'
 

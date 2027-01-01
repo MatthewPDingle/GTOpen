@@ -32,7 +32,7 @@ Initial passed source/evidence is preserved separately before the history/alloca
 
 ## What this does not establish
 
-The contexts/public trees and compatible entry law are real preserved inputs, but all-in strengths, board payoffs and physical-visit targets in these tests are invented. Synthetic fit loss and exact restoration do not certify equilibrium, action values, improved AA decisions, agreement with GTO Wizard, multiway behavior, stack-specific opening ranges or generalization accuracy. The existing inherited BTN opening range and restricted preflop tree are not expanded by this integration.
+The contexts/public trees and compatible entry law are real preserved inputs, but all-in strengths, board payoffs and physical-visit targets in these tests are invented. Synthetic fit loss and exact restoration do not certify equilibrium, action values, improved AA decisions, agreement with the reference solver, multiway behavior, stack-specific opening ranges or generalization accuracy. The existing inherited BTN opening range and restricted preflop tree are not expanded by this integration.
 
 The checkpoint/receipt components cannot authenticate a native process merely from a tree hash. The next work is to connect typed native board and physical/posterior-river workers, retain executable/request/process provenance and insert only postflop physical visits, then profile a representative full round against the hardware/memory/disk reserves. After that qualification, register a genuinely adequate board budget and independent stability/payoff comparison before consuming scientific training/test data.
 

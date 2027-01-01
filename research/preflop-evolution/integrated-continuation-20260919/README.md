@@ -6,7 +6,7 @@ has a prescribed preflop action. The opponent's preflop responses adapt too.
 
 **Research only. Nothing is deployed on 56708.** Earlier entry policies are
 fixed. These are limited-board development games, not full-deck preflop
-solutions or a GTO Wizard accuracy comparison.
+solutions or a reference solver accuracy comparison.
 
 ## What changed
 
@@ -42,7 +42,7 @@ At 2,000 iterations the river-panel test reached 0.00166237 bb combined
 deviation gain; the turn-panel test reached 0.00321878 bb. See
 [verification.json](verification.json) for final results of every run and
 [convergence.png](convergence.png) for the comparison. These gaps measure
-the stated small games, not accuracy against real poker or Wizard.
+the stated small games, not accuracy against real poker or the reference solver.
 
 ## Full-flop expansion
 

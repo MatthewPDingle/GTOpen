@@ -29,7 +29,7 @@ import { prizeLabel, sideFingerprint } from './postflop_side_game.js';
 import { spotLine, estimateLine, cardWarning, queueLine, timeLeft, canQueue } from './report_form.js';
 import { poolTurns, turnsShort } from './report_turns.js';
 import { poolWhy } from './report_why.js';
-import { flopsCsv, classesCsv, combosCsv, pioCsv, csvName } from './report_csv.js';
+import { flopsCsv, classesCsv, combosCsv, aggregateCsv, csvName } from './report_csv.js';
 import { GAINS, WHY_COLORS, gainsKey, keyHtml, partLabel, betType, typeLabel } from './why.js';
 import { initBestSizeView, typedSizes } from './best_size.js';
 import { cardHtml, cardsHtml } from './cards.js';
@@ -1282,8 +1282,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
   const csvEl = document.getElementById('rep-csv');
   const csvTools = document.getElementById('rep-csv-tools'), more = document.getElementById('rep-csv-more');
-  const combos = document.getElementById('rep-csv-combos'), pio = document.getElementById('rep-csv-pio');
-  let csvFile, comboFile, pioFile;   // make the files of what was painted last
+  const combos = document.getElementById('rep-csv-combos'), aggButton = document.getElementById('rep-csv-aggregate');
+  let csvFile, comboFile, aggregateFile;   // make the files of what was painted last
   let saving = false;
   /** The actions up to the point being read: "BB Check, BTN Bet 3.3 (33%)". */
   function lineWords(names) {
@@ -1301,7 +1301,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     const some = rows.length > 0 && S.display !== 'compare' && !/^terminal/.test(rows[0].kind || '');
     csvEl.classList.toggle('hidden', !some);
     csvTools.classList.toggle('hidden', !some);
-    if (!some) { more.open = false; csvFile = comboFile = pioFile = null; return; }
+    if (!some) { more.open = false; csvFile = comboFile = aggregateFile = null; return; }
     const rep = S.report, mode = evMode(rep.spot), lines = S.mode === 'lines';
     const classes = S.display === 'hands' && rows.some(r => r.players.some(p => p.cats));
     csvEl.textContent = classes ? 'HAND CLASSES AS CSV' : 'FLOPS AS CSV';
@@ -1361,12 +1361,12 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
 
     // An older server already gives us the root mass at the root itself.
     if (flop && !key) for (const r of shown) r.rootW ??= r.players[0].w;
-    pioFile = flop && !mode && (current || !key) ? () => [
-      pioCsv([all, ...shown], { name: rep.name, history, line: key }), csvName(title, line, 'Pio' + suffix),
+    aggregateFile = flop && !mode && (current || !key) ? () => [
+      aggregateCsv([all, ...shown], { name: rep.name, history, line: key }), csvName(title, line, 'aggregation' + suffix),
     ] : null;
-    pio.disabled = !pioFile;
-    document.getElementById('rep-pio-note').textContent = pioFile
-      ? 'One row per flop in PioViewer order, with the average last.'
+    aggButton.disabled = !aggregateFile;
+    document.getElementById('rep-aggregate-note').textContent = aggregateFile
+      ? 'One row per flop, with the average last.'
       : three() || mode || (lines && !flop) ? 'For two players at a flop decision with EV in chips.'
       : lines ? 'Restart GTOpen for the chance of reaching this line.' : 'Run this report again to include line summaries.';
   }
@@ -1379,7 +1379,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000);   // the browser reads it after the click
   }
   csvEl?.addEventListener('click', () => { if (csvFile) download(csvFile()); });
-  pio?.addEventListener('click', () => { if (pioFile) download(pioFile()); });
+  aggButton?.addEventListener('click', () => { if (aggregateFile) download(aggregateFile()); });
   combos?.addEventListener('click', async () => {
     if (!comboFile || saving) return;
     saving = combos.disabled = true;

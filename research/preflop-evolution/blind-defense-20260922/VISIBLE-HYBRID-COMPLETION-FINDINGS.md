@@ -4,7 +4,7 @@ The additional visible poker features changed the strategy substantially, but th
 
 ## Fixed test context
 
-BB facing a BTN open to 2 bb, 200 bb effective stacks, pot 3.5 bb, 5% rake capped at 2 bb, fixed incoming ranges and a limited betting menu. This is a heads-up continuation extracted from a seven-seat context. Earlier folded cards remain omitted. These results do not establish performance across positions, stacks, larger menus or the earlier UTG/LJ Wizard comparison.
+BB facing a BTN open to 2 bb, 200 bb effective stacks, pot 3.5 bb, 5% rake capped at 2 bb, fixed incoming ranges and a limited betting menu. This is a heads-up continuation extracted from a seven-seat context. Earlier folded cards remain omitted. These results do not establish performance across positions, stacks, larger menus or the earlier UTG/LJ reference solver comparison.
 
 Each candidate used 78 played generations and 39,936 training deals. The unused next generation is excluded. Each evaluation used 8,192 responder-training deals and 16,384 separate test deals. The new candidate needed 186.764 minutes of cumulative training-controller execution, including a separately declared completion extension; it failed the original three-hour wall-time cap. Offline audits and reboot downtime are additional.
 

@@ -17,7 +17,7 @@ a few pool averages and everything else is folklore. Three things were done:
 2. **A public hand-history dataset** (21.6M real-money NLHE hands) was
    re-analyzed to get the *conditional* numbers nobody publishes and to
    derive player types from clusters of real players (section 3).
-3. **The engine was validated against GTO Wizard** on a configuration both
+3. **The engine was validated against a commercial solver** on a configuration both
    can solve, to see which of its answers to trust (section 4).
 
 ## 2. Published population numbers (online; live shifts noted)
@@ -31,12 +31,12 @@ a few pool averages and everything else is folklore. Three things were done:
 | fold to turn bet by size | 36% vs 33–50% pot, 47% vs 67–75% pot | micro-stakes pool (2+2) — size sensitivity is real |
 | balanced c-bet frequency | 50–55% | BlackRain79 (micros); "bet everything small" still works at NL2–5 |
 | recreational player stat shapes | passive fish 56/5 or 40/8-ish; "aggro fish"/maniac 52/37; VPIP > 40 = fish | BlackRain79 |
-| winning 6-max reg | 20–28% VPIP; VPIP–PFR gap ≤ 5–7 pts | deepfold / pokercopilot / vip-grinders |
+| winning 6-max reg | 20–28% VPIP; VPIP–PFR gap ≤ 5–7 pts | pokercopilot / vip-grinders |
 | solid full-ring reg | 14–20% VPIP / 12–18% PFR | pokercopilot |
 | live vs online | live VPIP ≈ online + 5–8 pts; far more limping, fewer 3-bets, more multiway flops | freebetrange / pokerarticles |
-| GTO RFI 6-max 100bb, 2.5x | UTG 17, HJ 21, CO 28, BTN 43, SB ~35–45 (raise-or-fold) | nlh.poker / preflopwizard (solver-derived) |
-| GTO RFI 9-max 100bb | UTG 9–12, UTG+1 11–14, LJ 14–17, HJ 19–22, CO 25–28, BTN 44–48, SB 44–50 | preflopwizard.app |
-| BB defence vs BTN (GTO) | 35–40% | preflopwizard.app |
+| GTO RFI 6-max 100bb, 2.5x | UTG 17, HJ 21, CO 28, BTN 43, SB ~35–45 (raise-or-fold) | nlh.poker and a public chart site (solver-derived) |
+| GTO RFI 9-max 100bb | UTG 9–12, UTG+1 11–14, LJ 14–17, HJ 19–22, CO 25–28, BTN 44–48, SB 44–50 | the same chart site |
+| BB defence vs BTN (GTO) | 35–40% | the same chart site |
 
 Nobody publishes limp-then-fold-to-raise, cold-facing-a-3-bet, or
 size-banded fold rates; those come from section 3.
@@ -301,14 +301,14 @@ folding to small raises), so treat the fish/whale rows as a floor on
 looseness and nudge VPIP and the fold numbers in the "stickier" direction
 when you know the room.
 
-## 4. Engine validation against GTO Wizard (100bb, 2.5x opens, no limps, 5%/3bb rake)
+## 4. Engine validation against a commercial solver (100bb, 2.5x opens, no limps, 5%/3bb rake)
 
-The lab was solved to a <0.008 bb BR gap and compared with published GTO
-Wizard frequencies. All numbers are % of the acting player's range.
+The lab was solved to a <0.008 bb BR gap and compared with the
+frequencies a commercial solver publishes. All numbers are % of the acting player's range.
 
 **6-max, one 3-bet size (3.5x), 3-raise cap — the standard solver setup**
 
-| spot | GTOpen (calibrated) | GTO Wizard |
+| spot | GTOpen (calibrated) | Commercial solver |
 |---|---|---|
 | RFI UTG / HJ / CO / BTN | 20.6 / 23.3 / 30.0 / 43.9 | ~17 / 21 / 28 / 43 |
 | BB vs BTN 2.5x: fold / call / 3-bet | 62.8 / 25.8 / 11.5 | ~62 / 25–35 / 8–10 |
@@ -319,7 +319,7 @@ Wizard frequencies. All numbers are % of the acting player's range.
 
 **9-max, same setup**
 
-| spot | GTOpen (calibrated) | GTO Wizard |
+| spot | GTOpen (calibrated) | Commercial solver |
 |---|---|---|
 | RFI UTG / UTG+1 / MP / LJ / HJ / CO / BTN / SB | 14.1 / 16.3 / 18.1 / 20.6 / 23.1 / 29.8 / 44.4 / 60.3 | 9–12 / 11–14 / – / 14–17 / 19–22 / 25–28 / 44–48 / 44–50 |
 | BB vs BTN 2.5x: fold / call / 3-bet | 62.6 / 25.9 / 11.4 | ~62 / 25–35 / 8–10 |
@@ -329,7 +329,7 @@ Wizard frequencies. All numbers are % of the acting player's range.
 
 Reading: opening ranges, blind defence and 3-bet-pot defence all land
 within a few points of a full solver. The systematic deviations: early
-positions open 3–4 points wider than Wizard at 9-max, **in-position
+positions open 3–4 points wider than it at 9-max, **in-position
 cold-calls are under-used** (BTN flats an open ~4% where a solver flats
 ~10%) with 3-bets a little light to match, and the SB raises very wide
 (60%, raise-or-fold) — the calibrated leaf model is pessimistic on
@@ -358,8 +358,8 @@ not far off.
    systematic: in-position cold-calls are under-used, early seats open a
    little wide, the SB raises too much. A second fitting objective — make
    the lab's HU equilibria reproduce a full solver's preflop frequencies on
-   the configurations both can solve (6-max / 9-max, 100bb, no limps; GTO
-   Wizard's charts as the reference) — would close those with the machinery
+   the configurations both can solve (6-max / 9-max, 100bb, no limps; a
+   commercial solver's charts as the reference) — would close those with the machinery
    M5 already has (class base × role × pot-type multipliers). Moderate
    effort, and it improves every multiway line, not just HU ones.
 2. **Exact heads-up subgames for the lines that matter** ("Tier 2" in

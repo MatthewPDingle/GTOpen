@@ -2,7 +2,7 @@
 
 19 September 2026. Offline research, no production integration.
 
-The current Wizard-case audit finds large all-in call-value changes after
+The current reference-case audit finds large all-in call-value changes after
 conditioning on the caller's cards. A local response check does not validate
 an iterative solver's chance, fold-payoff and counterfactual accounting.
 

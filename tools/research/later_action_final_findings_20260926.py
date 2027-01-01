@@ -67,7 +67,7 @@ The fixed-budget experiment does not establish better preflop ranges. Do not pro
 
 The same BB-versus-BTN-open context, 200bb stack, 2bb open, 0.5bb dead money, 5% rake capped at 2bb, and the same restricted action tree. Each candidate matches its baseline's seeds, 78 updates, 512 deals per update, network size, reservoir and fitting budget. Both already integrate BB root actions and retain exact initial all-in targets. The new treatment additionally integrates later postflop actions into training targets. Complete played banks use generations 0–77 with weights 1–78; generation 78 is excluded.
 
-After freezing and auditing all four banks, the registered final evaluation used 65,536 fresh common physical deals and eight crossed profiles. There was one final look, no sample extension and no checkpoint selection. These results concern complete policies against fixed tested opponents, not a best-response bound or a comparison with GTO Wizard.
+After freezing and auditing all four banks, the registered final evaluation used 65,536 fresh common physical deals and eight crossed profiles. There was one final look, no sample extension and no checkpoint selection. These results concern complete policies against fixed tested opponents, not a best-response bound or a comparison with the reference solver.
 
 ## Reproducibility of the hand ranges
 

@@ -1,7 +1,7 @@
 //! A text interface for scripts: one command a line in, one reply out.
 //!
-//! The commands follow PioSOLVER's text interface (UPI), which study scripts
-//! already use: describe a spot, build its tree, solve, read strategies, ranges
+//! The commands are those of UPI, the text interface study scripts already
+//! use: describe a spot, build its tree, solve, read strategies, ranges
 //! and EVs node by node, lock a node and solve again. `docs/upi.md` is the
 //! manual, `COMMANDS` the list.
 //!

@@ -263,7 +263,7 @@ fn main(){
                 "storage":{"workspace_bytes":game.workspace.bytes(),
                     "entries":game.continuations.iter().flatten().map(|c|json!({"bytes":c.gpu.storage_bytes,"disk":c.gpu.disk_backed,
                     "read_bytes":c.gpu.disk_read_bytes,"write_bytes":c.gpu.disk_write_bytes,"gpu_transfer_bytes":c.gpu.transferred_bytes})).collect::<Vec<_>>()},
-                "note":"Weighted finite board panel, all suit relabelings. Earlier folded cards omitted. Not a full-deck or Wizard accuracy certificate."});
+                "note":"Weighted finite board panel, all suit relabelings. Earlier folded cards omitted. Not a full-deck or reference solver accuracy certificate."});
             let tmp=format!("{}.tmp",a[2]);std::fs::write(&tmp,serde_json::to_vec_pretty(&out).unwrap()).unwrap();
             std::fs::rename(&tmp,&a[2]).unwrap();
         }

@@ -45,6 +45,6 @@ correctly refuse the preserved new failure until its exact pressure provenance
 has a separately qualified consumer adapter. Do not launch throughput,
 scientific evaluation or readback through a bypass. Those consumers and their
 original scientific gates remain the next steps after successful training and
-release of ownership. The separate prediction diagnostic, full preflop/Wizard/
+release of ownership. The separate prediction diagnostic, full preflop/reference solver/
 multiway accuracy, plain-English analysis and broad goal remain outstanding.
 No production change on 56708, GitHub push, deployment or new scientific trial.

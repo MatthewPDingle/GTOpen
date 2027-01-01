@@ -105,7 +105,7 @@ def main():
     text+=['',f'![Fitting curves]({png.name})','',
         '## Scope and limitations','',
         'The 302/64/64/4 architecture, Adam learning rate 0.003, initialization and data were fixed. Each dataset used one continuous trajectory with checkpoints at 512, 2,048 and 8,192 steps. A salted 70/15/15 split kept identical visible inputs together. Scaling used only training targets. Validation selected a single common budget before final-test scoring of that budget and the baseline. Raw-row losses preserve source weights, legal-action masks and target variance.','',
-        'These are held-out observations from the same adaptive training histories, not independent fresh-game trials. Related positions and earlier policies can occur across splits. The result does not isolate optimization from representation limits, prove an equilibrium, establish agreement with GTO Wizard, or establish transfer to different stacks or positions.','',
+        'These are held-out observations from the same adaptive training histories, not independent fresh-game trials. Related positions and earlier policies can occur across splits. The result does not isolate optimization from representation limits, prove an equilibrium, establish agreement with the reference solver, or establish transfer to different stacks or positions.','',
         f"The run took {result['seconds']/60:.2f} minutes and retained {result['retained_bytes']/1e6:.2f} MB of study files. Production was unchanged.",'',
         '## Next decision','']
     if selected>512 and reduction>0:

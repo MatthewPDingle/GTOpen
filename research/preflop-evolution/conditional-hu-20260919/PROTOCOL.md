@@ -2,12 +2,12 @@
 
 Registered before exporting or solving this experiment. Research only; no production writes.
 
-Use frozen `wizard-nl25-baseline-20260919-refined.gtop` (SHA256
+Use frozen `reference-nl25-baseline-20260919-refined.gtop` (SHA256
 `5d3357ad4379871527af9916dd1313f585f709359331985c2ac23a24606fc190`),
 path `[1,2,0,0,0,0,0,0]`. Preserve the entire remaining subtree, original
 positions, incoming class distributions, investments, dead money, action menus,
 configured rake, and Balanced terminal values. Export read-only, asserting arena
-identity. No game saves, application changes, or reserved Wizard cases.
+identity. No game saves, application changes, or reserved reference solver cases.
 
 Compare two chance models: (1) independent incoming class distributions; (2)
 the same distributions weighted by exact counts of compatible physical card

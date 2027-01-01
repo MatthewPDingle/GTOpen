@@ -7,7 +7,7 @@ Use the exact two incoming class-mass arrays from the retained
 `bb-context-candidate.json`. They describe BB facing a BTN min-raise after the
 other seats fold in the earlier 200 BB GTOpen scenario. BB retains all hands;
 the BTN entry mass corresponds to a roughly 38.35% opening frequency. The source
-is a saved GTOpen approximation, not measured player data or a GTO Wizard range.
+is a saved GTOpen approximation, not measured player data or a reference solver range.
 
 Hold these entry arrays constant across 20, 40, 60, 100, 150, 200 and 400 BB.
 This deliberately controls the entry population while varying the continuation

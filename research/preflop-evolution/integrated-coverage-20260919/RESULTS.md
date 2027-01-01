@@ -1,6 +1,6 @@
 # Completed board-coverage comparison
 
-All prescribed development solves and both additional controls reached 2,000 iterations. The numerical accounting checks pass, but these small board panels produce materially different ranges. They are research games, not a deployment candidate or a validated match to GTO Wizard.
+All prescribed development solves and both additional controls reached 2,000 iterations. The numerical accounting checks pass, but these small board panels produce materially different ranges. They are research games, not a deployment candidate or a validated match to the reference solver.
 
 ## Connected-game results
 
@@ -43,7 +43,7 @@ These controls keep the two board ranks fixed. Literal-board games contain only 
 - Physical private-card enumeration reproduces root normalizers, action frequencies and hand summaries. A separate terminal traversal verifies total probability and player EVs plus rake.
 - The suit-orbit river comparison matches 24 explicit copies through 100 iterations within 4.4e-7 bb.
 - The independent folded-card audit remains unchanged; its simulation policies came from the frozen saved game, not new observed player hands.
-- No production code was changed or deployed. The user session on 56708 was preserved. Reserved boards and Wizard validation outcomes were not solved or used to tune strategies.
+- No production code was changed or deployed. The user session on 56708 was preserved. Reserved boards and reference solver validation outcomes were not solved or used to tune strategies.
 
 Next: validate the existing future-card symmetry compression for the restricted external-reach interface, then test processing a more representative board set in groups. The allocation estimate drops from 17.558 to 12.209 GB for this ten-board game, excluding overhead, but correctness and runtime still need to be tested. See [the scaling plan](SCALING.md) for the guard conditions and larger-board feasibility gate.
 

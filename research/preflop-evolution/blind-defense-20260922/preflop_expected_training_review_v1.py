@@ -65,7 +65,7 @@ Initial passed source/evidence is preserved separately before the history/alloca
 
 ## What this does not establish
 
-The contexts/public trees and compatible entry law are real preserved inputs, but all-in strengths, board payoffs and physical-visit targets in these tests are invented. Synthetic fit loss and exact restoration do not certify equilibrium, action values, improved AA decisions, agreement with GTO Wizard, multiway behavior, stack-specific opening ranges or generalization accuracy. The existing inherited BTN opening range and restricted preflop tree are not expanded by this integration.
+The contexts/public trees and compatible entry law are real preserved inputs, but all-in strengths, board payoffs and physical-visit targets in these tests are invented. Synthetic fit loss and exact restoration do not certify equilibrium, action values, improved AA decisions, agreement with the reference solver, multiway behavior, stack-specific opening ranges or generalization accuracy. The existing inherited BTN opening range and restricted preflop tree are not expanded by this integration.
 
 The checkpoint/receipt components cannot authenticate a native process merely from a tree hash. The next work is to connect typed native board and physical/posterior-river workers, retain executable/request/process provenance and insert only postflop physical visits, then profile a representative full round against the hardware/memory/disk reserves. After that qualification, register a genuinely adequate board budget and independent stability/payoff comparison before consuming scientific training/test data.
 
@@ -91,7 +91,7 @@ Initial synthetic controls passed and are preserved with their exact source snap
 
 Saved training integration notes SHA {sha(target)}; review receipt SHA {sha(receipt)}. Original comparison/findings/AA/expected-component/cumulative/policy evidence pins remain unchanged. No scientific attempt, native invocation, production56708change, push or deployment. Software-control handles88160/78414/32514/19293/71622/33753 all completed successfully and are closed; no scientific worker was started by this work.
 
-Next is genuine typed native board/physical/posterior64 worker integration and authenticated complete runner, representative resource profiling, then prospective registration of sufficient board sampling and independent stability/payoff evaluation. Current components must be used in that real runner rather than remaining unused source. Five-bets, stack-specific openings, multiway/GTO Wizard/full preflop accuracy and production readiness remain unproven. Goal active; current turn made concrete qualified training integration.
+Next is genuine typed native board/physical/posterior64 worker integration and authenticated complete runner, representative resource profiling, then prospective registration of sufficient board sampling and independent stability/payoff evaluation. Current components must be used in that real runner rather than remaining unused source. Five-bets, stack-specific openings, multiway/reference solver/full preflop accuracy and production readiness remain unproven. Goal active; current turn made concrete qualified training integration.
 '''
 with journal.open('ab') as out:out.write(tail.encode('utf-8'))
 print(json.dumps(dict(document=str(target),review=str(receipt),inputs=len(inputs),document_sha256=sha(target),review_sha256=sha(receipt))))

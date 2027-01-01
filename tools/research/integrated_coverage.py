@@ -7,7 +7,7 @@ import itertools
 import json
 import sys
 import numpy as np
-import wizard_continuation_study as s
+import reference_continuation_study as s
 
 OUT=s.OUT.parent/'integrated-coverage-20260919'
 EXE=s.ROOT/'target/release/examples/integrated_continuation_orbits.exe'

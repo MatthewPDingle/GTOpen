@@ -6,7 +6,7 @@ fixed profiles and should not be read as current adaptive-model predictions.
 See [the correction and its limits](preflop_modeling_fix.md).
 
 *2026-09-06. Companion to `docs/preflop_modeling_research.md` (the dataset,
-the pipeline, the GTO Wizard validation). This note answers three
+the pipeline, the validation against a commercial solver). This note answers three
 questions Matthew asked: why were the archetype categories what they were,
 how many categories does the data actually support, and which ones are worth
 telling apart when the goal is exploiting live players.*
@@ -229,7 +229,7 @@ maniac does. The other types hardly moved. The study was not run again.
 
 Caveats: BTN only, tables of a single type, and the preflop model's EV
 with calibrated postflop realization — the postflop modifiers do not enter
-these numbers at all (that is a postflop-solver study, next). Profiles are
+these numbers at all (that needs postflop solves, next). Profiles are
 rigid rule-followers who never adapt, so the absolute EVs are ceilings;
 the *relative* losses are the point. Mixed tables will be milder.
 

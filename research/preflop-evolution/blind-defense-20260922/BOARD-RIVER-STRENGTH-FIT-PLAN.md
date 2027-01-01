@@ -72,7 +72,7 @@ No residual output correction or direct policy replacement is applied.
 
 The reference equity is a deterministic redundant function of the acting
 player's visible cards. It never uses actual sampled opponent cards, targets,
-deal outcomes, future cards, learned opponent policies or Wizard data. The
+deal outcomes, future cards, learned opponent policies or reference solver data. The
 uniform reference remains an input that the network may discount in context.
 
 ## Controls and implementation constraints

@@ -2,7 +2,7 @@
 
 The next proposed representation experiment gives the postflop network explicit
 summaries of information already visible to the player. It does not add the
-opponent's cards, unrevealed board cards, equity labels, Wizard probabilities,
+opponent's cards, unrevealed board cards, equity labels, reference solver probabilities,
 or hand-specific calling rules. This work does not change production or the
 UTG/LJ range preview.
 
@@ -110,7 +110,7 @@ not establish strategic improvement.
    complete-bank evaluation and acceptance criteria before training. Compare
    against the combined 269-input model. Keep payoff-estimator changes separate.
 2. Evaluate on untouched deals and report uncertainty and hand-level behavior.
-   Better training loss or resemblance to Wizard alone cannot qualify the model.
+   Better training loss or resemblance to the reference solver alone cannot qualify the model.
 
 No full visible-feature candidate or new strategic evaluation stream has been
 launched. Production and the UTG/LJ preview remain unchanged.

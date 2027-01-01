@@ -55,7 +55,7 @@ Stop for production activity, failed integrity, three-hour execution cap, or
 falling below 20 GB host RAM / 3 GB VRAM / 40 GB free SSD. Limit the trial store
 to 40 GB. Preserve failed evidence; do not automatically retry or extend.
 
-Success is not defined as resembling Wizard or producing more calls. Examine
+Success is not defined as resembling the reference solver or producing more calls. Examine
 independent profitable deviations, hand allocation and uncertainty, with both
 players changing strategy. No paired significance claim across different test
 streams. This restricted two-player game cannot establish general preflop

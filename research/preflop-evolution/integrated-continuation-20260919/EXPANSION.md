@@ -7,4 +7,4 @@ KhQd9d2c / 8c7c4hJs turn panel for500 iterations. This adds every legal river
 and river betting, retaining adaptive preflop and both called branches. If
 checks pass, extend the river and turn fixtures to2,000 iterations. These are
 still engineering fixtures; do not interpret their action mixes as poker
-recommendations. No reserved validation boards or Wizard cases are used.
+recommendations. No reserved validation boards or reference solver cases are used.

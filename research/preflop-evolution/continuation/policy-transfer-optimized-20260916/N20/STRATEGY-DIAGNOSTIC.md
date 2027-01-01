@@ -1,6 +1,6 @@
 # Equal-work strategy diagnostic (N20)
 
-Equal work is not equal solution quality. These descriptive frequencies are not an accuracy comparison, a GTO Wizard comparison or converged ranges. Gaps freeze the range-dependent continuation values.
+Equal work is not equal solution quality. These descriptive frequencies are not an accuracy comparison, a reference solver comparison or converged ranges. Gaps freeze the range-dependent continuation values.
 
 At 500 iterations the ordinary path has summed frozen-value gap **0.004809 bb**, versus **0.090492 bb** for the candidate. This raises an unresolved time-to-stability concern; the roughly 6% per-iteration overhead is not a demonstrated solve-time overhead.
 
