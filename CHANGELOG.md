@@ -10,6 +10,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The old play takes up to half as much memory again as the solve, in main memory only. When there is no room for it, the solve runs as before and the switch says why OFF is greyed.
 - A save that holds the old play does not open in an older GTOpen.
 - This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.134.2 - 2027-01-01
 
 - With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.
