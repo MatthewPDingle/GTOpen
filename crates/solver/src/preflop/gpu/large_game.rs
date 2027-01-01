@@ -740,6 +740,23 @@ fn share_table_len(capacity: usize) -> usize {
 /// than 4 to 12, and held far less.
 const FIRST_CHOICE: usize = 16;
 
+/// Minimum nodes per part to aim for before capping at `FIRST_CHOICE`:
+/// smaller games in large-game mode otherwise split into tiny chunks (~25k
+/// nodes on a 434k-node game) and pay extra launch overhead for no VRAM gain.
+/// Larger games (>= ~1.9M nodes) stay at 16 parts, and `ROOMY` still walks
+/// finer up `LADDER` whenever VRAM is tight on any GPU.
+const TARGET_NODES_PER_PART: usize = 120_000;
+
+pub(super) fn first_choice(nodes: usize) -> usize {
+    let want = nodes.div_ceil(TARGET_NODES_PER_PART).max(2);
+    LADDER
+        .iter()
+        .copied()
+        .find(|&p| p >= want || p >= FIRST_CHOICE)
+        .unwrap_or(FIRST_CHOICE)
+        .min(FIRST_CHOICE)
+}
+
 /// Share of the budget a cut should stay under when a finer one can: a plan
 /// that filled the card to the last few hundred MB spilled into shared
 /// system memory under Windows and ran two to three times slower.
@@ -763,6 +780,7 @@ pub(super) fn choose(
         .and_then(|v| v.parse::<usize>().ok());
     let mut best: Option<(Plan, Fit)> = None;
     let mut least = usize::MAX;
+    let start_parts = first_choice(s.nodes.len());
     for &parts in LADDER.iter() {
         match forced_parts {
             Some(forced) => {
@@ -771,7 +789,7 @@ pub(super) fn choose(
                 }
             }
             None => {
-                if parts < FIRST_CHOICE {
+                if parts < start_parts {
                     continue;
                 }
             }
