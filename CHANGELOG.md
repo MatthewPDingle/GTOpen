@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.136.0 - 2027-01-02
+
+- "Other bet sizes" in Browse is solved on the GPU of an Apple silicon Mac when two players are in the spot, as Solve Postflop, reports and My Hands are. Three sizes at the first decision of a flop took 20 seconds instead of 81 on an M1 Max.
+- The answers are the same. Rivers and small turns stay on the processor, which is faster there, and so does what the box starts by itself when you open it.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes with a graphics card or with three players.
+
 ## 1.135.0 - 2027-01-02
 
 - Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.

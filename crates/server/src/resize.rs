@@ -280,7 +280,7 @@ struct Row {
     tie: bool,
     /// Still held, so it can be shown.
     kept: bool,
-    /// Both stages, when there is a model, finished on the card.
+    /// Both stages, when there is a model, finished on the card or a Mac's GPU.
     gpu: bool,
 }
 
@@ -690,7 +690,7 @@ fn begin(
             let job = Request {
                 state: &app.resize,
                 id,
-                #[cfg(feature = "card")]
+                #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
                 wanted,
                 going: &going,
                 stop: &stop,
@@ -713,7 +713,7 @@ fn begin(
 struct Request<'a> {
     state: &'a ResizeState,
     id: u64,
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     wanted: bool,
     going: &'a dyn Fn() -> bool,
     stop: &'a Arc<AtomicBool>,
@@ -750,7 +750,7 @@ fn solve_menu(
         pot,
         #[cfg(feature = "card")]
         spare_mb,
-        #[cfg(feature = "card")]
+        #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
         wanted: request.wanted,
         going: request.going,
         stop: request.stop,
@@ -1434,6 +1434,7 @@ mod tests {
     /// in another window too.
     #[tokio::test]
     async fn by_itself_it_makes_way_for_other_work() {
+        let _one = crate::multiway_api::MW_TEST_LOCK.lock().await; // (a three-player solve is other work)
         let (state, _) = session_on("Ks8s4d2c", 90.0, 10);
         let busy = |on: bool| lock_unpoisoned(&state.report).running = on;
         busy(true);

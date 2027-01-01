@@ -431,3 +431,53 @@ async fn three_player_models_cost_what_they_are_used_for() {
     assert_eq!(st["rows"].as_array().unwrap().len(), 1);
     mw::drop_session();
 }
+
+/// On a turn that is big enough for it, the GPU of a Mac solves the sizes that
+/// somebody asked for and the processor those the page starts by itself, to the
+/// same answer.
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+#[tokio::test]
+async fn a_macs_gpu_solves_what_somebody_asked_for() {
+    use crate::card_lock_tests as spot;
+    let state = Arc::new(AppState::default());
+    let app = routes()
+        .route("/api/node", post(crate::get_node))
+        .with_state(state.clone());
+    let mut turn = spot::request("KsQs2d7h");
+    for street in turn.oop.iter_mut().chain(&mut turn.ip) {
+        street.bet = "33 75".into();
+    }
+    turn.max_raises = 3;
+    let _ = crate::build_spot(State(state.clone()), Json(turn))
+        .await
+        .unwrap();
+    spot::start(&state, 0.1, 2000).await;
+    spot::end(&state).await;
+    // nothing starts by itself beside a three-player solve (building the spot takes this too)
+    let _guard = mw::MW_TEST_LOCK.lock().await;
+    for path in [json!([]), json!([action(0)])] {
+        let node = ok(&app, "/api/node", json!({"path":path})).await;
+        let menus = ["33 75", "50 125"];
+        let mut answers = Vec::new();
+        for by_itself in [true, false] {
+            let ask =
+                json!({"solve":node["solve"],"path":path,"menus":menus,"by_itself":by_itself});
+            ok(&app, "/api/resize", ask).await;
+            let st = done(&app, "/api/resize").await;
+            let pot = st["pot"].as_f64().unwrap();
+            let rows = st["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), menus.len());
+            for r in rows {
+                assert_eq!(r["gpu"], !by_itself, "{r}");
+                let [ev, gap] = ["ev", "gap"].map(|k| r[k].as_f64().unwrap() / pot * 100.0);
+                assert!(gap <= TARGET + 0.01, "{r}");
+                answers.push((ev, gap));
+            }
+        }
+        println!("{path}: EV and gap in % of the pot: {answers:.3?}");
+        let (cpu, gpu) = answers.split_at(menus.len());
+        for (a, b) in cpu.iter().zip(gpu) {
+            assert!((a.0 - b.0).abs() <= a.1 + b.1, "{a:?} {b:?}");
+        }
+    }
+}

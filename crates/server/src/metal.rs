@@ -1,7 +1,7 @@
 //! Two-player postflop solves on an Apple silicon GPU (`solver::metal`), for
-//! builds with the `metal` feature: Solve Postflop, reports, size comparisons,
-//! My Hands and WHY. Preflop, more than two players and SHARE SOLVES stay on
-//! the CPU.
+//! builds with the `metal` feature: Solve Postflop, OTHER BET SIZES, reports,
+//! size comparisons, My Hands and WHY. Preflop, more than two players and
+//! SHARE SOLVES stay on the CPU.
 //!
 //! Whether a solve goes to the GPU is decided here, by the size of its tree
 //! and the memory free at the time; `SOLVER_GPU=0` keeps every solve on the
@@ -28,6 +28,26 @@ use crate::{
 
 fn enabled() -> bool {
     std::env::var("SOLVER_GPU").as_deref() != Ok("0")
+}
+
+/// Whether the GPU is tried for a solve beside the one in the solve bar: this
+/// Mac has one, and it is the faster engine for this tree and covers it.
+fn tries(solver: &Solver) -> bool {
+    enabled()
+        && budget().is_some()
+        && worthwhile(&solver.spot)
+        && MetalSolver::unsupported(solver).is_none()
+}
+
+/// The GPU's side of a solve whose rounds the caller plays (`resize/solve.rs`).
+/// None when the CPU has to solve it.
+pub(crate) fn unwatched(solver: &Solver) -> Option<MetalSolver> {
+    if !tries(solver) {
+        return None;
+    }
+    MetalSolver::for_solve(solver)
+        .map_err(|why| println!("solving on the CPU: {why}"))
+        .ok()
 }
 
 /// `info` with what the page says of the GPU before a solve. It stays as it is
@@ -278,11 +298,7 @@ pub(crate) fn report_solve(
     stop: &AtomicBool,
     seen: &dyn Fn(u32, f64),
 ) -> Option<(u32, f64, &'static str)> {
-    if !enabled()
-        || budget().is_none()
-        || !worthwhile(&solver.spot)
-        || MetalSolver::unsupported(solver).is_some()
-    {
+    if !tries(solver) {
         return None;
     }
     let mut run = || -> Result<(u32, f64), String> {
