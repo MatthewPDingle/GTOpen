@@ -1545,7 +1545,9 @@ impl PreflopSolver {
 
     /// Versioned payoff identity; old saves retain their original model.
     pub fn multiway_equity_model(&self) -> &'static str {
-        if self.three_way.is_some() {
+        if self.uses_order3() {
+            icm::order3::NAME
+        } else if self.three_way.is_some() {
             three_way::MODEL
         } else if self.multiway.is_some() {
             multiway::MODEL
@@ -1557,6 +1559,13 @@ impl PreflopSolver {
     /// Only change payoffs before learning. Saved arenas must never be resumed
     /// against a different terminal game.
     pub fn set_multiway_equity_model(&mut self, model: &str) -> Result<(), String> {
+        if self.uses_order3() {
+            return if model == icm::order3::NAME {
+                Ok(())
+            } else {
+                Err("rebuild the game to change three-seat ICM pricing".into())
+            };
+        }
         if model != "legacy_product" && model != multiway::MODEL && model != three_way::MODEL {
             return Err(format!("unsupported multiway equity model: {model}"));
         }
@@ -1595,6 +1604,9 @@ impl PreflopSolver {
         &mut self,
         table: Arc<three_way::ThreeWayTable>,
     ) -> Result<(), String> {
+        if self.uses_order3() {
+            return Err("rebuild the game to change three-seat ICM pricing".into());
+        }
         if self.iteration != 0 {
             return Err("rebuild the game before changing its multiway equity model".into());
         }
@@ -2967,6 +2979,10 @@ impl PreflopSolver {
         #[cfg(test)]
         checkpoint_tests::observe_terminal();
         if let Some(tables) = &self.icm {
+            if let Some(prices) = &tables.order3 {
+                prices.price(tables.index[node] as usize, p, reaches, out);
+                return;
+            }
             // the others' reach mass: one number, or one per class with card removal
             let mut prob = [1f64; NUM_CLASSES];
             if self.others_reach(p, reaches, &mut prob) <= 0.0 {
@@ -3430,6 +3446,9 @@ impl PreflopSolver {
     ) -> Option<Arc<Pots>> {
         #[cfg(test)]
         if pots::tests::OFF.get() {
+            return None;
+        }
+        if self.uses_order3() {
             return None;
         }
         // (a game of three with its exact table has no pots for the deck)
@@ -6776,6 +6795,9 @@ impl PreflopSolver {
     // The reach mass of the other seats each class's value is scaled by
     // (see terminal_value): one number, or one per class with card removal.
     fn opponent_mass(&self, p: usize, reaches: &[Vec<f32>]) -> [f64; NUM_CLASSES] {
+        if let Some(prices) = self.icm.as_ref().and_then(|t| t.order3.as_ref()) {
+            return prices.mass(p, reaches);
+        }
         let mut mass = [1f64; NUM_CLASSES];
         if self.cfg.card_removal {
             self.reach_chances(p, reaches, &mut mass);

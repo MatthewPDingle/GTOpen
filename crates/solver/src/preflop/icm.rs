@@ -57,6 +57,8 @@ use std::{
     },
 };
 
+pub(super) mod order3;
+
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -244,10 +246,11 @@ struct StackOff {
 
 /// Precomputed prize changes for every terminal of an ICM game.
 pub(crate) struct IcmTables {
+    pub(super) order3: Option<order3::Prices>,
     /// No two tables made by this program have the same.
     id: u64,
     /// Node index -> term index (u32::MAX for action nodes).
-    index: Vec<u32>,
+    pub(super) index: Vec<u32>,
     terms: Vec<Term>,
     /// Whether some all-in takes split pots apart (`Term::split`).
     splits: bool,
@@ -767,6 +770,7 @@ impl IcmTables {
         let splits = terms.iter().any(|t| t.split.is_some());
         IcmTables {
             id: new_id(),
+            order3: None,
             index,
             splits,
             terms,
@@ -843,6 +847,7 @@ impl IcmTables {
         let splits = terms.iter().any(|t| t.split.is_some());
         IcmTables {
             id: new_id(),
+            order3: None,
             index,
             splits,
             terms,

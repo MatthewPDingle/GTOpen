@@ -1708,6 +1708,9 @@ impl PreflopGpu {
         whole: WholeTree,
         mut large: Option<large_game::Selected>,
     ) -> Result<Self, String> {
+        if s.uses_order3() {
+            return Err("three_orders_v1 requires CPU evaluation".into());
+        }
         let or_parts = whole.or_parts;
         if large.is_some() && (cohorts || unrolled || _narrow) {
             return Err("large-game mode uses the normal plan's kernels".into());

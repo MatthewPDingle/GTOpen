@@ -282,6 +282,9 @@ impl PreflopSolver {
     /// Saves the game with the last accuracy check of its solve. One that was
     /// taken at another round is left out.
     pub fn save_measured(&self, path: &str, measured: Option<Measured>) -> Result<(), String> {
+        if self.uses_order3() {
+            return Err("three_orders_v1 research games cannot be saved".into());
+        }
         let measured = measured.filter(|m| m.fits(self));
         // Stage into `{path}.tmp`, then rename over the destination (the
         // idiom the server's report writer uses): creating the destination
