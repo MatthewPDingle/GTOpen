@@ -5,7 +5,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 ## 1.134.2 - 2027-01-01
 
 - With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.
-- It takes up to about a minute after an update, or the first time on a new computer. Every other start is as quick as before. You can press SOLVE at any time: GTOpen then stops preparing and gives the solve the whole card.
+- It takes one to two minutes after an update, or the first time on a new computer. Every other start is as quick as before. You can press SOLVE at any time: GTOpen then stops preparing and gives the solve the whole card.
 - If you build GTOpen yourself, this needs NVIDIA's compiler 12.9 or newer, because older ones forget what they made. To get the newest, run the README's `pip install` line for it once more, with `--upgrade` at the end.
 - The answers and the speed of the solves are the same. Nothing changes on AMD cards, on a Mac or without a graphics card.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 677 this comes from.

@@ -432,12 +432,15 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   | | built here, before | after | installed, before | after |
   |---|---|---|---|---|
   | six-max Preflop Lab game | 14.4 | 0.4 | 6.6 | 0.07 |
-  | the same, 4 s after the start | 14.4 | LAB4SRC | 6.6 | LAB4INST |
+  | the same, 10 s after the start | 14.4 | 6.5 | 6.6 | 0.3 |
+  | the same, at once | 15.1 | 15.3 | 6.9 | 7.1 |
   | river | 1.4 | 0.07 | 0.6 | 0.01 |
+  | the same, at once | 1.4 | 1.5 | 0.6 | 0.7 |
 
   All 25 programs take 66 s there (installed 30 s), the ones most games need first.
   When all is on disk the second run ends after 1.5 s (0.2 s), and every other
-  start is as quick as before.
+  start is as quick as before. On Windows with an RTX 5090 the first run took 65 s by
+  hand, and 99 s behind a server on a busy PC (it has less priority than the rest).
 - It is not done in the server itself. Pull request 677 began that way: the driver
   let a solve started meanwhile wait for its other work (an installed GTOpen's
   river 2.6 s instead of 0.6), a program that could not be made stayed missing
