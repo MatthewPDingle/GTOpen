@@ -284,11 +284,12 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.deepEqual(readOpts('{"order":"biggest","gpuOnly":"yes"}'), { order: 'quickest', gpuOnly: false, three: true });
   assert.deepEqual(readOpts('not json'), { order: 'quickest', gpuOnly: false, three: true });
   // the folded blocks of an opened hand: open unless the user folded them
-  assert.deepEqual(readFold(null), { odds: false, why: false, sizes: false });
-  assert.deepEqual(readFold('{"odds":true}'), { odds: true, why: false, sizes: false });
-  assert.deepEqual(readFold('{"odds":"yes","why":true,"more":1}'), { odds: false, why: true, sizes: false });
-  assert.deepEqual(readFold('{"sizes":true}'), { odds: false, why: false, sizes: true });
-  assert.deepEqual(readFold('not json'), { odds: false, why: false, sizes: false });
+  assert.deepEqual(readFold(null), { odds: false, why: false, sizes: false, answer: false });
+  assert.deepEqual(readFold('{"odds":true}'), { odds: true, why: false, sizes: false, answer: false });
+  assert.deepEqual(readFold('{"odds":"yes","why":true,"more":1}'), { odds: false, why: true, sizes: false, answer: false });
+  assert.deepEqual(readFold('{"sizes":true}'), { odds: false, why: false, sizes: true, answer: false });
+  assert.deepEqual(readFold('{"answer":true}'), { odds: false, why: false, sizes: false, answer: true });
+  assert.deepEqual(readFold('not json'), { odds: false, why: false, sizes: false, answer: false });
   assert.deepEqual(readOpts('null'), { order: 'quickest', gpuOnly: false, three: true });
   // the time left: by the flops' sizes when the server sized them up, else by their number
   assert.equal(secondsLeft({ done: 0, total: 10, seconds: 0 }), null);
