@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.132.6 - 2027-01-01
+
+- My Hands: the tip on "The solve" no longer cuts off its last column. With a long action name, such as "All-in 100 (1397%)", the "Gives up" numbers ran out of the box. The tip now grows as wide as its table needs, and on a phone the action's name wraps.
+
 ## 1.132.5 - 2027-01-01
 
 - On an NVIDIA or AMD graphics card, three-player solves and Preflop Lab solves start a few thousandths of a second sooner from the second one on, because GTOpen keeps its loaded programs on the card. You notice it at most when many small spots are solved one after the other.
