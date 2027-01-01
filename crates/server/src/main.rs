@@ -61,6 +61,9 @@ mod time_left;
 mod version;
 mod why;
 mod why_three;
+mod without_locks;
+use solver::without_locks::KeepsPlay;
+use without_locks::{also, WithoutLocks, GONE};
 
 #[cfg(all(
     test,
@@ -102,6 +105,8 @@ mod stop_tests;
 mod time_left_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod without_locks_tests;
 
 fn bad_request(msg: impl Into<String>) -> ApiError {
     (StatusCode::BAD_REQUEST, msg.into())
@@ -813,6 +818,8 @@ struct StatusInfo {
     /// The last trust sweep (one warm-started solve per trust level).
     #[serde(default)]
     trust_sweep: Option<TrustSweep>,
+    /// The play from before the locks, which Browse can show beside this one.
+    without_locks: Option<WithoutLocks>,
 }
 
 impl StatusInfo {
@@ -1146,7 +1153,7 @@ fn tree_info(solver: &Solver) -> TreeInfo {
     let info = TreeInfo {
         nodes: spot.tree.nodes.len(),
         action_nodes: spot.num_action_nodes(),
-        arena_mb: solver.arena_bytes() as f64 / 1e6,
+        arena_mb: (solver.arena_bytes() + solver.kept_bytes()) as f64 / 1e6,
         vram_mb,
         gpu_min_mb,
         gpu_cap_mb,
@@ -1310,6 +1317,15 @@ fn mem_cap_is_manual() -> bool {
         .ok()
         .and_then(|v| v.parse::<f64>().ok())
         .is_some()
+}
+
+/// Whether the memory cap has room for `more_mb` beside an open spot that
+/// holds `held_mb`, its tree included. A manual cap is a budget for
+/// everything; the dynamic one is a share of what is free NOW, which that spot
+/// has come out of already.
+pub(crate) fn fits_beside(held_mb: f64, more_mb: f64) -> bool {
+    let counted = if mem_cap_is_manual() { held_mb } else { 0.0 };
+    counted + more_mb <= mem_cap_beside_mb()
 }
 
 /// Arena MB of the CURRENT session (0 when none) — validation now runs
@@ -1565,20 +1581,41 @@ async fn start_solve(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SolveRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut without_locks = None;
     if !lock_unpoisoned(&state.status).busy() {
         // SAVE has the solver until its file is written. That is waited for
         // here and not with the session in hand, which every request needs.
         let (solver, _) = session_solver(&state)?;
-        let free = tokio::task::spawn_blocking(move || drop(lock_unpoisoned(&solver)));
-        free.await.map_err(|e| bad_request(e.to_string()))?;
+        let app = state.clone();
+        let kept = move || keep_play(&app, &mut lock_unpoisoned(&solver));
+        without_locks = tokio::task::spawn_blocking(kept)
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
     }
-    start_solve_launch(&state, req)?;
+    start_solve_launch(&state, req, without_locks)?;
     let app = state.clone();
     let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
-fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), ApiError> {
+/// The averages of the open solve are about to be written over: see
+/// `without_locks::keep`. Returns what the status is to say then.
+fn keep_play(app: &AppState, s: &mut Solver) -> Option<WithoutLocks> {
+    let (pct, said) = {
+        let st = lock_unpoisoned(&app.status);
+        let measured = st.history.last().filter(|h| h.iteration == s.iteration);
+        (measured.map(|h| h.exploit_pct), st.without_locks.clone())
+    };
+    let mb = |bytes: u64| bytes as f64 / 1e6;
+    let room = (mb(s.arena_bytes() + s.spot.tree_bytes()), mb(to_come(s)));
+    without_locks::keep(s, pct, room, said)
+}
+
+fn start_solve_launch(
+    state: &Arc<AppState>,
+    req: SolveRequest,
+    without_locks: Option<WithoutLocks>,
+) -> Result<(), ApiError> {
     let mut session_guard = lock_unpoisoned(&state.session);
     let session = session_guard
         .as_mut()
@@ -1633,15 +1670,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
             let have_mb = solver.arena_bytes() as f64 / 1e6;
             let tree_mb = solver.spot.tree_bytes() as f64 / 1e6;
             let cap_mb = mem_cap_beside_mb();
-            // same accounting as the build gate: a manual cap is an absolute
-            // budget for arenas + tree; the dynamic cap is 80% of what is
-            // free NOW (the current arenas already came out of it)
-            let over = if mem_cap_is_manual() {
-                have_mb + tree_mb + extra_mb > cap_mb
-            } else {
-                extra_mb > cap_mb
-            };
-            if over {
+            if !fits_beside(have_mb + tree_mb, extra_mb) {
                 return Err(bad_request(format!(
                     "pcfr+ needs another {extra_mb:.0} MB of prediction arenas ({:.0} MB with the \
                      tree, 1.5x the DCFR footprint) — over the RAM cap ({cap_mb:.0} MB); use dcfr or \
@@ -1713,6 +1742,7 @@ fn start_solve_launch(state: &Arc<AppState>, req: SolveRequest) -> Result<(), Ap
         status.history.clear();
         status.run = run;
         status.fit_note = String::new();
+        status.without_locks = without_locks;
         if let Some(t) = first_trust {
             status.trust = Some(t);
         }
@@ -1987,11 +2017,15 @@ fn room_in_full(s: &Solver) -> bool {
 /// Says what the open spot takes now.
 fn show_held(s: &Solver, app: &AppState) {
     if let Some(tree) = lock_unpoisoned(&app.status).tree.as_mut() {
-        let to_come = match s.has_preds() {
-            true => 0,
-            false => s.spot.pred_bytes_for(s.storage, s.algo),
-        };
-        tree.arena_mb = (s.arena_bytes() + to_come) as f64 / 1e6;
+        tree.arena_mb = (s.arena_bytes() + to_come(s) + s.kept_bytes()) as f64 / 1e6;
+    }
+}
+
+/// What a solve still takes on top of its arenas (PCFR+'s third, in bytes).
+fn to_come(s: &Solver) -> u64 {
+    match s.has_preds() {
+        true => 0,
+        false => s.spot.pred_bytes_for(s.storage, s.algo),
     }
 }
 
@@ -2244,6 +2278,9 @@ fn gpu_solve_loop(
                     gpu = GpuSolver::new_auto(&s, budget)?;
                 }
             }
+        } else if !stop.load(Ordering::Relaxed) {
+            // (too young for a restart)
+            s.accept_locks();
         }
         let full = FullNumbers::prepare(&gpu, &s);
         *base = run_base;
@@ -2651,11 +2688,23 @@ struct NodeRequest {
     path: Vec<PathStep>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeViewRequest {
+    path: Vec<PathStep>,
+    /// Send the play from before the locks along, where it is kept.
+    #[serde(default)]
+    also_without_locks: bool,
+}
+
 /// A node as Browse shows it.
 #[derive(Serialize)]
 struct NodeReply {
     #[serde(flatten)]
     view: solver::query::NodeView,
+    /// The same decision before the locks (`also_without_locks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    without_locks: Option<solver::query::NodeView>,
     /// PRACTICE can deal hands at this decision (`Solver::can_deal_at`).
     drill: bool,
     /// The solve it was read from, for the drill.
@@ -2667,15 +2716,19 @@ struct NodeReply {
 
 async fn get_node(
     State(state): State<Arc<AppState>>,
-    Json(req): Json<NodeRequest>,
+    Json(req): Json<NodeViewRequest>,
 ) -> Result<Json<NodeReply>, ApiError> {
     let (solver, solve) = practice::named_solve(&state)?;
     let stands = resize::standing(&state);
     let view = tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
-        s.ensure_symmetric();
+        let look = |s: &mut Solver| {
+            s.ensure_symmetric();
+            s.node_view(&req.path)
+        };
         Ok::<_, String>(NodeReply {
-            view: s.node_view(&req.path)?,
+            view: look(&mut s)?,
+            without_locks: also(&mut *s, req.also_without_locks, look)?,
             drill: s.can_deal_at(&req.path)?,
             solve,
             state: stands,
@@ -4298,13 +4351,17 @@ async fn set_trust(
             "a trust sweep is running: stop it first".to_string(),
         ));
     }
-    let villain = subgame_api::edit(&state, move |s| {
+    let app = state.clone();
+    let (villain, without_locks) = subgame_api::edit(&state, move |s| {
+        // (a new level starts the averages again at once)
+        let without_locks = keep_play(&app, s);
         s.set_trust(req.trust)?;
-        Ok::<_, String>(s.read_villain())
+        Ok::<_, String>((s.read_villain(), without_locks))
     })
     .await?;
     let mut st = lock_unpoisoned(&state.status);
     st.trust = req.trust;
+    st.without_locks = without_locks;
     // the readout describes the old level until the next solve ends, and so
     // does the accuracy of what Browse reads until the next check
     st.trust_readout = None;
@@ -5644,20 +5701,13 @@ fn write_lines(
 }
 
 /// Whether a second copy of `solver`'s arenas fits under the memory cap
-/// (`Err`: the MB it needs). Same accounting as the PCFR+ gate: a manual cap
-/// is a budget for everything, the dynamic one a share of what is free now.
+/// (`Err`: the MB it needs).
 fn room_for_copy(solver: &Solver) -> Result<(), f64> {
     let need_mb = solver.arena_bytes() as f64 / 1e6;
-    let cap_mb = mem_cap_beside_mb();
-    let over = if mem_cap_is_manual() {
-        2.0 * need_mb + solver.spot.tree_bytes() as f64 / 1e6 > cap_mb
-    } else {
-        need_mb > cap_mb
-    };
-    if over {
-        Err(need_mb)
-    } else {
-        Ok(())
+    let tree_mb = solver.spot.tree_bytes() as f64 / 1e6;
+    match fits_beside(need_mb + tree_mb, need_mb) {
+        true => Ok(()),
+        false => Err(need_mb),
     }
 }
 
@@ -7505,6 +7555,9 @@ struct HandRunoutsRequest {
     player: usize,
     /// "AsKs", in any order.
     hand: String,
+    /// Read the play from before the locks, not the solve.
+    #[serde(default)]
+    without_locks: bool,
 }
 
 /// One hand on every turn and river card that can still come.
@@ -7516,7 +7569,12 @@ async fn hand_runouts(
     let (solver, _) = session_solver(&state)
         .map_err(|_| bad_request("one hand on every runout needs a two-player spot"))?;
     let view = tokio::task::spawn_blocking(move || {
-        browse_lock(&solver).hand_runouts(&req.path, req.player, &req.hand)
+        let look = |s: &mut Solver| s.hand_runouts(&req.path, req.player, &req.hand);
+        let mut s = browse_lock(&solver);
+        match req.without_locks {
+            true => also(&mut *s, true, look)?.ok_or_else(|| GONE.into()),
+            false => look(&mut s),
+        }
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -7706,16 +7764,20 @@ struct SaveHeaderPeek {
     exploit_pct: Option<f64>,
     #[serde(default)]
     shape: Option<[u64; 3]>,
+    #[serde(default)]
+    without_locks: Option<solver::without_locks::SavedPlay>,
 }
 
 /// A vetted save: its rebuilt spot, the player whose free version ("trust the
 /// read") the file holds beside the play of the two, and what only a small one
-/// has: the accuracy it was saved with, percent of the pot.
+/// has: the accuracy it was saved with (percent of the pot), and maybe the play
+/// from before its locks.
 struct PeekedSave {
     spot: Spot,
     free_villain: Option<usize>,
     small: bool,
     exploit_pct: Option<f64>,
+    without_locks: bool,
 }
 
 /// Validate a .gto save WITHOUT allocating solver arenas: file exists, magic
@@ -7784,12 +7846,15 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
     )
     .map_err(|e| format!("bad header: {e}"))?;
     if solver::save::is_small(&magic) {
-        solver::save::check_small(&spot, header.shape, free_villain.is_some(), &mut r)?;
+        let without_locks = header.without_locks.is_some_and(|play| play.is_kept());
+        let free = free_villain.is_some();
+        solver::save::check_small(&spot, header.shape, free, without_locks, &mut r)?;
         return Ok(PeekedSave {
             spot,
             free_villain,
             small: true,
             exploit_pct: header.exploit_pct,
+            without_locks,
         });
     }
     // Four arena sections (regrets x2, strategy x2) and the free villain's two
@@ -7822,6 +7887,7 @@ fn peek_save(path: &str, cap_mb: f64, storage: Storage) -> Result<PeekedSave, St
         free_villain,
         small: false,
         exploit_pct: None,
+        without_locks: false,
     })
 }
 
@@ -7871,7 +7937,7 @@ async fn load_solve(
         true => 0.0,
         false => entries[0].max(entries[1]) as f64 * 4.0 / 1e6,
     };
-    let exploit_pct = probe.exploit_pct;
+    let (exploit_pct, in_file) = (probe.exploit_pct, probe.without_locks);
     let peak_mb = probe_arena_mb + staging_mb;
     if peak_mb > cap_mb {
         return Err(bad_request(format!(
@@ -7886,23 +7952,23 @@ async fn load_solve(
     let _mw = multiway_api::MW_TEST_LOCK.lock().await;
     replace_postflop(state, move |app, old| {
         drop(old);
-        let mut solver = Solver::load_with_storage(&path_str, storage)?;
+        let room = |bytes| probe_arena_mb + bytes as f64 / 1e6 <= cap_mb;
+        let mut solver = Solver::load_with_room(&path_str, storage, room)?;
         solver.positions = clean_positions(solver.positions.take());
-        Ok(install_solved(
-            app,
-            Arc::new(Mutex::new(solver)),
-            exploit_pct,
-        ))
+        let solver = Arc::new(Mutex::new(solver));
+        Ok(install_solved(app, solver, exploit_pct, in_file))
     })
     .await
 }
 
 /// Make a finished solve the open spot. `exploit_pct`: its accuracy (% of the
-/// pot), if it is known.
+/// pot), if it is known. `in_file`: it was saved with its play from before the
+/// locks.
 fn install_solved(
     app: &Arc<AppState>,
     solver: Arc<Mutex<Solver>>,
     exploit_pct: Option<f64>,
+    in_file: bool,
 ) -> TreeInfo {
     let (info, status) = {
         let s = lock_unpoisoned(&solver);
@@ -7924,6 +7990,7 @@ fn install_solved(
             tree: Some(info.clone()),
             spot_request,
             trust: s.trust(),
+            without_locks: without_locks::opened(&*s, in_file),
             ..Default::default()
         };
         (info, status)

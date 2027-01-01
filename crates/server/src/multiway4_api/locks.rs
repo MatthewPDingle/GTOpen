@@ -2,8 +2,11 @@
 //! public lines and bounded undo/redo entries. A redo after another solve must
 //! restore the original frequencies, not freeze the newly solved strategy.
 
-use super::{history as ribbon, lock_unpoisoned, with_game, ApiError, Game, NodeRequest, Session};
-use crate::multiway_api::{mw_lock_edit_label, MwLockRequest};
+use super::{history as ribbon, lock_unpoisoned, with_game, ApiError, Game, Session};
+use crate::{
+    multiway_api::{mw_lock_edit_label, MwLockRequest},
+    NodeRequest,
+};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -354,6 +357,10 @@ fn edited(game: &Game, session: &Session) {
     plan.gpu_note.clone_from(&st.device.gpu_note);
     st.set_device(plan);
     st.lock_count = game.locks.len();
+    if !st.locks_moved {
+        let measured = st.measured_at(game.solver.iteration());
+        st.unlocked_pct = measured.then_some(st.exploit_pct);
+    }
     st.locks_moved = true;
     st.invalidate_accuracy();
 }

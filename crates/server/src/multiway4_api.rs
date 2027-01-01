@@ -27,6 +27,7 @@ use solver::{
     },
     query::{ActionView, ExploitView, HistoryStep, PathStep},
     tree::{Action, StreetSizing},
+    without_locks::KeepsPlay,
     Algorithm, Storage,
 };
 
@@ -36,7 +37,9 @@ use crate::{
         clean_seat_name, shared_sizes, ExploitRequest, LastWords, MwHistoryPoint, SizeRow,
         SolveRequest, MAX_NODES,
     },
-    panic_msg, replace_postflop, share, time_left, ApiError, AppState, NodeRequest,
+    panic_msg, replace_postflop, share, time_left,
+    without_locks::{self, also, WithoutLocks},
+    ApiError, AppState, NodeViewRequest,
 };
 
 mod checkpoint;
@@ -457,6 +460,11 @@ struct TreeInfo {
     device: engine::Info,
 }
 
+/// What the solve takes, without its tree.
+fn held_mb(s: &Mw4Solver) -> f64 {
+    (s.arena_bytes() + s.kept_bytes()) as f64 / 1e6
+}
+
 impl TreeInfo {
     fn new(s: &Mw4Solver, nodes: usize, tree_bytes: u64, build_secs: f64) -> Self {
         let spot = s.spot();
@@ -466,7 +474,7 @@ impl TreeInfo {
             action_nodes: spot.tree().blocks,
             entries: spot.tree().entries,
             hands: spot.hands().each_ref().map(Vec::len),
-            arena_mb: s.arena_bytes() as f64 / 1e6,
+            arena_mb: held_mb(s),
             tree_mb: tree_bytes as f64 / 1e6,
             storage: s.storage(),
             build_secs,
@@ -506,6 +514,12 @@ struct Status {
     #[serde(flatten)]
     device: engine::Info,
     error: String,
+    /// The play from before the locks, which Browse can show beside this one.
+    without_locks: Option<WithoutLocks>,
+    /// The accuracy of the solve whose play the first lock changed: that is not
+    /// measured again once it is the one without locks.
+    #[serde(skip)]
+    unlocked_pct: Option<f64>,
 }
 
 impl Status {
@@ -687,8 +701,10 @@ fn install(
     req: SpotRequest,
     moved: bool,
     progress: Option<Mw4Progress>,
+    in_file: bool,
 ) -> Status {
     let mut st = Status {
+        without_locks: without_locks::opened(&game.solver, in_file),
         state: if game.solver.iteration() == 0 {
             "ready"
         } else {
@@ -747,6 +763,7 @@ async fn build(
             form,
             false,
             None,
+            false,
         );
         Ok(tree)
     })
@@ -846,6 +863,19 @@ impl Session {
                 .map_err(bad_request)?;
             self.stop.store(false, Ordering::Release);
             share::make_way(&app);
+            let without_locks = {
+                let (pct, said, tree_mb) = {
+                    let st = lock_unpoisoned(&self.status);
+                    let tree_mb = st.tree.as_ref().unwrap().tree_mb;
+                    (st.unlocked_pct, st.without_locks.clone(), tree_mb)
+                };
+                let to_come = bytes.saturating_sub(solver.arena_bytes());
+                let room = (
+                    solver.arena_bytes() as f64 / 1e6 + tree_mb,
+                    to_come as f64 / 1e6,
+                );
+                without_locks::keep(solver, pct, room, said)
+            };
             let device;
             (engine, device) = engine::Engine::prepare(
                 engine_name,
@@ -861,6 +891,7 @@ impl Session {
             }
             let mut st = lock_unpoisoned(&self.status);
             solver.algo = algo;
+            st.without_locks = without_locks;
             st.set_device(device);
             st.state = "running";
             st.algorithm = algo.name();
@@ -957,7 +988,7 @@ impl Session {
                 let whole = engine.iterate(s, &|| self.stop.load(Ordering::Relaxed))?;
                 let mut st = lock_unpoisoned(&self.status);
                 st.update_time();
-                st.tree.as_mut().unwrap().arena_mb = s.arena_bytes() as f64 / 1e6;
+                st.tree.as_mut().unwrap().arena_mb = held_mb(s);
                 st.partial_round = !whole && s.iteration() > 0;
                 if whole {
                     st.iteration = s.iteration();
@@ -1081,7 +1112,7 @@ async fn with_game<T: Send + 'static>(
 /// spot takes this one's place, or the page hung up to ask for something
 /// else, which drops this future.
 async fn price<T: Send + 'static>(
-    f: impl FnOnce(&Mw4Solver, &(dyn Fn() -> bool + Sync)) -> Result<Option<T>, String> + Send + 'static,
+    f: impl FnOnce(&mut Mw4Solver, &(dyn Fn() -> bool + Sync)) -> Result<Option<T>, String> + Send + 'static,
 ) -> Result<Json<T>, ApiError> {
     struct HungUp(Arc<AtomicBool>);
     impl Drop for HungUp {
@@ -1093,7 +1124,8 @@ async fn price<T: Send + 'static>(
     let _hung_up = HungUp(gone.clone());
     with_game(false, move |game, session| {
         let quit = || gone.load(Ordering::Relaxed) || session.discard.load(Ordering::Relaxed);
-        f(&game.solver, &quit)?.ok_or_else(|| "nobody waits for this decision".into())
+        f(&mut game.solver, &quit)?
+            .ok_or_else(|| "nobody waits for this decision".into())
     })
     .await
 }
@@ -1102,25 +1134,34 @@ async fn price<T: Send + 'static>(
 struct NodeReply {
     #[serde(flatten)]
     view: Mw4NodeView,
+    /// The same decision before the locks (`also_without_locks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    without_locks: Option<Mw4NodeView>,
     dead: Vec<String>,
     history: Vec<HistoryStep>,
 }
 
-async fn node(Json(req): Json<NodeRequest>) -> Result<Json<NodeReply>, ApiError> {
+async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiError> {
     price(move |solver, quit| {
-        let Some(mut view) = solver.node_view_until(&req.path, quit)? else {
+        let history = history(solver.spot(), &req.path)?;
+        let look = |s: &mut Mw4Solver| {
+            let mut view = s.node_view_until(&req.path, quit)?;
+            if let (Some(view), Some(here)) = (&mut view, history.last()) {
+                view.street = here.street;
+            }
+            Ok(view)
+        };
+        let Some(view) = look(solver)? else {
             return Ok(None);
         };
-        let history = history(solver.spot(), &req.path)?;
-        if let Some(here) = history.last() {
-            view.street = here.street;
-        }
+        let without_locks = also(solver, req.also_without_locks, look)?.flatten();
         let dead = parse_cards(&solver.spot().config().dead)?
             .into_iter()
             .map(card_to_string)
             .collect();
         Ok(Some(NodeReply {
             view,
+            without_locks,
             history,
             dead,
         }))

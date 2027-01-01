@@ -33,11 +33,16 @@ use solver::{
     query::{ExploitView, LockMode, PathStep, PostflopPotType, PostflopStats},
     store::Storage,
     tree::{parse_sizes, BetSize, StreetSizing},
+    without_locks::KeepsPlay,
     LockHistoryView,
 };
 
 use crate::practice_three::solve_name;
-use crate::{bad_request, lock_unpoisoned, panic_msg, share, time_left, ApiError, AppState};
+use crate::{
+    bad_request, lock_unpoisoned, panic_msg, share, time_left,
+    without_locks::{self, also, WithoutLocks},
+    ApiError, AppState,
+};
 
 /// Largest tree the builder will attempt (nodes).
 pub(crate) const MAX_NODES: usize = 150_000_000;
@@ -191,15 +196,26 @@ pub struct MwStatus {
     /// The spot as built (or as rebuilt from a save), so the page can fill
     /// the form in.
     pub spot_request: Option<MwSpotRequest>,
+    /// The play from before the locks, which Browse can show beside this one.
+    pub(crate) without_locks: Option<WithoutLocks>,
+    /// The accuracy of the solve whose play the first lock changed: that is not
+    /// measured again once it is the one without locks.
+    #[serde(skip)]
+    unlocked_pct: Option<f64>,
 }
 
 impl MwStatus {
     /// The accuracy (% of the pot) of the strategies `solver` has, if they are
     /// the ones that were measured last.
     fn measured(&self, solver: &MwSolver) -> Option<f64> {
+        let moved = solver.locks_moved();
+        self.measured_at(solver.iteration).filter(|_| !moved)
+    }
+
+    fn measured_at(&self, iteration: u32) -> Option<f64> {
         let last = self.history.last()?;
-        let same = last.iteration == solver.iteration && !self.part_of_round;
-        (same && !solver.locks_moved()).then_some(last.exploit_pct)
+        let same = last.iteration == iteration && !self.part_of_round;
+        same.then_some(last.exploit_pct)
     }
 
     /// What was measured says nothing about the strategies there are now.
@@ -438,7 +454,6 @@ pub(crate) fn spot_config(req: &MwSpotRequest) -> Result<MwSpotConfig, String> {
 }
 
 fn tree_info_for_solver(s: &MwSolver, build_secs: f64) -> MwTreeInfo {
-    #[allow(unused_mut)]
     let mut info = tree_info(&s.spot, build_secs);
     #[cfg(feature = "card")]
     {
@@ -446,6 +461,7 @@ fn tree_info_for_solver(s: &MwSolver, build_secs: f64) -> MwTreeInfo {
         info.vram_mb = full as f64 / 1e6;
         info.gpu_min_mb = min as f64 / 1e6;
     }
+    info.arena_mb += s.kept_bytes() as f64 / 1e6;
     info
 }
 
@@ -550,12 +566,23 @@ fn solver_mb(spot: &MwSpot, algo: Algorithm, storage: Storage) -> f64 {
 /// The open spot now holds its numbers as `s` does: what it takes, and what
 /// there will be once it makes room (`arena_credit_mb`).
 fn show_memory(s: &MwSolver, status: &Mutex<MwStatus>, sess_gen: u64) {
-    let mb = solver_mb(&s.spot, s.algo, s.storage);
+    let mb = solver_mb(&s.spot, s.algo, s.storage) + s.kept_bytes() as f64 / 1e6;
     with_status_gen(status, sess_gen, |st| {
         if let Some(tree) = &mut st.tree {
             tree.arena_mb = mb;
         }
     });
+}
+
+/// A solve is about to write over the averages: see `without_locks::keep`.
+fn keep_play(s: &mut MwSolver) -> Option<WithoutLocks> {
+    let (pct, said) = {
+        let st = lock_unpoisoned(&MW.status);
+        (st.unlocked_pct, st.without_locks.clone())
+    };
+    let held_mb = (s.arena_bytes() + s.spot.tree.bytes()) as f64 / 1e6;
+    let to_come_mb = solve_mb(&s.spot, s.algo, s.storage) - held_mb;
+    without_locks::keep(s, pct, (held_mb, to_come_mb), said)
 }
 
 /// Solver memory (MB) of the loaded 3-way spot, credited back to the RAM
@@ -627,14 +654,16 @@ fn lock_sigma_bytes(s: &MwSolver) -> u64 {
 /// `request` is the spot as it was sent. It is echoed back word for word, with
 /// the settings it left out filled in, so the page can tell its form still
 /// describes the tree. A loaded save has none and gets one rebuilt from its
-/// config. Serializes with `MW.ending` and atomically detaches/joins any
-/// previous worker before installing the replacement.
+/// config. `in_file`: it was saved with its play from before the locks.
+/// Serializes with `MW.ending` and atomically detaches/joins any previous worker
+/// before installing the replacement.
 fn install(
     solver: MwSolver,
     info: MwTreeInfo,
     state: &str,
     request: Option<MwSpotRequest>,
     exploit_pct_pot: Option<f64>,
+    in_file: bool,
 ) -> MwStatus {
     let _ending = lock_unpoisoned(&MW.ending);
     let config = &solver.spot.config;
@@ -645,6 +674,7 @@ fn install(
     let iteration = solver.iteration;
     let locks_moved = solver.locks_moved();
     let exploit = if locks_moved { None } else { exploit_pct_pot };
+    let without_locks = without_locks::opened(&solver, in_file);
     let lock_bytes = lock_sigma_bytes(&solver);
     let base_vram_bytes = ((info.vram_mb * 1e6).round() as u64).saturating_sub(lock_bytes);
     let base_gpu_min_bytes = ((info.gpu_min_mb * 1e6).round() as u64).saturating_sub(lock_bytes);
@@ -703,6 +733,7 @@ fn install(
         shown_pct: exploit,
         tree: Some(info),
         spot_request: Some(spot_request),
+        without_locks,
         ..Default::default()
     };
     if let Some(e) = exploit {
@@ -748,7 +779,7 @@ async fn build(
     crate::replace_postflop(app, move |_, old| {
         drop(old);
         let solver = MwSolver::new(Arc::new(spot), Storage::Compressed);
-        install(solver, info.clone(), "ready", Some(req), None);
+        install(solver, info.clone(), "ready", Some(req), None, false);
         Ok(info)
     })
     .await
@@ -823,11 +854,14 @@ async fn solve(
         .transpose()
         .map_err(bad_request)?;
     let (solver_for_wait, expected_gen) = session_solver_with_gen()?;
+    let mut without_locks = None;
     if !running() {
         // SAVE has the solver until its file is written. That is waited for
         // here and not with the session in hand, which every request needs.
-        let free = tokio::task::spawn_blocking(move || drop(handler_lock(&solver_for_wait)));
-        free.await.map_err(|e| bad_request(e.to_string()))?;
+        let kept = move || keep_play(&mut handler_lock(&solver_for_wait));
+        without_locks = tokio::task::spawn_blocking(kept)
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
     }
     let app_start = app.clone();
     tokio::task::spawn_blocking(move || -> Result<(), ApiError> {
@@ -895,6 +929,7 @@ async fn solve(
             st.gpu = false;
             st.gpu_used_mb = 0.0;
             st.iters_per_sec = 0.0;
+            st.without_locks = without_locks;
             // SOLVE once more goes on from the answer that is there, and Browse
             // reads that until there is something newer
             let goes_on = st.iteration > 0 && !st.locks_moved;
@@ -1632,6 +1667,9 @@ struct NodeViewRequest {
     /// Leave out the equities and EVs, which take nearly all of the time.
     #[serde(default)]
     strategy_only: bool,
+    /// Send the play from before the locks along, where it is kept.
+    #[serde(default)]
+    also_without_locks: bool,
 }
 
 /// A node as Browse shows it.
@@ -1639,6 +1677,9 @@ struct NodeViewRequest {
 struct NodeReply {
     #[serde(flatten)]
     view: MwNodeView,
+    /// The same decision before the locks (`also_without_locks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    without_locks: Option<MwNodeView>,
     /// PRACTICE can deal hands at this decision (`MwSolver::can_deal_at`).
     drill: bool,
     /// The solve it was read from, for the drill and the other bet sizes, and
@@ -1682,13 +1723,16 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiEr
     let (solver, gen) = session_solver_with_gen()?;
     let v = tokio::task::spawn_blocking(move || {
         let mut s = handler_lock(&solver);
-        s.ensure_symmetric();
-        let view = if req.strategy_only {
-            strategy_view(&s, &req.path)
-        } else {
-            node_view(&s, &req.path)
-        }
-        .map_err(bad_request)?;
+        let look = |s: &mut MwSolver| {
+            s.ensure_symmetric();
+            if req.strategy_only {
+                strategy_view(s, &req.path)
+            } else {
+                node_view(s, &req.path)
+            }
+        };
+        let view = look(&mut s).map_err(bad_request)?;
+        let without_locks = also(&mut *s, req.also_without_locks, look).map_err(bad_request)?;
         let drill = s.can_deal_at(&req.path).map_err(bad_request)?;
         let st = lock_unpoisoned(&MW.status);
         if st.session_gen != gen {
@@ -1696,6 +1740,7 @@ async fn node(Json(req): Json<NodeViewRequest>) -> Result<Json<NodeReply>, ApiEr
         }
         Ok(NodeReply {
             view,
+            without_locks,
             drill,
             solve: solve_name(gen),
             state: standing(&st),
@@ -1810,6 +1855,9 @@ fn sync_status_after_lock_edit(
     st.lock_edits += 1;
     if let Some(app) = st.comparing.upgrade() {
         app.resize.forget();
+    }
+    if !st.locks_moved {
+        st.unlocked_pct = st.measured_at(s.iteration);
     }
     st.locks_moved = s.locks_moved();
     if moved_changed || s.locks_moved() {
@@ -2166,7 +2214,7 @@ async fn load(
         + crate::old_arena_credit_mb(&app)
         + crate::multiway4_api::arena_credit_mb();
     let probe = path.clone();
-    tokio::task::spawn_blocking(move || -> Result<(), String> {
+    let needs_mb = tokio::task::spawn_blocking(move || -> Result<f64, String> {
         let f = std::fs::File::open(&probe).map_err(|e| format!("{}: {e}", probe.display()))?;
         let (hdr, spot) = solver::multiway::save::check(&f, Some(MAX_NODES))?;
         if let Some(a) = &hdr.algo {
@@ -2176,13 +2224,14 @@ async fn load(
         let tree_mb = spot.tree.bytes() as f64 / 1e6;
         // Account for both the parsed header lock buffers and the solver's map.
         let lock_peak_mb = 2.0 * solver::multiway::save::lock_bytes(&hdr, &spot) as f64 / 1e6;
-        if arena_mb + tree_mb + lock_peak_mb > cap {
+        let needs_mb = arena_mb + tree_mb + lock_peak_mb;
+        if needs_mb > cap {
             return Err(format!(
                 "this save needs {arena_mb:.0} MB of solver memory + {tree_mb:.0} MB of tree \
                  + {lock_peak_mb:.0} MB of lock buffers, over the RAM cap of {cap:.0} MB"
             ));
         }
-        Ok(())
+        Ok(needs_mb)
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -2191,10 +2240,12 @@ async fn load(
         drop(old);
         let t0 = Instant::now();
         let f = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let (s, hdr) =
-            solver::multiway::save::load_with_limit(f, Storage::Compressed, Some(MAX_NODES))?;
+        let room = |bytes| needs_mb + bytes as f64 / 1e6 <= cap;
+        let (storage, nodes) = (Storage::Compressed, Some(MAX_NODES));
+        let (s, hdr) = solver::multiway::save::load_with_room(f, storage, nodes, room)?;
         let info = tree_info_for_solver(&s, t0.elapsed().as_secs_f64());
-        Ok(install(s, info, "done", None, hdr.exploit_pct_pot))
+        let in_file = hdr.without_locks.is_some_and(|play| play.is_kept());
+        Ok(install(s, info, "done", None, hdr.exploit_pct_pot, in_file))
     })
     .await
 }
@@ -2646,7 +2697,7 @@ mod load_tests {
         let _guard = MW_TEST_LOCK.lock().await;
         let open = river(7);
         let info = tree_info(&open.spot, 0.0);
-        install(open, info, "done", None, None);
+        install(open, info, "done", None, None, false);
         let iteration = || {
             let session = lock_unpoisoned(&MW.session);
             let solver = session.as_ref().map(|s| s.solver.clone());
@@ -3449,6 +3500,7 @@ mod lock_api_tests {
         let Json(nv) = node(Json(NodeViewRequest {
             path: vec![],
             strategy_only: false,
+            also_without_locks: false,
         }))
         .await
         .unwrap();
@@ -3737,7 +3789,7 @@ mod lock_api_tests {
         let sp_b = Arc::new(MwSpot::new(cfg_b).unwrap());
         let info_b = tree_info(&sp_b, 0.0);
         let solver_b = MwSolver::new(sp_b, Storage::Compressed);
-        install(solver_b, info_b, "ready", Some(req_short), None);
+        install(solver_b, info_b, "ready", Some(req_short), None, false);
         let _ = release_tx.send(());
         holder.join().unwrap();
         let race_res = solve_fut.await.unwrap();

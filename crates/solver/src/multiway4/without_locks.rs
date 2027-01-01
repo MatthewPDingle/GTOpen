@@ -41,7 +41,7 @@ impl KeepsPlay for Mw4Solver {
     }
 
     fn play_bytes(&self) -> u64 {
-        2 * self.spot.tree.entries + 4 * self.spot.tree.blocks as u64
+        self.spot.play_bytes()
     }
 
     fn copy_play(&self) -> Play {

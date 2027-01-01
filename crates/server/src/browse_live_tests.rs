@@ -88,7 +88,7 @@ async fn solved(look: bool, lock: bool) -> (StatusInfo, Vec<String>, Vec<StatusI
     let node = |path: &Vec<PathStep>| {
         let (state, path) = (state.clone(), path.clone());
         async move {
-            let view = get_node(State(state), Json(NodeRequest { path }))
+            let view = get_node(State(state), Json(super::NodeViewRequest { path, also_without_locks: false }))
                 .await
                 .unwrap()
                 .0;

@@ -52,6 +52,11 @@ pub trait KeepsPlay: Sized {
     fn kept_slot(&mut self) -> &mut Option<Box<Kept<Self::Play>>>;
     fn kept(&self) -> Option<&Kept<Self::Play>>;
 
+    /// What the kept play takes, if there is one.
+    fn kept_bytes(&self) -> u64 {
+        self.kept().map_or(0, |_| self.play_bytes())
+    }
+
     /// A solve is about to start: keep the play it writes over if that is one
     /// without locks and the solve has some. `pct` is its accuracy; `room` says
     /// whether there is memory for so many bytes, and false comes back where

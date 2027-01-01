@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use solver::{
     cards::card_to_string,
     multiway4::{tree::Kind, Mw4Progress, Mw4Solver, Mw4Spot, NP},
+    without_locks::SavedPlay,
     Algorithm, PathStep, Storage,
 };
 
@@ -60,6 +61,8 @@ struct Header {
     iso: bool,
     prediction: bool,
     locks: BTreeMap<u32, Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without_locks: Option<SavedPlay>,
 }
 
 fn header_len(prefix: &[u8]) -> io::Result<usize> {
@@ -254,6 +257,7 @@ struct Loaded {
     request: SpotRequest,
     moved: bool,
     progress: Option<Mw4Progress>,
+    in_file: bool,
 }
 
 fn read_save(mut file: File, limits: Limits) -> Result<Loaded, String> {
@@ -280,9 +284,11 @@ fn read_save(mut file: File, limits: Limits) -> Result<Loaded, String> {
     let probe = build_spot(cfg, limits)?;
     let layout = Layout::new(&probe)?;
     let bytes = arena_bytes(&probe, header.storage, header.prediction);
+    let in_file = header.without_locks.is_some_and(SavedPlay::is_kept);
+    let kept_bytes = if in_file { probe.play_bytes() } else { 0 };
     if header.entries != probe.tree().entries
         || header.blocks != probe.tree().blocks
-        || file.metadata().map_err(|e| e.to_string())?.len() != 12 + len as u64 + bytes
+        || file.metadata().map_err(|e| e.to_string())?.len() != 12 + len as u64 + bytes + kept_bytes
     {
         return Err("inconsistent or truncated four-player checkpoint".into());
     }
@@ -341,6 +347,7 @@ fn read_save(mut file: File, limits: Limits) -> Result<Loaded, String> {
         request,
         moved: page.locks_moved,
         progress,
+        in_file,
     })
 }
 
@@ -366,6 +373,7 @@ pub(super) async fn load(
             loaded.request,
             loaded.moved,
             loaded.progress,
+            loaded.in_file,
         ))
     })
     .await
