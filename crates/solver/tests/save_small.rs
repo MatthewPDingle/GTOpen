@@ -359,7 +359,8 @@ fn a_damaged_or_foreign_file_is_refused() {
     let tree = &s.spot.tree;
     let [a, b] = tree.data_size;
     let shape = Some([tree.nodes.len() as u64, a, b]);
-    let check = |mut rest: &[u8]| solver::save::check_small(&s.spot, shape, false, &mut rest);
+    let check =
+        |mut rest: &[u8]| solver::save::check_small(&s.spot, shape, false, false, &mut rest);
     check(&whole[start..]).unwrap();
 
     // one bit anywhere in the packed play

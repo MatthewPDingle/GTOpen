@@ -73,6 +73,7 @@ export class El {
   replaceChildren(...x) { this._clear(); this.append(...x); }
   insertBefore(n, ref) { this._put(ref ? this.nodes.indexOf(ref) : -1, [n]); return n; }
   remove() { this.parent?._drop(this); }
+  replaceWith(...x) { this.before(...x); this.remove(); }
   insertAdjacentHTML(where, html) {
     const part = new El('#frag');
     readHtml(html, part);

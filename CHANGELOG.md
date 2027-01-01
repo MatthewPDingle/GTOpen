@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.0 - 2027-01-02
+
+- Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.
+- While it is ON, the percentages on the actions and the EVs beside the equity graph show the old number before the new one, like "48.8% → 83.7%".
+- OFF is always the play without any lock or player model, however many you add after it. It works with two, three and four players, and a save keeps it.
+- The old play takes up to half as much memory again as the solve, in main memory only. When there is no room for it, the solve runs as before and the switch says why OFF is greyed.
+- A save that holds the old play does not open in an older GTOpen.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.134.2 - 2027-01-01
 
 - With an NVIDIA graphics card, the first solves after an update no longer wait while the card is made ready. GTOpen now does that by itself, in the background, right after it starts. On a rented test computer with a slower card a six-handed Preflop Lab game then began in under half a second instead of 14, and a river in under a tenth of a second instead of 1.4.

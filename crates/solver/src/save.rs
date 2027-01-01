@@ -26,6 +26,7 @@ use crate::{
     rnr::FreeArenas,
     store::{Storage, Store},
     tree::{KIND_ACTION, KIND_CHANCE, SENTINEL},
+    without_locks::{pack_play, unpack_play, KeepsPlay, Kept, Play, SavedPlay},
 };
 
 const MAGIC: &[u8] = b"GTOSOLVE2\n";
@@ -54,6 +55,9 @@ const MAGIC_TRUST_SIDE_GAME_SMALL: &[u8] = b"GTOSOLVEW\n";
 const MAGIC_SEVEN_DEUCE_SMALL: &[u8] = b"GTOSOLVEX\n";
 /// Small saves with custom betting lines, whatever else they have.
 const MAGIC_LINES_SMALL: &[u8] = b"GTOSOLVEY\n";
+/// Small saves with the play from before the locks behind that of the solve
+/// (`without_locks.rs`), whatever else they have.
+const MAGIC_UNLOCKED_SMALL: &[u8] = b"GTOSOLVEU\n";
 /// The same four as the fork gag0712/GTOpen wrote them first, without the
 /// traces of what a hand hardly ever does (`pack.rs`). Read, never written.
 const FORK_SMALL: &[u8] = b"GTOSOLVEP\n";
@@ -93,6 +97,7 @@ fn has_traces(magic: &[u8]) -> bool {
         MAGIC_TRUST_SIDE_GAME_SMALL,
         MAGIC_SEVEN_DEUCE_SMALL,
         MAGIC_LINES_SMALL,
+        MAGIC_UNLOCKED_SMALL,
     ]
     .contains(&magic)
 }
@@ -173,6 +178,9 @@ struct Header {
     // the fork say it of groups of hands (`pack::Holds`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     regret_sizes: Option<bool>,
+    // Where the play without the locks is, if it is in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without_locks: Option<SavedPlay>,
 }
 
 /// Nodes of the tree and numbers held for each player.
@@ -192,15 +200,17 @@ fn fits(spot: &Spot, saved: Option<[u64; 3]>) -> Result<(), String> {
 
 /// See that the rest of a small save, from behind its header line, is whole
 /// and belongs to `spot`. `saved` is the header's `shape`; `free` says that the
-/// free villain's play is in it too (`validate_trust`).
+/// free villain's play is in it too (`validate_trust`), and `kept` the one
+/// without locks.
 pub fn check_small(
     spot: &Spot,
     saved: Option<[u64; 3]>,
     free: bool,
+    kept: bool,
     r: &mut impl Read,
 ) -> Result<(), String> {
     fits(spot, saved)?;
-    pack::check(r, 1 + free as usize)
+    pack::check(r, 1 + free as usize + kept as usize)
 }
 
 /// Validate saved lock entries against the tree a [`Spot`] built.
@@ -375,7 +385,12 @@ impl Solver {
     pub fn save_small(&self, path: &str, exploit_pct: Option<f64>) -> Result<(), String> {
         let tree = &self.spot.config.tree;
         let rnr = self.rnr_active();
-        let magic = if tree.has_lines() {
+        let without_locks = SavedPlay::of(self);
+        let kept =
+            (self.unlocked.as_ref()).filter(|_| without_locks.is_some_and(SavedPlay::is_kept));
+        let magic = if kept.is_some() {
+            MAGIC_UNLOCKED_SMALL
+        } else if tree.has_lines() {
             MAGIC_LINES_SMALL
         } else if tree.seven_deuce.is_some() {
             MAGIC_SEVEN_DEUCE_SMALL
@@ -391,6 +406,7 @@ impl Solver {
             exploit_pct,
             shape: Some(shape(&self.spot)),
             regret_sizes: Some(true),
+            without_locks,
             ..self.header()
         };
         if let Some(r) = rnr {
@@ -404,7 +420,11 @@ impl Solver {
             write_header(w, &header)?;
             let traces = has_traces(magic);
             Played::all(self)
-                .try_for_each(|play| pack::write(&play, self.algo, self.iteration, traces, w))
+                .try_for_each(|play| pack::write(&play, self.algo, self.iteration, traces, w))?;
+            match kept {
+                Some(kept) => pack_play(&Played::of(self), |node| kept.play.at(self, node), w),
+                None => Ok(()),
+            }
         })
     }
 
@@ -444,6 +464,8 @@ impl Solver {
             exploit_pct: None,
             shape: None,
             regret_sizes: None,
+            // (a full save holds no kept play)
+            without_locks: SavedPlay::of(self).filter(|at| !at.is_kept()),
         }
     }
 
@@ -486,6 +508,16 @@ impl Solver {
     }
 
     pub fn load_with_storage(path: &str, storage: Storage) -> Result<Solver, String> {
+        Solver::load_with_room(path, storage, |_| true)
+    }
+
+    /// `load_with_storage`, where a play without locks that is in the file is
+    /// left out unless `room` has so many bytes for it.
+    pub fn load_with_room(
+        path: &str,
+        storage: Storage,
+        room: impl FnOnce(u64) -> bool,
+    ) -> Result<Solver, String> {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let mut r = BufReader::new(file);
         let mut magic = [0u8; 10];
@@ -566,6 +598,8 @@ impl Solver {
         solver.model = header.model.map(Arc::new);
         solver.positions = header.positions;
         solver.locks_moved = header.locks_moved.unwrap_or(false);
+        solver.solved_with_locks =
+            solver.has_locks() && header.without_locks != Some(SavedPlay::Averages);
         solver.trust = header.trust.map(SavedTrust::level);
         if free.is_some() {
             solver.sync_free_arenas(solver.rnr_active());
@@ -582,7 +616,17 @@ impl Solver {
             for play in Played::all(&solver) {
                 pack::read(&play, solver.algo, solver.iteration, holds, &mut r)?;
             }
-            pack::at_end(&mut r)?;
+            match header.without_locks {
+                Some(SavedPlay::Kept { .. }) if !room(solver.play_bytes()) => {}
+                Some(SavedPlay::Kept { pct }) => {
+                    let play = Play::blank(&solver);
+                    let at = |node| play.at(&solver, node);
+                    unpack_play(&Played::of(&solver), at, &mut r)?;
+                    pack::at_end(&mut r)?;
+                    solver.unlocked = Some(Box::new(Kept { play, pct }));
+                }
+                _ => pack::at_end(&mut r)?,
+            }
             // it holds the branches the solver walks and no others
             solver.mark_sym_dirty();
             crate::subgame::restore_average_epoch(&mut solver);
@@ -690,6 +734,10 @@ struct Played<'a> {
 }
 
 impl Played<'_> {
+    fn of(solver: &Solver) -> Played<'_> {
+        Played { solver, free: None }
+    }
+
     /// All a small save holds of `solver`, in the order it is written.
     fn all(solver: &Solver) -> impl Iterator<Item = Played<'_>> {
         let free = solver.free_in_force().map(|f| Some(f.villain));

@@ -340,7 +340,8 @@ async fn a_loaded_solve_keeps_its_trust_level() {
     let (status, out) = post_json(app(&state), "/api/save", body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{out}");
     let small = std::fs::read(&file).unwrap();
-    assert!(small.starts_with(b"GTOSOLVEV\n"));
+    // (it has the play from before the model too)
+    assert!(small.starts_with(b"GTOSOLVEU\n"));
     let solver = session_solver(&state).unwrap().0;
     (lock_unpoisoned(&solver).save(file.to_str().unwrap())).unwrap();
     let full = std::fs::read(&file).unwrap();

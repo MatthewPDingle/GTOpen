@@ -159,7 +159,7 @@ impl Solver {
         self.regrets_ahead = 0;
         self.average_epoch = self.average_epoch.wrapping_add(1);
         self.kept = kept;
-        self.locks_moved = false;
+        self.took_in_locks();
     }
 
     fn clear_unlocked_averages(&mut self) {

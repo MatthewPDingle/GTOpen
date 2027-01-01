@@ -280,6 +280,11 @@ impl Mw4Spot {
         &self.payoffs.equity
     }
 
+    /// What a play without locks takes that is kept beside a solve.
+    pub fn play_bytes(&self) -> u64 {
+        2 * self.tree.entries + 4 * self.tree.blocks as u64
+    }
+
     /// Regrets and averages. PCFR+ needs one more signed arena.
     pub fn arena_bytes(&self, storage: Storage) -> u64 {
         match storage {

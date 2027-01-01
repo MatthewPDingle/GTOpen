@@ -100,10 +100,10 @@ const postflop = (route, n = players) => (n === 4 ? '/api/mw4/' : n === 3 ? '/ap
 // Early on a four-player flop one decision can take long to price. Going on to
 // another one hangs up on it, so the server drops it instead of finishing it first.
 let fourAsked = null;
-function fourNode(path) {
+function fourNode(ask) {
   fourAsked?.abort();
   fourAsked = new AbortController();
-  return req('POST', postflop('node', 4), { path }, { signal: fourAsked.signal });
+  return req('POST', postflop('node', 4), ask, { signal: fourAsked.signal });
 }
 
 // Three-player spots predate the lock routes. Only those older servers may lack them.
@@ -172,9 +172,14 @@ export const api = {
   /** Name the two players of the loaded two-player spot (labels only, no rebuild). */
   setPositions: positions => req('POST', '/api/spot/positions', { positions }),
   // `light`: only the strategy is wanted. A three-player node can then leave
-  // out its EVs, which take minutes at the flop of a big solve.
-  node: (path, light = false) => (players === 4 ? fourNode(path)
-    : req('POST', postflop('node'), players === 3 && light ? { path, strategy_only: true } : { path })),
+  // out its EVs, which take minutes at the flop of a big solve. `before`: the
+  // same decision before the locks comes along as `without_locks`, where there
+  // is one ('if_quick': and it does not take long). Level 88.
+  node(path, { light = false, before = null } = {}) {
+    const ask = { path, ...(before && { also_without_locks: before }) };
+    return players === 4 ? fourNode(ask)
+      : req('POST', postflop('node'), players === 3 && light ? { ...ask, strategy_only: true } : ask);
+  },
   exploit: (path, exploiter) => req('POST', postflop('exploit'), { path, exploiter }),
   /** Why a bet (action `target`) gains over the check, hand by hand; `groups`
    *  labels the other player's hands, with three players every player's. Not for four. */
@@ -302,8 +307,10 @@ export const api = {
   locksList: () => readLocks('locks/list', { locks: [], profile: [0, 0] }),
   locksClear: () => req('POST', postflop('locks/clear')),
   runouts: path => req('POST', '/api/runouts', { path }),
-  /** One hand ("AsKs") on every runout from `path` on (server level 65). */
-  handRunouts: (path, player, hand) => req('POST', '/api/hand_runouts', { path, player, hand }),
+  /** One hand ("AsKs") on every runout from `path` on (server level 65), in the
+   *  solve or as it was `before` the locks. */
+  handRunouts: (path, player, hand, before = false) => req('POST', '/api/hand_runouts',
+    { path, player, hand, ...(before && { without_locks: true }) }),
   parseRange: text => req('POST', '/api/range/parse', { text }),
   presets: () => req('GET', '/api/presets'),
   save: name => req('POST', postflop('save'), { name }),
