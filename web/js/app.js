@@ -796,7 +796,8 @@ function collectSizes(who) {
 // ---- memory / GPU-eligibility readout -------------------------------------
 function gpuPlanText(info) {
   if (info.gpu_available === undefined) return ''; // server too old to report it
-  if (!info.gpu_available) return 'no GPU in use: solves on the CPU';
+  // (a Mac whose GPU this spot is too big for says what it would need)
+  if (!info.gpu_available && !info.gpu_min_mb) return 'no GPU in use: solves on the CPU';
   const budget = (info.gpu_cap_mb / 1000).toFixed(1);
   if (!info.vram_mb) return `${budget} GB of GPU memory free`;
   if (info.vram_mb <= info.gpu_cap_mb) return `fits the GPU (${budget} GB free)`;
@@ -822,8 +823,14 @@ function computeText(st) {
   if (st.tree.hands?.length === 4) return fourComputeText(st);
   if (st.gpu) return st.state === 'running' ? '⚡ computing on GPU' : '⚡ solved on GPU';
   if (st.gpu_note) return `△ ${st.gpu_note}`;
-  if (st.state === 'running') return st.tree.gpu_available ? 'starting GPU…' : 'computing on CPU';
+  if (st.state === 'running') return gpuStarting(st) ? 'starting GPU…' : 'computing on CPU';
   return ''; // built/loaded, not solved: the estimate line already covers it
+}
+/** A solve before its first round that the GPU may take: nobody can say yet
+ *  where it runs. Four players have their engine before they start. */
+function gpuStarting(st) {
+  return st.state === 'running' && !st.gpu && !st.gpu_note && !!st.tree?.gpu_available &&
+    st.tree.hands?.length !== 4 && !(st.iters_per_sec > 0);
 }
 
 /** The detail line under the Run controls: decision points, hands, memory
@@ -1141,6 +1148,7 @@ function andLeft(st) {
 function engineToken(st) {
   if (!st?.tree) return '';
   if (st.gpu) return 'GPU · ';
+  if (gpuStarting(st)) return ''; // the line under SOLVE says "starting GPU…"
   if (st.state === 'running' || st.gpu_note || (st.tree.hands?.length === 4 && st.solves)) return 'CPU · ';
   return '';
 }

@@ -894,6 +894,7 @@ async fn solve(
             st.gpu_note.clear();
             st.gpu = false;
             st.gpu_used_mb = 0.0;
+            st.iters_per_sec = 0.0;
             // SOLVE once more goes on from the answer that is there, and Browse
             // reads that until there is something newer
             let goes_on = st.iteration > 0 && !st.locks_moved;
@@ -3370,6 +3371,8 @@ mod solve_again_tests {
             let st = lock_unpoisoned(&MW.status).clone();
             let last = st.history.last().unwrap();
             assert_eq!(last.exploit_pct, st.exploit_pct);
+            // (the speed is that of this solve)
+            assert_eq!(st.iters_per_sec > 0.0, max_iterations > 0);
             shown.push(st.history.iter().map(|h| h.iteration).collect::<Vec<_>>());
         }
         assert_eq!(shown, [vec![3], vec![3], vec![3, 5]]);

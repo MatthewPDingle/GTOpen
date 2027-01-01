@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.134.1 - 2027-01-01
+
+- On an Apple silicon Mac, BUILD TREE now says when a tree is too big for the Mac's GPU: "too big for the GPU (22.3 GB free): solves on the CPU". Before, the page said "no GPU in use", and it also said so for some big trees that the GPU then solved.
+- On such a Mac, a hand from My Hands that you open in Browse can now get more bet sizes, because GTOpen counts more exactly what fits the GPU.
+- While the GPU gets ready for a solve, the top bar and the line under SOLVE no longer say "CPU". They name the GPU or the CPU once one of them has started. This also goes for graphics cards.
+- Three players with "Solve on" set to CPU, on a computer with a graphics card: the line under SOLVE no longer says "starting GPU…" for the whole solve.
+- The first two arrive the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.134.0 - 2027-01-01
 
 - My Hands: a decision that says NOT CHECKED, because the solve hardly ever makes the bet or raise you faced, now has a CHECK IT ANYWAY button. It answers your decision against two kinds of player: a balanced one, who makes that bet with strong hands and bluffs, and one who makes it with strong hands only.

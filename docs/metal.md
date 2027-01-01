@@ -40,6 +40,10 @@ a solve that starts anew after a lock has all of it there, and so has a new
 solver that got the memory of the one before. macOS counts the memory of the
 GPU's solver before it as used for up to a second and a half after it is gone,
 so `for_solve` waits for that memory before it gives the solve to the CPU.
+BUILD TREE says on the page whether the tree will fit (`plan` in the server's
+`metal.rs`). Before it calls a tree too big it lays the solve out to count what
+it needs, since the quick estimate counts every suit and a flop in one suit
+needs a quarter of it, and waits in the same way.
 
 ## Accuracy
 

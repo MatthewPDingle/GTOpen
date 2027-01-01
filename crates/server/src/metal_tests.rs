@@ -37,6 +37,34 @@ async fn small_trees_stay_on_the_cpu() {
     assert_shown_is_real(&solver, &st);
 }
 
+/// A tree too big by the quick estimate: what the solve needs is counted, and
+/// the page says "too big" only when there is no room for that, now or in a
+/// moment.
+#[tokio::test]
+async fn the_page_hears_before_the_solve_that_a_tree_is_too_big() {
+    let state = Arc::new(AppState::default());
+    let solver = build(&state, "KsQs2d").await;
+    let quick = status(&state).tree.unwrap();
+    assert_eq!(quick.gpu_min_mb, 0.0);
+    let s = lock_unpoisoned(&solver);
+    let need = solver::metal::MetalSolver::new(&s).unwrap().bytes();
+    assert!((need as f64) < quick.vram_mb * 1e6);
+    let (enough, short) = (need + 1_000_000, need - 1_000_000);
+    for (now, soon, fits) in [
+        (enough, enough, true),
+        (short, enough, true),
+        (short, short, false),
+    ] {
+        let info = metal::plan_in(&s, quick.clone(), |n| {
+            Some(if n < need { now } else { soon })
+        });
+        assert_eq!(info.gpu_available, fits);
+        assert_eq!(info.gpu_cap_mb, soon / 1_000_000);
+        assert_eq!(info.vram_mb, need as f64 / 1e6);
+        assert_eq!(info.gpu_min_mb, if fits { 0.0 } else { info.vram_mb });
+    }
+}
+
 /// A lock set while the GPU solves: it picks it up and starts its averages
 /// again. STOP then measures what it leaves.
 #[tokio::test]
