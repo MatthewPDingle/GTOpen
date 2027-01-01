@@ -97,6 +97,19 @@ mod terminal_tiles;
 #[cfg(test)]
 mod three_way_tests;
 
+static PREFLOP_PROGRAMS: [KeptModule; 2] = [const { KeptModule::new() }; 2];
+
+/// Compile PTX and load SASS for both preflop kernel module variants
+/// (`packed_sides` false/true) ahead of the first solve.
+pub(crate) fn warmup() -> Result<(), String> {
+    let ctx = crate::gpu::shared_context()?;
+    let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
+    let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
+    let _ = PREFLOP_PROGRAMS[0].get(&ctx, arch, kernels(false))?;
+    let _ = PREFLOP_PROGRAMS[1].get(&ctx, arch, kernels(true))?;
+    Ok(())
+}
+
 /// The engine's kernels. With `packed_sides` pots of three and more are left to
 /// the packed tables (static_cdf/side_pots.cu).
 fn kernels(packed_sides: bool) -> &'static str {
@@ -1789,8 +1802,7 @@ impl PreflopGpu {
         let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
         let arch: &'static str = Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
         let load_module = |packed_sides: bool| {
-            static PROGRAMS: [KeptModule; 2] = [const { KeptModule::new() }; 2];
-            PROGRAMS[packed_sides as usize].get(&ctx, arch, kernels(packed_sides))
+            PREFLOP_PROGRAMS[packed_sides as usize].get(&ctx, arch, kernels(packed_sides))
         };
 
         let n = s.nodes.len();
