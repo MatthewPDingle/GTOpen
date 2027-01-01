@@ -51,7 +51,7 @@ function cards(text) {
  * river solve can use.
  */
 export function readTreeText(text) {
-  if (!isTreeText(text)) throw new Error('This is not a PioSOLVER tree: it has no line like #Range0#AA,KK or #Pot#40.');
+  if (!isTreeText(text)) throw new Error('This is not a tree GTOpen can read: it has no line like #Range0#AA,KK or #Pot#40.');
   const f = treeFields(text);
   const get = key => f.get(key.toLowerCase())?.value || '';
   const notes = [];
@@ -133,15 +133,15 @@ export function readTreeText(text) {
   }
   const missing = bare.length ? `No size is left for: ${bare.join(', ')}. Type one under Bet sizing, or that play is not in the tree.` : '';
   if (times) {
-    notes.push(`Raises like ${times}: PioSOLVER counts a re-raise from what is left to call, GTOpen from the whole bet. ` +
+    notes.push(`Raises like ${times}: the other solver counts a re-raise from what is left to call, GTOpen from the whole bet. ` +
       'The first raise of a street is the same, the re-raises after it are larger here.');
   }
-  if (noRaise.length) notes.push(`PioSOLVER is told not to 3-bet on the ${noRaise.join(', ')}. GTOpen has no such rule, so the re-raise is in the tree.`);
+  if (noRaise.length) notes.push(`The tree says not to 3-bet on the ${noRaise.join(', ')}. GTOpen has no such rule, so the re-raise is in the tree.`);
 
   const threshold = number('AllinThreshold', 'all-in threshold', 'It is 100% here.');
   if (threshold > 0 && threshold < 100) spot.allin_threshold = threshold;
   if (spot.allin_threshold < 100 && first < 2) {
-    notes.push(`All-in threshold ${plain(threshold)}%: PioSOLVER counts it from the whole stack, GTOpen from the stack a street starts with. ` +
+    notes.push(`All-in threshold ${plain(threshold)}%: the other solver counts it from the whole stack, GTOpen from the stack a street starts with. ` +
       'A few big bets on later streets stay bets here that are all-in there. At 100% in both there is no difference.');
   }
 
@@ -168,7 +168,7 @@ export function readTreeText(text) {
   if (get('RemovedLines') || get('RemovedLines_2')) notes.push('Lines taken out of the tree by hand are in it here.');
   if (get('ExtraLines') || get('ExtraLines_2')) notes.push('Lines added to the tree by hand are not carried over.');
   // in two of its trees that came to 1 chip by the river with 40 in the pot, and to 5 with 12
-  if (pot < 25) notes.push('PioSOLVER rounds every bet to whole chips, which changes the sizes a little in a pot this small. GTOpen keeps them exact.');
+  if (pot < 25) notes.push('The other solver rounds every bet to whole chips, which changes the sizes a little in a pot this small. GTOpen keeps them exact.');
   if (get('MinimumBetsize') && +get('MinimumBetsize') !== 0) notes.push(`The smallest bet there (${short(get('MinimumBetsize'))} chips) is not carried over.`);
   if (get('Type') && !/^no-?limit$/i.test(get('Type'))) notes.push(`The game there is “${short(get('Type'))}”. Here it is no limit.`);
   const unknownSettings = [...f].filter(([key, { value }]) => !KNOWN.test(key) && !/^(false|0|)$/i.test(value)).map(([, { name }]) => name);

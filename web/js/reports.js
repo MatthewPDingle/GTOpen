@@ -1362,11 +1362,11 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     // An older server already gives us the root mass at the root itself.
     if (flop && !key) for (const r of shown) r.rootW ??= r.players[0].w;
     aggregateFile = flop && !mode && (current || !key) ? () => [
-      aggregateCsv([all, ...shown], { name: rep.name, history, line: key }), csvName(title, line, 'Pio' + suffix),
+      aggregateCsv([all, ...shown], { name: rep.name, history, line: key }), csvName(title, line, 'aggregation' + suffix),
     ] : null;
     aggButton.disabled = !aggregateFile;
     document.getElementById('rep-aggregate-note').textContent = aggregateFile
-      ? 'One row per flop in PioViewer order, with the average last.'
+      ? 'One row per flop, with the average last.'
       : three() || mode || (lines && !flop) ? 'For two players at a flop decision with EV in chips.'
       : lines ? 'Restart GTOpen for the chance of reaching this line.' : 'Run this report again to include line summaries.';
   }

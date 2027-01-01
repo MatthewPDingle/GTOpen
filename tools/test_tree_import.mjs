@@ -88,12 +88,12 @@ for (const before of [TOURNAMENT, { seven_deuce: { gain: 25, pay: 5 }, positions
   assert.deepEqual([s.$('cfg-pos-0').value, s.$('cfg-pos-1').value], ['', '']);
   assert.deepEqual(['cfg-pot', 'cfg-stack', 'cfg-rake', 'cfg-rakecap', 'cfg-allinthr'].map(id => s.$(id).value), ['40', '230', '5', '3', '100']);
   assert.ok(!s.$('cfg-rake').disabled && !s.$('cfg-addallin').checked);
-  assert.deepEqual([s.page.state.board, s.page.players, s.page.ranges, s.page.how], [['Qs', 'Jh', '2h', '5c'], 2, ['AA,KK:0.5', 'QQ,JJ'], { saved: true, from: 'the PioSOLVER tree' }]);
+  assert.deepEqual([s.page.state.board, s.page.players, s.page.ranges, s.page.how], [['Qs', 'Jh', '2h', '5c'], 2, ['AA,KK:0.5', 'QQ,JJ'], { saved: true, from: 'the tree you opened' }]);
   // no size of the spot before stays
   assert.deepEqual([s.size('oop', 'bet', 1), s.size('ip', 'raise', 2)], ['50 a300', '60']);
   assert.deepEqual([s.size('oop', 'bet', 0), s.size('oop', 'raise', 1), s.size('oop', 'donk', 2), s.size('ip', 'bet', 2)], ['', '', '', '']);
-  assert.deepEqual([!!s.dialog.open, words(s.notes), s.notes.hidden], [false, 'From PioSOLVER: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake', false]);
-  assert.deepEqual(s.said, ['PioSOLVER tree opened: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake']);
+  assert.deepEqual([!!s.dialog.open, words(s.notes), s.notes.hidden], [false, 'From the tree you opened: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake', false]);
+  assert.deepEqual(s.said, ['Tree opened: Qs Jh 2h 5c · pot 40 · stack 230 · 5% rake']);
 }
 
 // ----- a range is never taken for a tree, nor a tree for a range: pasted, and with "apply text" -----
@@ -112,7 +112,7 @@ for (const before of [TOURNAMENT, { seven_deuce: { gain: 25, pay: 5 }, positions
 for (const lab of [[], [{ name: 'BB vs BTN' }]]) {
   const s = setup(lab), list = s.$('preset-select');
   assert.equal(list.children.length, 4);
-  assert.deepEqual([list.children.at(-1).value, list.children.at(-1).textContent], ['tree', 'PioSOLVER tree…']);
+  assert.deepEqual([list.children.at(-1).value, list.children.at(-1).textContent], ['tree', 'Tree from another solver…']);
   list.value = 'tree';
   await list.fire('change');
   assert.deepEqual([s.dialog.open, list.value, s.box.value, s.error.hidden], [true, '', '', true]);
@@ -126,7 +126,7 @@ for (const lab of [[], [{ name: 'BB vs BTN' }]]) {
   // one line, and what is not the same is in the tip of its link
   const link = s.notes.querySelector('button');
   assert.equal(link.textContent, '2 differences');
-  assert.equal(link.dataset.tip, 'Not the same as in PioSOLVER:\n\u2022 Sizes GTOpen does not have were left out: “20c” (river OOP bet).\n\u2022 The cap on raises is not carried over.');
+  assert.equal(link.dataset.tip, 'Not the same as in the solver it came from:\n\u2022 Sizes GTOpen does not have were left out: “20c” (river OOP bet).\n\u2022 The cap on raises is not carried over.');
   assert.ok(link.hasAttribute('data-tip-click'), 'a tap opens it too');
   assert.match(words(s.notes), /5% rake · 2 differences$/);
   assert.equal(s.notes.querySelector('.tree-missing'), null);
@@ -172,11 +172,11 @@ for (const lab of [[], [{ name: 'BB vs BTN' }]]) {
   const s = setup(), pick = async file => { s.file.value = 'C:\\fakepath\\tree.txt'; s.file.files = [file]; await s.file.fire('change'); await wait(5); };
   s.page.treeWindow.show();
   await pick({ size: 9e7, text: () => assert.fail('not read') });
-  assert.deepEqual([s.error.textContent, s.page.players], ['That file is too large to be a PioSOLVER tree.', undefined]);
+  assert.deepEqual([s.error.textContent, s.page.players], ['That file is too large to be a tree.', undefined]);
   await pick({ size: 9, text: async () => { throw new Error('the file is gone'); } });
   assert.deepEqual([s.error.textContent, s.dialog.open], ['That file could not be read.', true]);
   await pick({ size: 9, text: async () => 'AA,KK' });
-  assert.match(s.error.textContent, /^This is not a PioSOLVER tree/);
+  assert.match(s.error.textContent, /^This is not a tree GTOpen can read/);
   await pick({ size: 900, text: async () => TREE });
   assert.deepEqual([s.dialog.open, s.page.players, s.file.value], [false, 2, ''], 'and the same file can be picked again');
 }

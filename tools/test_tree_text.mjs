@@ -43,7 +43,7 @@ assert.deepEqual(spot.ip, [
   { bet: '65 a300', raise: '40 a300', donk: '' }]);
 // the one thing this tree does otherwise is said
 assert.equal(notes.length, 1);
-assert.match(notes[0], /^All-in threshold 67%: PioSOLVER counts it from the whole stack/);
+assert.match(notes[0], /^All-in threshold 67%: the other solver counts it from the whole stack/);
 assert.equal(treeLine(spot), 'Qs Jh 2h · pot 40 · stack 230');
 
 // a script has the same lines in commands of its own, or bare ones before its commands
@@ -84,7 +84,7 @@ assert.deepEqual([rake('0.07'), rake('0.001'), rake('1'), rake('5')], [7, 0.1, 1
 const times = read({ AllinThreshold: '100', 'FlopConfig.RaiseSize': '3x', 'TurnConfigIP.RaiseSize': '40, 2.50x' });
 assert.deepEqual([times.spot.oop[0].raise, times.spot.ip[1].raise], ['3x', '40 2.5x']);
 assert.equal(times.notes.length, 1);
-assert.match(times.notes[0], /^Raises like 2\.5x: PioSOLVER counts a re-raise from what is left to call, .* larger here\.$/);
+assert.match(times.notes[0], /^Raises like 2\.5x: the other solver counts a re-raise from what is left to call, .* larger here\.$/);
 assert.deepEqual(read({ Board: 'QsJh2h5c5d', 'FlopConfig.RaiseSize': '3x' }).notes, []);
 
 // a size GTOpen does not have is named once with every place, and so is where that leaves none
@@ -127,12 +127,12 @@ assert.deepEqual(news.notes, ['The game there is “Limit”. Here it is no limi
 assert.deepEqual(read({ AllinThreshold: '100', Type: 'NoLimit', CapMode: 'NoLimit', Cap: '0', UnifiedBetAfterRaise: '50' }).notes, []);
 
 // it rounds bets to whole chips: said where that is a part of the pot worth naming
-says(read({ Pot: '12', EffectiveStacks: '60' }).notes, /^PioSOLVER rounds every bet to whole chips/);
+says(read({ Pot: '12', EffectiveStacks: '60' }).notes, /^The other solver rounds every bet to whole chips/);
 assert.equal(read({ Pot: '25', AllinThreshold: '100' }).notes.length, 0);
 
 // the same rule on several streets is one note
 assert.match(read({ AllinThreshold: '100', 'FlopConfigIP.Dont3bet': 'True', 'RiverConfigIP.Dont3bet': 'True', 'TurnConfig.Dont3bet': 'True' }).notes.join('|'),
-  /^PioSOLVER is told not to 3-bet on the turn \(OOP\), flop \(IP\), river \(IP\)\. GTOpen has no such rule, so the re-raise is in the tree\.$/);
+  /^The tree says not to 3-bet on the turn \(OOP\), flop \(IP\), river \(IP\)\. GTOpen has no such rule, so the re-raise is in the tree\.$/);
 
 // a number that is there but cannot be read is never passed over: without the pot or the stacks there is no spot, without another one the note says what counts
 const odd = read({ AllinThreshold: '67,5', AddAllinOnlyIfLessThanThisTimesThePot: '3,5', 'Rake.Enabled': 'True', 'Rake.Fraction': '0,05', MinimumBetsize: '0,5' });
@@ -150,7 +150,7 @@ assert.throws(() => readTreeText(tree({ Pot: '4'.repeat(500) })), e => e.message
 
 // not a tree, or not one for this page
 const bad = (text, re) => assert.throws(() => readTreeText(text), re);
-bad('AA,KK', /not a PioSOLVER tree/);
+bad('AA,KK', /not a tree GTOpen can read/);
 bad(tree({ Pot: '' }), /no pot \(#Pot#\)/);
 bad(tree({ EffectiveStacks: null }), /no stacks \(#EffectiveStacks#\)/);
 bad(tree({ Pot: '40,5' }), /pot could not be read: #Pot#40,5$/);

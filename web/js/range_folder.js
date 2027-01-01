@@ -385,7 +385,7 @@ export async function readRangeFolder(picked, parseRange, { signal, progress } =
   let bytes = 0;
   for (const row of files) {
     const { path, file } = row;
-    if (/\.rng$/i.test(path)) row.reason = 'A MonkerSolver file. GTOpen reads .txt ranges.';
+    if (/\.rng$/i.test(path)) row.reason = 'A .rng file. GTOpen reads .txt ranges.';
     else if (!/\.txt$/i.test(path) || /(^|\/)\./.test(path)) row.reason = 'Not a range file.';
     else if (!file) row.reason = 'Could not read this file.';
     else if (!file.size) row.reason = 'Empty file.';
@@ -429,5 +429,5 @@ export async function readRangeFolder(picked, parseRange, { signal, progress } =
     if (reason) (repeat ? repeats : skipped).push({ path, reason });
     else accepted.push({ path, label: `${label} ${action.toLowerCase()}`, combos: sum(weights), partial });
   }
-  return { name: folder || 'PioSOLVER ranges', midHand: !!folder && midHand(folder), charts, accepted, repeats, skipped };
+  return { name: folder || 'Your ranges', midHand: !!folder && midHand(folder), charts, accepted, repeats, skipped };
 }

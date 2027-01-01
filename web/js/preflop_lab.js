@@ -4282,7 +4282,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       const share = v.strategy.slice(i * 169, (i + 1) * 169);
       policy[key] = policy[key]?.map((x, h) => x + share[h]) ?? share; // two raise sizes are one there
     });
-    chartClip = { chart: copyChart(policy), from: v.label, who: 'PioSOLVER' };
+    chartClip = { chart: copyChart(policy), from: v.label, who: 'your folder' };
     toast('Chart copied. Switch to GTOpen’s solver, edit a player model and press paste.');
   });
 
@@ -4404,7 +4404,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     renderModelStrip();
     renderApplyState();
     renderExportCard();
-    if (pill) pill.textContent = canon.folder ? '· PioSOLVER ranges' : canon.on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
+    if (pill) pill.textContent = canon.folder ? '· ranges from your folder' : canon.on ? '· pre-solved GTO charts, no solve' : PILL_SOLVE;
     saveCanonPrefs();
     if (source === 'canonical' && !canon.summary) loadCanon();
     clearRightPanel();

@@ -336,7 +336,7 @@ $('range-text').addEventListener('paste', e => {
 });
 const treeWindow = treeImport({
   // the ranges this page starts with may still be on their way
-  apply: async spot => { await rangesReady.catch(() => {}); await applySpotToSetup(spot, { from: 'the PioSOLVER tree' }); },
+  apply: async spot => { await rangesReady.catch(() => {}); await applySpotToSetup(spot, { from: 'the tree you opened' }); },
   parseRange: text => api.parseRange(text), panel: $('panel-ranges'), toast,
 });
 
@@ -366,7 +366,7 @@ function refreshPresetDropdown() {
     o.value = `pfl:${i}`; o.textContent = sp.name;
     sel.appendChild(o);
   });
-  sel.append(document.createElement('hr'), new Option('PioSOLVER tree\u2026', 'tree'));
+  sel.append(document.createElement('hr'), new Option('Tree from another solver\u2026', 'tree'));
 }
 refreshPresetDropdown();
 $('preset-select').addEventListener('change', async () => {

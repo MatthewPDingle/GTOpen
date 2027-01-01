@@ -579,7 +579,7 @@ tournaments, so they are a shape reference, not the same game as a GTOpen solve.
 
 The third "Ranges from" choice opens one folder in the tab. Players name their
 own folders. See the examples in
-[Using GTOpen](../using_gtopen.md#open-a-piosolver-range-folder).
+[Using GTOpen](../using_gtopen.md#open-a-folder-of-ranges).
 `web/js/range_folder_window.js` previews a pick or drop. `range_folder.js` reads the
 line from each path, keeps games apart by parent folder and sends only the
 range text to Setup's `/api/range/parse`. Limit the selection to 5,000 files,

@@ -2,7 +2,7 @@
 
 `solve-cli upi` takes one command a line on stdin and answers on stdout, so any
 language that can start a program can build a tree, solve it and read it. The
-commands follow PioSOLVER's text interface (UPI). It solves spots for two or
+commands are those of UPI, the text interface study scripts already use. It solves spots for two or
 three players from the flop, turn or river on. In a build for a graphics card
 it uses the card by itself when there is one, the tree fits and the card is
 faster than the processor; small spots, two-player `pcfr+` and trees that do
@@ -255,7 +255,7 @@ card, `SOLVER_GPU=0` forces the processor, `SOLVER_GPU=1` tries the card even on
 small spots, and `GTOPEN_GPU_TURN` controls sharing the card with other GTOpen
 solves.
 
-## Other than in PioSOLVER
+## Other than in other programs with UPI
 
 Here lines can change a tree built from bet sizes. For three players use
 `set_bet_sizes` alone. `set_strategy` locks at once, so a `lock_node` after it

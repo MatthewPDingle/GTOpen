@@ -9,7 +9,7 @@ export function rangeFolder({ parseRange, apply }) {
   dialog.className = 'import-dialog range-folder';
   dialog.setAttribute('aria-labelledby', 'range-folder-title');
   dialog.innerHTML = `
-    <h2 id="range-folder-title">Open a PioSOLVER range folder</h2>
+    <h2 id="range-folder-title">Open a folder of ranges</h2>
     <p>Choose the top folder of your ranges or drop it here. Each action has its own .txt file, named by the line of play, like <b>BB_vs_BTN_call.txt</b> or <b>BTN_2.5bb_BB_Call.txt</b>.</p>
     <div role="status"></div>
     <div class="range-files"></div>
