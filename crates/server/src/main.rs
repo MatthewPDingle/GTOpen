@@ -8388,6 +8388,14 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(feature = "card")]
+    if gpu_enabled() {
+        std::thread::spawn(|| {
+            if let Err(err) = solver::gpu::warmup() {
+                eprintln!("gpu warmup skipped: {err}");
+            }
+        });
+    }
     if let Err(error) = axum::serve(listener, app).await {
         eprintln!("server error: {error}");
         std::process::exit(1);
