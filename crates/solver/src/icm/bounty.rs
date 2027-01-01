@@ -111,14 +111,13 @@ impl Bounties {
 mod tests {
     use super::*;
 
-    /// GTO Wizard's worked example of a progressive knockout ("Bounty models
-    /// explained"): 140 of 200 players left with 50.125 bb on average, $16,836
+    /// A published worked example of a progressive knockout: 140 of 200 players left with 50.125 bb on average, $16,836
     /// of bounties and $20,000 of prizes still to win, early enough that
     /// prizes go by chips too. A 13 bb jam from UTG with the average bounty
     /// ($100, half paid): the big blind, who covers, needs 32.4% to call in
     /// place of 43.6% without bounties.
     #[test]
-    fn the_price_of_a_call_matches_gto_wizards_example() {
+    fn the_price_of_a_call_matches_the_published_example() {
         let chips = 140.0 * 50.125;
         let b = Bounties {
             start: 0.0,

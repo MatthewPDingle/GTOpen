@@ -18,7 +18,7 @@ whose continuation can also be queried independently. Specify the cards, exact
 legal chance probabilities, action menu, stacks and payoff rules before solving.
 Use explicit legal card combinations and zero rake initially. Keep precisely
 the same game for both routes; a restricted-board or restricted-action game is
-an integration test, not a full Hold'em or GTO Wizard benchmark.
+an integration test, not a full Hold'em or reference solver benchmark.
 
 Compare the full-tree solution with a preflop-only tree supplied continuation
 values by a fresh direct solve of that same continuation game. At this stage,

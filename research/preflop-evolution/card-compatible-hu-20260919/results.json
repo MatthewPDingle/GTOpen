@@ -4228,7 +4228,7 @@
   "inputs": {
     "research/preflop-evolution/card-compatible-hu-20260919/PROTOCOL.md": "948ac3a7c9fd5d661a52952fcc66aef13b8aace1249ca81df99f2437e1ca1965",
     "tools/research/card_compatible_hu.py": "33c3905328f20f64ab7498fce579c79c9c691e5cec6e8dd40166c84383acfebb",
-    "research/preflop-evolution/wizard-continuation-20260919/premium-branches.json": "6e151fec5141df433213231b93f5cb2b515d4ceaa060e4e34ea3a852aaea90a7",
+    "research/preflop-evolution/reference-continuation-20260919/premium-branches.json": "6e151fec5141df433213231b93f5cb2b515d4ceaa060e4e34ea3a852aaea90a7",
     "cache/preflop_eq169.bin": "78b4656ddace5efdb84c77811e9e7891982fb9180d9909a770e7ca4a28fd27ad"
   },
   "note": "Zero-rake two-player push/fold class abstraction, fixed sampled equities. Exact compatible physical hole-card counts. Not a full preflop or postflop solution; no GPU integration."

@@ -30,8 +30,8 @@ import { SEAT_SIZES_LEVEL, menusDiffer, seatMenus, sizeFields } from './seat_siz
 import { startTab, DEFAULT_TAB, TAB_STORE } from './start_tab.js';
 import { openBrowse, HANDS_OFF } from './live_solve.js';
 import { solveLeft, LEFT_TIP } from './time_left.js';
-import { isPioTree } from './pio_tree.js';
-import { pioImport } from './pio_import.js';
+import { isTreeText } from './tree_text.js';
+import { treeImport } from './tree_import.js';
 import { layoutConvergence, nearestCheckPoint, formatCheckExploit, placeCallout } from './convergence_chart.js';
 
 const $ = id => document.getElementById(id);
@@ -323,18 +323,18 @@ $('range-clear').addEventListener('click', () => editor.clear());
 $('range-all').addEventListener('click', () => editor.fillAll());
 $('range-apply-text').addEventListener('click', async () => {
   const text = $('range-text').value;
-  if (isPioTree(text)) return void pio.take(text);
+  if (isTreeText(text)) return void treeWindow.take(text);
   await editor.applyText();
   refreshSession();
 });
-// a whole PioSOLVER tree pasted into the range box is opened as one
+// a whole tree of another solver pasted into the range box is opened as one
 $('range-text').addEventListener('paste', e => {
   const text = e.clipboardData?.getData('text/plain') || '';
-  if (!isPioTree(text)) return;
+  if (!isTreeText(text)) return;
   e.preventDefault();
-  pio.take(text);
+  treeWindow.take(text);
 });
-const pio = pioImport({
+const treeWindow = treeImport({
   // the ranges this page starts with may still be on their way
   apply: async spot => { await rangesReady.catch(() => {}); await applySpotToSetup(spot, { from: 'the PioSOLVER tree' }); },
   parseRange: text => api.parseRange(text), panel: $('panel-ranges'), toast,
@@ -366,14 +366,14 @@ function refreshPresetDropdown() {
     o.value = `pfl:${i}`; o.textContent = sp.name;
     sel.appendChild(o);
   });
-  sel.append(document.createElement('hr'), new Option('PioSOLVER tree\u2026', 'pio'));
+  sel.append(document.createElement('hr'), new Option('PioSOLVER tree\u2026', 'tree'));
 }
 refreshPresetDropdown();
 $('preset-select').addEventListener('change', async () => {
   const sel = $('preset-select');
   const v = sel.value;
   sel.value = '';
-  if (v === 'pio') pio.show();
+  if (v === 'tree') treeWindow.show();
   if (!v.startsWith('pfl:')) return;
   const sp = pflSpots()[+v.slice(4)];
   if (!sp) return;
@@ -447,7 +447,7 @@ async function labContextOfOpenSpot(ex) {
 /** Load a preflop-lab export into SETUP: both ranges, pot, stack, tab labels.
  *  Also remembered so BUILD TREE hands the preflop line to Browse's ribbon. */
 async function applyExportedSpot(ex) {
-  pio.hideNotes();
+  treeWindow.hideNotes();
   setSetupPlayers(2);
   $('cfg-pot').value = ex.pot_bb;
   $('cfg-stack').value = ex.eff_stack_bb;
@@ -486,7 +486,7 @@ function showExportNote(ex) {
 /** Load a three-player Preflop Lab export into SETUP: the three ranges, seat
  *  names, stacks, pot and rake, with Players on 3. The board stays as it is. */
 async function applyExportedThreeWay(ex) {
-  pio.hideNotes();
+  treeWindow.hideNotes();
   setSetupPlayers(3);
   $('cfg-pot').value = cents(ex.pot_bb);
   ex.positions.forEach((pos, i) => {
@@ -566,7 +566,7 @@ function rangeFor(i) {
 /** `ranges` and `from` as in applySpotToSetup. */
 async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
-  pio.hideNotes();
+  treeWindow.hideNotes();
   const n = spotPlayerCount(spot);
   fillSeatFields(spot);
   if (spot.starting_pot != null) $('cfg-pot').value = spot.starting_pot;
@@ -595,7 +595,7 @@ async function fillMultiwayForm(spot, { ranges = true, from } = {}) {
  *  restore at the bottom of this file. */
 async function applySpotToSetup(spot, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
-  pio.hideNotes();
+  treeWindow.hideNotes();
   if (isMultiway(spot)) {
     setSetupPlayers(spotPlayerCount(spot));
     await fillMultiwayForm(spot, { ranges, from });
@@ -1516,7 +1516,7 @@ for (const ev of ['pointerdown', 'pointerup', 'pointercancel', 'keydown', 'input
 }
 function busyOnSetup() {
   return pointerDown || Date.now() - lastTouch < HANDS_OFF || state.drift || state.building ||
-    !!document.querySelector('dialog[open]') || // the window for a PioSOLVER tree
+    !!document.querySelector('dialog[open]') || // the window for another solver's tree
     /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 }
 function maybeOpenBrowse(st) {
@@ -2178,7 +2178,7 @@ const preflopLab = initPreflopLab({
     lockPanel: $('pfl-lock-panel'), lockOpen: $('pfl-lock-open'), locks: $('pfl-locks'), stale: $('pfl-stale'),
     legend: $('pfl-legend'), gridCap: $('pfl-gridcap'), empty: $('pfl-empty'), exportBtn: $('pfl-export'), exportState: $('pfl-export-state'),
     source: $('pfl-source'), sourceHint: $('pfl-source-hint'), canonBox: $('pfl-canon'), canonGame: $('pfl-canon-game'),
-    pioBox: $('pfl-pio'), pioWalk: $('pfl-pio-walk'),
+    folderBox: $('pfl-folder'), folderWalk: $('pfl-folder-walk'),
     canonVariant: $('pfl-canon-variant'), canonDepth: $('pfl-canon-depth'),
     canonRakePct: $('pfl-canon-rakepct'), canonRakeCap: $('pfl-canon-rakecap'), canonNote: $('pfl-canon-note'),
     solveSetup: $('pfl-solve-setup'), solveSaved: $('pfl-solve-saved'), step5: $('pfl-step5'),
@@ -2218,7 +2218,7 @@ const preflopLab = initPreflopLab({
 // other sizes); `from` is what undo calls the spot (putRanges).
 async function applySpot(spot, board, { ranges = true, from } = {}) {
   $('setup-preflop-preview')?.classList.add('hidden');
-  pio.hideNotes();
+  treeWindow.hideNotes();
   if (isMultiway(spot)) return applySpotToSetup({ ...spot, board }, { ranges, from });
   setSetupPlayers(2);
   setPositionFields(spot.positions);

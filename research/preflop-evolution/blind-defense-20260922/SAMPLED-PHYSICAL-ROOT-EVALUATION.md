@@ -68,7 +68,7 @@ payoffs and uncertainty, and preserve an incomplete result if the budget expires
 The test retains the complete saved BB/BTN incoming ranges and all continuation
 branches. Those incoming ranges remain fixed, the betting menu remains limited,
 and earlier folded cards are omitted. This does not learn other opening spots,
-qualify arbitrary preflop trees, or directly compare against Wizard.
+qualify arbitrary preflop trees, or directly compare against the reference solver.
 
 Implementation: `sampled_physical_root_evaluation_v1.py`; completed control:
 `hu_sampled_physical_root_evaluation_control_20260922.py`. No production solver,

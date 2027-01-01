@@ -35,8 +35,7 @@ Report paired 90% bootstrap intervals and rare-hand reference quality. No fittin
 threshold adjustment or selective dropping of contexts is allowed.
 
 New ranges within a familiar source scenario test policy transfer, not untouched
-scenario generalization. Success would still not establish agreement with GTO
-Wizard, an exact multiway game, or a production-ready model. Experimental saves
+scenario generalization. Success would still not establish agreement with the reference solver, an exact multiway game, or a production-ready model. Experimental saves
 retain Balanced metadata and must never be loaded in the ordinary app.
 
 Execution uses a single controller, checks live-app idleness and actual research

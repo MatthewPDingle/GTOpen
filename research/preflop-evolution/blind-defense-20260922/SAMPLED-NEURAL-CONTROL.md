@@ -7,7 +7,7 @@ The failure is retained; neither the preview nor production was updated.
 This experiment asks whether learned action advantages and a learned average
 policy can replace growing per-information-set tables without losing strategic
 quality. It uses the existing finite, nonphysical four-card control and its
-qualified exact best-response evaluator. It is not a new poker range, a Wizard
+qualified exact best-response evaluator. It is not a new poker range, a reference solver
 fit, or completion of the wide BB study.
 
 ## Registered candidate

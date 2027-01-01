@@ -1,7 +1,7 @@
 """Bounded external-sampling advantage/average networks; finite control only.
 
 This deliberately uses the separately qualified exact finite evaluator. Nothing
-here is a production policy, a physical hold'em model, or a Wizard fit.
+here is a production policy, a physical hold'em model, or a reference solver fit.
 """
 import argparse
 import json

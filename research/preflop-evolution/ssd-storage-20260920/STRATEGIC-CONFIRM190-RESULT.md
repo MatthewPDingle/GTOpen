@@ -6,7 +6,7 @@ All 570 accepted evaluations and the independent analysis are complete. The weig
 
 Three unchanged preflop policies were evaluated on the same 190 new flops, with 2,000 postflop iterations per policy per board. These boards were excluded from training and from the earlier 95-board test.
 
-Full deviation gain is the sum of both players' gains from unilateral best responses in this restricted game. Lower is better. It is not a policy-versus-policy EV advantage, expected loss per played hand, or distance to GTO Wizard.
+Full deviation gain is the sum of both players' gains from unilateral best responses in this restricted game. Lower is better. It is not a policy-versus-policy EV advantage, expected loss per played hand, or distance to the reference solver.
 
 | Frozen training policy | Full deviation gain (bb) | Postflop residual (bb) | Player 0 gap | Player 1 gap |
 |---|---:|---:|---:|---:|
@@ -48,6 +48,6 @@ Broader training-board coverage remains a promising follow-up, but it must fit t
 - A separately documented and registered recovery verified and reused those 176 workers, then ran 394 workers under a new prefix, including one fresh attempt of the interrupted worker. That attempt passed. No further retries, omissions, model edits or iteration extensions occurred. Completion was within the original absolute twelve-hour deadline.
 - Successful guarded worker time totaled 28,929.200 seconds (8.04 hours); the slowest accepted worker took 61.141 seconds. This excludes recovery downtime, the failed attempt and final analysis. Minimum observed free RAM was 97,999,298,560 bytes and free VRAM was 20,353,908,736 bytes.
 - Compressed accepted worker outputs, reviews, logs, resource samples, manifests and identity records accompany the study. Raw accepted JSON and byte-exact duplicate source snapshots remain local; gzip outputs reproduce the raw bytes. The failed output is separately compressed and clearly excluded.
-- The study remains a restricted two-live-player continuation with fixed incoming support, a limited postflop action menu, and omitted earlier folded cards. These results do not prove full-deck equilibrium, full multiway accuracy or agreement with Wizard.
+- The study remains a restricted two-live-player continuation with fixed incoming support, a limited postflop action menu, and omitted earlier folded cards. These results do not prove full-deck equilibrium, full multiway accuracy or agreement with the reference solver.
 
 Production port 56708 was not modified or restarted. Read-only completion checks found its preflop session still stopped at iteration 800, postflop idle, and reports inactive. No model was deployed.

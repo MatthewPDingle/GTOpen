@@ -89,7 +89,7 @@ Next, check the shallow 4-bet continuation directly with a larger, independently
 
 These are descriptive error estimates for this fixed strategy and range context, not proof of a better equilibrium. Positive call value alone does not establish that calling beats raising. The same sampled boards are paired across branches, but cached equity error is not included in the intervals; intervals are not simultaneous guarantees over all hands.
 
-A changed preflop strategy could induce different opponent responses. This audit freezes those responses, solves one finite postflop abstraction, and does not quantify full-game exploitability, richer sizing menus, multiway play, or agreement with Wizard.
+A changed preflop strategy could induce different opponent responses. This audit freezes those responses, solves one finite postflop abstraction, and does not quantify full-game exploitability, richer sizing menus, multiway play, or agreement with the reference solver.
 
 All 169 classes, action values, and terminal contribution breakdowns are retained in [evaluation.json](evaluation.json). See [PROTOCOL.md](PROTOCOL.md), [INTERPRETATION_PLAN.md](INTERPRETATION_PLAN.md), and [independent-audit.json](independent-audit.json). Nothing was deployed to port 56708.
 

@@ -46,6 +46,6 @@ paired-interval method, five comparisons and one final look. The previous
 49101/49102 outcomes are inspected historical evidence, not a fresh test.
 
 A tighter root-deviation result would support progress on this weakness, not
-prove a joint equilibrium or agreement with Wizard. A passed execution control,
+prove a joint equilibrium or agreement with the reference solver. A passed execution control,
 lower fitting loss, or visually plausible ranges cannot replace strength testing.
 No individual hands are patched to match the earlier evaluation.

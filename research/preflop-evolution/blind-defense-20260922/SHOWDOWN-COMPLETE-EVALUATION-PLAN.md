@@ -6,7 +6,7 @@ This protocol is written before drawing its evaluation stream. Training is still
 
 Does the fixed, unbiased showdown-based correction used in BB root learning produce more reproducible ranges or better complete policies at the same training budget? Compare it with the otherwise matched postflop-action-integrated baseline.
 
-The game remains the registered restricted BB-versus-BTN 200 bb context in `bb-context-candidate.json`. This does not test all positions, stack depths, full-size trees, multiway play, or agreement with a full GTO Wizard solution. Evaluation uses ordinary native game payoffs. The correction is a learning-target device and never an evaluation payoff adjustment.
+The game remains the registered restricted BB-versus-BTN 200 bb context in `bb-context-candidate.json`. This does not test all positions, stack depths, full-size trees, multiway play, or agreement with a full reference solver solution. Evaluation uses ordinary native game payoffs. The correction is a learning-target device and never an evaluation payoff adjustment.
 
 ## Frozen policies
 

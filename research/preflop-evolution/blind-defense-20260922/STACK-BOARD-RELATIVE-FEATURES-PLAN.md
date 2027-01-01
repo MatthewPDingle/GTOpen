@@ -22,7 +22,7 @@ only from the player's two cards and the five visible river cards:
 
 These are redundant visible-card facts, not equity estimates or opponent-range
 features. Do not enumerate opponent hands, read showdown labels, use future cards,
-consult GTO Wizard or import a learned target into the inputs. Exactly 25 new
+consult the reference solver or import a learned target into the inputs. Exactly 25 new
 features make the candidate width387. Padding ranks uses zero for absence and
 (rank+1)/13 for present ranks, as in the existing summaries.
 

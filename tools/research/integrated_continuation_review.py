@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-import wizard_continuation_study as s
+import reference_continuation_study as s
 
 OUT=s.OUT.parent/'integrated-continuation-20260919'
 freeze=json.loads((OUT/'freeze.json').read_text(encoding='utf-8-sig'))

@@ -68,13 +68,13 @@ Keep the original two files available on older reports and servers.
   `f32` values. Equity and frequencies round to 0.01 percentage points.
   Each hand's share of the range is proportional to `reach * valid`. Run
   `cargo test -p server --bin gto-server report_combos` and the page test above.
-- `pioCsv` follows a [PioViewer 3 report.csv](https://github.com/bkushigian/Pious/blob/main/src/pious/pio/resources/aggregation/Root/CHECK/report.csv).
+- `aggregateCsv` has the layout of the aggregation table other solvers write.
   Keep the three physical lines before the header, fixed OOP/IP names, chip
   amounts, percentages and two-space average label at the end. `Global %`
   divides the line's matchup mass by `root_w` from `/api/reports/lines`.
   The average uses flop multiplicities in both sums. Pool EV and equity
   before computing EQR. The player facing a bet uses the matched pot.
-  A Pio-style CSV is a single table. It contains no solver tree.
+  It is a single table. It contains no solver tree.
 
 ## Queue and time estimate
 

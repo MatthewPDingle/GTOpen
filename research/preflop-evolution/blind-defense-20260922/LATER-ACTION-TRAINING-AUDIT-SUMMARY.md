@@ -33,7 +33,7 @@ remain outstanding at this note's creation.
 
 These successful audits establish implementation/evidence consistency, not
 stronger play, equilibrium convergence, general preflop accuracy, or agreement
-with GTO Wizard. No production deployment has occurred.
+with the reference solver. No production deployment has occurred.
 
 Independent-review identities:
 

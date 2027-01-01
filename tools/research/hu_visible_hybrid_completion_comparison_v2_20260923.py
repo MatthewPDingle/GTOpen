@@ -60,7 +60,7 @@ def main():
     result=dict(registration_sha256=sha(rp),candidates=candidates,btn=btn,training_configs=configs,class_changes=changes,
         complete_prior_weighted_policy_distance=float(mass@(abs(delta).sum(1)/2)),seconds=time.monotonic()-started,
         accuracy_qualified=False,production_modified=False,
-        scope=registration['scope']+' Different opponents, continuations and independent test streams. Policy distance is not accuracy. Per-hand EVs are noisy diagnostics. Restricted deviations do not upper-bound a full best response; no Wizard equivalence, cross-stack generalization, or UTG/LJ transfer claim.')
+        scope=registration['scope']+' Different opponents, continuations and independent test streams. Policy distance is not accuracy. Per-hand EVs are noisy diagnostics. Restricted deviations do not upper-bound a full best response; no reference solver equivalence, cross-stack generalization, or UTG/LJ transfer claim.')
     save(OUT/f'{PREFIX}-result.json',result)
     print(json.dumps(dict(mixes={k:v['complete_prior_action_mix'] for k,v in candidates.items()},policy_distance=result['complete_prior_weighted_policy_distance'],accuracy_qualified=False)))
 

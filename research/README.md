@@ -33,3 +33,12 @@ git restore --overlay --source 70c66b46c16e6feeca67e354e4b61f4b872fad4f -- resea
 
 Many scripts in `tools/research` read these records, so replaying an old study
 needs this first.
+
+## The reference solver
+
+Some preflop studies compare GTOpen with "the reference solver". That is a
+commercial solver whose answers were read from its screen. Since January 2027
+these records, and the names of their files and folders, call it that and
+nothing else. So a checksum recorded for one of these files is that of the
+earlier text, and the raw records above and saves on the owner's computer keep
+their earlier names.

@@ -4,7 +4,7 @@ All 285 registered evaluations completed: three frozen preflop policies on the s
 
 ## Main result
 
-Full deviation gain is the sum of the two players' gains from unilateral best responses in the restricted game. Lower is better. It is not a guaranteed loss per played hand, an EV advantage between policies, or distance to GTO Wizard.
+Full deviation gain is the sum of the two players' gains from unilateral best responses in the restricted game. Lower is better. It is not a guaranteed loss per played hand, an EV advantage between policies, or distance to the reference solver.
 
 | Frozen training policy | Full deviation gain (bb) | Postflop residual (bb) | Player 0 gap | Player 1 gap |
 |---|---:|---:|---:|---:|
@@ -39,7 +39,7 @@ Most remaining deviation is on player 0's side. For the weighted policy, the lar
 - A separate reconstruction from terminal counterfactual values reproduces aggregate EVs, full gaps and postflop residuals within 1e-9 bb. Values are combined across hidden flops before preflop maximization.
 - Minimum free RAM was 100,949,110,784 bytes; minimum free VRAM was 21,014,511,616 bytes. Total guarded worker time was 14,128.577 seconds; the slowest worker took 53.125 seconds.
 - Compressed per-worker results, reviews, logs, resource samples, manifests and hash records accompany the comparison. Full raw results and byte-exact per-worker source snapshots remain retained locally; compressed results reproduce the raw result bytes.
-- The eligible population represents 15,320 of 22,100 physical flops. The game remains a restricted two-live-player continuation with fixed incoming support and omitted earlier folded cards. No full-deck, multiway or Wizard-equivalence claim is made.
+- The eligible population represents 15,320 of 22,100 physical flops. The game remains a restricted two-live-player continuation with fixed incoming support and omitted earlier folded cards. No full-deck, multiway or reference-equivalence claim is made.
 
 ## Next research step
 

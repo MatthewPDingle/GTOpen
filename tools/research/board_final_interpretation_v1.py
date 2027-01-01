@@ -171,7 +171,7 @@ or extend this finished payoff sample because an interval is close to zero.
 Only after that evidence should we choose more boards, longer training, or a
 change to continuation learning. A separate replication will be needed before
 claiming a reliable gain across random seeds. Other positions, stack depths,
-bet menus, multiway play, and matched GTO Wizard comparisons remain outstanding.
+bet menus, multiway play, and matched reference solver comparisons remain outstanding.
 Production has not been changed.
 '''
     md = OUT / 'BOARD-FINAL-INTERPRETATION.md'

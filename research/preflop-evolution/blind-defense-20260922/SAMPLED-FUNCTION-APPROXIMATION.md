@@ -4,7 +4,7 @@ The [growth measurements](SAMPLED-GROWTH-RESULT.md) show that faster tree
 traversal does not supply enough repeated observations of individual turn and
 river decisions. Exact suit sharing alone has little effect on the occupied
 river keys at this sample count. This motivates testing generalization, not
-loosening selected preflop hands to resemble Wizard.
+loosening selected preflop hands to resemble the reference solver.
 
 The [finite convergence baseline](SAMPLED-CONVERGENCE-CONTROL.md) has now passed
 for exact full traversal and four sampled seeds under both payoff settings.
@@ -17,7 +17,7 @@ and the matched table ablations. The highest-regret fallback subsequently
 improved all four runs but still missed the target. The longer
 [retained-model-bank control](SAMPLED-NEURAL-BANK.md) removes average-network
 approximation while preserving the shared learning trajectory. Neither change
-widens selected hands or fits to Wizard.
+widens selected hands or fits to the reference solver.
 
 ## Published route worth a controlled test
 
@@ -37,7 +37,7 @@ reach-weighted mixture; uniformly averaging output probabilities is not enough.
 [Steinberger, 2019, sections 5.1-5.2](https://arxiv.org/pdf/1901.07621).
 
 These are candidate methods, not claims that neural training has already
-improved GTOpen, matched Wizard or resolved the wide study's resource demands.
+improved GTOpen, matched the reference solver or resolved the wide study's resource demands.
 
 ## Implementation and evidence requirements
 

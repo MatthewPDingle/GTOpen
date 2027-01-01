@@ -40,7 +40,7 @@ def run():
     result=dict(checked_at=study.night.now(),iteration=500,rows=results,gap_total_bb=gaps,production_enabled=False,
         sources={str(p.relative_to(study.ROOT)).replace('\\','/'):study.pilot.sha(p) for p in [
             OUT/'original/iteration-500.json',OUT/'candidate/iteration-500.json',OUT/'strategy-comparison.json',Path(__file__).resolve()]},
-        caveat='Equal work is not equal solution quality. These descriptive frequencies are not an accuracy comparison, a GTO Wizard comparison or converged ranges. Gaps freeze the range-dependent continuation values.')
+        caveat='Equal work is not equal solution quality. These descriptive frequencies are not an accuracy comparison, a reference solver comparison or converged ranges. Gaps freeze the range-dependent continuation values.')
     study.night.dump(OUT/'strategy-diagnostic.json',result)
     lines=['# Equal-work strategy diagnostic (N20)','',result['caveat'],'',
         f"At 500 iterations the ordinary path has summed frozen-value gap **{gaps['original']:.6f} bb**, "

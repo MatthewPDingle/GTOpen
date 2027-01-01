@@ -6,10 +6,10 @@ import sys
 import time
 import numpy as np
 import card_compatible_hu as ref
-import wizard_continuation_study as s
+import reference_continuation_study as s
 
 OUT=s.OUT.parent/'conditional-hu-20260919'
-SAVE=s.ROOT/'saves/preflop/wizard-nl25-baseline-20260919-refined.gtop'
+SAVE=s.ROOT/'saves/preflop/reference-nl25-baseline-20260919-refined.gtop'
 EXPECTED='5d3357ad4379871527af9916dd1313f585f709359331985c2ac23a24606fc190'
 
 

@@ -36,6 +36,6 @@ For the decision comparison, freeze the conversion from predicted advantages to 
 
 ## What this would and would not establish
 
-This diagnostic would test how well the input representations learn a common, clearly defined target and whether their prediction differences affect decisions. The active self-play comparison separately tests whether those representations improve the learned complete policy. Neither result alone proves agreement with GTO Wizard, equilibrium accuracy, multiway accuracy, generality across arbitrary preflop entry ranges, or readiness for production.
+This diagnostic would test how well the input representations learn a common, clearly defined target and whether their prediction differences affect decisions. The active self-play comparison separately tests whether those representations improve the learned complete policy. Neither result alone proves agreement with the reference solver, equilibrium accuracy, multiway accuracy, generality across arbitrary preflop entry ranges, or readiness for production.
 
 Before admission: qualify complete-bank teacher inference, native target semantics, feature/label separation, split reproducibility, source weighting, CPU/GPU agreement, and the resource envelope. The exact run protocol and source identities remain to be implemented and registered. Do not claim this outstanding diagnostic is complete merely because this design exists.

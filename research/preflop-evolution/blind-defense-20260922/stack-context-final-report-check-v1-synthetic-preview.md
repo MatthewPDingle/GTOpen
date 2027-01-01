@@ -280,4 +280,4 @@ The independent reader checks 256 reconstructed training chance cycles, 896 eval
 
 All four frozen banks use played generations 0–63, weights 1–64 and exclude unplayed generation 64. Test results do not select a checkpoint. The preserved JSON contains the original full precision statistics, including exploratory normal intervals, which do not replace the primary gate.
 
-This comparison does not qualify complete preflop accuracy, flexible multiway play, GTO Wizard agreement or production readiness. Range behavior and supported hand changes still require plain-English analysis.
+This comparison does not qualify complete preflop accuracy, flexible multiway play, reference solver agreement or production readiness. Range behavior and supported hand changes still require plain-English analysis.

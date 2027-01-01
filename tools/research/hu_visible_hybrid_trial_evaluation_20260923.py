@@ -86,7 +86,7 @@ def prepare():
         interval='One final look at 16384 paired deals; 2.5% family error across five BB root comparisons, reserving 2.5% for three predeclared BTN-vs-jam comparisons. No intermediate significance stop.',comparisons=old['comparisons'],chance=old['chance'],
         arithmetic=old['arithmetic'],
         stopping='All fixed counts or two-hour total ceiling including CPU numerical controls; stop on production activity, resources, integrity or numerical failure. No retry or partial quality claim.',
-        scope='Fresh-deal BB root-deviation test of the direct-preflop conditional-all-in physical candidate. Fixed incoming ranges and later behavior; limited betting menu, earlier folded cards omitted. New chance seeds relative to the inspected pilot evaluation. No BR upper bound, joint-equilibrium or Wizard-equivalence certificate.',
+        scope='Fresh-deal BB root-deviation test of the direct-preflop conditional-all-in physical candidate. Fixed incoming ranges and later behavior; limited betting menu, earlier folded cards omitted. New chance seeds relative to the inspected pilot evaluation. No BR upper bound, joint-equilibrium or reference-equivalence certificate.',
         production_modified=False)
     assert reg['config'] == dict(training_deals=8192,evaluation_deals=16384,batch_size=16,minimum_training_deals=16,train_seed=99101,test_seed=99102)
     save(output('registration'),reg)

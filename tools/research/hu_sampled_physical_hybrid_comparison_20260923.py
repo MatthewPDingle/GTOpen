@@ -48,7 +48,7 @@ def main():
         'Action mixes are deal-weighted on each complete test stream. '
         'All 169 classes are retained; per-hand values are diagnostics, not '
         'training targets or proposed hand edits. These root-only deviations '
-        'do not establish full equilibrium, Wizard parity, or transfer to UTG/LJ. '
+        'do not establish full equilibrium, reference solver parity, or transfer to UTG/LJ. '
         'Neither production nor the preview is modified.'
     )
     result = dict(

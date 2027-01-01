@@ -53,4 +53,4 @@ remain untouched. No deployment from this study alone, even on a passing screen.
 
 Limitations: zero rake, heads-up, one finite postflop menu, modest board samples,
 cached preflop equity, and tested shallow stack depths only. No general multiway,
-arbitrary-sizing, GPU speed or GTO Wizard equivalence claim.
+arbitrary-sizing, GPU speed or reference solver equivalence claim.

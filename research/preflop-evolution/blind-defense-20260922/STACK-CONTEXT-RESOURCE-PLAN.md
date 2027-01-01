@@ -7,7 +7,7 @@ does not select a new scientific training population or fit a model.
 
 The geometry fixtures currently carry broad, unsolved incoming ranges (all 169
 classes for both players). Do not describe those as learned opening ranges or a
-matched GTO Wizard game. An eventual scientific comparison still needs explicit
+matched reference solver game. An eventual scientific comparison still needs explicit
 source-range assumptions. Exact full-universe labels are reusable for narrower
 ranges, but each probability/payoff matrix must be derived again for that context.
 

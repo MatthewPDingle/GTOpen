@@ -13,7 +13,7 @@ near(usualBounty('pko', 1000), 1);
 near(usualBounty('pko', 100), Math.sqrt(10));
 near(usualBounty('mystery', 100), 1000 / 150, 1e-9); // one prize per player who made the money
 near(usualBounty('mystery', 500), 2);
-// GTO Wizard's example: 140 of 200 players left, $16,836 of $20,000 still in play
+// A published example: 140 of 200 players left, $16,836 of $20,000 still in play
 near(usualBounty('pko', 140, 200) * 140 * 100, 16836, 110);
 
 // ----- every stage, through to the engine's numbers -----

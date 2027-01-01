@@ -9,7 +9,7 @@ entry-game configuration in response to strategic outcomes.
 
 Does a preflop strategy learned with broader flop coverage remain useful on
 flops excluded from that solve? A small numerical gap on the training panel
-alone cannot answer this. Nor can prettier ranges or agreement with Wizard.
+alone cannot answer this. Nor can prettier ranges or agreement with the reference solver.
 
 ## Evaluation design
 

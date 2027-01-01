@@ -136,7 +136,7 @@ The comparison and independent analysis are complete. Adding 25 river hand-versu
 
 Both models learn the existing heads-up tree from preflop through the river. The candidate has 387 inputs rather than the baseline's 362; the extra inputs describe the hand relative to the river board and are zero before the river. They can affect preflop decisions through learned continuation values and shared network weights. This is separate from the earlier restricted terminal-river Fold/Call diagnostic.
 
-The entry is BB facing a BTN min-raise to 2bb, with SB folded, 0.5bb dead money, and 5% rake capped at 2bb. The inherited 200bb BTN opening range is held fixed at every stack depth. This study therefore does not establish correct openings at other depths, other positions, limped pots, multiway play, or agreement with GTO Wizard.
+The entry is BB facing a BTN min-raise to 2bb, with SB folded, 0.5bb dead money, and 5% rake capped at 2bb. The inherited 200bb BTN opening range is held fixed at every stack depth. This study therefore does not establish correct openings at other depths, other positions, limped pots, multiway play, or agreement with the reference solver.
 
 There are two independent training runs, A and B, each with a baseline and candidate bank. All 64 played models per bank are retained with the original generation weights; no checkpoint was chosen using the test results. Five fitting depths are 20, 40, 100, 200 and 400bb. The 60 and 150bb depths were withheld from fitting. Testing used 4,096 fresh physical deals per depth: **28,672 total**, eight crossed profiles at each depth, and 56 planned comparisons. Each payoff comparison replaces one player while holding its opponent fixed.
 

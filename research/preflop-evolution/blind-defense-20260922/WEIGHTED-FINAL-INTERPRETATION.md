@@ -66,7 +66,7 @@ evaluation with its registered fresh seed follows completed, audited training.
 
 This remains a restricted **200bb BB-versus-BTN** experiment with a 2bb open,
 0.5bb dead money and 5% rake capped at 2bb. It does not establish accuracy for
-other positions, stacks, sizing menus, multiway play, or agreement with GTO Wizard.
+other positions, stacks, sizing menus, multiway play, or agreement with the reference solver.
 Production has not been changed.
 
 See the [complete comparison](WEIGHTED-FINAL-FINDINGS.md),

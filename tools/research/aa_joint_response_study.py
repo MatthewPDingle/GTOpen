@@ -9,8 +9,8 @@ import sys
 import time
 import numpy as np
 import conditional_hu_audit as conditional
-import wizard_continuation_study as s
-import wizard_continuation_precision as precision
+import reference_continuation_study as s
+import reference_continuation_precision as precision
 
 OUT=s.OUT.parent/'aa-joint-response-20260919'
 FRACTIONS=[0.,1.,.5,.25,.75]
@@ -66,9 +66,9 @@ def prepare():
         print(name,'AA jam value',jam_value,'AA call range share',cases[-1]['aa_call_combo_mass_fraction'])
     s.write(OUT/'fixtures.json',dict(cases=cases,labels=labels,probes=fixture['probes']))
     paths=[OUT/'PROTOCOL.md',OUT/'fixtures.json',precision.BINARY,
-        s.ROOT/'crates/solver/examples/wizard_continuation_precision.rs',
+        s.ROOT/'crates/solver/examples/reference_continuation_precision.rs',
         s.ROOT/'tools/research/aa_joint_response_study.py',
-        s.ROOT/'tools/research/conditional_hu_audit.py',s.ROOT/'tools/research/wizard_continuation_study.py',
+        s.ROOT/'tools/research/conditional_hu_audit.py',s.ROOT/'tools/research/reference_continuation_study.py',
         conditional.OUT/'subtree.json',conditional.OUT/'compatible_fresh.json',
         s.OUT/'manifest.json',s.ROOT/'cache/preflop_eq169.bin',s.SAVE]
     m=dict(jobs=jobs,boards=parent['boards'],target_gap_pct=.05,max_iterations=5000,

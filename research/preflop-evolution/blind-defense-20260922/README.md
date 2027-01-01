@@ -257,7 +257,7 @@ There is no straddle. BB calls one additional bb; no third player remains live.
 
 The incoming BTN range inherits a **calibrated approximate preflop solve** at
 iteration 578. It is a reproducible conditional input, not measured player
-behavior, a GTO Wizard range, or a newly validated opening range. Using it can
+behavior, a reference solver range, or a newly validated opening range. Using it can
 test continuation methods given that range; it cannot validate the upstream
 opening strategy or the whole seven-player game. Folded players' private cards
 remain omitted. This candidate is currently qualified for geometry only.

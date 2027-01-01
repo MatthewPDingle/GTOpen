@@ -6,7 +6,7 @@ payoff matrices, full physical preflop catalog and initial class catalog. These
 replace synthetic routing matrices in the upcoming implementation controls.
 
 The fixtures declare broad, unsolved incoming ranges: all 169 classes for both
-players. These are not learned opening ranges and are not a matched GTO Wizard
+players. These are not learned opening ranges and are not a matched reference solver
 scenario. No scientific training population has been selected by this work.
 
 Three implementation tests passed in 6.122 seconds before preparation. They

@@ -41,4 +41,4 @@ Stop safely between batches at that deadline. No app mutation, production
 model changes, automatic deployment, altered arithmetic or model fitting.
 Twenty boards per context give a limited, conditional estimate; intervals do
 not capture training uncertainty, and the contexts are familiar. Passing this
-test does not establish full-game convergence or GTO Wizard agreement.
+test does not establish full-game convergence or reference solver agreement.

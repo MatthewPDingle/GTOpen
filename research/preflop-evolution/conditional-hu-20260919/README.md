@@ -2,7 +2,7 @@
 
 **Correcting physical-card compatibility materially changes the equilibrium
 of this conditional game, but does not make the fast postflop approximation
-behave like Wizard.** Both players adapt. The corrected game chooses more
+behave like the reference solver.** Both players adapt. The corrected game chooses more
 jamming and virtually eliminates the smaller 4-bet. This is a useful negative
 result: fixing card accounting alone is not an accuracy solution.
 

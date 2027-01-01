@@ -81,5 +81,5 @@ The live four-arm comparison and its registered inputs are unchanged. It still
 requires 64 cycles per arm, the actual complete-bank throughput gate, fresh
 4096x7 evaluation, independent readback and plain-English analysis. These
 controls provide label-generation plumbing; they do not establish equilibrium,
-GTO Wizard agreement, arbitrary-position or multiway accuracy, or readiness
+reference solver agreement, arbitrary-position or multiway accuracy, or readiness
 for production.

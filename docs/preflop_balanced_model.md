@@ -23,7 +23,7 @@ Each player's gross value is their share of `pot - configured rake`; net EV subt
 
 ## What this does not establish
 
-The fit has **not** been retrained on rake-free solves. Hand-dependent distortions in its relative weights can remain. The model does not simulate future postflop bets, their rake, or full multiway postflop strategy. Pots with three or more live players still use the selected multiway approximation. Conserving the pot fixes the accounting defect; it does not establish agreement with GTO Wizard or real-game accuracy.
+The fit has **not** been retrained on rake-free solves. Hand-dependent distortions in its relative weights can remain. The model does not simulate future postflop bets, their rake, or full multiway postflop strategy. Pots with three or more live players still use the selected multiway approximation. Conserving the pot fixes the accounting defect; it does not establish agreement with the reference solver or real-game accuracy.
 
 If the fit is unavailable, Balanced falls back to raw equity and reports that limitation. Old calibrated saves keep their legacy fallback and payoff semantics. New Balanced saves use format v4 so older binaries cannot silently continue them under another model.
 

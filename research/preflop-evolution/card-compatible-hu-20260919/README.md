@@ -29,7 +29,7 @@ the original full game's exploitability or an estimate of a production improveme
 The equity cache still supplies sampled class-versus-class showdown values. Exact
 compatible hole-card counts do not make those equities exact. There is no postflop
 betting, no non-all-in raise, no limping/calling before the jam, no rake, and no
-third player. These ranges must not be substituted for the original Wizard case.
+third player. These ranges must not be substituted for the original reference solver case.
 
 The GPU kernel took 9.7ms for three independent blocks, excluding compilation
 (69ms). This is a correctness prototype, not a full-tree speed measurement.

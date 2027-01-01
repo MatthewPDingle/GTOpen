@@ -14,7 +14,7 @@ support and exact encoded features. Save arrays for subsequent readback.
 Then use the new real stack resources and a fresh uniform 387-input full model
 for one complete joint native cycle over 20/40/100/200/400bb. The 60/150bb contexts
 remain inference-only. The geometry fixtures have broad UNSOLVED incoming ranges;
-this does not select a scientific training population or a Wizard comparison.
+this does not select a scientific training population or a reference solver comparison.
 
 Per fitting context use 169 class-stratified physical deals in 13-deal subbatches,
 one independently planned complete five-card board, a 4,096-visit reservoir per

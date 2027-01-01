@@ -60,6 +60,6 @@ releases the device, check the full query/inference/traversal/storage/fitting
 path together. Then review the method gates before a physical self-play pilot.
 
 Nothing here measures unseen-board performance, exploitability or agreement with
-Wizard. Those require separately frozen training and independent evaluation.
+the reference solver. Those require separately frozen training and independent evaluation.
 
 Evidence prefix: `sampled-physical-stream-fit-v1`.

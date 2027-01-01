@@ -476,7 +476,7 @@ fn main() {
             );
             records.push(json!({"iteration":t,"elapsed_seconds":start.elapsed().as_secs_f64(),"evaluation":evaluation}));
             let out = json!({"boards":boards,"chance":"uniform panel times independent entry weights and physical card compatibility; one global root normalizer",
-                "root_normalizer":game.z,"records":records,"note":"Integrated engineering pilot; a limited board panel changes the game. No full-deck or Wizard accuracy claim. Earlier folded cards omitted."});
+                "root_normalizer":game.z,"records":records,"note":"Integrated engineering pilot; a limited board panel changes the game. No full-deck or reference solver accuracy claim. Earlier folded cards omitted."});
             std::fs::write(&a[1], serde_json::to_vec_pretty(&out).unwrap()).unwrap();
         }
     }

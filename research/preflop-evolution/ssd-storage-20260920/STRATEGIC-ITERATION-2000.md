@@ -4,7 +4,7 @@ The weighted branch reached its registered endpoint, saved its checkpoint, and p
 
 ## Convergence and policy movement
 
-The within-training total gap fell from 0.057798 at iteration 500 to 0.017229 at 1,000, 0.008408 at 1,500, and 0.005085 at 2,000. The final result meets the registered 0.01 bb within-panel threshold. This establishes convergence to that tolerance in the restricted training game, not accuracy on unseen boards or agreement with GTO Wizard.
+The within-training total gap fell from 0.057798 at iteration 500 to 0.017229 at 1,000, 0.008408 at 1,500, and 0.005085 at 2,000. The final result meets the registered 0.01 bb within-panel threshold. This establishes convergence to that tolerance in the restricted training game, not accuracy on unseen boards or agreement with the reference solver.
 
 Under the common physical-combination prior, root calling moved from 6.119% at 1,500 to 5.865% at 2,000. Root folds are 75.886%, 4-bets 12.443%, and jams 5.806%. The prior-weighted per-combination total-variation distance from 1,500 to 2,000 is 0.302%. This measures policy movement, not EV loss or strategic quality. These common-prior frequencies differ slightly from the native training-panel frequencies retained in the result.
 

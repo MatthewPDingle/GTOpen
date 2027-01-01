@@ -8,4 +8,4 @@ The scheduler can admit at most two arms, but reserves scratch and remaining ret
 
 Evidence: `stack-context-pressure-baseline-transition-20261001-v1.json`, SHA256 `1618d5af66505e4feba88a9836618f5b7226535567d6939ec362740da70bee30`; observer source preserved alongside it. No fits, native jobs or GPU calls were launched by the observation. Production port 56708 is unchanged.
 
-Remaining: actual completion of both baseline banks; the actual 64-bank CUDA/reference resource gate; the registered fresh 4096-deal comparison at each of seven depths; independent scientific readback; plain-English analysis. Separate prediction diagnostics remain unregistered and unadmitted. Broad preflop, GTO Wizard and multiway accuracy remain unproven.
+Remaining: actual completion of both baseline banks; the actual 64-bank CUDA/reference resource gate; the registered fresh 4096-deal comparison at each of seven depths; independent scientific readback; plain-English analysis. Separate prediction diagnostics remain unregistered and unadmitted. Broad preflop, the reference solver and multiway accuracy remain unproven.

@@ -42,5 +42,5 @@ Verify the original interface still rejects nonzero rake; the new hook rejects
 three-player games; and the zero-rake 10bb policies match the previous run.
 Check ordinary GPU behavior with research disabled and relevant regression tests.
 This is an accounting/integration experiment, not a production candidate or a
-claim to match Wizard. CPU queries, save semantics and multiway chance remain
+claim to match the reference solver. CPU queries, save semantics and multiway chance remain
 separate deployment gaps.

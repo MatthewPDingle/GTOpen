@@ -63,7 +63,7 @@ replacement equilibrium.
 
 The tested bank's sample EV was -2.330 bb and the response's was -0.250 bb,
 including the already posted BB. Always folding is -1 bb. The comparison remains
-against this frozen experimental opponent, not against Wizard or a real pool.
+against this frozen experimental opponent, not against the reference solver or a real pool.
 
 ## Training has not stabilized
 

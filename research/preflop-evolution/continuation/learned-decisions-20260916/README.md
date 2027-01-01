@@ -29,7 +29,7 @@ This experiment does not train a new candidate or deploy one.
 - Check independent prediction parity, finite values, strategy normalization,
   repeatable read-only action evaluation and checkpoint stability. Record
   unsupported terminal counts and model/accounting limitations. Retain
-  regressions, not only favorable hands. Do not tune to Wizard's grid colors.
+  regressions, not only favorable hands. Do not tune to the reference solver's grid colors.
 
 ## Interpretation limits
 

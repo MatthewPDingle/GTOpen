@@ -4,7 +4,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import conditional_hu_audit as study
-from wizard_continuation_study import read,write,sha
+from reference_continuation_study import read,write,sha
 
 
 def main():

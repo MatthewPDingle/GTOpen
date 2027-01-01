@@ -8,4 +8,4 @@ Keep all 256 training chance reconstructions, 896 evaluation archives, 28 full p
 
 The original audit's conservative absolute deadline remains 1790934006.0150957. Do not reset or extend it. The old v6 attempt is preserved; the separately qualified v7 reader and corrected wrapper each have an exclusive new attempt namespace and may run only once after explicit review. Failed evidence stays intact. An actual successful full audit and released ownership are required before final interpretation.
 
-This audit does not establish unrestricted preflop, GTO Wizard, multiway or equilibrium accuracy, or complete the separately unregistered prediction diagnostic. The final report must separately bind the preserved failure and corrected successful audit and reuse the original numerical functions and decision rules.
+This audit does not establish unrestricted preflop, the reference solver, multiway or equilibrium accuracy, or complete the separately unregistered prediction diagnostic. The final report must separately bind the preserved failure and corrected successful audit and reuse the original numerical functions and decision rules.

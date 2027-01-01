@@ -222,7 +222,7 @@ def main():
                   maximum_forward_cashflow_error=max_forward, maximum_conservation_error=max_conservation,
                   seconds=time.monotonic()-started, production_modified=False,
                   physical_poker_convergence_qualified=False,
-                  scope='Complete final readback: replayed both independent chance streams; checked all batch artifact hashes, pure root deviations, legal policies, native payoff identities, training-only response selection, paired outcomes and final family-adjusted intervals. Neural inference and native traversal were not rerun. This remains a restricted deviation evaluation, not an equilibrium or Wizard-equivalence certificate.')
+                  scope='Complete final readback: replayed both independent chance streams; checked all batch artifact hashes, pure root deviations, legal policies, native payoff identities, training-only response selection, paired outcomes and final family-adjusted intervals. Neural inference and native traversal were not rerun. This remains a restricted deviation evaluation, not an equilibrium or reference-equivalence certificate.')
     save(OUT / (PREFIX + '-independent-review.json'), review)
     print(json.dumps(dict(passed=True, batches=len(checked_batches), seconds=review['seconds'],
                           supported_classes=review['supported_training_classes'], fallback_deals=review['fallback_test_deals'])))

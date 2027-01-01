@@ -51,7 +51,7 @@ its own original deadline. No actual scientific attempt is retried.
 
 Successful handoff means only that the ordered registered consumers completed.
 The plain-English scientific analysis still needs to be written. The separate
-prediction diagnostic, production readiness, full preflop/GTO Wizard/multiway
+prediction diagnostic, production readiness, full preflop/reference solver/multiway
 accuracy and broad goal completion remain outstanding. No new scientific
 trial, production change on 56708, GitHub push, deployment or Jev work is
 performed. Preserve all old and new failures.

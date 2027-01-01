@@ -4,7 +4,7 @@
 
 Does explicitly describing visible hand and board structure help the sampled
 postflop model learn better continuation values and allocate preflop actions?
-The immediate comparator is the completed combined 269-input model, not Wizard
+The immediate comparator is the completed combined 269-input model, not the reference solver
 or the separate UTG/LJ preview. That model called 31.42% under the complete entry
 prior, but individual hand choices remained uneven. More calling is not success.
 
@@ -59,7 +59,7 @@ prevent a paired cross-candidate significance or direct EV-quality claim.
 A profitable restricted deviation with positive lower bound is adverse evidence.
 No detected positive deviation is not proof of accuracy: these intervals can
 be wide, and these alternatives do not upper-bound a full best response. Better
-fitting, wider calling or resemblance to Wizard alone do not qualify promotion.
+fitting, wider calling or resemblance to the reference solver alone do not qualify promotion.
 No automatic deployment is permitted. If uncertainty remains broad, retain the
 experimental label and evaluate variance reduction or more coverage separately.
 

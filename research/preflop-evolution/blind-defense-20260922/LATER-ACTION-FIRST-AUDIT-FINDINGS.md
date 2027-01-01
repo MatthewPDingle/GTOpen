@@ -23,7 +23,7 @@ checked again after the audit exited. The final checkpoint remains
 
 This verifies the training implementation and recorded history. It does not
 establish stronger play, better preflop ranges, convergence, or agreement with
-GTO Wizard. The second trial's full audit was still running when this note was
+the reference solver. The second trial's full audit was still running when this note was
 written. The registered full-bank control and fresh complete-policy comparison
 remain outstanding. Production was unchanged.
 

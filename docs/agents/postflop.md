@@ -297,7 +297,7 @@ with any number of threads) and
 `--features gpu` and `--test-threads=1`. Also run the three-player tests and
 the full server suite after changing session replacement.
 
-## Bet sizes and PioSOLVER trees
+## Bet sizes and another solver's trees
 
 A size list (`parse_sizes`, `crates/solver/src/tree.rs`) takes `33` (% of the
 pot; a raise is measured after the call), `2.5x` (raises only), `a` (all-in)
@@ -308,19 +308,19 @@ player can still match. The data pool does not know `a300`, so a solve with
 one is never shared (`OwnTree::check` in `crates/solver/src/share.rs`). An
 older GTOpen does not open a save with one.
 
-Setup reads PioSOLVER's `#Key#Value` lines (`web/js/pio_tree.js`, no DOM; the
-window and the line under the ranges are `web/js/pio_import.js`). `isPioTree`
+Setup reads a tree given as `#Key#Value` lines (`web/js/tree_text.js`, no DOM; the
+window and the line under the ranges are `web/js/tree_import.js`). `isTreeText`
 tells them from a range, in which nothing is written with a `#`: the range box
 opens a tree and never parses it. The spot goes in through `applySpotToSetup`,
 so payouts, a side game and position names of the spot before are gone. The
 notes are in the tip of a link under the ranges (the owner's rule for notes);
 only `missing`, a row left without any size, is written out. They go with the
-next spot: every path that fills Setup calls `pio.hideNotes()`.
+next spot: every path that fills Setup calls `treeWindow.hideNotes()`.
 
-This was made without PioSOLVER: how it builds a tree is known from its manual
-and from two public scripts that hold a tree's settings and all its lines (408
-and 3,824 bets and raises), compared on 2026-12-28 with the trees built here
-from the same settings. "Add all-in" goes in as `a300` (or `a` when the stacks
+This was made without the solver such trees come from: how it builds a tree is
+known from its manual and from two public scripts that hold a tree's settings and
+all its lines (408 and 3,824 bets and raises), compared on 2026-12-28 with the
+trees built here from the same settings. "Add all-in" goes in as `a300` (or `a` when the stacks
 never pass the limit), only where a row has a size. The two trees are the same
 but for these differences, each said in the notes where it applies:
 
@@ -336,10 +336,10 @@ but for these differences, each said in the notes where it applies:
   500), here from the whole bet (100, 300, 600 and 1800).
 
 An all-in of exactly the limit is within it here; no tree seen so far says how
-PioSOLVER takes it. A setting that is not carried over needs a note of its own
-in `readPioTree`; one that is not in its `KNOWN` list is named in the notes by
-itself. There is no way back into PioSOLVER, for the same reason.
-Tests: `node tools/test_pio_tree.mjs`, `node tools/test_pio_import.mjs`,
+it is taken there. A setting that is not carried over needs a note of its own
+in `readTreeText`; one that is not in its `KNOWN` list is named in the notes by
+itself. There is no way back, for the same reason.
+Tests: `node tools/test_tree_text.mjs`, `node tools/test_tree_import.mjs`,
 `cargo test -p solver --test build_validation`.
 
 ## Browse EV with payouts or a side game

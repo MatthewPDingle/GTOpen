@@ -77,7 +77,7 @@ but are not a completed strength result or an authorized intermediate look.
 The old incoming ranges, restricted betting menu and omission of earlier folded
 cards remain limitations. This tests the trained BB first decision against its
 frozen BTN opponent; it is not a general preflop model qualification or a
-direct Wizard comparison. Production and the range preview stay unchanged.
+direct reference solver comparison. Production and the range preview stay unchanged.
 
 Protocol: `sampled-physical-root-study-v1-registration.json`.
 Planning calculation: `sampled-physical-root-study-v1-coverage-plan.json`.

@@ -1,6 +1,6 @@
 """Redundant visible-card summaries for a future representation experiment.
 
-No equity, opponent cards, future cards, policy targets or Wizard data. Preserve
+No equity, opponent cards, future cards, policy targets or reference solver data. Preserve
 the original 269 lossless inputs and append these summaries; do not substitute
 them for the original observation. This module is not used by an active trial.
 """

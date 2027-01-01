@@ -575,12 +575,12 @@ then nearest open size and depth). Charts are
 8-max cash (10% live rake; straddle game), 9-max chip-EV and 8-max ICM
 tournaments, so they are a shape reference, not the same game as a GTOpen solve.
 
-## PioSOLVER range folders
+## Folders of ranges
 
-The third "Ranges from" choice opens one folder in the tab. Players [name
-their own folders](https://piosolver.com/docs/). See the examples in
+The third "Ranges from" choice opens one folder in the tab. Players name their
+own folders. See the examples in
 [Using GTOpen](../using_gtopen.md#open-a-piosolver-range-folder).
-`web/js/pio_folder.js` previews a pick or drop. `pio_ranges.js` reads the
+`web/js/range_folder_window.js` previews a pick or drop. `range_folder.js` reads the
 line from each path, keeps games apart by parent folder and sends only the
 range text to Setup's `/api/range/parse`. Limit the selection to 5,000 files,
 128 KiB each and 8 MiB of ranges in all. A folder that names a seat or an action we
@@ -589,17 +589,15 @@ goes for the picked folder too: the browser gives its name and nothing above it,
 "vs_3bet" with `BTN_raise.txt` inside is no open. Some names look the same at the top of a
 library and inside one ("BTN"), so the window asks for the bigger folder (`midHand`). When
 you change the names it reads, try every folder of a library as the picked one. The names
-were checked on the four libraries in `ranges/` of the public TexasSolver GPU repository
-(read its names, never copy its ranges here).
+were checked on four public libraries (read their names, never copy their ranges here).
 
-A [PioSOLVER range](https://piosolver.com/docs/faq/gto_concept/) already
-includes the earlier actions of that seat. Check duplicates and overlapping
+A range in such a file already includes the earlier actions of that seat. Check duplicates and overlapping
 weights on the 1,326 combos before averaging suits. The grid uses the Lab's
 usual reach and action-major strategy in 169 classes. Copy range uses the
 combos. Copying a complete decision into a player uses the model editor's
 existing paste, undo and save. Keep the solve, the ready-made charts and the
 folder on their own lines. A folder supplies no stacks, pot, EVs or locks.
-Tests run with `node tools/test_pio_ranges.mjs` and
+Tests run with `node tools/test_range_folder.mjs` and
 `cargo test --locked -p solver --lib range::`.
 
 ## The standard study recipe (used for everything in gtopen-studies)

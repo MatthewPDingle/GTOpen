@@ -36,7 +36,7 @@ At zero rake, the EV sum should be zero. The candidate gap freezes its range-con
 
 The first opener raised 14.43% with Balanced and 13.53% with the candidate.
 
-These are partial solves, not converged reference ranges. They do not establish improvement over Wizard or full postflop solving. The original source family was also represented in training, so this is not a new independent generalization test.
+These are partial solves, not converged reference ranges. They do not establish improvement over the reference solver or full postflop solving. The original source family was also represented in training, so this is not a new independent generalization test.
 
 ![Diagnostic comparison](comparison.png)
 

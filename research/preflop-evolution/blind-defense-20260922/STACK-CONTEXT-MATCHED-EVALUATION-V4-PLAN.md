@@ -59,7 +59,7 @@ original earlier consumer namespaces must be entirely unstarted; do not duplicat
 or retry an admitted consumer. Independent readback keeps the original896
 archives,28full preflop catalogs and14prespecified postflop replay batches,
 sharing the same native payoff oracle. Test draws are independent full-deck
-samples, not strictly board-disjoint. Diagnostic/fullpreflop/Wizard/multiway
+samples, not strictly board-disjoint. Diagnostic/fullpreflop/reference solver/multiway
 accuracy, production readiness and the broad goal remain outstanding.
 
 The original control sources/results remain pinned. Revised source/control

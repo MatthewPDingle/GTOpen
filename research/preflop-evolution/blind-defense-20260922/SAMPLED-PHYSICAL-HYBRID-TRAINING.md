@@ -26,7 +26,7 @@ The completed replay verified:
 
 The review reconstructs sampling, stored tables and checkpoint progression; it
 does not independently repeat neural optimization. Its passed status establishes
-execution integrity, not convergence or agreement with GTO Wizard.
+execution integrity, not convergence or agreement with the reference solver.
 
 The reserved 8,192 response-training deals and 16,384 held-out deals have now
 completed, with a passing independent evaluation audit after the documented

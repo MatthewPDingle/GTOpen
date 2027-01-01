@@ -1,7 +1,7 @@
 # Restricted AA call/jam feedback test
 
 Registered before outcomes. Research only; no writes to production 56708,
-no frozen-save changes, no reserved Wizard cases, and no model deployment.
+no frozen-save changes, no reserved reference solver cases, and no model deployment.
 
 Start from the 50,000-iteration compatible fresh policy in
 `conditional-hu-20260919`. Preserve the original incoming ranges, dead money,

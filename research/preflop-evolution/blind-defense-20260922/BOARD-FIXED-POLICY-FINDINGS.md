@@ -71,7 +71,7 @@ stream or reuse topology and retain compact sufficient evidence instead.
 
 These controls use one saved network, not the 78-policy own-reach average and
 not a newly trained or improved strategy. They demonstrate value arithmetic,
-not agreement with Wizard, equilibrium accuracy or improved playing strength.
+not agreement with the reference solver, equilibrium accuracy or improved playing strength.
 
 Evidence: `board-fixed-policy-control-v1-result.json`,
 `board-full-support-control-v1-result.json`. Both bind inputs by SHA-256;

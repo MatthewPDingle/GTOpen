@@ -74,7 +74,7 @@ The per-hand value estimates do not settle those decisions. Many named suited
 hands have only 35–50 test deals, and the different candidates face different
 opponents and postflop policies. All 169 classes, including counterexamples, are
 preserved. Do not patch selected hands from these inspected results or infer
-that a higher calling total is automatically closer to Wizard.
+that a higher calling total is automatically closer to the reference solver.
 
 ## Next decision
 
@@ -94,7 +94,7 @@ a substantial sample-count term even with low variance.
 
 This study remains a conditional two-player subtree with fixed incoming ranges,
 limited action menus and omitted earlier folded cards. It is not an updated
-UTG/LJ result, a general preflop model, or a Wizard-equivalence claim.
+UTG/LJ result, a general preflop model, or a reference-equivalence claim.
 
 ## Reproducibility
 

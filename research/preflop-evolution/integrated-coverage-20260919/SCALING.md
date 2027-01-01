@@ -79,5 +79,5 @@ while sharing strategies at information sets that players cannot distinguish.
 The completed physical-deal audit supplies an independent correctness check.
 
 No step above justifies deploying a new range model yet. The reserved board
-panel and untouched Wizard validation cases remain available for a later,
+panel and untouched reference solver validation cases remain available for a later,
 separately registered accuracy check.

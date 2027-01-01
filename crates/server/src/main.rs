@@ -5902,7 +5902,7 @@ async fn report_lines(
                 let mut row = serde_json::json!({
                     "board": f.board, "weight": f.weight, "exploit_pct": f.exploit_pct, "s": s,
                 });
-                // The denominator of Global % in a Pio-style flop export.
+                // The denominator of Global % in a flop aggregation table.
                 if rep.players == 2 && s.street == 0 && s.actor.is_some() {
                     if let Some(p) = f.lines.get("").and_then(|root| root.players.first()) {
                         row["root_w"] = p.w.into();

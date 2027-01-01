@@ -84,7 +84,7 @@ def run():
            '', 'Both entering ranges are frozen from the saved GTOpen baseline. This experiment re-solves decisions inside '
            'the selected branch; it does not jointly re-solve the earlier opening and 3-betting decisions that supplied those ranges. '
            'Earlier folded-card information is also omitted. Good transfer here would be evidence for this continuation method, '
-           'not proof that the complete preflop game matches GTO Wizard.',
+           'not proof that the complete preflop game matches the reference solver.',
            '', '## Numerical correctness','',
            '| Comparison | Maximum EV difference | Root policy TV | Registered checks |',
            '|---|---:|---:|---|']

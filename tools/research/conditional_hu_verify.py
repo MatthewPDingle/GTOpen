@@ -3,7 +3,7 @@ import os
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import numpy as np
 import conditional_hu_audit as study
-from wizard_continuation_study import read,write
+from reference_continuation_study import read,write
 
 
 def check(game,policy):

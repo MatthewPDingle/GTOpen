@@ -3,7 +3,7 @@
 The frozen weighted-112 policy was diagnosed using the **already completed**
 190-flop evaluation. This is a post-hoc explanation of that result, not another
 independent confirmation, another trained policy, or a comparison against an
-exported Wizard strategy. All 190 boards and all supported hands were retained.
+exported reference solver strategy. All 190 boards and all supported hands were retained.
 
 ## Where the error occurs
 
@@ -20,7 +20,7 @@ The last component is **99.62%** of UTG's total. Separately, changing only that
 first decision while keeping all continuations fixed gains 0.283544 bb. These
 are alternative decompositions and must not be added together. They locate
 the problem at the root decision on this test panel. They do not establish why
-Wizard differs, nor prove that every continuation is accurate in a richer game.
+the reference solver differs, nor prove that every continuation is accurate in a richer game.
 
 ## Calling versus folding
 
@@ -56,7 +56,7 @@ zero effect on the aggregate error reflect the inherited upstream range.
 Similarly, 44's near-pure call strategy concerns only 0.002805% of entries here.
 This study never relearned the opening and initial 3-betting ranges. A visually
 strange action for a nearly absent hand must not be described as a large source
-of practical loss, and matching Wizard requires matching those input ranges too.
+of practical loss, and matching the reference solver requires matching those input ranges too.
 
 ## What this changes next
 

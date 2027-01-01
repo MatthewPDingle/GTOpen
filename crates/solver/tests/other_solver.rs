@@ -1,7 +1,7 @@
-//! Answers of other programs to the same questions: postflop-solver (github.com/b-inary/postflop-solver at 9d1509f) for
-//! rivers and turns, and the tables of HoldemResources for two players who push or fold. They share no code with GTOpen,
-//! so a mistake in the rules, the equities, the removed cards, the rake or the order of play would show here as another
-//! value. `docs/checked_against.md` says how the numbers were made and compares flops too.
+//! Answers of other programs to the same questions: an independent open-source solver for rivers and turns, and
+//! published tables for two players who push or fold. They share no code with GTOpen, so a mistake in the rules, the
+//! equities, the removed cards, the rake or the order of play would show here as another value. `docs/checked_against.md`
+//! says what was compared, flops too.
 
 use std::sync::Arc;
 
@@ -176,7 +176,7 @@ fn another_solver_gets_the_same_values() {
 }
 
 /// How many of all hands the small blind pushes and the big blind calls, in percent, by the stack in big blinds.
-/// From holdemresources.net/hune, "Raw Data" of 2012: blinds of half and one, no ante.
+/// From tables published in 2012: blinds of half and one, no ante.
 const PUSH_OR_FOLD: [(f64, f64, f64); 6] = [
     (3.0, 77.96, 92.27),
     (5.0, 71.49, 62.07),
