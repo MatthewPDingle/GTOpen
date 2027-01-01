@@ -349,4 +349,3 @@ def main():
             w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(dst)
 
 if __name__=="__main__":main()
-

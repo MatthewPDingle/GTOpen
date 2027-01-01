@@ -103,4 +103,3 @@ int main(){
        full!=uint64_t(1326)*1225*1128*1370754)throw invalid_argument("mass");
     cout.write((const char*)result.data(),sizeof(Marginals)*count);
 }
-
