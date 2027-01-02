@@ -35,9 +35,9 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
 fn side_pot_terminals_match_cpu() {
     let mut blocked = configs().remove(0);
     blocked.card_removal = true;
-    let mut same_pair = blocked.clone();
-    same_pair.folded_cards = true;
-    for cfg in configs().into_iter().chain([blocked, same_pair]) {
+    let mut folded = blocked.clone();
+    folded.folded_cards = true;
+    for cfg in configs().into_iter().chain([blocked, folded]) {
         for model in ["coupled_deck_v1", "legacy_product"] {
             if cfg.card_removal && model == "legacy_product" {
                 continue; // the legacy GPU model has no blockers
@@ -72,13 +72,6 @@ fn side_pot_terminals_match_cpu() {
             // Unit masses keep an absolute tolerance meaningful.
             let mut reaches = gpu.stream.clone_dtoh(&gpu.d_reach).unwrap();
             for (block, r) in reaches.chunks_exact_mut(NUM_CLASSES).enumerate() {
-                if cfg.folded_cards {
-                    // The two opponents use up all four aces. No ace is
-                    // left for hero, but all 144 other classes are possible.
-                    r.fill(0.0);
-                    r[class_index(12, 12, false)] = 1.0;
-                    continue;
-                }
                 if cfg.card_removal {
                     // AA and KK weigh equally here, but 6:1 against a hero holding KK.
                     r.fill(0.0);

@@ -11,8 +11,7 @@
 //  3. pf_removal_scale (after every other terminal kernel): each class's
 //     value is rescaled from the plain reach product to its own conditioned
 //     one, and with folded cards on (`folded_cards`) by how well the hands of
-//     the other seats go together. With two opponents their joint reach
-//     is counted exactly, including their overlap with the hero.
+//     the other seats go together, one number to a terminal.
 //
 // 2 and 3 run in blocks of 192 threads, one for each hand class. Neighbours in
 // a list of terminals are neighbours in the tree, where most seats' ranges are
@@ -244,104 +243,9 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_heads_up(
     }
 }
 
-// A pair of weights, one per opponent, for a specific holding or card.
-struct PfRemovalPair {
-    double a, b;
-};
-
-// Of the hands containing one particular card, remove the ones that also
-// contain either hero card. The product counts deals sharing that card.
-__device__ __forceinline__ double pf_shared_card(
-    PfRemovalPair card, PfRemovalPair x, PfRemovalPair y)
-{
-    return (card.a - x.a - y.a) * (card.b - x.b - y.b);
-}
-
-// Two opponents. Condition on the hero, subtract deals sharing a card,
-// then add back identical hands (subtracted twice). Work one terminal at
-// a time so all 169 hero classes can reuse both ranges in shared memory.
-// The subtractions nearly cancel for ranges such as AA against AA + a
-// trace of KK. Recompute the rank totals in double from the classes too.
-__device__ __forceinline__ void pf_removal_joint(
-    u32 take, const u32 blocks[][OTHERS], const float mass[][OTHERS],
-    const u32* slots, const float* reach, float* val)
-{
-    __shared__ PfRemovalPair hands[NC];
-    __shared__ double per[2], degree[3][NR], total[3];
-    u32 h = threadIdx.x, x = h / NR, y = h % NR;
-    bool suited = x > y;
-    #pragma unroll 1
-    for (u32 t = 0; t < take; t++) {
-        if (mass[t][0] <= 0.f || mass[t][1] <= 0.f) continue;
-        if (h < 2) per[h] = 1.0 / (double)mass[t][h];
-        __syncthreads(); // also finished reading the previous terminal
-        if (h < NC) {
-            double each = x == y ? 1.0 / 6.0 : (suited ? 1.0 / 4.0 : 1.0 / 12.0);
-            hands[h].a = reach[(size_t)blocks[t][0] * NC + h] * per[0] * each;
-            hands[h].b = reach[(size_t)blocks[t][1] * NC + h] * per[1] * each;
-        }
-        __syncthreads();
-        if (h < NR) {
-            // Each card has three partners of its own rank. Against a
-            // different rank there is one suited and three offsuit.
-            PfRemovalPair pair = hands[h * (NR + 1)];
-            double a = 3.0 * pair.a, b = 3.0 * pair.b, both = 3.0 * pair.a * pair.b;
-            #pragma unroll 1
-            for (u32 r = 0; r < NR; r++) {
-                if (r == h) continue;
-                u32 hi = r > h ? r : h, lo = r > h ? h : r;
-                PfRemovalPair s = hands[hi * NR + lo], o = hands[lo * NR + hi];
-                a += s.a + 3.0 * o.a;
-                b += s.b + 3.0 * o.b;
-                both += s.a * s.b + 3.0 * o.a * o.b;
-            }
-            degree[0][h] = a;
-            degree[1][h] = b;
-            degree[2][h] = both;
-        }
-        __syncthreads();
-        // Four cards per rank, each hand counted from both ends.
-        if (h < 3) {
-            double sum = 0.0;
-            #pragma unroll
-            for (u32 r = 0; r < NR; r++) sum += degree[h][r];
-            total[h] = 2.0 * sum;
-        }
-        __syncthreads();
-        if (h >= NC) continue;
-        float* out = val + (size_t)slots[t] * NC + h;
-        float v = *out;
-        if (v == 0.f) continue;
-        PfRemovalPair hero = hands[h];
-        double a = total[0] - degree[0][x] - degree[0][y] + hero.a;
-        double b = total[1] - degree[1][x] - degree[1][y] + hero.b;
-        double both = total[2] - degree[2][x] - degree[2][y] + hero.a * hero.b;
-        double shared = 0.0;
-        #pragma unroll 1
-        for (u32 r = 0; r < NR; r++) {
-            PfRemovalPair card = {degree[0][r], degree[1][r]};
-            PfRemovalPair ox = hands[r < x ? r * NR + x : x * NR + r];
-            PfRemovalPair oy = hands[r < y ? r * NR + y : y * NR + r];
-            PfRemovalPair sx = hands[r < x ? x * NR + r : r * NR + x];
-            PfRemovalPair sy = hands[r < y ? y * NR + r : r * NR + y];
-            // Suits different from both hero cards, then each hero suit.
-            // Never count the hero cards themselves, including for a pair.
-            shared += (suited ? 3.0 : 2.0) * pf_shared_card(card, ox, oy);
-            if (r != x && (!suited || r != y))
-                shared += pf_shared_card(card, sx, suited ? sy : oy);
-            if (!suited && r != y) shared += pf_shared_card(card, ox, sy);
-        }
-        double joint = a * b - shared + both;
-        // Roundoff at a fully blocked deal is on the scale of these sums.
-        double scale = joint > 1e-14 * (a * b + shared + both)
-            ? joint * ((1326.0 / 1225.0) * (1326.0 / 1128.0)) : 0.0;
-        *out = (float)(v * scale);
-    }
-}
-
 // Every terminal: plain reach product -> each class's own. With `folded_cards`
-// also account for the opponents' overlap, exactly for two opponents and
-// otherwise by CardsOut::add on the CPU, seat by seat in the same order.
+// also times what the opponents' cards do to each other (CardsOut::add on the
+// CPU), seat by seat in the same order.
 // Launch contract: requires blockDim.x == 192.
 extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
     const u32* __restrict__ terms, int count, int p, int np,
@@ -382,10 +286,6 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
         s_fit[t0] = 1.f;
     }
     __syncthreads();
-    if (folded_cards && np == 3) {
-        pf_removal_joint(take, s_block, s_mass, s_slot, reach, val);
-        return;
-    }
     if (folded_cards) {
         // A thread takes one rank: how likely one given card of it is in the
         // hands of the opponents so far, times that for the next one.

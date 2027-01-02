@@ -196,10 +196,9 @@ game). Config shape (see `PreflopConfig` in
   `crates/solver/tests/side_game.rs` and `node tools/test_preflop_side_game.mjs`.
 - Folded cards: `folded_cards` (the page sends it with `card_removal` for every
   new game of three or more players, no switch) counts what the cards of the
-  other seats do to each other, folded seats included. In `reach_chances`,
-  three seats use `joint_reach` to count deals for each hero class. At four
-  or more seats `CardsOut` estimates one factor per terminal and traverser.
-  Keep `preflop/removal.rs` and `pf_removal_scale` on the card in sync.
+  other seats do to each other, folded seats included. It is one factor per
+  terminal and traverser in `reach_chances` (`CardsOut` in
+  `preflop/removal.rs`; on the card `pf_removal_scale`): change the two together.
   Matt's rule for it (2026-12-31): it must not make solves slower. So the ranges
   of the seats still in are not reweighted: that doubled the time of a game with
   payouts. Read chances through `PreflopSolver::reach_chances`, never by
