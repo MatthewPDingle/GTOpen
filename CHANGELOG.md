@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.8 - 2027-01-02
+
+- The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.
+- Left empty, that box no longer shows the number for an ordinary raise. Players fold more to a bigger one, and how much more goes by its size. The tip on VS RAISE said one range is used against every open size. That was no longer so.
+- "Derived" goes away under every box you type in, not only under some of them.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 702 this comes from.
+
 ## 1.135.7 - 2027-01-02
 
 - Picking a board with the keyboard in Setup goes on from the card you just picked. Before, you lost your place after every card and had to press Tab all the way back to the next one.
