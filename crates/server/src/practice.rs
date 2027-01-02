@@ -418,10 +418,10 @@ pub(crate) async fn act(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WhyRequest {
-    solve: String,
-    path: Vec<PathStep>,
-    cards: String,
-    chosen: usize,
+    pub(crate) solve: String,
+    pub(crate) path: Vec<PathStep>,
+    pub(crate) cards: String,
+    pub(crate) chosen: usize,
 }
 
 /// WHY for an answer: the chosen action against every other solved choice.

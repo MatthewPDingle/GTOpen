@@ -257,6 +257,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/mw/why/progress", get(crate::why_three::why_progress))
         .route("/api/mw/practice/deal", post(crate::practice_three::deal))
         .route("/api/mw/practice/act", post(crate::practice_three::act))
+        .route("/api/mw/practice/why", post(crate::practice_three::why))
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]

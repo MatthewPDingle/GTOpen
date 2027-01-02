@@ -204,6 +204,19 @@ assert.deepEqual(buttonsOf(hand, { street: 0, actions: [{ kind: 'check' }, { kin
   assert.equal(graded(R, 1).off, true);
   assert.equal(graded({ ...R, ends: [true, true, false] }, 1).off, false);
 
+  // WHY after the answer: by what the two others do, each by the name of the seat
+  {
+    const way = (often, ev) => ({ often, ev, base_ev: 1, gain: often * (ev - 1), raised: 0, ahead: 0.5, ties: 0, folds_better: 0, kinds: [] });
+    const why = { base: 1, target: 2, groups: [{ folds: [0, 1], stays: [] }, { folds: [0], stays: [1] }, { folds: [1], stays: [0] }],
+      hands: [{ combo: '7c7d', c1: 20, c2: 21, reach: 0, freq: 0, base_freq: 1, gain: 0, groups: [way(0.2, 60), way(0.3, -20), way(0.5, -20)] }] };
+    h = solveHand(three, [act(0, 0, 1, ['check', 0], ['bet', 15]), act(0, 1, 1, ['fold', 0], ['call', 15])], FLOP);
+    const x = answered(h, D, 1), f = replayFrames(x).at(-1);
+    const { under } = handPanel({ level: () => 99, fold: {} }).decision(x, f, { ...timeline(x).at(-1), d: { ...graded({ ...D, players: 3 }, 1), why: null, whys: [why] } }, { what: '', fix: false });
+    const text = under.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    assert.match(text, /All-in 90 \(\d+%\) compared with your call .*Both fold 20%.* Heads-up with BB 30%.* Heads-up with SB 50%/);
+    assert.match(text, /Calling is better\./);
+  }
+
   // a spot too big to price: the solve's own play is right, any other a miss with no price
   const big = { ...D, evs: null, unpriced: true };
   const [can, not] = [graded(big, 1), graded(big, 2)];

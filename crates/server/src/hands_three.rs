@@ -10,13 +10,19 @@
 //! it, and `choose` takes the widest that is solved in a few minutes here. It
 //! measures the sizes before anything is built (`MwSpot::measure`).
 //!
-//! **What is kept.** The same decisions, without WHY (it is worked out for
-//! two players only), and nothing for SHARE SOLVES.
+//! **What is kept.** The same decisions, and nothing for SHARE SOLVES. WHY goes
+//! by what the two others do, not by what they hold: the splits (`whys`) are
+//! those Browse gets for three players, with the user's hand alone in each
+//! (`why_three::of_hand`), and `why` is null. A check from before WHY was kept
+//! has no `why` and empty `whys`: the page goes by that.
 
 use solver::multiway::{MwSize, MwSolver, MwSpot, MwSpotConfig, NP};
 
 use super::*;
-use crate::multiway_api::{shared_sizes, spot_config, MwSpotRequest, SizeRow};
+use crate::{
+    multiway_api::{shared_sizes, spot_config, MwSpotRequest, SizeRow},
+    why_three,
+};
 
 /// One hand with a flop of three.
 #[derive(Clone, Deserialize)]
@@ -482,6 +488,35 @@ fn first_pass(
     pass.hand_over().ok()
 }
 
+/// WHY for the user's decision at `path`: the action they chose against every
+/// other one, for their own cards (`hand`, by its place in the range), read
+/// while the flop's solve is still here. An action the range hardly makes has
+/// no solved line to read and is left out, as with two players (`whys_of`).
+fn whys(
+    check: &Check,
+    solver: &MwSolver,
+    path: &[PathStep],
+    (actions, freqs): (&[solver::query::ActionView], &[f64]),
+    chosen: usize,
+    hand: usize,
+) -> Result<Vec<serde_json::Value>, JobErr> {
+    let kinds = why_three::kinds(solver, path).map_err(JobErr::Failed)?;
+    let mut out = Vec::new();
+    for [base, target] in why_three::against_others(actions, freqs, chosen) {
+        if check.stop.load(Ordering::Relaxed) {
+            return Err(JobErr::Stopped);
+        }
+        let plan = solver
+            .reasons_plan(path, Some(base), Some(target))
+            .map_err(JobErr::Failed)?
+            .for_hand(hand);
+        let mut acc = solver.reasons_acc(&plan, &kinds).map_err(JobErr::Failed)?;
+        solver.reasons_step(&plan, 0..plan.len(), &mut acc);
+        out.extend(why_three::of_hand(&solver.reasons_finish(&plan, acc), 0));
+    }
+    Ok(out)
+}
+
 /// Last step: the hand walked through its solved flop, as `read_job` does.
 pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json::Value, JobErr> {
     let Flop3 {
@@ -580,6 +615,12 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(JobErr::Failed)?;
+        let hands = &solver.spot.hands[who];
+        let place = hands.iter().position(|h| same_combo((h.c1, h.c2), want));
+        let whys = match place {
+            Some(i) => whys(check, &solver, &path, (&at.actions, &at.freqs), chosen, i)?,
+            None => Vec::new(),
+        };
         decisions.push(serde_json::json!({
             "street": at.street,
             "board": at.board,
@@ -594,9 +635,10 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             "evs": evs,
             "loss": loss_of(&evs, &at.freqs, &at.actions, chosen),
             "aside": aside,
-            // no WHY and no bet sizes compared for three players (not ones that
-            // an old check lacks)
-            "whys": [],
+            "why": null,
+            "whys": whys,
+            // no bet sizes compared for three players (not ones that an old
+            // check lacks)
             "sizes": null,
             "eq": held.and_then(|h| h.eq),
             "folds": folds,
@@ -682,6 +724,42 @@ mod tests {
         }
     }
 
+    /// WHY of a decision: the user's action against every other one with
+    /// solved play behind it, for their two cards alone. The parts of each
+    /// split add up to the difference of the two values shown. What the splits
+    /// go by: who folds and who stays in.
+    fn why_adds_up(d: &serde_json::Value, combo: &str) -> Vec<serde_json::Value> {
+        let num = |v: &serde_json::Value| v.as_f64().unwrap_or_else(|| panic!("{v} in {d}"));
+        let chosen = d["chosen"].as_u64().unwrap() as usize;
+        let solved =
+            |a: usize| d["actions"][a]["kind"] == "fold" || num(&d["freqs"][a]) >= PLAYED as f64;
+        let others = 0..d["actions"].as_array().unwrap().len();
+        let others: Vec<usize> = others.filter(|&a| a != chosen && solved(a)).collect();
+        // (there, and null: a check from before WHY was kept has none)
+        assert_eq!(d.get("why"), Some(&serde_json::Value::Null));
+        let whys = d["whys"].as_array().unwrap();
+        assert_eq!(whys.len(), others.len(), "{d}");
+        for (w, other) in whys.iter().zip(others) {
+            let [base, target] = [chosen.min(other), chosen.max(other)];
+            assert_eq!((&w["base"], &w["target"]), (&base.into(), &target.into()));
+            let [hand] = &w["hands"].as_array().unwrap()[..] else {
+                panic!("one hand: {w}");
+            };
+            assert_eq!(hand["combo"], combo);
+            let parts = hand["groups"].as_array().unwrap();
+            assert_eq!(parts.len(), w["groups"].as_array().unwrap().len());
+            let sum = |k: &str| parts.iter().map(|g| num(&g[k])).sum::<f64>();
+            assert!((sum("often") - 1.0).abs() < 1e-4, "{w}");
+            let gap = num(&d["evs"][target]) - num(&d["evs"][base]);
+            assert!((sum("gain") - gap).abs() < 2e-3, "{gap}: {w}");
+        }
+        whys.iter().map(|w| w["groups"].clone()).collect()
+    }
+
+    fn way(folds: &[u8], stays: &[u8]) -> serde_json::Value {
+        serde_json::json!({"folds": folds, "stays": stays})
+    }
+
     #[test]
     fn every_decision_of_the_user_is_priced_in_a_pot_of_three() {
         let steps = serde_json::json!([
@@ -708,12 +786,16 @@ mod tests {
             }
             assert!(d["loss"].as_f64().unwrap() >= 0.0);
             assert!((0.0..=1.0).contains(&d["eq"].as_f64().unwrap()));
+            why_adds_up(d, "KhQh");
         }
         // facing the bet, one player has folded: two are left
         if let Some(d) = all.get(1) {
             assert_eq!(d["players"], 2);
             assert_eq!(d["actions"][0]["kind"], "fold");
             assert_eq!(d["evs"][0], 0.0, "a fold is worth nothing");
+            // nobody is left to act behind the call: it goes one way
+            let ways = serde_json::json!([way(&[], &[1])]);
+            assert_eq!(why_adds_up(d, "KhQh")[0], ways);
         }
     }
 
@@ -744,6 +826,14 @@ mod tests {
             (&0.into(), &3.into())
         );
         assert_eq!(all[0]["loss"], 0.0, "queen high has nothing to call with");
+        // (the first player checked and may still fold to the bet, or call it)
+        for ways in why_adds_up(&all[0], "QsJs") {
+            assert_eq!(ways.as_array().unwrap().len(), 2, "{ways}");
+            assert!(
+                ways.as_array().unwrap().contains(&way(&[0], &[1])),
+                "{ways}"
+            );
+        }
     }
 
     /// Leading 75% into two players with this range is no solved play: it is
@@ -761,6 +851,8 @@ mod tests {
         assert_eq!(d["aside"], true);
         assert!(out["aside_rounds"].as_u64().unwrap() > 0);
         assert!(d["loss"].as_f64().unwrap() > 0.5, "{d}");
+        // (WHY reads the line that was solved on for it)
+        assert_eq!(why_adds_up(d, "QhJh").len(), 1, "{d}");
 
         spot["hero"] = 2.into();
         spot["combo"] = "AhAd".into();

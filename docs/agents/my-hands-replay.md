@@ -102,6 +102,21 @@ the kept numbers cannot be split again. Browse's WHY still
 explains bets and raises only; WHY for every action there is scoped, not
 built.
 
+A FLOP THAT THREE PLAYERS SAW (server level `THREE_WHY_LEVEL`) is split by what
+the two others do ([why.md](why.md#three-players)), and after a fold on the way
+by whether the last one folds or stays. `whys` in `hands_three.rs` keeps a split
+per comparison, `{base, target, groups, hands: [the user's]}`, beside `why:
+null`; everything that reads a two-player split goes by its `parts` and passes
+these by. The page draws Browse's table (`waysHtml`, `waysBlock` in
+`hand_panel.js`) under the same headings and verdict (`compared` in
+`hand_why.js`) and names the seats itself (`threeAt` has them in the solve's
+order). Two bet sizes, a raise and a fold, a call and a fold are compared like
+the rest. A choice the range hardly makes is left out and the decision says
+which (`leftOutNote`); the user's own was solved on (`play_sometimes`) and always
+has its WHY. A decision checked before this has `players`, empty `whys` and no
+`why` at all: it gets the WHY button (`lacksWhy`, `whyLevel`), which solves that
+flop again.
+
 ## Odds
 
 ODDS IN THE OPENED HAND (Pan, 2026-12-18: "see my pot odds when facing a

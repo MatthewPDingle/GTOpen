@@ -13,7 +13,7 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey, keyHtml,
          GROUPS, storyGroup, kindKey, readWhy, cellStory, handTypeRows, rangeStory, popRows,
          popFoot, verbsOf, netOf, comboStories, comboKinds, subsetWords, rareLines, sideNote, howRarely,
          betType, typeLabel, sortOfGroups, rangeBet, rangeBetText, signed, MIXES, weighing } from './why.js';
-import { WAY_COLORS, amount, readSplit, splitStory, splitRows, splitCombos, splitTip, wayRows, wayWord, waysKey,
+import { WAY_COLORS, amount, readSplit, splitStory, splitRows, splitCombos, splitTip, wayWord, waysHtml, waysKey,
          lastLine, lockNote, oftenText, unsolvedNote } from './why_three.js';
 import { AGAINST_LEVEL, whoChart, chartHtml } from './why_against.js';
 import { PHONE } from './live_page.js';
@@ -3160,21 +3160,6 @@ export class Browser {
     return this.threeWay ? splitStory(hands, this.why) : cellStory(hands);
   }
 
-  /** The rows of a three-player split: how often it goes each way, what the
-   *  bet and the check make then and what that adds, with the words below. */
-  whyWayRows(story) {
-    const v = this.why.verbs;
-    const ev = x => amount(x).replace('+', '');
-    const row = (label, often, x, gain, bar) => `<b class="l">${esc(label)}</b><span>${often}</span><span>${ev(x.ev)}</span><span>${ev(x.base_ev)}</span>` +
-      `<b class="v${gain < 0 ? ' cost' : ''}">${amount(gain)}</b>${bar}`;
-    return `<div class="ways"><span class="h l">after the ${v.act}</span><span class="h">happens</span><span class="h">${v.act} makes</span>` +
-      `<span class="h">${v.base} makes</span><span class="h">adds</span><span></span>` +
-      wayRows(story, this.why.nameOf).map(r => row(r.label, `${Math.round(r.often * 100)}%`, r, r.gain,
-        `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.gain > 0 ? WHY_FILL[r.part] : WHY_COST}"></i></span>`) +
-        `<span class="w">${esc(r.text)}</span>`).join('') +
-      `<i class="sum"></i>` + row('Together', '', story, story.net, '') + `</div>`;
-  }
-
   /** The rows of a split (a part, its amount, a bar and the words). */
   whyPartRows(rows) {
     return rows.map(r => {
@@ -3235,7 +3220,7 @@ export class Browser {
       `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>`;
     const list = this.whyComboList(this.whyComboStories(i, j));
     if (this.threeWay) {
-      return head('') + this.whyWayRows(agg) + `<div class="pf">${esc(lastLine(agg, name, v, !!this.view.locked))}</div>` + list + `</div>`;
+      return head('') + waysHtml(agg, why.nameOf, v) + `<div class="pf">${esc(lastLine(agg, name, v, !!this.view.locked))}</div>` + list + `</div>`;
     }
     const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
     const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
@@ -3327,7 +3312,7 @@ export class Browser {
     return `<div class="why-pop why-combos"><div class="pf top">Each combo on its own: what ${v.doing} gains and costs it, compared with ${v.basing}.` +
       (this.threeWay ? ` <button type="button" class="info-dot" data-tip-click data-tip="${splitTip(v)}">?</button>` : '') + `</div>` +
       combos.map(c => {
-        const body = this.threeWay ? this.whyWayRows(c) : this.whyPartRows(c.rows);
+        const body = this.threeWay ? waysHtml(c, this.why.nameOf, v) : this.whyPartRows(c.rows);
         const type = typeLabel(c.type, v);
         return `<div class="wc"><div class="ph"><b>${this.comboNameHtml(c.hand.c1, c.hand.c2)}${type ? ` · ${type}` : ''}</b>` +
           `<span><b>${v.does} ${Math.round(c.bet * 100)}%</b> · ${v.act} − ${v.base} <b>${this.whyNum(c.net)}</b></span></div>` +

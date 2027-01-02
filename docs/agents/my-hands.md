@@ -155,8 +155,10 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   (`THREE_TIP`) says to trust the big mistakes and not the small ones.
 - The seven-deuce prize is left out with three players (the solver has none):
   `gameNotes` says so under the opened hand. With two it goes along (`flopJob`).
-- NOT BUILT: WHY (it splits a bet against one opponent), which hands a line
-  means, SHARE SOLVES, and four players or more.
+- WHY goes by what the two others do, as in Browse
+  ([my-hands-replay.md](my-hands-replay.md#why)).
+- NOT BUILT: which hands a line of WHY means, SHARE SOLVES, and four players or
+  more.
 - OPEN IN BROWSE fills the three-player Setup (`browseThree`): one list of
   sizes a street for all three, no wider than the menu the check used.
 
