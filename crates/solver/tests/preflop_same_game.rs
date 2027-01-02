@@ -7,6 +7,10 @@
 //! of several players in 32-bit floats and another order (`CoupledDeck::
 //! equities`), which moves the last digits. That the numbers themselves
 //! stayed is checked against the plain 64-bit pass in `multiway.rs`.
+//! Those of the four games without learned flop values were recorded once more
+//! on 2027-01-02, when skipping lines nobody plays was switched off for them
+//! too (`PreflopSolver::prune`). With `PREFLOP_PRUNE=1` they give the numbers
+//! from before.
 //!
 //! cargo test --release -p solver --test preflop_same_game
 //!
@@ -166,11 +170,11 @@ fn prints(cfg: serde_json::Value) -> (usize, u64, u64) {
 
 /// (nodes, tree fingerprint, fingerprint after the iterations) per game.
 const RECORDED: [(usize, u64, u64); 6] = [
-    (22, 0x3969b6a3b62a0013, 0xdbe605e8020fbffe), // heads-up 25 bb
-    (83092, 0x881fc40c0c8c7df2, 0x66b8dd6f2b775af8), // 6 players 100 bb
+    (22, 0x3969b6a3b62a0013, 0x9072bb39723222dd), // heads-up 25 bb
+    (83092, 0x881fc40c0c8c7df2, 0x5985e8452cb27054), // 6 players 100 bb
     (10331, 0xdba4b48afaa37bfb, 0x618c4975b2e8498a), // 6 players, learned flop values
-    (130, 0x55f9f7cb30e214cd, 0x2525e62f4b565b9c), // 3 players, straddle on the button
-    (11566, 0x4e1cf53d0112ca02, 0xa88cb40150ec50a2), // 6 players, UTG straddle, antes, stacks
+    (130, 0x55f9f7cb30e214cd, 0x43b990c6f5354195), // 3 players, straddle on the button
+    (11566, 0x4e1cf53d0112ca02, 0x935ac75c12a29371), // 6 players, UTG straddle, antes, stacks
     (12362, 0x02acaedf2b9e707c, 0x0d2bf84175b63604), // 8 players, UTG straddle, learned values
 ];
 

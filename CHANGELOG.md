@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.2 - 2027-01-02
+
+- Preflop Lab without a graphics card: games without learned flop values now get to the accuracy you ask for. These are older saved games and games built by scripts. With deep stacks they could stop short of it: one with four players and 200 bb stayed at 0.0054 bb however long it went on, and now gets to 0.005 bb in 275 rounds.
+- The processor used to skip every action that no hand took at the moment, and all the play behind it. That play stayed old, and the accuracy check found a gain in it that was not there.
+- A round takes longer now, so a game that had no such trouble can take up to half as long again. New games have learned flop values and never skipped anything, and graphics cards do not either: nothing changes for them.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.146.1 - 2027-01-02
 
 - Preflop Lab without a graphics card: GTOpen works out what the flops are worth a little faster, with the same answers. Solving a cash game takes 2 to 3% less time on the PC we measured. Tournament games take as long as before there.
