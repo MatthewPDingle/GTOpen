@@ -115,9 +115,11 @@ impl PreflopSolver {
             fresh_at: None,
             version: st.version,
         };
+        // (the last one first onto the pile: the flops come in the order of the nodes)
         let mut todo = vec![node];
         while let Some(i) = todo.pop() {
-            todo.extend((0..self.nodes[i].actions.len()).map(|a| self.child(i, a)));
+            let actions = (0..self.nodes[i].actions.len()).rev();
+            todo.extend(actions.map(|a| self.child(i, a)));
             if let Some(&seats) = st.seats.get(st.slot[i] as usize) {
                 out.slot[i] = out.nodes.len() as u32;
                 out.nodes.push(i as u32);
