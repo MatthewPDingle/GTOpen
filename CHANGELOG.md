@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.144.0 - 2027-01-02
+
+- Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all.
+- A saved game shows the stacks it was built with. It showed only their average before.
+- BUILD GAME is much faster for big tournaments in which the stacks at your table differ. Near the money with eight different stacks it took 3 seconds on a Mac instead of 30.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.143.0 - 2027-01-02
 
 - Browse: stepping through a line is much faster on big flops and with three players. GTOpen keeps the decisions you have seen and works out the likely next ones while you look at the one on screen. On a big flop in our test a step took 0.2 to 0.6 seconds and now mostly takes about 0.04.

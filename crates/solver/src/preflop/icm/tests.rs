@@ -701,8 +701,11 @@ fn icm_config_is_validated() {
     raked.rake_pct = 5.0;
     assert!(err(raked).contains("rake"));
     assert!(err(with_icm(base.clone(), &[], &[])).contains("payout"));
-    let distinct: Vec<f64> = (1..=20).map(|k| k as f64).collect();
-    assert!(err(with_icm(base.clone(), &[1.0; 20], &distinct)).contains("too large"));
+    // a stack of its own for each of 20 players elsewhere, and for too many
+    let distinct = |n: usize| -> Vec<f64> { (1..=n).map(|k| k as f64).collect() };
+    let twenty = with_icm(base.clone(), &[1.0; 20], &distinct(20));
+    assert!(PreflopSolver::new(twenty, table()).is_ok());
+    assert!(err(with_icm(base.clone(), &[1.0; 300], &distinct(300))).contains("too large"));
     assert!(err(with_icm(base.clone(), &[1.0], &[0.0])).contains("field"));
     assert!(err(with_icm(base.clone(), &[-1.0], &[])).contains("negative"));
     let mut huge_count = with_icm(base.clone(), &[50.0, 30.0], &[]);

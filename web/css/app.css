@@ -2326,11 +2326,13 @@ label.icm-rake-off input, label.icm-rake-off select { opacity: .45; pointer-even
 .pfl-icm .chk input { width:auto; }
 .pfl-icm label[hidden], .pfl-icm details[hidden] { display:none; }
 .pfl-icm .pfl-icm-stage { margin-top:7px; }
-.pfl-side .pfl-icm .pfl-icm-stage select { flex:1; width:auto; min-width:0; }
+/* (no width of its own: the longest choice would make the page wider than a phone) */
+.pfl-side .pfl-icm .pfl-icm-stage select { flex:1; width:0; min-width:0; }
 .pfl-icm .pfl-icm-adv { margin-bottom:0; }
 .pfl-icm .pfl-icm-adv label { margin-top:6px; }
 .pfl-icm .pfl-icm-adv input { flex:none; width:90px; }
 .pfl-icm .pfl-icm-adv .pfl-icm-pay { flex-direction:column; align-items:stretch; gap:0; }
+.pfl-icm .pfl-icm-adv .pfl-icm-pay input { width:100%; margin-top:4px; }
 .pfl-icm textarea { width:100%; box-sizing:border-box; resize:vertical; background:var(--panel2); color:var(--ink);
   border:1px solid var(--line2); border-radius:3px; padding:4px 6px; font-size:11px; line-height:1.5;
   min-height:0; margin-top:4px; }

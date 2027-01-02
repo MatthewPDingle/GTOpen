@@ -4,6 +4,7 @@
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
 import { SHORT_STACK } from './preflop_ahead.js';
 import { NET_3P_PRIZES_LEVEL } from './preflop_leafnet.js';
+import { formatStacks, isStackList, parseStacks, playersElsewhere } from './postflop_icm.js';
 import {
   BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, paidPlaces, showBountyRate, usualBounty,
 } from './preflop_bounties.js';
@@ -45,6 +46,29 @@ const parseList = text => String(text || '').split(/[\s,]+/).filter(Boolean).map
 export const STACK_OFF = 0.4;
 export const STACK_OFF_3P = 0.2;
 
+/** Every stack typed for the players at other tables ("35, 22, 3x18"), or null
+ *  when the box holds one number or nothing. */
+const typedStacks = text => (isStackList(text) ? parseStacks(text) : null);
+
+/** The players at other tables in the engine's words: so many at one stack (none
+ *  typed: this table's), or each with the stack typed for them. */
+function otherTables(state, tableStack) {
+  const count = Math.round(Number(state.fieldCount) || 0);
+  if (count < 0) throw new Error('Players at other tables must be 0 or more.');
+  const typed = typedStacks(state.fieldStack);
+  if (typed) {
+    const players = playersElsewhere(typed);
+    if (players !== count) throw new Error(`Players at other tables says ${count}, but there are ${players} stacks for them.`);
+    return {
+      ...(typed.others.length ? { field: typed.others } : {}),
+      ...(typed.field_groups.length ? { field_groups: typed.field_groups } : {}),
+    };
+  }
+  const [stack = tableStack] = parseList(state.fieldStack);
+  if (count > 0 && !(stack > 0)) throw new Error('Other tables need a positive average stack.');
+  return count > 0 ? { field_groups: [{ stack, count }] } : {};
+}
+
 /** The engine's `icm` object from the panel's fields, or null when off. With
  *  bounties it needs the table's `positions`, and `seatBounties` for the ones
  *  typed by hand. `three`: a new game gets a rate for three-player flops,
@@ -56,17 +80,15 @@ export function icmConfig(state, tableStack, positions = [], seatBounties = {}, 
   if (!payouts.length || payouts.some(p => !Number.isFinite(p) || p < 0)) {
     throw new Error('ICM payouts must be a list of non-negative prizes, first place first.');
   }
-  const count = Math.round(Number(state.fieldCount) || 0);
-  if (count < 0) throw new Error('Players at other tables must be 0 or more.');
-  const stack = String(state.fieldStack ?? '').trim() ? Number(state.fieldStack) : tableStack;
-  if (count > 0 && !(stack > 0)) throw new Error('Other tables need a positive average stack.');
+  const elsewhere = otherTables(state, tableStack);
   const stackOff = String(state.stackOff ?? '').trim() ? Number(state.stackOff) : null;
   if (stackOff !== null && !(stackOff >= 0)) throw new Error('Stack-off rate must be 0 or more.');
   const rate3 = state.stackOff3 !== undefined ? state.stackOff3
     : three ? +((stackOff ?? STACK_OFF) * STACK_OFF_3P / STACK_OFF).toFixed(4) : null;
-  const bounties = bountiesConfig(state, positions, seatBounties, count, paidPlaces(payouts));
+  const players = Math.round(Number(state.fieldCount) || 0);
+  const bounties = bountiesConfig(state, positions, seatBounties, players, paidPlaces(payouts));
   return {
-    payouts, ...(count > 0 ? { field_groups: [{ stack, count }] } : {}),
+    payouts, ...elsewhere,
     ...(stackOff !== null ? { stack_off: stackOff } : {}),
     ...(rate3 !== null ? { stack_off_3p: rate3 } : {}),
     ...(bounties ? { bounties } : {}),
@@ -95,12 +117,13 @@ export function icmFromConfig(cfg) {
   const icm = cfg.icm;
   const { rows, ...bounties } = bountiesFromConfig(cfg); // the seat table loads the rows separately
   if (!icm) return { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false, ...bounties };
-  const groups = [...(icm.field_groups || []), ...(icm.field || []).map(stack => ({ stack, count: 1 }))];
-  const count = groups.reduce((a, g) => a + g.count, 0);
-  const avg = count ? groups.reduce((a, g) => a + g.stack * g.count, 0) / count : '';
+  const elsewhere = { others: icm.field, field_groups: icm.field_groups };
+  const count = playersElsewhere(elsewhere);
+  const stacks = new Set([...(icm.field || []), ...(icm.field_groups || []).map(g => g.stack)]);
   return {
     on: true, payouts: icm.payouts.join(', '), stage: '', edited: false,
-    fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toPrecision(15)) : '',
+    fieldCount: count ? String(count) : '',
+    fieldStack: stacks.size === 1 ? String([...stacks][0]) : formatStacks(elsewhere),
     stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off),
     // a game from before the learned flop values is built again as a new one, with the net and its rate
     stackOff3: icm.stack_off_3p ?? (cfg.realization === 'leafnet' ? null : undefined),
@@ -182,10 +205,12 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
   countLabel.dataset.tip = 'How many players are still in at the other tables.';
   countLabel.append('Players at other tables ', fieldCount);
   const fieldStack = document.createElement('input');
-  fieldStack.type = 'number'; fieldStack.min = '0.5'; fieldStack.step = '0.5';
+  fieldStack.type = 'text';
   const stackLabel = document.createElement('label');
-  stackLabel.dataset.tip = 'The average stack at the other tables. Leave empty to use this table’s stack.';
-  stackLabel.append('Their stack (bb) ', fieldStack);
+  stackLabel.className = 'pfl-icm-pay';
+  stackLabel.dataset.tip = 'The average stack at the other tables, or every stack there: 35, 22, 3x18 is five players, '
+    + 'three of them with 18 bb. Leave empty to use this table’s stack.';
+  stackLabel.append('Their stacks (bb): the average, or each one ', fieldStack);
   const stackOff = document.createElement('input');
   stackOff.type = 'number'; stackOff.min = '0'; stackOff.step = '0.25'; stackOff.placeholder = '0.4';
   const offLabel = document.createElement('label');
@@ -317,7 +342,18 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
   });
   payouts.addEventListener('input', () => { state.payouts = payouts.value; presetEdited(); changed(); });
   fieldCount.addEventListener('input', () => { state.fieldCount = fieldCount.value; presetEdited(); changed(); });
-  fieldStack.addEventListener('input', () => { state.fieldStack = fieldStack.value; changed(); });
+  fieldStack.addEventListener('input', () => {
+    state.fieldStack = fieldStack.value;
+    // a list of stacks says how many players there are
+    try {
+      const typed = typedStacks(state.fieldStack);
+      if (typed) {
+        state.fieldCount = fieldCount.value = String(playersElsewhere(typed));
+        presetEdited();
+      }
+    } catch { /* not all of it is typed yet */ }
+    changed();
+  });
   stackOff.addEventListener('input', () => {
     state.stackOff = stackOff.value; delete state.stackOff3; presetEdited(); changed();
   });

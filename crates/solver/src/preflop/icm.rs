@@ -75,9 +75,9 @@ pub use crate::icm::bounty::Bounties;
 use crate::{
     icm::{
         ahead::{Ahead, Coming},
-        icm_after_hand, malmuth_harville_groups,
+        can_price, icm_after_hand, many_orders, prizes_of_all,
         race::{Abreast, Race, ABREAST},
-        state_count, Group,
+        Group,
     },
     side_game::Gains,
 };
@@ -199,7 +199,7 @@ impl IcmConfig {
                 "ICM payouts must pay a finite positive amount to the players still in".into(),
             );
         }
-        if state_count(n, &groups, self.payouts.len()).is_none() {
+        if !can_price(n, &groups, self.payouts.len()) {
             return Err(format!(
                 "this ICM field is too large to price exactly: give the players at other tables fewer distinct stacks ({} distinct now)",
                 groups.len()
@@ -252,7 +252,7 @@ impl IcmConfig {
         let dealt: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
         (self.hands_ahead > 0).then(|| {
             let field = self.players(s.n) - s.n;
-            let race = (field >= MANY_ELSEWHERE)
+            let race = (field >= MANY_ELSEWHERE || many_orders(s.n, &groups, &self.payouts))
                 .then(|| Race::new(s.n, start.iter().sum(), &groups, &self.payouts));
             Ahead::new(
                 start,
@@ -707,8 +707,7 @@ impl IcmTables {
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
         let pool = icm.bounties.as_ref().map_or(0.0, Bounties::pool);
         let scale = chips / (prizes + pool);
-        let (mut start_equity, mut group_equity) =
-            malmuth_harville_groups(&start, &groups, &icm.payouts);
+        let (mut start_equity, mut group_equity) = prizes_of_all(&start, &groups, &icm.payouts);
         if pool > 0.0 {
             // before the hand every bounty is still to be won
             for (e, stack) in start_equity.iter_mut().zip(&start) {
@@ -810,7 +809,15 @@ impl IcmTables {
             stack_off_refs.push(off_refs);
             split_refs.push(split);
         }
-        let equities = equities_after(&start, &endings.stacks, &groups, &icm.payouts, None);
+        let race = many_orders(n, &groups, &icm.payouts)
+            .then(|| Race::new(n, start.iter().sum(), &groups, &icm.payouts));
+        let equities = equities_after(
+            &start,
+            &endings.stacks,
+            &groups,
+            &icm.payouts,
+            race.as_ref(),
+        );
         let bal = pair_equities(s);
         let ahead = icm.ahead(s, &start, scale, &bal);
         let later: Vec<f64> = ahead.map_or_else(Vec::new, |ahead| {
@@ -2033,6 +2040,55 @@ mod same_bits {
         for (got, want) in got.iter().zip(&want) {
             assert!((got - want).abs() <= 1e-6 * want, "{got} for {want}");
         }
+    }
+
+    /// A stack of its own for every player elsewhere: [`many_orders`] then asks
+    /// for the race, which pays what the finishing orders pay.
+    #[test]
+    fn a_race_prices_a_stack_for_each_player_elsewhere() {
+        let mut dice = Dice(0x5eed_0fa1_1be7_0c1a);
+        let falling = |n: usize| (1..=n).map(|k| 100.0 / k as f64).collect::<Vec<_>>();
+        let mut worst = 0f64;
+        let tables = [(8, 9, 6), (8, 9, 17), (9, 9, 9), (6, 11, 3), (3, 15, 18)];
+        for (seats, elsewhere, paid) in tables {
+            let start: Vec<f64> = (0..seats).map(|_| dice.between(1.0, 60.0)).collect();
+            let field: Vec<Group> = (0..elsewhere)
+                .map(|_| Group {
+                    stack: dice.between(0.5, 60.0),
+                    count: 1,
+                })
+                .collect();
+            let payouts = falling(paid);
+            assert!(many_orders(seats, &field, &payouts));
+            // a seat wins from others, some of them everything
+            let endings: Vec<Vec<f64>> = (0..16)
+                .map(|e| {
+                    let mut after = start.clone();
+                    let winner = dice.below(seats);
+                    for _ in 0..=e % 3 {
+                        let loser = (winner + 1 + dice.below(seats - 1)) % seats;
+                        let all = dice.below(2) == 0;
+                        let lost = after[loser] * if all { 1.0 } else { dice.between(0.0, 1.0) };
+                        after[loser] -= lost;
+                        after[winner] += lost;
+                    }
+                    after
+                })
+                .collect();
+            let race = Race::new(seats, start.iter().sum(), &field, &payouts);
+            let want = equities_after(&start, &endings, &field, &payouts, None);
+            let got = equities_after(&start, &endings, &field, &payouts, Some(&race));
+            for (got, want) in got.iter().zip(&want) {
+                worst = worst.max((got - want).abs() / want.max(1e-3));
+            }
+        }
+        assert!(worst < 1e-9, "{worst}");
+        // a few of one stack go on as they did, to the last bit
+        let equal = [Group {
+            stack: 20.0,
+            count: 7,
+        }];
+        assert!(!many_orders(9, &equal, &falling(16)));
     }
 
     #[test]
