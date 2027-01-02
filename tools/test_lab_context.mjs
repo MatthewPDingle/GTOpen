@@ -173,7 +173,6 @@ const lines = [];
 {
   const read = [];
   const page = {
-    chips,
     state: { built: true, builtFingerprint: 'the spot', builtSpot: req3 }, browser: { preflop: null, refresh: () => read.push('Browse') },
     findLabExport, labBrowseContext, setupTextOf: setupText, $: () => ({ classList: { contains: () => true } }),
   };
@@ -211,7 +210,6 @@ const lines = [];
   const rest = new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : rest), apply: () => rest, set: () => true });
   const asked = [];
   const page = {
-    chips,
     $: id => (/^(setup-preflop-preview|panel-ranges)$/.test(id) ? document.getElementById(id) : rest),
     exportPublicationLabel: publication => (publication ? `Preflop source: iteration ${publication.published_iteration}` : ''),
     isMultiway: spot => !!spot.ranges, spotPlayerCount: spot => spot.ranges?.length || 2, labContextOfOpenSpot: ex => asked.push(ex),
