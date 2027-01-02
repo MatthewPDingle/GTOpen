@@ -2515,7 +2515,8 @@ build_tree";
 }
 
 /// Old saves can hold trees that no settings make any more: said until the next
-/// tree is built.
+/// tree is built. What counts as no chips left changed for big chips only, so a
+/// save in bb that is old in nothing else is not marked.
 #[test]
 fn a_tree_from_an_older_version_is_marked() {
     let old = concat!(
@@ -2531,4 +2532,18 @@ fn a_tree_from_an_older_version_is_marked() {
     assert!(said(&mut chat));
     chat.ok("build_tree");
     assert!(!said(&mut chat));
+
+    let dir = folder("old");
+    let save = dir.join("save.gto").to_str().unwrap().to_string();
+    for (unit, marked) in [(1.0, false), (1e6, true)] {
+        let mut config = config();
+        config.tree.starting_pot *= unit;
+        config.tree.effective_stack *= unit;
+        config.tree.old_chip_limit = Some(true);
+        let engine = Solver::new(Arc::new(Spot::new(config).unwrap()));
+        engine.save_small(&save, None).unwrap();
+        chat.ok(&format!("load_tree \"{save}\""));
+        assert_eq!(said(&mut chat), marked);
+    }
+    std::fs::remove_dir_all(dir).ok();
 }

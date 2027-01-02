@@ -97,3 +97,64 @@ fn pre_fix_save_with_raise_multiple_in_bet_list_still_loads() {
 
     std::fs::remove_file(path).ok();
 }
+
+/// Tournament chips, 7.2 million in the pot: solved when what rounding leaves of
+/// an all-in was offered as a raise over it. Such a save says nothing about that.
+/// It opens on the tree it was solved on, stays on it when it is saved again, and
+/// other sizes in it are solved on that tree too.
+#[test]
+fn a_save_in_big_chips_keeps_the_raise_over_an_all_in() {
+    let spot = |old_chip_limit| SpotConfig {
+        board: "Ks9d4c7h2s".to_string(),
+        range_oop: "AA,KQs,JTs,76s".to_string(),
+        range_ip: "KK,A9s,QJs,88".to_string(),
+        tree: TreeConfig {
+            starting_pot: 7230547.0,
+            effective_stack: 23253439.0,
+            oop: [(); 3].map(|()| sizing("a", "a")),
+            ip: [(); 3].map(|()| sizing("33", "2.5x")),
+            old_chip_limit,
+            ..Default::default()
+        },
+    };
+    let now = Spot::new(spot(None)).unwrap();
+    assert_eq!(now.config.tree.old_chip_limit, Some(false));
+    let mut old = Solver::new(Arc::new(Spot::new(spot(Some(true))).unwrap()));
+    let nodes = old.spot.tree.nodes.len();
+    assert!(nodes > now.tree.nodes.len());
+    for _ in 0..50 {
+        old.iterate();
+    }
+    let gap = old.exploitability();
+
+    let path = std::env::temp_dir().join(format!("gto_test_chips_{}.gto", std::process::id()));
+    let name = path.to_str().unwrap();
+    for small in [false, true] {
+        match small {
+            true => old.save_small(name, None).unwrap(),
+            false => old.save(name).unwrap(),
+        }
+        // the header as it was written then
+        let bytes = std::fs::read(name).unwrap();
+        let end = 10 + bytes[10..].iter().position(|&b| b == b'\n').unwrap();
+        let mut header: serde_json::Value = serde_json::from_slice(&bytes[10..end]).unwrap();
+        let tree = header["config"]["tree"].as_object_mut().unwrap();
+        assert_eq!(tree.remove("old_chip_limit"), Some(true.into()));
+        let header = serde_json::to_vec(&header).unwrap();
+        std::fs::write(name, [&bytes[..10], &header, &bytes[end..]].concat()).unwrap();
+
+        let mut then = Solver::load(name).unwrap();
+        assert_eq!(then.spot.config.tree.old_chip_limit, Some(true));
+        then.save(name).unwrap();
+        let again = Solver::load(name).unwrap();
+        for s in [&then, &again] {
+            assert_eq!(s.spot.tree.nodes.len(), nodes);
+            let now = s.exploitability();
+            // (a small save rounds its numbers)
+            assert!((now - gap).abs() < 1e-4 * 7230547.0, "{now} against {gap}");
+        }
+        let branch = then.branch_at(&[]).unwrap();
+        assert_eq!(branch.spot(None, None).unwrap().tree.nodes.len(), nodes);
+    }
+    std::fs::remove_file(&path).ok();
+}
