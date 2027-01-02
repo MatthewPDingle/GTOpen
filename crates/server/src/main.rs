@@ -3513,7 +3513,13 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                     // learned realization: refresh the flop
                                     // corrections from the device's averages
                                     // (directly on GPU when supported, else CPU fallback)
-                                    Ok(true) if s.leaf_refresh_due(gpu_iteration) => {
+                                    Ok(true)
+                                        if (if g.can_refresh_leaf_gpu(&s) {
+                                            s.leaf_refresh_due_gpu(gpu_iteration)
+                                        } else {
+                                            s.leaf_refresh_due(gpu_iteration)
+                                        }) =>
+                                    {
                                         match g.refresh_leaf_on_gpu(&mut s, gpu_iteration) {
                                             Ok(true) => {}
                                             Ok(false) => {
@@ -3554,7 +3560,11 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                                 if completed
                                     && failed.is_none()
                                     && g.has_leaf3()
-                                    && s.leaf3_refresh_due(gpu_iteration)
+                                    && if g.can_refresh_leaf_gpu(&s) {
+                                        s.leaf3_refresh_due_gpu(gpu_iteration)
+                                    } else {
+                                        s.leaf3_refresh_due(gpu_iteration)
+                                    }
                                 {
                                     match g.refresh_leaf3_on_gpu(&mut s, gpu_iteration) {
                                         Ok(true) if gpu_synced_iter == Some(gpu_iteration) => {

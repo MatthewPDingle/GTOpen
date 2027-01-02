@@ -16,11 +16,16 @@ extern "C" __global__ void pf_side_pot_cdf(
     if (gate && !active[slot]) return;
     if (mass[blocks[slot]] <= 0.f) return;
     u32 row = blockIdx.x;
+    __shared__ float s_norm[NC];
+    for (u32 h = threadIdx.x; h < NC; h += blockDim.x) {
+        s_norm[h] = normalized[(size_t)row * NC + h];
+    }
+    __syncthreads();
     u32 base = row * row_stride;
     u32 lane = threadIdx.x & 31;
-    // Gated training ranges often have entire tiles of zero reach.
-    // Keep the straight scan for short batches and ungated evaluation.
-    const bool check_empty = gate && sample_count >= 16;
+    // Ranges often have entire 32-class tiles of zero reach (both during
+    // gated training and in converged average-strategy checks).
+    const bool check_empty = sample_count >= 16;
     for (u32 local = threadIdx.x / 32; local < sample_count; local += 4) {
         const u32* words = prefix + (sample_start + local) * (NC + 1);
         if (lane == 0) cdf[base + words[0]] = 0.f;
@@ -28,8 +33,7 @@ extern "C" __global__ void pf_side_pot_cdf(
         for (u32 tile = 0; tile < NC; tile += 32) {
             u32 index = tile + lane;
             u32 code = index < NC ? words[index + 1] : 0;
-            float value = index < NC
-                ? normalized[(size_t)row * NC + (code & 255)] : 0.f;
+            float value = index < NC ? s_norm[code & 255] : 0.f;
             // Still write every requested prefix. Adding either signed
             // zero to the nonnegative carry (initially +0) leaves it intact.
             if (!check_empty || __ballot_sync(0xffffffff, value != 0.f)) {

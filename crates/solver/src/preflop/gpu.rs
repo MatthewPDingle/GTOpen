@@ -197,7 +197,9 @@ pub struct PreflopGpu {
     f_init: CudaFunction,
     f_down: CudaFunction,
     f_terminal: CudaFunction,
+    #[cfg_attr(not(test), allow(dead_code))]
     f_reach_mass: CudaFunction,
+    f_reach_mass4: CudaFunction,
     f_equities: CudaFunction,
     f_multiway_cdf: CudaFunction,
     f_multiway_normalize: CudaFunction,
@@ -2054,7 +2056,12 @@ impl PreflopGpu {
             mw_batch = l.fit.batch;
             mw_cache_len = l.fit.cdf_len.max(1);
             use_mw_normalized = true;
-            mw_normalized_len = (l.plan.mw_capacity_max * NUM_CLASSES).max(1);
+            let mw_slots_cap = if l.fit.eval_seats > 1 {
+                l.plan.mw_union_max
+            } else {
+                l.plan.mw_capacity_max
+            };
+            mw_normalized_len = (mw_slots_cap * NUM_CLASSES).max(1);
             mw_active_len = l.plan.mw_union_max.max(1);
             mw_prob_len = l.plan.mw_terms_max.max(1);
         } else if use_multiway {
@@ -2470,6 +2477,7 @@ impl PreflopGpu {
                 _ => "pf_terminal",
             })?,
             f_reach_mass: func("pf_reach_mass")?,
+            f_reach_mass4: func("pf_reach_mass4")?,
             f_equities: func("pf_equities")?,
             f_multiway_cdf: func(if use_mw_normalized {
                 "pf_multiway_cdf"
@@ -2991,12 +2999,14 @@ impl PreflopGpu {
         let blocks = self.d_reach_mass.len() as u32;
         unsafe {
             self.stream
-                .launch_builder(&self.f_reach_mass)
+                .launch_builder(&self.f_reach_mass4)
                 .arg(&self.d_reach)
+                .arg(&blocks)
                 .arg(&mut self.d_reach_mass)
                 .launch(LaunchConfig {
+                    grid_dim: (blocks.div_ceil(4), 1, 1),
                     block_dim: (128, 1, 1),
-                    ..Self::cfg(blocks)
+                    shared_mem_bytes: 0,
                 })
                 .map_err(e)?;
         }

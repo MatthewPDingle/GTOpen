@@ -209,6 +209,28 @@ extern "C" __global__ void pf_reach_mass(
     if (h == 0) mass[blockIdx.x] = sum;
 }
 
+// Same 256-lane addition tree as pf_reach_mass, packing 4 reach blocks per
+// 128-thread CTA so all 4 warps stay busy instead of 3 exiting immediately.
+extern "C" __global__ void pf_reach_mass4(
+    const float* __restrict__ reach, u32 blocks, float* mass)
+{
+    u32 b = blockIdx.x * 4 + (threadIdx.x >> 5);
+    if (b >= blocks) return;
+    u32 h = threadIdx.x & 31;
+    const float* r = reach + (size_t)b * NC + h;
+    float last = 0.f;
+    if (h + 160 < NC) last += r[160];
+    float a = (0.f + r[0]) + (0.f + r[128]), b0 = (0.f + r[32]) + last;
+    float c = 0.f + r[64], d = 0.f + r[96];
+    float sum = (a + c) + (b0 + d);
+    #pragma unroll
+    for (int step = 16; step > 0; step >>= 1) {
+        float add = __shfl_down_sync(0xffffffff, sum, step);
+        if (h < (u32)step) sum += add;
+    }
+    if (h == 0) mass[b] = sum;
+}
+
 // One normalized equity vector per distinct required opponent reach block.
 // Each hero dot product keeps the original opponent-class accumulation order.
 //
@@ -460,6 +482,21 @@ template<int Points, int Opponents>
 __device__ __forceinline__ float pf_integrate_sample(
     float total, const float* less, const float* tied)
 {
+    float any_tied = 0.f;
+    #pragma unroll
+    for (int q = 0; q < Opponents; q++) any_tied += tied[q];
+    if (__all_sync(__activemask(), any_tied == 0.f)) {
+        float p = less[0];
+        #pragma unroll
+        for (int q = 1; q < Opponents; q++) p *= less[q];
+        #pragma unroll
+        for (int t = 0; t < Points; t++) {
+            float weight = Points == 2 ? PF_MW_W2[t] : Points == 3 ? PF_MW_W3[t]
+                         : Points == 4 ? PF_MW_W4[t] : PF_MW_W[t];
+            total += weight * p;
+        }
+        return total;
+    }
     float product[Points];
     #pragma unroll
     for (int t = 0; t < Points; t++) product[t] = 1.f;

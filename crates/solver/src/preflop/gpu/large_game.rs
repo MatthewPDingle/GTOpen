@@ -179,6 +179,9 @@ pub(super) struct Fit {
     /// Floats of the packed multiway CDFs, the largest part's.
     pub cdf_len: usize,
     pub need_bytes: usize,
+    /// Seats evaluated together per chunk in `run_evaluation` using union CDFs
+    /// (`1` = per-seat fallback, `2..=np` = build each batch's CDF once per group).
+    pub eval_seats: usize,
     /// Kernel launches per traverser sweep, the cost of cutting finer.
     pub launches: usize,
 }
@@ -708,6 +711,36 @@ impl Plan {
         if nets {
             need_bytes += net_bytes;
         }
+        // When spare VRAM sits well under ROOMY on a non-ICM, non-coupled-side-pot
+        // game, size CDFs for the chunk union and keep extra chunk value buffers so
+        // `run_evaluation` builds each 32-sample CDF batch once across all seats.
+        let mut cdf_len_final = cdf_len(batch);
+        let mut eval_seats = 1usize;
+        if forced.is_none()
+            && s.n > 1
+            && batch > 0
+            && self.mw_union_max > 0
+            && s.icm.is_none()
+            && lists.sp.coupled == 0
+            && s.rnr_active().is_none()
+        {
+            let union_cdf_len = self.mw_union_max * lists.mw_rows[batch] as usize;
+            if union_cdf_len <= u32::MAX as usize {
+                let extra_slots = self.mw_union_max.saturating_sub(self.mw_capacity_max);
+                let table_extra = share_table_len(self.mw_union_max)
+                    .saturating_sub(share_table_len(self.mw_capacity_max));
+                let union_extra =
+                    (extra_slots * (lists.mw_rows[batch] as usize + nc + 1) + table_extra) * 4;
+                let seat_bytes = (self.value_blocks * nc + self.mw_terms_max.max(1)) * 4;
+                let cap = (budget_bytes as f64 * ROOMY) as usize;
+                if need_bytes + union_extra + seat_bytes <= cap {
+                    let max_extra = (cap - need_bytes - union_extra) / seat_bytes;
+                    eval_seats = (1 + max_extra).min(s.n);
+                    cdf_len_final = union_cdf_len;
+                    need_bytes += union_extra + (eval_seats - 1) * seat_bytes;
+                }
+            }
+        }
         // per traverser sweep: every level down and up, a dozen terminal
         // kernels per part, two per multiway batch
         let batches = if batch == 0 {
@@ -720,8 +753,9 @@ impl Plan {
             batch,
             eq_cache,
             nets,
-            cdf_len: cdf_len(batch),
+            cdf_len: cdf_len_final,
             need_bytes,
+            eval_seats,
             launches,
         }))
     }
@@ -1118,6 +1152,17 @@ pub(super) trait Steps {
     /// Put every part's roots of `seat_pass` back before the top runs.
     fn restore_roots(&mut self, plan: &Plan, seat_pass: usize) -> Result<(), String>;
     fn root_copy(&mut self, seat_pass: usize) -> Result<(), String>;
+    /// Optional fast path: evaluate `seats` together for `chunk`, sharing one
+    /// union CDF build per sample batch. Returns `Ok(false)` to use the per-seat loop.
+    fn eval_group(
+        &mut self,
+        _plan: &Plan,
+        _chunk: &Chunk,
+        _best: &[i32],
+        _seats: &[usize],
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// One full pass for traverser `p`, as `sweep`: the top's reaches, then
@@ -1196,6 +1241,12 @@ fn evaluate_parts<S: Steps>(
         steps.mass(plan.chunk_base, chunk.blocks as usize)?;
         steps.eq_cache(chunk, np)?;
         steps.icm_project(chunk)?;
+        if seats.len() > 1 {
+            let seat_list: Vec<usize> = seats.clone().collect();
+            if steps.eval_group(plan, chunk, best, &seat_list)? {
+                continue;
+            }
+        }
         for p in seats.clone() {
             // Average reaches are typically dense: avoid mask atomics here.
             steps.terminals(chunk, p as i32, 0)?;
@@ -1240,6 +1291,11 @@ pub(super) fn run_average<S: Steps>(plan: &Plan, steps: &mut S, np: usize) -> Re
 struct OnDevice<'a> {
     gpu: &'a mut PreflopGpu,
     stash: &'a mut CudaSlice<f32>,
+    eval_vals: &'a mut Vec<CudaSlice<f32>>,
+    eval_probs: &'a mut Vec<CudaSlice<f32>>,
+    eval_val_ptrs: &'a CudaSlice<u64>,
+    eval_prob_ptrs: &'a CudaSlice<u64>,
+    eval_seats: usize,
     /// The net `leaves` runs; only a refresh has one.
     refresh: Option<Refresh>,
 }
@@ -1305,6 +1361,30 @@ impl Steps for OnDevice<'_> {
     fn root_copy(&mut self, seat_pass: usize) -> Result<(), String> {
         self.gpu.lg_root_copy(seat_pass)
     }
+    fn eval_group(
+        &mut self,
+        plan: &Plan,
+        chunk: &Chunk,
+        best: &[i32],
+        seats: &[usize],
+    ) -> Result<bool, String> {
+        if self.eval_seats <= 1 || self.gpu.large_sharing.is_none() || self.gpu.use_multiway == 0 {
+            return Ok(false);
+        }
+        self.gpu.lg_eval_group(
+            plan,
+            chunk,
+            best,
+            seats,
+            self.stash,
+            self.eval_vals,
+            self.eval_probs,
+            self.eval_val_ptrs,
+            self.eval_prob_ptrs,
+            self.eval_seats,
+        )?;
+        Ok(true)
+    }
 }
 
 // ---- device side -----------------------------------------------------------
@@ -1365,6 +1445,11 @@ pub(super) struct Device {
     pub(super) fit: Fit,
     /// The parts' root values per evaluation pass: [2 x seat + pass][root][class].
     d_stash: CudaSlice<f32>,
+    /// Extra chunk value / multiway-prob scratch for union-CDF evaluation (`eval_seats - 1`).
+    d_eval_vals: Vec<CudaSlice<f32>>,
+    d_eval_probs: Vec<CudaSlice<f32>>,
+    d_eval_val_ptrs: CudaSlice<u64>,
+    d_eval_prob_ptrs: CudaSlice<u64>,
     /// Constrained best response for locks and for a modelled seat's free role.
     best: Vec<i32>,
 }
@@ -1375,6 +1460,7 @@ pub(super) struct Sharing {
     classify: CudaFunction,
     writer: CudaFunction,
     terminal: CudaFunction,
+    terminal_all_seats: Option<CudaFunction>,
     d_table: CudaSlice<u32>,
     d_aliases: CudaSlice<u32>,
 }
@@ -1411,6 +1497,7 @@ impl PreflopGpu {
                 classify: func("pf_exact_reuse_classify")?,
                 writer: func("pf_static_cdf")?,
                 terminal: func("pf_static_terminal")?,
+                terminal_all_seats: Some(func("pf_static_terminal_all_seats")?),
                 d_table: self
                     .stream
                     .alloc_zeros(share_table_len(capacity))
@@ -1445,10 +1532,36 @@ impl Device {
             .stream
             .alloc_zeros::<f32>(2 * gpu.np as usize * roots * NUM_CLASSES)
             .map_err(e)?;
+        let extra = selected.fit.eval_seats.saturating_sub(1);
+        let mut d_eval_vals = Vec::with_capacity(extra);
+        let mut d_eval_probs = Vec::with_capacity(extra);
+        for _ in 0..extra {
+            d_eval_vals.push(gpu.stream.alloc_zeros::<f32>(gpu.d_val.len()).map_err(e)?);
+            d_eval_probs.push(
+                gpu.stream
+                    .alloc_zeros::<f32>(gpu.d_mw_prob.len())
+                    .map_err(e)?,
+            );
+        }
+        use cudarc::driver::DevicePtr;
+        let mut val_ptrs = Vec::with_capacity(selected.fit.eval_seats.max(1));
+        let mut prob_ptrs = Vec::with_capacity(selected.fit.eval_seats.max(1));
+        val_ptrs.push(gpu.d_val.device_ptr(&gpu.stream).0);
+        prob_ptrs.push(gpu.d_mw_prob.device_ptr(&gpu.stream).0);
+        for (v, p) in d_eval_vals.iter().zip(&d_eval_probs) {
+            val_ptrs.push(v.device_ptr(&gpu.stream).0);
+            prob_ptrs.push(p.device_ptr(&gpu.stream).0);
+        }
+        let d_eval_val_ptrs = gpu.stream.clone_htod(&val_ptrs).map_err(e)?;
+        let d_eval_prob_ptrs = gpu.stream.clone_htod(&prob_ptrs).map_err(e)?;
         Ok(Self {
             plan: selected.plan,
             fit: selected.fit,
             d_stash,
+            d_eval_vals,
+            d_eval_probs,
+            d_eval_val_ptrs,
+            d_eval_prob_ptrs,
             best: (0..gpu.np as usize)
                 .map(|p| {
                     if gpu.constrained_br[p]
@@ -1558,9 +1671,15 @@ impl PreflopGpu {
         run: impl FnOnce(&Plan, &mut OnDevice<'_>, &[i32]) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut large = self.large.take().ok_or("large-game state missing")?;
+        let eval_seats = large.fit.eval_seats;
         let mut steps = OnDevice {
             gpu: self,
             stash: &mut large.d_stash,
+            eval_vals: &mut large.d_eval_vals,
+            eval_probs: &mut large.d_eval_probs,
+            eval_val_ptrs: &large.d_eval_val_ptrs,
+            eval_prob_ptrs: &large.d_eval_prob_ptrs,
+            eval_seats,
             refresh: None,
         };
         let result = run(&large.plan, &mut steps, &large.best);
@@ -1688,14 +1807,17 @@ impl PreflopGpu {
         let nc = NUM_CLASSES;
         let reach = self.d_reach.slice(first * nc..(first + count) * nc);
         let mut mass = self.d_reach_mass.slice_mut(first..first + count);
+        let blocks = count as u32;
         unsafe {
             self.stream
-                .launch_builder(&self.f_reach_mass)
+                .launch_builder(&self.f_reach_mass4)
                 .arg(&reach)
+                .arg(&blocks)
                 .arg(&mut mass)
                 .launch(LaunchConfig {
+                    grid_dim: (blocks.div_ceil(4), 1, 1),
                     block_dim: (128, 1, 1),
-                    ..Self::cfg(count as u32)
+                    shared_mem_bytes: 0,
                 })
                 .map_err(e)?;
             if let Some(r) = &mut self.removal {
@@ -1758,6 +1880,12 @@ impl PreflopGpu {
     /// payout coefficients, ordinary and side pots, split correction,
     /// multiway, three-player net, seven-deuce, blockers' rescale.
     fn lg_terminals(&mut self, chunk: &Chunk, p: i32, gate: i32) -> Result<(), String> {
+        self.lg_terminals_pre(chunk, p)?;
+        self.lg_multiway(chunk, p, gate)?;
+        self.lg_terminals_post(chunk, p)
+    }
+
+    fn lg_terminals_pre(&mut self, chunk: &Chunk, p: i32) -> Result<(), String> {
         let nc = NUM_CLASSES;
         let (t0, tn) = (chunk.terms.0 as usize, chunk.terms.1 as usize);
         if tn == 0 {
@@ -1907,7 +2035,15 @@ impl PreflopGpu {
             }
         }
         self.icm_split(p, chunk.index)?;
-        self.lg_multiway(chunk, p, gate)?;
+        Ok(())
+    }
+
+    fn lg_terminals_post(&mut self, chunk: &Chunk, p: i32) -> Result<(), String> {
+        let (t0, tn) = (chunk.terms.0 as usize, chunk.terms.1 as usize);
+        if tn == 0 {
+            return Ok(());
+        }
+        let tcount = tn as i32;
         self.leaf3_terminals_in(p, chunk.leaf3.0 as usize, chunk.leaf3.1 as usize)?;
         self.seven_deuce_terminals_in(p, chunk.seven.0, chunk.seven.1)?;
         if let Some(r) = &self.removal {
@@ -2171,6 +2307,275 @@ impl PreflopGpu {
                         ..Self::cfg(mn)
                     })
                     .map_err(e)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate `seats` in groups of `eval_seats` for one chunk, building each
+    /// 32-sample packed CDF batch once on the chunk's union work list (`spans[np]`).
+    #[allow(clippy::too_many_arguments)]
+    fn lg_eval_group(
+        &mut self,
+        plan: &Plan,
+        chunk: &Chunk,
+        best: &[i32],
+        seats: &[usize],
+        stash: &mut CudaSlice<f32>,
+        eval_vals: &mut [CudaSlice<f32>],
+        eval_probs: &mut [CudaSlice<f32>],
+        eval_val_ptrs: &CudaSlice<u64>,
+        eval_prob_ptrs: &CudaSlice<u64>,
+        eval_seats: usize,
+    ) -> Result<(), String> {
+        let (_t0, tn) = (chunk.terms.0 as usize, chunk.terms.1 as usize);
+        if tn == 0 {
+            return Ok(());
+        }
+        let t = &chunk.mw;
+        let (work_start, work_count) = t.spans[self.np as usize];
+        let (m0, mn) = (chunk.mw_terms.0 as usize, chunk.mw_terms.1);
+        let slot_count = t.union as u32;
+        let samples = self.mw_samples;
+
+        for group in seats.chunks(eval_seats) {
+            // 1. Ordinary/HU/leaf terminals + multiway_prepare for each seat in the group.
+            for (idx, &p) in group.iter().enumerate() {
+                if idx > 0 {
+                    std::mem::swap(&mut self.d_val, &mut eval_vals[idx - 1]);
+                    std::mem::swap(&mut self.d_mw_prob, &mut eval_probs[idx - 1]);
+                }
+                let res: Result<(), String> = (|| {
+                    self.lg_terminals_pre(chunk, p as i32)?;
+                    if work_count > 0 && mn > 0 {
+                        let terms = self.d_mw_terms.slice(m0..m0 + mn as usize);
+                        let slots = self.d_mw_slots.slice(t.slots_at..t.slots_at + t.nblocks);
+                        unsafe {
+                            self.stream
+                                .launch_builder(&self.f_multiway_prepare)
+                                .arg(&terms)
+                                .arg(&mn)
+                                .arg(&(p as i32))
+                                .arg(&self.np)
+                                .arg(&self.d_live)
+                                .arg(&self.d_reach_src)
+                                .arg(&self.d_reach_mass)
+                                .arg(&slots)
+                                .arg(&mut self.d_mw_active)
+                                .arg(&mut self.d_mw_prob)
+                                .arg(&0i32)
+                                .launch(LaunchConfig {
+                                    grid_dim: (mn.div_ceil(256), 1, 1),
+                                    block_dim: (256, 1, 1),
+                                    shared_mem_bytes: 0,
+                                })
+                                .map_err(e)?;
+                        }
+                    }
+                    Ok(())
+                })();
+                if idx > 0 {
+                    std::mem::swap(&mut self.d_val, &mut eval_vals[idx - 1]);
+                    std::mem::swap(&mut self.d_mw_prob, &mut eval_probs[idx - 1]);
+                }
+                res?;
+            }
+
+            // 2. Normalize + classify ONCE on the union work list, then build each
+            //    32-sample packed CDF batch ONCE and price all seats in `group`.
+            if work_count > 0 && mn > 0 {
+                let work = self.d_mw_work.slice(t.work_at..t.work_at + t.work_len);
+                let blocks = self.d_mw_blocks.slice(t.blocks_at..t.blocks_at + t.union);
+                let slots = self.d_mw_slots.slice(t.slots_at..t.slots_at + t.nblocks);
+                let map = self.d_mw_compact.slice(0..1);
+                let terms = self.d_mw_terms.slice(m0..m0 + mn as usize);
+                let compact = 0i32;
+                let gate = 0i32;
+                unsafe {
+                    self.stream
+                        .launch_builder(&self.f_multiway_normalize)
+                        .arg(&work)
+                        .arg(&work_start)
+                        .arg(&blocks)
+                        .arg(&self.d_reach)
+                        .arg(&self.d_reach_mass)
+                        .arg(&self.d_mw_active)
+                        .arg(&gate)
+                        .arg(&compact)
+                        .arg(&mut self.d_mw_normalized)
+                        .launch(LaunchConfig {
+                            grid_dim: (work_count, 1, 1),
+                            block_dim: (192, 1, 1),
+                            shared_mem_bytes: 0,
+                        })
+                        .map_err(e)?;
+                    let k = self.static_cdf.as_ref().ok_or("packed tables missing")?;
+                    let sharing = self.large_sharing.as_mut().ok_or("sharing missing")?;
+                    let table_len = share_table_len(work_count as usize) as u32;
+                    let mask = table_len - 1;
+                    self.stream
+                        .launch_builder(&self.f_multiway_clear_active)
+                        .arg(&mut sharing.d_table)
+                        .arg(&table_len)
+                        .launch(LaunchConfig {
+                            grid_dim: (table_len.div_ceil(256), 1, 1),
+                            block_dim: (256, 1, 1),
+                            shared_mem_bytes: 0,
+                        })
+                        .map_err(e)?;
+                    self.stream
+                        .launch_builder(&sharing.classify)
+                        .arg(&work)
+                        .arg(&work_start)
+                        .arg(&blocks)
+                        .arg(&self.d_reach_mass)
+                        .arg(&self.d_mw_active)
+                        .arg(&gate)
+                        .arg(&self.d_mw_normalized)
+                        .arg(&mut sharing.d_table)
+                        .arg(&mask)
+                        .arg(&mut sharing.d_aliases)
+                        .launch(LaunchConfig {
+                            grid_dim: (work_count, 1, 1),
+                            block_dim: (32, 1, 1),
+                            shared_mem_bytes: 0,
+                        })
+                        .map_err(e)?;
+                    for sample_start in (0..samples).step_by(self.mw_batch as usize) {
+                        let sample_count = self.mw_batch.min(samples - sample_start);
+                        self.stream
+                            .launch_builder(&sharing.writer)
+                            .arg(&work)
+                            .arg(&work_start)
+                            .arg(&blocks)
+                            .arg(&self.d_mw_order)
+                            .arg(&self.d_mw_normalized)
+                            .arg(&self.d_reach_mass)
+                            .arg(&self.d_mw_active)
+                            .arg(&gate)
+                            .arg(&compact)
+                            .arg(&mut self.d_mw_cdf)
+                            .arg(&sample_start)
+                            .arg(&sample_count)
+                            .arg(&self.mw_batch)
+                            .arg(&sharing.d_aliases)
+                            .arg(&k.stride)
+                            .arg(&k.prefix)
+                            .arg(&k.offsets)
+                            .launch(LaunchConfig {
+                                grid_dim: (work_count, 1, 1),
+                                block_dim: (128, 1, 1),
+                                shared_mem_bytes: 0,
+                            })
+                            .map_err(e)?;
+                        if let Some(all_seats) = sharing.terminal_all_seats.as_ref() {
+                            let seat_start = group[0] as i32;
+                            let seat_count = group.len() as i32;
+                            self.stream
+                                .launch_builder(all_seats)
+                                .arg(&terms)
+                                .arg(&seat_start)
+                                .arg(&seat_count)
+                                .arg(&self.np)
+                                .arg(&self.d_live)
+                                .arg(&self.d_pots)
+                                .arg(&self.d_inv)
+                                .arg(&self.d_reach_src)
+                                .arg(eval_prob_ptrs)
+                                .arg(&slots)
+                                .arg(&self.d_mw_cdf)
+                                .arg(&k.hand)
+                                .arg(&sharing.d_aliases)
+                                .arg(&k.stride)
+                                .arg(&k.offsets)
+                                .arg(&sample_start)
+                                .arg(&sample_count)
+                                .arg(&samples)
+                                .arg(&self.d_val_slot)
+                                .arg(eval_val_ptrs)
+                                .launch(LaunchConfig {
+                                    block_dim: (192, 1, 1),
+                                    ..Self::cfg(mn)
+                                })
+                                .map_err(e)?;
+                        } else {
+                            let _ = &map;
+                            let _ = slot_count;
+                            for (idx, &p) in group.iter().enumerate() {
+                                let prob_buf = if idx == 0 {
+                                    &self.d_mw_prob
+                                } else {
+                                    &eval_probs[idx - 1]
+                                };
+                                let val_buf = if idx == 0 {
+                                    &mut self.d_val
+                                } else {
+                                    &mut eval_vals[idx - 1]
+                                };
+                                self.stream
+                                    .launch_builder(&sharing.terminal)
+                                    .arg(&terms)
+                                    .arg(&(p as i32))
+                                    .arg(&self.np)
+                                    .arg(&self.d_live)
+                                    .arg(&self.d_pots)
+                                    .arg(&self.d_inv)
+                                    .arg(&self.d_reach_src)
+                                    .arg(prob_buf)
+                                    .arg(&slots)
+                                    .arg(&map)
+                                    .arg(&slot_count)
+                                    .arg(&compact)
+                                    .arg(&self.d_mw_cdf)
+                                    .arg(&k.hand)
+                                    .arg(&self.d_mw_upper)
+                                    .arg(&sample_start)
+                                    .arg(&sample_count)
+                                    .arg(&self.mw_batch)
+                                    .arg(&samples)
+                                    .arg(&self.d_val_slot)
+                                    .arg(val_buf)
+                                    .arg(&sharing.d_aliases)
+                                    .arg(&k.stride)
+                                    .arg(&k.offsets)
+                                    .arg(&0i32)
+                                    .launch(LaunchConfig {
+                                        block_dim: (192, 1, 1),
+                                        ..Self::cfg(mn)
+                                    })
+                                    .map_err(e)?;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Post-multiway terminals + up-sweeps (BR + avg) + stash chunk roots.
+            for (idx, &p) in group.iter().enumerate() {
+                if idx > 0 {
+                    std::mem::swap(&mut self.d_val, &mut eval_vals[idx - 1]);
+                }
+                let res: Result<(), String> = (|| {
+                    self.lg_terminals_post(chunk, p as i32)?;
+                    for (pass, mode) in [best[p], 1].into_iter().enumerate() {
+                        for &(start, count) in chunk.spans.iter().rev() {
+                            self.lg_up(start, count, p as i32, mode)?;
+                        }
+                        self.lg_stash(
+                            stash,
+                            plan,
+                            chunk.frontier.0 as usize,
+                            chunk.frontier.1 as usize,
+                            2 * p + pass,
+                            false,
+                        )?;
+                    }
+                    Ok(())
+                })();
+                if idx > 0 {
+                    std::mem::swap(&mut self.d_val, &mut eval_vals[idx - 1]);
+                }
+                res?;
             }
         }
         Ok(())

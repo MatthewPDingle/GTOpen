@@ -150,12 +150,20 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0);
+    let mut check_plan = std::env::var("BENCH_CHECK_PLAN")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|target| {
+            let slow = s.leaf_terminals().is_some();
+            solver::check_plan::CheckPlan::preflop(0, target, slow)
+        });
     let mut steps = std::env::var_os("BENCH_SAMPLE_STEPS")
         .is_some()
         .then(|| SampleSteps::new(s.cfg.icm.is_some()));
     if let Some(steps) = steps.as_ref().filter(|_| g.can_rotate()) {
         g.set_learning_samples(steps.samples()).expect("samples");
     }
+    let refresh_first = std::env::var_os("BENCH_REFRESH_FIRST").is_some();
     let leaf_gpu = std::env::var("BENCH_LEAF_GPU").is_ok();
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
     let (mut learning, mut checking) = (0f64, 0f64);
@@ -168,13 +176,84 @@ fn main() {
             "{}",
             serde_json::json!({"event": "iteration", "engine": mode, "iteration": s.iteration, "seconds": times.last()})
         );
+        let maybe_refresh = |g: &mut PreflopGpu,
+                             s: &mut PreflopSolver,
+                             learning: &mut f64,
+                             refreshes: &mut Vec<f64>| {
+            let iteration = s.iteration;
+            let two = if leaf_gpu && g.can_refresh_leaf_gpu(s) {
+                s.leaf_refresh_due_gpu(iteration)
+            } else {
+                s.leaf_refresh_due(iteration)
+            };
+            let three = g.has_leaf3()
+                && if leaf_gpu {
+                    s.leaf3_refresh_due_gpu(iteration)
+                } else {
+                    s.leaf3_refresh_due(iteration)
+                };
+            if two || three {
+                let t = Instant::now();
+                let two_on_card = two
+                    && leaf_gpu
+                    && g.refresh_leaf_on_gpu(s, iteration)
+                        .expect("refresh on the card");
+                let two_seconds = t.elapsed().as_secs_f64();
+                let three_on_card = three
+                    && leaf_gpu
+                    && g.refresh_leaf3_on_gpu(s, iteration)
+                        .expect("three-player refresh on the card");
+                let three_seconds = t.elapsed().as_secs_f64() - two_seconds;
+                // what the card did not do: the host, after a download
+                let (two_host, three_host) = (two && !two_on_card, three && !three_on_card);
+                let mut host = serde_json::Value::Null;
+                if two_host || three_host {
+                    let t = Instant::now();
+                    g.sync_to_cpu(s).expect("sync");
+                    g.sync_leaf_corr_to_cpu(s).expect("sync");
+                    let download = t.elapsed().as_secs_f64();
+                    if two_host {
+                        s.refresh_leaf_values();
+                    }
+                    let net = t.elapsed().as_secs_f64() - download;
+                    if three_host {
+                        s.refresh_leaf3_values();
+                    }
+                    let net3 = t.elapsed().as_secs_f64() - download - net;
+                    g.upload_leaf_corr(s).expect("upload");
+                    g.upload_leaf3_corr(s).expect("upload");
+                    let upload = t.elapsed().as_secs_f64() - download - net - net3;
+                    host = serde_json::json!({"download": download, "net": net, "net_steps": s.leaf_seconds(),
+                        "three_player_net": net3, "upload": upload});
+                }
+                refreshes.push(t.elapsed().as_secs_f64());
+                *learning += refreshes.last().unwrap();
+                println!(
+                    "{}",
+                    serde_json::json!({"event": "refresh", "iteration": iteration, "seconds": refreshes.last(),
+                    "leaf_drift_bb": g.last_leaf_drift_bb(),
+                    "card": {"net": two_on_card.then_some(two_seconds), "three_player_net": three_on_card.then_some(three_seconds)},
+                    "host": host})
+                );
+            }
+        };
+        if refresh_first {
+            maybe_refresh(&mut g, &mut s, &mut learning, &mut refreshes);
+        }
         // the app's accuracy check, on every sample; its time is kept apart from learning
-        if check_every.is_some_and(|n| s.iteration % n == 0) {
+        let check_now = check_plan.as_ref().map_or_else(
+            || check_every.is_some_and(|n| s.iteration % n == 0),
+            |p| p.due(s.iteration),
+        );
+        if check_now {
             let t = Instant::now();
             let (gaps, _) = g.gaps_and_evs().expect("evaluate");
             let seconds = t.elapsed().as_secs_f64();
             checking += seconds;
             let total = gaps.iter().sum::<f64>();
+            if let Some(plan) = check_plan.as_mut() {
+                plan.measured(s.iteration, total);
+            }
             println!(
                 "{}",
                 serde_json::json!({"event": "check", "iteration": s.iteration, "gap_total": total,
@@ -195,51 +274,8 @@ fn main() {
         }
         // learned flop values, on the app's schedule: on the card, or on the
         // host from the device's averages
-        let iteration = s.iteration;
-        let two = s.leaf_refresh_due(iteration);
-        let three = g.has_leaf3() && s.leaf3_refresh_due(iteration);
-        if two || three {
-            let t = Instant::now();
-            let two_on_card = two
-                && leaf_gpu
-                && g.refresh_leaf_on_gpu(&mut s, iteration)
-                    .expect("refresh on the card");
-            let two_seconds = t.elapsed().as_secs_f64();
-            let three_on_card = three
-                && leaf_gpu
-                && g.refresh_leaf3_on_gpu(&mut s, iteration)
-                    .expect("three-player refresh on the card");
-            let three_seconds = t.elapsed().as_secs_f64() - two_seconds;
-            // what the card did not do: the host, after a download
-            let (two_host, three_host) = (two && !two_on_card, three && !three_on_card);
-            let mut host = serde_json::Value::Null;
-            if two_host || three_host {
-                let t = Instant::now();
-                g.sync_to_cpu(&mut s).expect("sync");
-                g.sync_leaf_corr_to_cpu(&mut s).expect("sync");
-                let download = t.elapsed().as_secs_f64();
-                if two_host {
-                    s.refresh_leaf_values();
-                }
-                let net = t.elapsed().as_secs_f64() - download;
-                if three_host {
-                    s.refresh_leaf3_values();
-                }
-                let net3 = t.elapsed().as_secs_f64() - download - net;
-                g.upload_leaf_corr(&s).expect("upload");
-                g.upload_leaf3_corr(&s).expect("upload");
-                let upload = t.elapsed().as_secs_f64() - download - net - net3;
-                host = serde_json::json!({"download": download, "net": net, "net_steps": s.leaf_seconds(),
-                    "three_player_net": net3, "upload": upload});
-            }
-            refreshes.push(t.elapsed().as_secs_f64());
-            learning += refreshes.last().unwrap();
-            println!(
-                "{}",
-                serde_json::json!({"event": "refresh", "iteration": iteration, "seconds": refreshes.last(),
-                "card": {"net": two_on_card.then_some(two_seconds), "three_player_net": three_on_card.then_some(three_seconds)},
-                "host": host})
-            );
+        if !refresh_first {
+            maybe_refresh(&mut g, &mut s, &mut learning, &mut refreshes);
         }
     }
     let t = Instant::now();

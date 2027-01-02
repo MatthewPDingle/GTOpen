@@ -31,6 +31,7 @@ pub(crate) fn kernel_source() -> Result<String, String> {
         }
         output += &function;
     }
+    output += include_str!("all_seats.cu");
     Ok(output)
 }
 

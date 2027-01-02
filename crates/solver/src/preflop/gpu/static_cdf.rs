@@ -154,7 +154,9 @@ fn source(base: &str) -> String {
         // A block takes every gridDim.y-th group of four samples from its own on. Launched with
         // one block per slot it does them all, so a slot that needs no table costs one block
         // instead of one per group; each sample's scan is the same warp doing the same additions.
-        ("    u32 local = blockIdx.y * 4 + threadIdx.x / 32;\n    if (local >= sample_count || mass[block] <= 0.f) return;","    if (mass[block] <= 0.f) return;\n    for (u32 local = blockIdx.y * 4 + threadIdx.x / 32; local < sample_count; local += gridDim.y * 4) {"),
+        ("    u32 local = blockIdx.y * 4 + threadIdx.x / 32;\n    if (local >= sample_count || mass[block] <= 0.f) return;","    if (mass[block] <= 0.f) return;\n    __shared__ float s_norm[NC];\n    u32 norm_row = compact ? blockIdx.x : slot;\n    for (u32 h = threadIdx.x; h < NC; h += blockDim.x) {\n        s_norm[h] = normalized[(size_t)norm_row * NC + h];\n    }\n    __syncthreads();\n    const bool check_empty = sample_count >= 16;\n    for (u32 local = blockIdx.y * 4 + threadIdx.x / 32; local < sample_count; local += gridDim.y * 4) {"),
+        ("            ? normalized[(size_t)(compact ? blockIdx.x : slot) * NC + order[(size_t)particle * NC + index]] : 0.f;","            ? s_norm[order[(size_t)particle * NC + index]] : 0.f;"),
+        ("        #pragma unroll\n        for (int step = 1; step < 32; step <<= 1) {\n            float add = __shfl_up_sync(0xffffffff, value, step);\n            if (lane >= (u32)step) value += add;\n        }","        if (!check_empty || __ballot_sync(0xffffffff, value != 0.f)) {\n            #pragma unroll\n            for (int step = 1; step < 32; step <<= 1) {\n                float add = __shfl_up_sync(0xffffffff, value, step);\n                if (lane >= (u32)step) value += add;\n            }\n        }"),
         ("        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n}","        carry += __shfl_sync(0xffffffff, value, 31);\n    }\n    }\n}"),
     ]{assert_eq!(writer.matches(old).count(),1,"{old}");writer=writer.replace(old,new);}
     let begin = base.find("template<int Q, int O>").unwrap();

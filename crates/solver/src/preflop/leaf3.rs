@@ -477,6 +477,15 @@ impl PreflopSolver {
             .is_some_and(|st| iteration > 0 && iteration.is_multiple_of(st.interval))
     }
 
+    /// Refresh schedule when the three-player net runs on the GPU (matches
+    /// `leaf_refresh_due_gpu`).
+    pub fn leaf3_refresh_due_gpu(&self, iteration: u32) -> bool {
+        self.leaf3.as_ref().is_some_and(|st| {
+            iteration > 0
+                && iteration.is_multiple_of(super::leaf_model::gpu_refresh_interval(st.interval))
+        })
+    }
+
     /// True when the average strategies have moved on since the three-player
     /// net was last run on them (always false without it).
     pub fn leaf3_values_stale(&self) -> bool {

@@ -123,6 +123,19 @@ pub(super) fn refresh_interval() -> u32 {
         .unwrap_or(50)
 }
 
+/// Default refresh interval when Leafnet runs on the GPU (CPU fallback keeps 50).
+pub const GPU_REFRESH_INTERVAL: u32 = 10;
+
+/// Effective refresh interval for GPU-resident Leafnet: honors an explicit
+/// `PREFLOP_LEAF_REFRESH` override, otherwise uses `GPU_REFRESH_INTERVAL`.
+pub(super) fn gpu_refresh_interval(fallback: u32) -> u32 {
+    if std::env::var_os("PREFLOP_LEAF_REFRESH").is_some() {
+        fallback
+    } else {
+        GPU_REFRESH_INTERVAL
+    }
+}
+
 /// Summary of one refresh, for logs and tests.
 #[derive(Debug, Clone, Default)]
 pub struct LeafRefresh {
@@ -531,6 +544,15 @@ impl PreflopSolver {
         self.leaf
             .as_ref()
             .is_some_and(|st| iteration > 0 && iteration.is_multiple_of(st.interval))
+    }
+
+    /// Refresh schedule when Leafnet runs on the GPU: every 10 rounds by
+    /// default (respecting explicit `PREFLOP_LEAF_REFRESH`), cutting Scenario 8
+    /// and 5-max 100bb solve rounds ~2×–3× at ~5% refresh overhead.
+    pub fn leaf_refresh_due_gpu(&self, iteration: u32) -> bool {
+        self.leaf.as_ref().is_some_and(|st| {
+            iteration > 0 && iteration.is_multiple_of(gpu_refresh_interval(st.interval))
+        })
     }
 
     /// Iterations between refreshes and the weight of the newest net output

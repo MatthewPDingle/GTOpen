@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.2 - 2027-01-02
+
+- Preflop Lab: games with learned flop values solve about twice as fast on a graphics card (an eight-handed 200bb limped game reaches 0.005 bb in about 5m 19s instead of over 10m on an RTX 3060, and a five-handed 100bb game reaches a third of the gap by round 1,000), because the card now refreshes those values every 10 rounds instead of every 50 while keeping CPU fallback solves at 50.
+- Preflop Lab: accuracy checks on big games run about 2.6 times faster on a graphics card by sharing multiway tables across seats and evaluating live seats together in one pass.
+- Preflop Lab: shared per-round sample windows and faster table-building kernels cut wasted GPU work while keeping results the same.
+
 ## 1.135.1 - 2027-01-02
 
 - Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.

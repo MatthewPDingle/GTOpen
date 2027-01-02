@@ -40,6 +40,9 @@ pub(super) struct LeafNetGpu {
     /// What one chunk's corrections get on top of the net's output: the
     /// blockers' shift and the payout net's (one float without either).
     d_shift: CudaSlice<f32>,
+    /// Single-float root-weighted correction shift accumulator (bb) from the last refresh.
+    d_drift_bb: CudaSlice<f32>,
+    last_drift_bb: f64,
     /// The corrections the solve iterates on, kept in host memory while a
     /// measurement prices with the net's newest output: only a check away
     /// from the refresh schedule needs them kept, and on a big game they are
@@ -128,6 +131,8 @@ impl LeafNetGpu {
             d_rake_scale: stream.clone_htod(&rake_scale).map_err(e)?,
             payout,
             d_shift: stream.alloc_zeros::<f32>(shift_len).map_err(e)?,
+            d_drift_bb: stream.alloc_zeros::<f32>(1).map_err(e)?,
+            last_drift_bb: 0.0,
             aside: None,
             corr_host_dirty: false,
             latest_matches_corr: false,
@@ -292,12 +297,20 @@ impl PreflopGpu {
                     .arg(&lg.net.d_out)
                     .arg(&lg.d_shift)
                     .arg(&room)
+                    .arg(&terms)
+                    .arg(&seats)
+                    .arg(&self.np)
+                    .arg(&self.d_potg)
+                    .arg(&self.d_reach_src)
+                    .arg(&self.d_reach)
+                    .arg(&self.d_reach_mass)
                     .arg(&count_u32)
                     .arg(&members)
                     .arg(&use_shift)
                     .arg(&rep_flag)
                     .arg(&weight)
                     .arg(&mut corr_slice)
+                    .arg(&mut lg.d_drift_bb)
                     .launch(per_leaf())
                     .map_err(e)?;
             }
@@ -321,15 +334,24 @@ impl PreflopGpu {
         let Some((replace, weight)) = s.leaf_refresh_params() else {
             return Ok(false);
         };
+        if let Some(lg) = self.leaf_gpu.as_mut() {
+            self.stream.memset_zeros(&mut lg.d_drift_bb).map_err(e)?;
+        }
         self.refresh_learned_flops(Refresh::HeadsUp { replace, weight })?;
         s.leaf_record_gpu_refresh(iteration);
         self.leaf_version = s.leaf_version();
         if let Some(lg) = self.leaf_gpu.as_mut() {
+            lg.last_drift_bb = self.stream.clone_dtoh(&lg.d_drift_bb).map_err(e)?[0] as f64;
             lg.corr_host_dirty = true;
             lg.latest_matches_corr = replace;
             lg.fresh_at = Some(iteration);
         }
         Ok(true)
+    }
+
+    /// Root-weighted correction shift (bb) measured during the last GPU HU Leafnet refresh.
+    pub fn last_leaf_drift_bb(&self) -> f64 {
+        self.leaf_gpu.as_ref().map_or(0.0, |lg| lg.last_drift_bb)
     }
 
     /// Price the upcoming accuracy measurement with the Leafnet output at

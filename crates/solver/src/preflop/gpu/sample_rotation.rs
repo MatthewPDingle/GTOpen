@@ -80,15 +80,14 @@ pub(super) struct Rotation {
     on: bool,
 }
 
-/// The window of `samples` deals for a seat's update, as a multiple of
-/// `WINDOW_STEP`. A seat walks disjoint blocks that cover all 1,024 deals once
-/// per cycle of `SAMPLES / samples` rounds, in an order shuffled for every
-/// cycle, so no deal waits while others repeat.
-fn window_index(seed: u64, samples: usize, round: u32, seat: i32) -> usize {
+/// The window of `samples` deals for a round, shared by every seat, as a
+/// multiple of `WINDOW_STEP`. Disjoint blocks cover all 1,024 deals once per
+/// cycle of `SAMPLES / samples` rounds, in an order shuffled for every cycle.
+fn window_index(seed: u64, samples: usize, round: u32, _seat: i32) -> usize {
     let blocks = SAMPLES / samples;
     let (cycle, at) = (round as usize / blocks, round as usize % blocks);
     let mut z = seed
-        .wrapping_add(((cycle as u64) << 8 | (seat as u64 & 0xff)).wrapping_mul(0x9e3779b97f4a7c15))
+        .wrapping_add((cycle as u64).wrapping_mul(0x9e3779b97f4a7c15))
         .wrapping_add(0x9e3779b97f4a7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);

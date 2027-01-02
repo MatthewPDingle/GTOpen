@@ -194,8 +194,15 @@ extern "C" __global__ void pf_leaf_finalize(
     const float* __restrict__ out_sum,
     const float* __restrict__ shift,
     const float* __restrict__ room,
+    const u32* __restrict__ leaf_terms,
+    const int* __restrict__ leaf_seats,
+    int np,
+    const float* __restrict__ potg,
+    const u32* __restrict__ reach_src,
+    const float* __restrict__ reach,
+    const float* __restrict__ reach_mass,
     u32 count, int members, int use_shift, int replace, float weight,
-    float* corr)
+    float* corr, float* drift_bb_out)
 {
     u32 i = blockIdx.x;
     if (i >= count) return;
@@ -207,6 +214,21 @@ extern "C" __global__ void pf_leaf_finalize(
     const float* shift_row = shift + (size_t)i * OUT_DIM;
     float* dst = corr + (size_t)i * OUT_DIM;
 
+    u32 nd = leaf_terms[i];
+    int s0 = leaf_seats[2 * i];
+    int s1 = leaf_seats[2 * i + 1];
+    u32 b0 = reach_src[(size_t)nd * np + s0];
+    u32 b1 = reach_src[(size_t)nd * np + s1];
+    float other_mass = potg[nd];
+    for (int q = 0; q < np; q++) {
+        if (q != s0 && q != s1) {
+            other_mass *= reach_mass[reach_src[(size_t)nd * np + q]];
+        }
+    }
+    float m0 = reach_mass[b0];
+    float m1 = reach_mass[b1];
+    float local_drift = 0.f;
+
     for (int j = (int)threadIdx.x; j < OUT_DIM; j += (int)blockDim.x) {
         if (!is_act) {
             if (replace) dst[j] = 0.f;
@@ -217,6 +239,28 @@ extern "C" __global__ void pf_leaf_finalize(
         float b = bal[j];
         float c = isfinite(v) ? fminf(fmaxf(v, -r - b), 1.f + r - b) : 0.f;
         if (use_shift) c += shift_row[j];
-        dst[j] = replace ? c : (1.f - weight) * dst[j] + weight * c;
+        float old_c = dst[j];
+        float new_c = replace ? c : (1.f - weight) * old_c + weight * c;
+        dst[j] = new_c;
+        int side = j >= NC ? 1 : 0;
+        int h = side ? (j - NC) : j;
+        float joint = other_mass * (side == 0
+            ? reach[(size_t)b0 * NC + h] * m1
+            : reach[(size_t)b1 * NC + h] * m0);
+        local_drift += joint * fabsf(new_c - old_c);
+    }
+    if (drift_bb_out && is_act) {
+        for (int off = 16; off > 0; off >>= 1) {
+            local_drift += __shfl_down_sync(0xffffffffu, local_drift, off);
+        }
+        __shared__ float wsum[6];
+        int lane = (int)threadIdx.x & 31;
+        int warp = (int)threadIdx.x >> 5;
+        if (lane == 0) wsum[warp] = local_drift;
+        __syncthreads();
+        if (threadIdx.x == 0) {
+            float tot = wsum[0] + wsum[1] + wsum[2] + wsum[3] + wsum[4] + wsum[5];
+            if (tot > 0.f) atomicAdd(drift_bb_out, tot);
+        }
     }
 }
