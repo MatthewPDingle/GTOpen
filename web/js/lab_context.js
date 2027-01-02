@@ -8,16 +8,24 @@
 
 const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
 
+/** Chips as SETUP shows them: 7.6, not 7.6000000000000005, and still exact to
+ *  far less than one chip. */
+export const chips = x => +(+x).toFixed(10);
+
+const cents = x => +(+x).toFixed(2);
+
 /** The exports for as many players whose pot and stacks are the spot's. */
 export function labCandidates(spots, req) {
   if (!req) return [];
   if (Array.isArray(req.ranges)) {
     // The same pot and chips behind can come from different antes, with
-    // different starting stacks for a simultaneous elimination.
-    const before = JSON.stringify(req.icm?.before_hand);
-    const same = sp => num(sp.pot_bb) === num(req.starting_pot) &&
-      JSON.stringify(sp.icm?.before_hand) === before &&
-      sp.stacks_bb.length === req.stacks.length && sp.stacks_bb.every((stack, i) => num(stack) === num(req.stacks[i]));
+    // different starting stacks for a simultaneous elimination. Solves from
+    // before 1.135.6 hold the pot and stacks in cents, and no starting stacks.
+    const order = JSON.stringify(req.icm?.before_hand);
+    const fits = (sent, built) => num(sent) === num(built) || (!order && cents(sent) === +built);
+    const same = sp => fits(sp.pot_bb, req.starting_pot) &&
+      (!order || JSON.stringify(sp.icm?.before_hand) === order) &&
+      sp.stacks_bb.length === req.stacks.length && sp.stacks_bb.every((stack, i) => fits(stack, req.stacks[i]));
     return (spots || []).filter(sp => sp?.positions?.length === req.ranges.length &&
       sp.ranges?.length === req.ranges.length && Array.isArray(sp.stacks_bb) && Array.isArray(req.stacks) && same(sp));
   }

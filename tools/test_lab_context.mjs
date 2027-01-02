@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reply, until } from './mini_dom.mjs';
-import { labCandidates, findLabExport, labBrowseContext, labSegments } from '../web/js/lab_context.js';
+import { chips, labCandidates, findLabExport, labBrowseContext, labSegments } from '../web/js/lab_context.js';
 
 // SETUP rewrites a range's text; here: upper case, no spaces
 const setupText = async t => { if (t === 'bad') throw new Error('parse'); return t.replace(/\s+/g, '').toUpperCase(); };
@@ -24,8 +24,12 @@ assert.deepEqual(labCandidates([older], { ...req, starting_pot: 6 }), []);
 assert.deepEqual(labCandidates([older], { ...req, effective_stack: 100 }), []);
 assert.deepEqual(labCandidates([older], { ranges: ['AA', 'KK', 'QQ'], starting_pot: 5.5 }), []);
 assert.deepEqual(labCandidates([older, three], req3), [three]);
-assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8 }), []);
-assert.deepEqual(labCandidates([three], { ...req3, stacks: [97.5, 97.5, 40.13] }), []);
+// solves from before 1.135.6 hold the cents SETUP showed then
+assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8, stacks: [97.5, 97.5, 40.13] }), [three]);
+assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8.005 }), []);
+// SETUP shows chips without the noise of adding them up
+assert.equal(chips(7.6000000000000005), 7.6);
+assert.equal(chips(8.001), 8.001);
 const bba = { ...three, pot_bb: 6.75, stacks_bb: [8.5, 8, 18], icm: { before_hand: [10.5, 10.75, 20] } };
 const ante = { ...bba, icm: { before_hand: [10.75, 10.25, 20.25] } };
 assert.deepEqual(labCandidates([bba, ante], { ...req3, starting_pot: 6.75, stacks: bba.stacks_bb, icm: ante.icm }), [ante]);
@@ -123,6 +127,7 @@ const lines = [];
 {
   const ex = { ...three, pot_bb: 6.003, stacks_bb: [8.001, 8, 18] };
   const page = {
+    chips,
     $: id => document.getElementById(id), state: { board: ['Ks', '9d', '4c'] },
     treeWindow: { hideNotes() {} }, setSetupPlayers() {}, setupPlayers: 3, SEAT_DEFAULTS: ex.positions,
     cleanName: x => x, postflopIcm: { set() {}, request() {} }, postflopSide: { set() {}, request() {} },
@@ -147,6 +152,7 @@ const lines = [];
 {
   let kept = [];
   const page = {
+    chips,
     pflSpots: () => kept, localStorage: { setItem: (key, text) => { assert.equal(key, 'gtopen-pfl-spots'); kept = JSON.parse(text); } },
     refreshPresetDropdown() {}, applyExportedThreeWay: async () => {}, toast() {},
   };
@@ -167,6 +173,7 @@ const lines = [];
 {
   const read = [];
   const page = {
+    chips,
     state: { built: true, builtFingerprint: 'the spot', builtSpot: req3 }, browser: { preflop: null, refresh: () => read.push('Browse') },
     findLabExport, labBrowseContext, setupTextOf: setupText, $: () => ({ classList: { contains: () => true } }),
   };
@@ -204,6 +211,7 @@ const lines = [];
   const rest = new Proxy(function () {}, { get: (_, k) => (k === 'then' ? undefined : rest), apply: () => rest, set: () => true });
   const asked = [];
   const page = {
+    chips,
     $: id => (/^(setup-preflop-preview|panel-ranges)$/.test(id) ? document.getElementById(id) : rest),
     exportPublicationLabel: publication => (publication ? `Preflop source: iteration ${publication.published_iteration}` : ''),
     isMultiway: spot => !!spot.ranges, spotPlayerCount: spot => spot.ranges?.length || 2, labContextOfOpenSpot: ex => asked.push(ex),
