@@ -250,24 +250,42 @@ async function read() {
     () => post(at('/practice/deal'), { street: int(3), close: chance(0.3), ...chance(0.5) && { seat } }),
   ])();
 }
-/** "Closer from here" and "Other bet sizes". */
-async function solveFrom() {
-  const { path, view } = await look();
-  if (view?.node_type !== 'action') return;
-  const { ok } = await post('/api/resize', { path, ...chance(0.5) ? { closer: true } : { menus: times(1 + int(2), () => pick(BETS)) } });
-  if (!ok || chance(0.25)) return;
-  let status;
+/** Waits until work beside the open solve ends, and stops it after 40 seconds. */
+async function atRest(path, stop, runs) {
   for (const start = Date.now(); ;) {
-    status = (await call('/api/resize', undefined, { quiet: true })).json;
-    if (!status?.running) break;
-    if (Date.now() - start > 40000) await call('/api/resize/stop', {}, { quiet: true });
+    const status = (await call(path, undefined, { quiet: true })).json;
+    if (!runs(status)) return status;
+    if (Date.now() - start > 40000) await call(stop, {}, { quiet: true });
     await sleep(50);
   }
+}
+/** "Other bet sizes" at a decision. */
+async function otherSizes(path) {
+  const { ok } = await post('/api/resize', { path, menus: times(1 + int(2), () => pick(BETS)) });
+  if (!ok || chance(0.25)) return;
+  const status = await atRest('/api/resize', '/api/resize/stop', s => s?.running);
   for (const row of status?.rows ?? []) if (sum(row.freqs ?? []) > 1.005 || !Number.isFinite(row.ev)) wrong(`a row of other sizes says ${JSON.stringify(row)}`);
   if (!status?.rows?.length) return;
   const row = int(status.rows.length);
   const inside = await walk(way => post('/api/resize/node', { id: status.id, row, path: [...path, ...way] }), 5);
-  if (inside.view) check(inside.view, `solved from ${JSON.stringify(path)}, at ${JSON.stringify(inside.path)}`);
+  if (inside.view) check(inside.view, `other sizes at ${JSON.stringify(path)}, then ${JSON.stringify(inside.path)}`);
+}
+/** SOLVE in Browse, from a decision on, and its UNDO. */
+async function solveOn(path, before) {
+  const { ok } = await post('/api/subgame/solve', { path, max_iterations: pick([1, 20, 100]), target_exploit_pct: pick([0.05, 1]) });
+  if (!ok || chance(0.25)) return;
+  const status = await atRest('/api/subgame/status', '/api/subgame/stop', s => s?.state === 'running');
+  did(`   it ended: ${status?.state} after ${status?.iteration} rounds ${status?.error ?? ''}`);
+  const after = await node(path);
+  if (after.ok) check(after.json, `solved on from ${JSON.stringify(path)}`);
+  if (!status?.applied || chance(0.5)) return;
+  if (!(await post('/api/subgame/undo')).ok || together) return;
+  const again = await node(path), difference = again.ok ? other(before, again.json) : again.text.slice(0, 160);
+  if (difference) wrong(`after UNDO of a solve from a decision on: ${difference}`, 'after UNDO');
+}
+async function solveFrom() {
+  const { path, view } = await look();
+  if (view?.node_type === 'action') await (players === 2 && chance(0.5) ? solveOn(path, view) : otherSizes(path));
 }
 /** The first hand that plays differently in two answers about the same decision. */
 function other(a, b) {
