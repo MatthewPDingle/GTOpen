@@ -2,7 +2,8 @@
 // server made up here: a double click is one report, not a second one under a
 // name nobody gave it, a report that failed is not called done, and one that
 // waits for a My Hands check says so. A report that does not fit on the
-// graphics card says so on the form and asks before it runs.
+// graphics card says so on the form and asks before it runs, and so does one
+// that is written over another: a size run goes with the reports of its sizes.
 // node tools/test_report_run.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,12 @@ El.prototype.insertAdjacentElement = function (where, e) { if (where === 'before
 const queued = [], told = [], files = {}, cardAsked = [];
 let refuse = false, status = null;
 let answer = null;   // what RUN REPORT is told, where the line alone does not say it
+/** In the library: a report, and a size run with the reports of its sizes. */
+const library = [
+  { name: 'pairs', flops: 25, created: 1, spot: {} },
+  { name: 'sizes', kind: 'sweep', flops: 25, created: 2, spot: {} },
+  ...[33, 75].map(x => ({ name: `sizes - ${x}`, sweep_parent: 'sizes', flops: 25, created: 2, spot: {} })),
+];
 let card = null, time = null;   // what the server says of the card and of the time; none: an older server
 // the page looks at a running report two seconds after the last look, and waits ten for the card: sooner here
 const later = globalThis.setTimeout, sooner = { 2000: 100, 10000: 600 };
@@ -34,7 +41,7 @@ globalThis.fetch = async (url, opt = {}) => {
   }
   if (path === '/api/reports/queue/remove') { status = { ...status, queue: status.queue.filter(q => q.id !== JSON.parse(opt.body).id) }; return reply(200, { ok: true }); }
   if (path === '/api/reports/status') return reply(200, status || { running: queued.length > 0, name: queued[0], done: 0, total: 25, queue: [] });
-  if (path === '/api/reports') return reply(200, []);
+  if (path === '/api/reports') return reply(200, library);
   if (path === '/api/version') return reply(200, { version: '1', server_level: 99 });
   if (path === '/api/reports/card' && card) { cardAsked.push(JSON.parse(opt.body)); return reply(200, await card()); }
   if (path === '/api/reports/estimate' && time) return reply(200, time);
@@ -230,6 +237,16 @@ assert.deepEqual([shows()[1], asked.length, ...queued], ['', 0, 'eleven']);
 card = null;
 otherFlops();
 assert.deepEqual(await press('twelve'), [0, 'twelve']);
+
+// ----- a name that is taken: what goes with it is said before it goes -----
+yes = false;
+otherFlops();
+assert.deepEqual(await press('Pairs'), [1]);
+assert.match(asked[0], /^"pairs" already exists — overwrite it\?$/);
+assert.deepEqual(await press('Sizes'), [1]);
+assert.match(asked[0], /^"sizes" already exists, with 2 size reports\. Overwrite all of them\?$/);
+yes = true;
+assert.deepEqual(await press('sizes'), [1, 'sizes']);
 
 assert.deepEqual(lost, []);
 console.log('report run: ok');

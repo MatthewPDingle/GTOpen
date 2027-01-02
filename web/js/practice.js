@@ -350,7 +350,9 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
     const deal = await api.practicePreflop({ seat: form.pseat && names.includes(form.pseat) ? names.indexOf(form.pseat) : null, spot: form.pspot, close: form.pclose });
     const rules = JSON.stringify(deal.config);
     if ((from.rules ??= rules) !== rules) throw new Error('Another game was opened in the Preflop Lab since this round began. End it and start a new one.');
-    return { src: 'pre', deal, was: null, turns: [{ lead: preflopHand(deal), d: deal.decision }], grade: '' };
+    // (what its chips are worth, for the pot odds)
+    const spot = { icm: deal.config?.icm, side_gains: deal.config?.side_game };
+    return { src: 'pre', deal, spot, was: null, turns: [{ lead: preflopHand(deal), d: deal.decision }], grade: '' };
   }
   // DEAL under "Before the flop": from the game that is open now, as above.
   async function openGame() {
