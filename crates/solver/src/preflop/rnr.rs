@@ -223,22 +223,26 @@ impl PreflopSolver {
         sigma
     }
 
-    /// The seats' reaches at a terminal for traverser seat `ps`: every ruled
-    /// seat but the traverser's own mixes its two types.
+    /// The seats' reaches at a terminal for traverser `tp`: every ruled seat
+    /// but the traverser's own mixes its two types, and that one has the
+    /// reach of the type that traverses (a seven-deuce prize asks for it).
     fn mixed_reaches(
         &self,
         f: &PfFree,
-        ps: usize,
+        tp: usize,
         reaches: &[Vec<f32>],
         mix: &[f32],
     ) -> Vec<Vec<f32>> {
         let mut out: Vec<Vec<f32>> = reaches[..self.n].to_vec();
         for (j, &q) in f.seats.iter().enumerate() {
-            if q == ps {
+            let free = &reaches[self.n + j];
+            if q == self.seat_of(f, tp) {
+                if q != tp {
+                    out[q].copy_from_slice(free);
+                }
                 continue;
             }
             let mix = mix[j];
-            let free = &reaches[self.n + j];
             for h in 0..NUM_CLASSES {
                 out[q][h] = mix * reaches[q][h] + (1.0 - mix) * free[h];
             }
@@ -268,7 +272,7 @@ impl PreflopSolver {
         let nd = &self.nodes[node];
         if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
-            let mixed = self.mixed_reaches(f, ps, reaches, mix);
+            let mixed = self.mixed_reaches(f, tp, reaches, mix);
             self.terminal_value(node, ps, &mixed, &mut out);
             return out;
         }
@@ -429,7 +433,7 @@ impl PreflopSolver {
         let nd = &self.nodes[node];
         if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
-            let mixed = self.mixed_reaches(f, ps, reaches, mix);
+            let mixed = self.mixed_reaches(f, tp, reaches, mix);
             self.terminal_value(node, ps, &mixed, &mut out);
             return Some((out.clone(), out));
         }

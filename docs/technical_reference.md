@@ -224,7 +224,7 @@ In Preflop Lab hero mode every other seat is frozen, and a seat with a profile p
 - **Engine (CPU).**
   - Each free type has its own arenas, seeded from its seat's table regrets.
   - The traversal carries one extra reach per free type.
-  - Terminals see each ruled seat at t · read + (1 − t) · free.
+  - Terminals see each ruled seat at t · read + (1 − t) · free, and the one that traverses at the range of its own type (only a seven-deuce prize looks at it).
   - Each iteration runs the hero's pass, then one pass per free type, then discounts both arena sets.
   - The mix is exact wherever the terminal value is multilinear in the opponents' ranges: fold wins, heads-up pots, the coupled-deck and legacy multiway models, and side pots in chip EV. `tests/preflop_rnr.rs` checks it against the expectation over the four type pairs of two seats.
   - The 3-way table and ICM normalize the ranges they combine, so there the mixture is priced as one range. This is an approximation, and it matters only where two ruled seats meet in one pot.
