@@ -60,6 +60,9 @@ const MOST_MENUS: usize = 12;
 const CARD_WORK: u64 = 2_500_000_000;
 /// ... and what the narrowest menu may still cost.
 const CARD_MOST: u64 = 8_000_000_000;
+/// (A Mac's GPU is as quick at it: an M1 Max takes 0.6 ns too. What it has room
+/// for is the limit there.)
+///
 /// The same two on the processor, for each thread that solves: about three
 /// and ten minutes on an M1 Max (a thread takes 30 to 45 ns a round for each, 80
 /// to 130 rounds).
@@ -105,20 +108,47 @@ struct Choice {
     size: MwSize,
 }
 
+/// What a flop may be solved on beside the processor.
+#[derive(Clone, Copy)]
+enum Gpu {
+    No,
+    /// A graphics card with so many MB free.
+    Card(f64),
+    /// A Mac's own. It has the processor's memory, so what is free is asked anew
+    /// for every flop.
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    Mac,
+}
+
+impl Gpu {
+    fn of(card_mb: Option<f64>) -> Self {
+        #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+        if crate::metal::enabled() {
+            return Gpu::Mac;
+        }
+        card_mb.map_or(Gpu::No, Gpu::Card)
+    }
+
+    /// The most work a wider menu and the narrowest may cost. What a Mac's GPU
+    /// has no room for is its processor's.
+    fn limits(self, size: &MwSize, threads: usize) -> (u64, u64) {
+        match self {
+            // (held whole in 16-bit numbers, with what the card needs beside them)
+            Gpu::Card(mb) => (CARD_WORK.min((mb * 1e6 / 4.6) as u64), CARD_MOST),
+            #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+            Gpu::Mac if crate::metal::may_take_three(size) => (CARD_WORK, CARD_MOST),
+            _ => {
+                let _ = size;
+                on_threads(threads)
+            }
+        }
+    }
+}
+
 /// The widest menu whose solve fits this computer: its memory, and a few
-/// minutes of its graphics card (`card_mb` free) or its processor (`threads`).
-/// The narrowest when none does, if that is within reach at all.
-fn choose(
-    three: &Three,
-    cap_mb: f64,
-    card_mb: Option<f64>,
-    threads: usize,
-) -> Result<Choice, String> {
-    let (wanted, most) = match card_mb {
-        // (held whole in 16-bit numbers, with what the card needs beside them)
-        Some(mb) => (CARD_WORK.min((mb * 1e6 / 4.6) as u64), CARD_MOST),
-        None => on_threads(threads),
-    };
+/// minutes of its GPU or its processor (`threads`). The narrowest when none
+/// does, if that is within reach at all.
+fn choose(three: &Three, cap_mb: f64, gpu: Gpu, threads: usize) -> Result<Choice, String> {
     let mut narrowest: Option<Choice> = None;
     for (menu, sizes) in three.menus.iter().enumerate() {
         let config = sizes.config(&three.spot)?;
@@ -128,7 +158,7 @@ fn choose(
             Err(why) => return Err(why),
         };
         let here = Choice { menu, config, size };
-        if size.swept <= wanted && host_mb(&size, 4.0) <= cap_mb {
+        if size.swept <= gpu.limits(&size, threads).0 && host_mb(&size, 4.0) <= cap_mb {
             return Ok(here);
         }
         if narrowest.as_ref().is_none_or(|n| size.swept < n.size.swept) {
@@ -136,10 +166,10 @@ fn choose(
         }
     }
     let least = narrowest.ok_or("no bet sizes were sent")?;
-    if least.size.swept > most {
-        return Err(match card_mb {
-            Some(_) => "With three players this flop is too big to solve, even with few bet sizes.",
-            None => "With three players this flop is too big for the processor. It takes a graphics card.",
+    if least.size.swept > gpu.limits(&least.size, threads).1 {
+        return Err(match gpu {
+            Gpu::Card(_) => "With three players this flop is too big to solve, even with few bet sizes.",
+            _ => "With three players this flop is too big for the processor. It takes a graphics card.",
         }
         .into());
     }
@@ -159,7 +189,8 @@ impl Job3 {
     /// graphics card estimate, MB): a number of three players takes about ten
     /// times as long as one of two. 0 for a flop that cannot be solved here.
     pub(super) fn cost(&self, cap_mb: f64, card_mb: Option<f64>) -> f64 {
-        choose(&self.three, cap_mb, card_mb, rayon::current_num_threads())
+        let gpu = Gpu::of(card_mb);
+        choose(&self.three, cap_mb, gpu, rayon::current_num_threads())
             .map_or(0.0, |c| c.size.swept as f64 * 80.0 / 1e6)
     }
 
@@ -225,15 +256,33 @@ pub(super) fn set_up<'a>(check: &Check<'a>, job: &Job3) -> Result<Flop3<'a>, Job
         .map_or_else(batch_card_mb, |(_, card)| card.budget_mb());
     let cap_mb = check.cap_mb;
     let threads = rayon::current_num_threads();
-    let Choice { menu, config, size } =
-        choose(&job.three, cap_mb, card_mb, threads).map_err(JobErr::Failed)?;
+    let gpu = Gpu::of(card_mb);
+    let pick = |gpu| choose(&job.three, cap_mb, gpu, threads).map_err(JobErr::Failed);
+    let (choice, spot) = {
+        let choice = pick(gpu)?;
+        let spot = MwSpot::new(choice.config.clone()).map_err(JobErr::Failed)?;
+        // a Mac's GPU has no room for it after all: what the processor takes
+        #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+        let (choice, spot) = if matches!(gpu, Gpu::Mac)
+            && choice.size.swept > on_threads(threads).0
+            && !crate::metal::takes_three(&spot)
+        {
+            drop(spot);
+            let choice = pick(Gpu::No)?;
+            let spot = MwSpot::new(choice.config.clone()).map_err(JobErr::Failed)?;
+            (choice, spot)
+        } else {
+            (choice, spot)
+        };
+        (choice, spot)
+    };
+    let Choice { menu, size, .. } = choice;
     let in_full = host_mb(&size, 8.0);
     let full = in_full <= cap_mb;
     let room = check.batch.map(|(room, _)| {
         let need = if full { in_full } else { host_mb(&size, 4.0) };
         room.claim(need, cap_mb)
     });
-    let spot = MwSpot::new(config).map_err(JobErr::Failed)?;
     #[cfg(feature = "card")]
     let least_mb = {
         let algo = solver::Algorithm::Dcfr;
@@ -356,6 +405,28 @@ fn solve_to(
     } else {
         solver
     };
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    let solver = {
+        let mut solver = solver;
+        if crate::metal::tries_three(&solver.spot) {
+            match on_mac(check, &mut solver, goal) {
+                Ok(Some((rounds, pct))) => {
+                    return Ok(Done {
+                        solver,
+                        rounds,
+                        pct,
+                        engine: "gpu",
+                    })
+                }
+                Ok(None) => return Err(JobErr::Stopped),
+                Err(why) => println!(
+                    "hands: no GPU solve of {} ({why}); solving on CPU",
+                    solver.spot.config.board
+                ),
+            }
+        }
+        solver
+    };
     if check.gpu_only {
         return Err(card_verdict(needs.card_mb, card_mb(), "it is switched off"));
     }
@@ -402,6 +473,32 @@ fn on_processor(
             }
         }
     }
+}
+
+/// The solve on a Mac's GPU: how many rounds it took and how accurate it is, or
+/// None when it was stopped. After an `Err` the solver is as it was.
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+fn on_mac(check: &Check, solver: &mut MwSolver, goal: Goal) -> Result<Option<(u32, f64)>, String> {
+    let stopped = || check.stop.load(Ordering::Relaxed);
+    let mut gpu = solver::metal::three::MwMetalSolver::for_solve(solver)?;
+    let base = gpu.iteration;
+    let mut plan = CheckPlan::postflop(base, goal.target);
+    while gpu.iterate_until(&stopped)? {
+        let rounds = gpu.iteration - base;
+        if !plan.due(gpu.iteration) && rounds < goal.rounds {
+            continue;
+        }
+        let Some(seen) = gpu.progress_until(0.0, &stopped)? else {
+            break;
+        };
+        let pct = seen.exploit_pct_pot;
+        plan.measured(gpu.iteration, pct);
+        if pct <= goal.target || rounds >= goal.rounds {
+            gpu.sync_to_cpu(solver)?;
+            return Ok(Some((rounds, pct)));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(feature = "card")]
@@ -966,7 +1063,10 @@ mod tests {
             .map(|m| MwSpot::measure(&m.config(&job.three.spot).unwrap(), None).unwrap())
             .collect();
         assert!(sizes[0].swept > sizes[1].swept);
-        let menu = |ram: f64, card: Option<f64>| choose(&job.three, ram, card, 4).map(|c| c.menu);
+        let menu = |ram: f64, card: Option<f64>| {
+            let gpu = card.map_or(Gpu::No, Gpu::Card);
+            choose(&job.three, ram, gpu, 4).map(|c| c.menu)
+        };
         assert_eq!(menu(4000.0, None), Ok(0));
         assert_eq!(menu(4000.0, Some(20_000.0)), Ok(0));
         // a card with room for the second one, and one with room for neither:
@@ -994,7 +1094,7 @@ mod tests {
             "starting_pot": 6.0, "stacks": [400.0, 400.0, 400.0], "sizes": [],
         }))
         .unwrap();
-        let why = choose(&deep.three, 48_000.0, None, 4).err().unwrap();
+        let why = choose(&deep.three, 48_000.0, Gpu::No, 4).err().unwrap();
         assert!(why.contains("graphics card"), "{why}");
     }
 
@@ -1021,7 +1121,9 @@ mod tests {
                 "starting_pot": pot, "stacks": vec![behind; 3],
             }});
             let three: Three = serde_json::from_value(three).unwrap();
-            choose(&three, 48_000.0, None, threads).map(|c| c.menu).ok()
+            choose(&three, 48_000.0, Gpu::No, threads)
+                .map(|c| c.menu)
+                .ok()
         };
         let raised = [
             "TT-QQ,AQs+,AKo,KQs,AJs",

@@ -108,6 +108,17 @@ fn solve(
         // from the beginning: what the card had is lost
         solver = MwSolver::new(spot, Storage::Compressed);
     }
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    if crate::metal::tries_three(&solver.spot) {
+        match on_metal(job, &mut solver) {
+            Ok(Some(pct)) => return Ok((solver, pct, "gpu")),
+            Ok(None) => return Err(BoardErr::Stopped),
+            Err(e) => println!(
+                "report: no GPU solve of {} ({e}); solving on CPU",
+                solver.spot.config.board
+            ),
+        }
+    }
     // a round of a big flop takes many seconds: STOP does not wait for its end
     let quit = || job.stop.load(Ordering::Relaxed);
     loop {
@@ -219,4 +230,25 @@ pub(crate) fn read(job: &BoardJob, board: &str, played: Played) -> Result<BoardS
         vs_check: serde_json::Value::Null,
         villain_lock: serde_json::Value::Null,
     })
+}
+
+/// `on_card` on a Mac's GPU: the accuracy of what `solver` then holds. After an
+/// `Err` it is as it was.
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+fn on_metal(job: &BoardJob, solver: &mut MwSolver) -> Result<Option<f64>, String> {
+    let quit = || job.stop.load(Ordering::Relaxed);
+    let mut gpu = solver::metal::three::MwMetalSolver::for_solve(solver)?;
+    while gpu.iterate_until(&quit)? {
+        let it = gpu.iteration;
+        if due(job, it) {
+            let Some(seen) = gpu.progress_until(0.0, &quit)? else {
+                return Ok(None);
+            };
+            if ends(job, it, seen.exploit_pct_pot) {
+                gpu.sync_to_cpu(solver)?;
+                return Ok(Some(seen.exploit_pct_pot));
+            }
+        }
+    }
+    Ok(None)
 }

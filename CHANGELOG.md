@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- On an Apple silicon Mac, solves with three players run on the Mac's own GPU too: Solve Postflop, "Other bet sizes" in Browse, reports and My Hands. On an M1 Max turns and flops take about a third of the time, for the same answers. A newer Mac can gain less, because its processor is faster.
+- It covers different stacks and side pots, rake, tournament payouts, bounties, side games, locks and player models, and GTOpen picks the faster part of the chip by itself.
+- My Hands checks flops that three players saw with more bet sizes on such a Mac, where its memory allows it.
+- A flop with three players needs a lot of memory. One that does not fit solves on the processor as before, and BUILD TREE says so. Most rivers stay there too.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes on other computers.
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

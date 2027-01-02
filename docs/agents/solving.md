@@ -536,7 +536,7 @@ both storages and every way a card has to save memory.
 cargo test --release -p solver --features gpu --test random_three -- --ignored --nocapture
 ```
 
-- `rocm` for AMD cards, `metal` for a Mac (two players). Run them by hand after a
+- `rocm` for AMD cards, `metal` for a Mac. Run them by hand after a
   change to that engine: a kernel, a plan, a table the host sends to the card. The
   300 games take two to five minutes, `SOLVER_RANDOM=1000` plays more. Fewer find
   little: a rare mistake shows in one game of 300.
