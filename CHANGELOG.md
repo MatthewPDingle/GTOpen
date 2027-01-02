@@ -2,13 +2,27 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.4 - 2027-01-02
+## 1.135.6 - 2027-01-02
 
 - Preflop Lab now counts blockers when two players contest the main pot and a folded player left extra chips in a side pot.
 - With three seats, Preflop Lab counts which hands both opponents can hold together. For example, when both can only have aces, the third player can still act with every hand without an ace.
 - Mystery bounties count only paid places. Loading a knockout game keeps each player's bounty and the share paid on the spot.
 - SEND TO POSTFLOP keeps the full pot and stacks for three players, down to the last chip. When two players go out together, new exports use their stacks before the blinds and antes to decide who finishes higher.
 - Restart GTOpen to pick up the new server.
+
+## 1.135.5 - 2027-01-02
+
+- My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
+- A session that you deleted on another page (a phone, or a second window) is called that. My Hands said "This needs the newer GTOpen program: close GTOpen, start it again", which changed nothing, and the session stayed in the list. Now it goes from the list. A hand you were typing in for it is kept, and SAVE puts it into a new session.
+- The time a flop takes is the average of those that were solved. Flops left out as too big for the graphics card were counted too, so a check looked faster than it was.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 688 this comes from.
+
+## 1.135.4 - 2027-01-02
+
+- Browse, two players: the note OLD SOLVE says that the numbers on screen are from before your last lock change. It now stays until you have solved again. It used to go when you refreshed the page or loaded a save, and a second window never had it, so old numbers looked like the answer to your lock. With three and four players it was right already.
+- For the same time LOCKS ON / OFF is greyed and no old number stands beside a new one, also after a refresh: what your lock changed is not known yet.
+- A spot that was never solved says NOT SOLVED after a lock, not OLD SOLVE. So does a spot after you move the trust level of a player model: until you solve again, every action is played equally often, and nothing said so.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 690 this comes from.
 
 ## 1.135.3 - 2027-01-02
 

@@ -2076,7 +2076,7 @@ browser.modelDial = () => trustDial.chip();
 browser.onModelChip = () => trustDial.toggle();
 browser.onLocksBar = () => trustDial.place();
 // lock edits mark the session unsaved and resync the server's trust readout
-browser.onLockEdit = () => { state.saved = false; pollStatus(); };
+browser.onLockEdit = () => { state.saved = false; startPolling(); }; // (follows a solve that another window started)
 // Browse "find best size": a one-board size sweep of the bet at this node
 const browseBestSize = initBrowseBestSize($('bestsize-browse'), {
   toast,
