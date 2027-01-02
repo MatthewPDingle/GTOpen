@@ -4374,14 +4374,21 @@ async fn set_trust(
         ));
     }
     let app = state.clone();
-    let (villain, without_locks) = subgame_api::edit(&state, move |s| {
+    let (villain, without_locks, emptied) = subgame_api::edit(&state, move |s| {
         // (a new level starts the averages again at once)
         let without_locks = keep_play(&app, s);
         s.set_trust(req.trust)?;
-        Ok::<_, String>((s.read_villain(), without_locks))
+        Ok::<_, String>((s.read_villain(), without_locks, s.iteration == 0))
     })
     .await?;
     let mut st = lock_unpoisoned(&state.status);
+    if emptied && !st.busy() {
+        // until the next solve there is no play to show: not solved yet
+        st.iteration = 0;
+        st.exploit_chips = 0.0;
+        st.exploit_pct = 0.0;
+        st.history.clear();
+    }
     st.trust = req.trust;
     st.without_locks = without_locks;
     // the readout describes the old level until the next solve ends, and so
@@ -4601,6 +4608,7 @@ async fn pf_session_info(
             "publication": st.publication(),
             "seats": seats,
             "locks": s.point_locks_view(),
+            "locks_mark": s.point_locks_mark(),
             "lock_state": st.locks,
             "hero": s.hero,
             "table_frozen": s.table_frozen(),
