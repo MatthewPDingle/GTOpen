@@ -253,6 +253,7 @@ impl MwSolver {
             redo: h.redo.iter().rev().map(|e| e.label.clone()).collect(),
             profile_players: (0..models.len()).filter(|&p| models[p] > 0).collect(),
             locked_nodes: self.locks.len(),
+            locks_moved: None,
         }
     }
 
