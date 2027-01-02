@@ -19,7 +19,7 @@ use super::{bounty::Bounties, icm_after_hand, malmuth_harville_groups, state_cou
 use crate::{
     preflop::FieldGroup,
     side_game::Gains,
-    tree::{Tree, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
+    tree::{Tree, TreeConfig, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
 };
 
 /// Tournament payouts for a postflop spot.
@@ -130,6 +130,15 @@ impl PostflopIcm {
             [w0[0], w1[0], a0[0], a1[0], before(0)],
             [w1[1], w0[1], a1[1], a0[1], before(1)],
         ]
+    }
+
+    /// Prices for a tree of two players, and their stacks with the root pot
+    /// split evenly.
+    pub(crate) fn heads_up(&self, cfg: &TreeConfig) -> (IcmPricer, [f64; 2]) {
+        let half = cfg.starting_pot / 2.0;
+        let behind = self.behind_for(2, cfg.effective_stack);
+        let reference = [0, 1].map(|p| behind[p] + half);
+        (IcmPricer::new(self, reference.to_vec()), reference)
     }
 
     pub fn validate(&self, players: usize, effective: f64, rake_pct: f64) -> Result<(), String> {
@@ -369,11 +378,7 @@ pub struct HuIcmPayoffs {
 
 impl HuIcmPayoffs {
     pub fn build(tree: &Tree, icm: &PostflopIcm) -> Self {
-        let cfg = &tree.config;
-        let half = cfg.starting_pot / 2.0;
-        let behind = icm.behind_for(2, cfg.effective_stack);
-        let reference: Vec<f64> = behind.iter().map(|b| b + half).collect();
-        let pricer = IcmPricer::new(icm, reference.clone());
+        let (pricer, reference) = icm.heads_up(&tree.config);
         let n = tree.nodes.len();
         let mut win = [vec![0f32; n], vec![0f32; n]];
         let mut lose = [vec![0f32; n], vec![0f32; n]];

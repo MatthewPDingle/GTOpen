@@ -310,6 +310,26 @@ impl MwIcm {
         }
     }
 
+    /// What winning the pot of a node is worth to p over giving it up
+    /// (`given_up`). From a player who put in more than p that is no more than
+    /// p did: the rest is not played for with p.
+    pub(super) fn pot_worth(&self, node: &MwNode, p: usize) -> f64 {
+        let put = node.put.map(f64::from);
+        let (q, r) = others(p);
+        let [q, r] = [q, r].map(|i| (i, put[i].min(put[p])));
+        let won = match &self.pricing {
+            Pricing::SideGame { gains, .. } => q.1 + r.1 + gains[p][p],
+            Pricing::Prizes { pricer, reference } => {
+                let mut after = *reference;
+                after[p] += q.1 + r.1;
+                after[q.0] -= q.1;
+                after[r.0] -= r.1;
+                pricer.value(&after, |_| 1 << p)[p]
+            }
+        };
+        won - self.given_up(node, node.live, p)
+    }
+
     /// Every player's value for given hand strengths (higher wins).
     pub fn values(&self, node: &MwNode, strength: [i32; NP], cache: &mut Priced) -> [f64; NP] {
         let (pricer, reference) = match &self.pricing {

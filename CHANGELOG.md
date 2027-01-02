@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.140.0 - 2027-01-02
+
+- ODDS in My Hands and Practice, for tournament hands: how often a call has to win, how often a bluff has to work and how much of your range has to go on count the prizes now, bounties too. The line beside each number has the sum in chips and what the prizes add: "29% in chips, +7% for the prizes" means the call has to win 36% of the time. Until now ODDS had the sum in chips alone.
+- Side games the same way: winning the pot also decides what you win or pay in the side game, and ODDS counts that.
+- EQR is there in both, as a share of what the pot is worth to you. The lines add up as they do in a cash game: what you get less what you need is what the call makes more than the fold.
+- The pot odds Practice shows before you answer follow the same sums.
+- Hands you checked before show the sums in chips, as until now. Press ODDS under the opened hand to add the rest. It solves that hand's flop again.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 726 this comes from.
+
 ## 1.139.0 - 2027-01-02
 
 - Preflop Lab: pots that three players can win are worked out almost exactly, to about a thousandth of the pot. All three hands and the board are dealt from one deck. Until now these pots went by an estimate that was off by 1 to 3% of the pot on average, and by far more where three strong ranges meet.

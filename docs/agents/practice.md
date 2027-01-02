@@ -12,7 +12,10 @@ at a decision (`leadTo`, `solveHand`, `preflopHand`) plus that decision as the
 check keeps one, so the table, ODDS and WHY are the replay's own
 (`hand_table.js`, `hand_panel.js`). A hand of the open solve has two seats and
 the spot's pot as antes; `hand.button` names the button's seat there. The
-leaks need no server work and no newer server. The solver part is
+leaks need no server work and no newer server. With payouts or a side game the
+odds under a question (`plainOdds`) count them as
+[ODDS](my-hands-replay.md#odds) does, by the `prices` of the decision, and say
+"in chips" where those were not kept. The solver part is
 `solver/src/deal.rs` (deals two hands that can be held together by their
 weights, plays the other seat and the board to the user's next decision) and
 `preflop/deal.rs`. Rules that matter: both only follow actions the range

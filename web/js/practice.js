@@ -666,7 +666,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
       : `<div class="lh-row main">${quiet.map(b => actHtml(b)).join('')}</div><div class="lh-row sizes">${loud.map(b => actHtml(b, true)).join('')}</div>`;
     const top = Math.max(...f.put), cap = f.put[me] + f.stacks[me], call = Math.min(top, cap) - f.put[me];
     const pot = f.pot + f.put.reduce((a, b) => a + Math.min(b, cap), 0);
-    const odds = plainOdds(lead, d);
+    const odds = plainOdds(lead, d, spotOf(item.row?.job) ?? item.spot);
     return `<div class="pr-play"><div class="pr-table">${tableOf(lead, frames, { turn: me, turnBadge: 'YOUR MOVE' })}</div>` +
       `<div class="pr-ask"><div class="k">${STREET_LABEL[d.street]}</div><div class="q">${esc(question(lead))}</div>` +
       `<div class="dim n">pot ${num(pot)} bb${call > 0.005 ? ` · ${num(call)} bb to call` : ''}${d.unpriced ? ' · too big to price: judged by how often the solve does it' : ''}</div>${storyHtml(lead)}` +
