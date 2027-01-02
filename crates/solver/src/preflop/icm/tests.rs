@@ -1351,12 +1351,15 @@ fn who_is_about_to_post_shoves_more() {
         b > a + 0.1,
         "shoves {a} of its hands, and {b} looking ahead"
     );
-    // the prizes are all there still, whatever comes next (nearly so when three
-    // or more are all in, where the sums are rougher)
+    // The prizes are all there still, whatever comes next: to a twentieth of what
+    // the hand changes, where no more than two are all in (the sums are rougher
+    // with three).
     let terms = &ahead.icm.as_ref().unwrap().terms;
     for term in terms.iter().filter(|t| t.pots[0].1.count_ones() < 3) {
         for (_, change) in &term.outcomes {
-            assert!(change.iter().sum::<f32>().abs() < 0.1, "{change:?}");
+            let most = change.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+            let over = change.iter().sum::<f32>();
+            assert!(over.abs() < 0.05 * most + 0.01, "{change:?}");
         }
     }
     // and a save keeps it
