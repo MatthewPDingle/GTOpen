@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.147.0 - 2027-01-02
+
+- Preflop Lab without a graphics card: games of four and more players solve four to seven times as fast, to the same accuracy. On an M1 Max a five-handed game 40 bb deep with limps takes 11 seconds instead of 77, and a six-handed one 100 bb deep 9 minutes instead of about 40.
+- Nearly all of that time went into the pots that four and more players see. Each was worked out on 1,024 sample deals in every round. Now a round reads only some of the deals, other ones each time, as it does on a graphics card, and a pot that hardly ever comes up reads the fewest. Closer to your target a round reads more of them, and if a game gets no closer, all.
+- What you read off a chart is still worked out on every deal. The accuracy on screen is what it would be on every deal, to 0.0000002 bb.
+- A game you solve again does not come out with the same last digits as before. Two solves to the same accuracy never did.
+- Games of two and three players take as long as before, and so do all games on a graphics card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.146.0 - 2027-01-02
 
 - Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all. It matters most near the money, where a player about to bust at another table lets you shove more.

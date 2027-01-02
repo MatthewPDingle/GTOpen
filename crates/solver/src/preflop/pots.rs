@@ -13,6 +13,9 @@
 //! This takes pots that are known together. While one seat learns, nobody
 //! else's strategy moves, so `PreflopSolver::look_ahead` finds the pots of a
 //! part of the tree before the traversal prices them.
+//!
+//! In a solve a pot may read only some of the deals (sample_share.rs). Eight
+//! that go together read the same ones.
 use std::{array::from_fn, cell::RefCell, ops::Range, sync::Arc};
 
 use rayon::prelude::*;
@@ -20,27 +23,27 @@ use rayon::prelude::*;
 use super::{
     equity::NUM_CLASSES,
     multiway::{
-        rule, two_opponents, CoupledDeck, QUAD_T, QUAD_T2, QUAD_T3, QUAD_T4, QUAD_W, QUAD_W2,
-        QUAD_W3, QUAD_W4, SAMPLES,
+        rule, two_opponents, CoupledDeck, LANES, QUAD_T, QUAD_T2, QUAD_T3, QUAD_T4, QUAD_W,
+        QUAD_W2, QUAD_W3, QUAD_W4, SAMPLES,
     },
-    reach_mass, MAX_SEATS,
+    reach_mass,
+    sample_share::Run,
+    MAX_SEATS,
 };
 
 /// Pots side by side.
 const WIDTH: usize = 8;
-/// Particles whose shares are added up before they join the total.
-const LANES: usize = 8;
 /// Blocks of `LANES` particles whose shares then join the total together.
 const PART: usize = 16;
 /// The most opponents in one pot.
 pub(super) const OPPONENTS: usize = MAX_SEATS - 1;
 
 const _: () = assert!(OPPONENTS == 8 && NUM_CLASSES <= u8::MAX as usize);
-const _: () = assert!(SAMPLES.is_multiple_of(LANES * PART));
-
 struct Pot {
     node: usize,
     opponents: usize,
+    /// The deals it reads.
+    run: Run,
     /// The opponents' ranges, by number.
     ranges: [usize; OPPONENTS],
     /// Where its shares are.
@@ -54,41 +57,48 @@ pub(super) struct Pots {
     pots: Vec<Pot>,
     /// Opponents' ranges with weights that add up to one.
     ranges: Vec<[f32; NUM_CLASSES]>,
-    /// For each range met on the way its number, once a pot has asked for it.
-    met: Vec<Option<usize>>,
+    /// For each range met on the way how much weight it has, and its number once a
+    /// pot has asked for it.
+    met: Vec<(f32, Option<usize>)>,
     shares: Vec<[f64; NUM_CLASSES]>,
 }
 
 impl Pots {
     /// A name for the range a seat goes on with.
-    pub(super) fn meet(&mut self) -> usize {
-        self.met.push(None);
+    pub(super) fn meet(&mut self, reach: &[f32]) -> usize {
+        self.met.push((reach_mass(reach), None));
         self.met.len() - 1
     }
 
-    /// Asks for the pot at `node` against these ranges, each with its name from
-    /// `meet`. Not if one of them is empty: then nobody gets there.
+    /// The weight of the range with this name.
+    pub(super) fn mass(&self, name: usize) -> f32 {
+        self.met[name].0
+    }
+
+    /// Asks for the pot at `node`, on these deals, against these ranges, each with
+    /// its name from `meet`. Not if one of them is empty: then nobody gets there.
     pub(super) fn ask<'a>(
         &mut self,
         node: usize,
+        run: Run,
         against: impl Iterator<Item = (usize, &'a [f32])>,
     ) {
         let mut pot = Pot {
             node,
             opponents: 0,
+            run,
             ranges: [0; OPPONENTS],
             place: 0,
         };
         for (name, reach) in against {
             let range = match self.met[name] {
-                Some(range) => range,
-                None => {
-                    let mass = reach_mass(reach);
+                (_, Some(range)) => range,
+                (mass, None) => {
                     if mass.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
                         return;
                     }
                     self.ranges.push(from_fn(|h| reach[h] / mass));
-                    *self.met[name].insert(self.ranges.len() - 1)
+                    *self.met[name].1.insert(self.ranges.len() - 1)
                 }
             };
             pot.ranges[pot.opponents] = range;
@@ -100,14 +110,15 @@ impl Pots {
     /// Works out the pots asked for, on all threads if `parallel`.
     pub(super) fn work_out(&mut self, deck: &CoupledDeck, parallel: bool) {
         let mut order: Vec<usize> = (0..self.pots.len()).collect();
-        order.sort_by_key(|&i| self.pots[i].opponents);
+        let kind = |pots: &[Pot], i: usize| (pots[i].opponents, pots[i].run);
+        order.sort_by_key(|&i| kind(&self.pots, i));
         for (place, &i) in order.iter().enumerate() {
             self.pots[i].place = place;
         }
         let mut shares = vec![[0.0; NUM_CLASSES]; order.len()];
         let (mut rest, mut jobs) = (shares.as_mut_slice(), Vec::new());
         let opponents = |i: usize| self.pots[i].opponents;
-        for alike in order.chunk_by(|&a, &b| opponents(a) == opponents(b)) {
+        for alike in order.chunk_by(|&a, &b| kind(&self.pots, a) == kind(&self.pots, b)) {
             for eight in alike.chunks(WIDTH) {
                 // three alone take longer than eight together
                 let together = if eight.len() < 3 { 1 } else { WIDTH };
@@ -120,10 +131,11 @@ impl Pots {
         }
         let job = |(row, out): (&[usize], &mut [[f64; NUM_CLASSES]])| {
             let against = |i: usize| &self.pots[i].ranges[..opponents(i)];
+            let run = self.pots[row[0]].run;
             if let [i] = row {
                 let of: [&[f32]; OPPONENTS] =
                     from_fn(|q| against(*i).get(q).map_or(&[][..], |&r| &self.ranges[r]));
-                out[0] = deck.equities_ref(&of[..opponents(*i)]);
+                out[0] = deck.equities_on(run, &of[..opponents(*i)]);
                 return;
             }
             WORK.with_borrow_mut(|work| {
@@ -136,12 +148,15 @@ impl Pots {
                 }
                 let laid = deck.laid.get_or_init(|| Laid::new(deck));
                 let mut sums = [[0.0; WIDTH]; NUM_CLASSES];
-                for part in 0..laid.parts() {
-                    work.run(laid, part, opponents(row[0]));
-                    add_up(&mut sums, &work.adds);
+                for piece in run.pieces() {
+                    for first in piece.clone().step_by(PART) {
+                        let blocks = first..piece.end.min(first + PART);
+                        work.run(laid, blocks.clone(), opponents(row[0]));
+                        add_up(&mut sums, &work.adds[..blocks.len()]);
+                    }
                 }
                 for (k, out) in out.iter_mut().enumerate() {
-                    *out = from_fn(|h| sums[h][k] / SAMPLES as f64);
+                    *out = from_fn(|h| sums[h][k] / run.samples() as f64);
                 }
             });
         };
@@ -212,10 +227,6 @@ struct Particle {
 }
 
 impl Laid {
-    fn parts(&self) -> usize {
-        self.groups.len() / PART
-    }
-
     fn new(deck: &CoupledDeck) -> Self {
         let mut laid = Laid {
             particles: Vec::with_capacity(SAMPLES),
@@ -306,34 +317,34 @@ impl Work {
         })
     }
 
-    /// The shares of eight pots over one part of the deck, into `adds`.
-    fn run(&mut self, deck: &Laid, part: usize, opponents: usize) {
+    /// The shares of eight pots over some blocks of the deck, into `adds`.
+    fn run(&mut self, deck: &Laid, blocks: Range<usize>, opponents: usize) {
         #[cfg(target_arch = "x86_64")]
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: the processor has AVX2
-            return unsafe { self.run_avx2(deck, part, opponents) };
+            return unsafe { self.run_avx2(deck, blocks, opponents) };
         }
-        self.run_portable(deck, part, opponents);
+        self.run_portable(deck, blocks, opponents);
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    unsafe fn run_avx2(&mut self, deck: &Laid, part: usize, opponents: usize) {
-        self.run_portable(deck, part, opponents);
+    unsafe fn run_avx2(&mut self, deck: &Laid, blocks: Range<usize>, opponents: usize) {
+        self.run_portable(deck, blocks, opponents);
     }
 
     /// The rules of `CoupledDeck::equities`. With two opponents there are
     /// registers left to take two particles at once.
     #[inline(always)]
-    fn run_portable(&mut self, deck: &Laid, part: usize, opponents: usize) {
+    fn run_portable(&mut self, deck: &Laid, blocks: Range<usize>, opponents: usize) {
         match opponents {
-            2 => self.sweep::<2, 2>(deck, part, two_opponents),
-            3 => self.sweep::<3, 1>(deck, part, rule(QUAD_T2, QUAD_W2)),
-            4 => self.sweep::<4, 1>(deck, part, rule(QUAD_T3, QUAD_W3)),
-            5 => self.sweep::<5, 1>(deck, part, rule(QUAD_T3, QUAD_W3)),
-            6 => self.sweep::<6, 1>(deck, part, rule(QUAD_T4, QUAD_W4)),
-            7 => self.sweep::<7, 1>(deck, part, rule(QUAD_T4, QUAD_W4)),
-            8 => self.sweep::<8, 1>(deck, part, rule(QUAD_T, QUAD_W)),
+            2 => self.sweep::<2, 2>(deck, blocks, two_opponents),
+            3 => self.sweep::<3, 1>(deck, blocks, rule(QUAD_T2, QUAD_W2)),
+            4 => self.sweep::<4, 1>(deck, blocks, rule(QUAD_T3, QUAD_W3)),
+            5 => self.sweep::<5, 1>(deck, blocks, rule(QUAD_T3, QUAD_W3)),
+            6 => self.sweep::<6, 1>(deck, blocks, rule(QUAD_T4, QUAD_W4)),
+            7 => self.sweep::<7, 1>(deck, blocks, rule(QUAD_T4, QUAD_W4)),
+            8 => self.sweep::<8, 1>(deck, blocks, rule(QUAD_T, QUAD_W)),
             n => panic!("{n} opponents in one pot"),
         }
     }
@@ -344,14 +355,14 @@ impl Work {
     fn sweep<const Q: usize, const P: usize>(
         &mut self,
         deck: &Laid,
-        part: usize,
+        blocks: Range<usize>,
         share: impl Fn([f32; Q], [f32; Q]) -> f32,
     ) {
         let weights = self.weights.first_chunk::<Q>().unwrap();
         let upto = self.upto.as_chunks_mut::<Q>().0.first_chunk_mut::<P>();
         let upto = upto.unwrap();
         let particles = deck.particles.as_chunks::<LANES>().0;
-        let blocks = particles.iter().zip(&deck.groups).skip(part * PART);
+        let blocks = particles[blocks.clone()].iter().zip(&deck.groups[blocks]);
         for ((particles, groups), adds) in blocks.zip(&mut self.adds) {
             let together = particles.as_chunks::<P>().0.iter();
             for (particles, shares) in together.zip(self.shares.as_chunks_mut::<P>().0) {
@@ -421,6 +432,13 @@ pub(super) mod tests {
 
     #[test]
     fn eight_pots_at_once_give_what_each_gives_alone_to_the_bit() {
+        // on every deal, on some of them, and on a run that goes on at the first one
+        for run in [Run::ALL, Run::new(5, 64), Run::new(120, 256)] {
+            eight_at_once_as_each_alone(run);
+        }
+    }
+
+    fn eight_at_once_as_each_alone(run: Run) {
         let deck = CoupledDeck::shared();
         let mut pots = Pots::default();
         let mut names = Vec::new();
@@ -429,9 +447,10 @@ pub(super) mod tests {
         for at in 0..7 * 21 {
             let against: Vec<Vec<f32>> = seats(at).map(range).collect();
             names.clear();
-            names.extend(against.iter().map(|_| pots.meet()));
+            names.extend(against.iter().map(|r| pots.meet(r)));
             pots.ask(
                 at,
+                run,
                 names.iter().copied().zip(against.iter().map(|r| &r[..])),
             );
         }
@@ -443,7 +462,7 @@ pub(super) mod tests {
                 range.iter().map(|x| x / mass).collect()
             };
             let mut against: Vec<Vec<f32>> = seats(at).map(normal).collect();
-            let alone = deck.equities(&against);
+            let alone = deck.equities_on(run, &against);
             with(Some(&pots), at, || {
                 let got = at_hand(&against).expect("the pot is at hand");
                 assert_eq!(got.map(f64::to_bits), alone.map(f64::to_bits), "pot {at}");
@@ -461,9 +480,9 @@ pub(super) mod tests {
             }
         }
         for opponents in 2..=OPPONENTS {
-            work.run(&laid, 1, opponents);
+            work.run(&laid, 16..32, opponents);
             let adds = work.adds.clone();
-            work.run_portable(&laid, 1, opponents);
+            work.run_portable(&laid, 16..32, opponents);
             let bits = |adds: &[Adds]| {
                 adds.iter()
                     .flatten()
@@ -476,7 +495,7 @@ pub(super) mod tests {
         }
     }
 
-    fn game(more: serde_json::Value) -> PreflopSolver {
+    pub(in super::super) fn game(more: serde_json::Value) -> PreflopSolver {
         static TABLE: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
         let table = TABLE.get_or_init(|| Arc::new(EquityTable::build(100)));
         let mut cfg = serde_json::json!({

@@ -45,6 +45,8 @@ pub struct SampleSteps {
     samples: u32,
     /// The checks since the last step: (round, gap).
     seen: Vec<(u32, f64)>,
+    /// It reads all of them, and that got it no nearer.
+    all: bool,
 }
 
 impl SampleSteps {
@@ -59,6 +61,7 @@ impl SampleSteps {
             fewest,
             samples: fewest,
             seen: Vec::new(),
+            all: false,
         }
     }
 
@@ -75,6 +78,12 @@ impl SampleSteps {
         self.samples
     }
 
+    /// Whether every pot is to read all of them, also those that hardly ever
+    /// come up, for which the processor leaves some out (`sample_share.rs`).
+    pub(super) fn takes_all(&self) -> bool {
+        self.all
+    }
+
     /// What they will read at this gap, as far as anybody knows now.
     pub fn at(&self, gap: f64) -> u32 {
         let step = STEPS.iter().find(|(from, _)| gap >= *from);
@@ -88,6 +97,7 @@ impl SampleSteps {
         self.seen.push((round, gap));
         let mut samples = self.at(gap).max(self.samples.min(self.at(gap / 2.0)));
         if samples == self.samples && self.stands_still() {
+            self.all = samples == SAMPLES as u32;
             self.fewest = (2 * self.samples).min(SAMPLES as u32);
             samples = self.fewest;
         }
