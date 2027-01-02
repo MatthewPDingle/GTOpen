@@ -44,6 +44,7 @@ pub mod price;
 pub use price::Prices;
 pub mod removal;
 pub mod rnr;
+pub mod sample_share;
 pub mod sample_steps;
 mod seven_deuce;
 pub mod shape;
@@ -1224,10 +1225,12 @@ pub struct PreflopSolver {
     /// What moved is GTOpen's own count of what a hand is worth: the game comes
     /// from a save solved with another one. Read it with `old_values`.
     old_values: bool,
-    /// Regret-based pruning of zero-mass action subtrees (PREFLOP_PRUNE=0
-    /// disables; tests that mirror traversals bit-for-bit turn it off, and
-    /// so does the learned realization unless PREFLOP_PRUNE is set: see
-    /// install_leaf_net).
+    /// Regret-based pruning: skip an action that no hand takes right now, and
+    /// all that lies behind it. Off unless PREFLOP_PRUNE is set. The averages in
+    /// there stay as they were when the line died, and a best response finds a
+    /// gain in them that the solve never sees. So games stopped short of their
+    /// target: one of four players and 200 bb at a gap of 0.005 bb, which gets
+    /// under 0.0005 without it. Cards never skip.
     pub prune: bool,
     /// Loaded for calibrated or balanced; fallbacks preserve each model's semantics.
     pub fit: Option<Arc<RealizationFit>>,
@@ -1292,6 +1295,8 @@ pub struct PreflopSolver {
     balanced_cache: std::sync::OnceLock<Arc<BalancedTables>>,
     /// The orders in which player models hold on to their hands (price.rs).
     ranks: price::Ranks,
+    /// The sample deals that pots read in a solve. Not saved.
+    share: sample_share::Share,
 }
 
 /// The balanced model's pairwise shares for every class pair: the
@@ -1505,9 +1510,7 @@ impl PreflopSolver {
             locks_moved: false,
             table_locks_moved: false,
             old_values: false,
-            prune: std::env::var("PREFLOP_PRUNE")
-                .map(|v| v != "0")
-                .unwrap_or(true),
+            prune: std::env::var("PREFLOP_PRUNE").is_ok_and(|v| v != "0"),
             fit,
             seat_frozen: vec![false; n],
             seat_profiles: vec![None; n],
@@ -1531,6 +1534,7 @@ impl PreflopSolver {
             leaf3: None,
             balanced_cache: Default::default(),
             ranks: Default::default(),
+            share: Default::default(),
         };
         let init = root_state(&s.cfg, n);
         // limits sampled once — reading /proc/meminfo per action node costs
@@ -3464,7 +3468,9 @@ impl PreflopSolver {
         }
         let mut pots = Pots::default();
         let mut names = [0; MAX_SEATS];
-        names[..self.n].fill_with(|| pots.meet());
+        for (name, reach) in names.iter_mut().zip(&*reaches) {
+            *name = pots.meet(reach);
+        }
         self.ask(pass, node, reaches, &mut names, &mut pots);
         pots.work_out(deck, depth < PAR_DEPTH);
         Some(Arc::new(pots))
@@ -3490,8 +3496,8 @@ impl PreflopSolver {
         names: &mut [usize; MAX_SEATS],
         pots: &mut Pots,
     ) {
-        let (nd, me) = (&self.nodes[node], 1u32 << pass.p);
-        if nd.live & me == 0 || nd.live.count_ones() < 3 {
+        let nd = &self.nodes[node];
+        if nd.live & (1 << pass.p) == 0 || nd.live.count_ones() < 3 {
             return;
         }
         if nd.kind == KIND_ACTION {
@@ -3504,7 +3510,7 @@ impl PreflopSolver {
                 }
                 // where another seat never goes, every terminal is worth 0
                 if actor == pass.p || reaches[actor].iter().any(|&x| x != 0.0) {
-                    names[actor] = pots.meet();
+                    names[actor] = pots.meet(&reaches[actor]);
                     self.ask(pass, self.child(node, a), reaches, names, pots);
                 }
             }
@@ -3512,19 +3518,38 @@ impl PreflopSolver {
             reaches[actor] = before;
             return;
         }
-        // as `plain_terminal_value` and `side_pot_value` ask
+        self.ask_at(node, pass.p, reaches, names, pots);
+    }
+
+    /// Asks for the pots of the terminal `node` that seat `p` is in, as
+    /// `plain_terminal_value` and `side_pot_value` do.
+    fn ask_at(
+        &self,
+        node: usize,
+        p: usize,
+        reaches: &[Vec<f32>],
+        names: &[usize; MAX_SEATS],
+        pots: &mut Pots,
+    ) {
+        let (nd, me) = (&self.nodes[node], 1u32 << p);
         let fewest = if self.three_way.is_some() { 3 } else { 2 };
-        let mut pot = |mask: u32| {
+        let others = (0..self.n).filter(|&q| q != p);
+        let chance: f64 = others.map(|q| pots.mass(names[q]) as f64).product();
+        let prizes = self.icm.as_ref().map(|icm| icm.at_stake(node, p));
+        let mut pot = |mask: u32, amount: f64| {
             let others = mask & !me;
             if mask & me != 0 && others.count_ones() >= fewest {
+                let run = self.share.run(node, chance * prizes.unwrap_or(amount));
                 let seats = (0..self.n).filter(|q| others & (1 << q) != 0);
-                pots.ask(node, seats.map(|q| (names[q], &reaches[q][..])));
+                pots.ask(node, run, seats.map(|q| (names[q], &reaches[q][..])));
             }
         };
         if nd.side_pots.is_empty() {
-            pot(nd.live);
+            pot(nd.live, nd.pot);
         }
-        nd.side_pots.iter().for_each(|&(_, mask)| pot(mask));
+        for &(amount, mask) in &nd.side_pots {
+            pot(mask, amount);
+        }
     }
 
     fn root_reaches(&self) -> Vec<Vec<f32>> {
@@ -3622,7 +3647,9 @@ impl PreflopSolver {
                 return false;
             }
             let mut reaches = self.root_reaches();
+            self.share.open(self.iteration, p);
             self.traverse(0, p, &mut reaches, 0, self.first_depth());
+            self.share.close();
         }
         if self.stop_requested() {
             return false;
