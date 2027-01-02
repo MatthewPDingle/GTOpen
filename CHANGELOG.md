@@ -2,10 +2,36 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.2 - 2027-01-02
+## 1.135.6 - 2027-01-02
 
 - Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.
 - A round from the Preflop Lab says so when another game is opened in the middle of it, as a round from a solve already did. Before, it went on with hands of the other game.
+
+## 1.135.5 - 2027-01-02
+
+- My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
+- A session that you deleted on another page (a phone, or a second window) is called that. My Hands said "This needs the newer GTOpen program: close GTOpen, start it again", which changed nothing, and the session stayed in the list. Now it goes from the list. A hand you were typing in for it is kept, and SAVE puts it into a new session.
+- The time a flop takes is the average of those that were solved. Flops left out as too big for the graphics card were counted too, so a check looked faster than it was.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 688 this comes from.
+
+## 1.135.4 - 2027-01-02
+
+- Browse, two players: the note OLD SOLVE says that the numbers on screen are from before your last lock change. It now stays until you have solved again. It used to go when you refreshed the page or loaded a save, and a second window never had it, so old numbers looked like the answer to your lock. With three and four players it was right already.
+- For the same time LOCKS ON / OFF is greyed and no old number stands beside a new one, also after a refresh: what your lock changed is not known yet.
+- A spot that was never solved says NOT SOLVED after a lock, not OLD SOLVE. So does a spot after you move the trust level of a player model: until you solve again, every action is played equally often, and nothing said so.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 690 this comes from.
+
+## 1.135.3 - 2027-01-02
+
+- EXPLOIT in Browse, two players: the best reply is clear again on a line the other player hardly ever takes. There it could show two actions as equally good, half and half, although one of them wins many chips more. The EVs beside them were right. With three players it was right already.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 687 this is.
+
+## 1.135.2 - 2027-01-02
+
+- My Hands notices when you locked a decision in the Preflop Lab after a session was checked. CHECK THE NEW HANDS then checked only the new hands against the game with the lock and left the others as they were, so the totals added up two different games. Now it checks them all again, as it does for other raise sizes or another rake.
+- A session checked against a game with locks says so: "locked decisions" stands beside the game's name, as "player model" does.
+- A session that was checked against a game with a lock before this version is checked in full once more the next time you add hands to it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 689 this comes from.
 
 ## 1.135.1 - 2027-01-02
 

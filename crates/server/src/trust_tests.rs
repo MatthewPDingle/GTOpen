@@ -187,7 +187,12 @@ async fn trust_dial_endpoint_sets_validates_and_resolves() {
         post_json(app(&state), "/api/trust", serde_json::json!({"trust": 0.8})).await;
     assert_eq!(status, StatusCode::OK, "{out}");
     assert_eq!(out["villain"], 1);
-    assert_eq!(lock_unpoisoned(&state.status).trust, Some(0.8));
+    {
+        // the averages are gone with the old level: nothing is solved yet
+        let st = lock_unpoisoned(&state.status);
+        assert_eq!((st.trust, st.iteration), (Some(0.8), 0));
+        assert!(st.history.is_empty() && st.exploit_pct == 0.0);
+    }
     let st = solve(
         &state,
         serde_json::json!({"max_iterations": 400, "target_exploit_pct": 0.05}),

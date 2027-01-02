@@ -27,13 +27,24 @@ and UNDO still belong to that line after navigation. STOP discards
 the private result. On application and undo, refresh whichever node the
 user is viewing and restart the main status poll to retire older replies.
 Reset the row on a session change. A line solved further after a lock change
-is no longer an OLD SOLVE (`covers`), the rest of the spot still is.
-It is not there until the spot was solved once, nor while the page shows
+is no longer an OLD SOLVE (`covers`), the rest of the spot still is. After a
+page refresh that holds for the last such line, the one the server knows.
+The row is not there until the spot was solved once, nor while the page shows
 [other bet sizes](#the-other-bet-sizes-box): starting it drops those.
 See [the API notes](postflop.md#solve-further-from-a-node).
 Run `node tools/test_subgame.mjs`, `node tools/test_browse_locks.mjs`,
 `node tools/test_open_in_browse.mjs` and `node tools/test_version.mjs`.
 Check both the deal and action views at 360px and on desktop.
+
+## The OLD SOLVE note
+
+It says that the numbers are from before the last lock change. With two players
+it goes by `locks_moved` of `/api/locks/history` (`setLockHistory`), with more by
+that of the status: the page's own count of edits knows nothing of a refresh, a
+save or another window. A spot without a solve says NOT SOLVED instead
+(`neverSolved`). So does one whose trust level was moved, which empties the
+averages: the server then sets the status back to round 0.
+Run `node tools/test_old_solve_note.mjs`.
 
 ## Compare tab
 

@@ -90,12 +90,17 @@ fn undo_and_redo_restore_exact_locks() {
     );
     assert_ne!(s.locks[&at], range_lock);
     let hands_lock = s.locks[&at].clone();
+    assert_eq!(
+        s.lock_history().locks_moved,
+        Some(true),
+        "not solved with it"
+    );
     for _ in 0..40 {
         s.iterate();
     }
 
     let h = s.lock_history();
-    assert_eq!(h.undo.len(), 2);
+    assert_eq!((h.undo.len(), h.locks_moved), (2, Some(false)));
     assert!(
         h.undo[0].starts_with("Lock · QcJc9c3d2d All-in 100"),
         "{:?}",
@@ -113,6 +118,7 @@ fn undo_and_redo_restore_exact_locks() {
 
     let h = s.lock_history();
     assert_eq!((h.undo.len(), h.redo.len()), (0, 2));
+    assert_eq!(h.locks_moved, Some(true));
     assert!(s.redo_lock_edit().unwrap().is_some());
     assert_eq!(s.locks[&at], range_lock);
     assert!(s.redo_lock_edit().unwrap().is_some());
