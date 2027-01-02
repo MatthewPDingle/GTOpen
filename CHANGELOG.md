@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.3 - 2027-01-02
+
+- Practice, before the flop: in a game with tournament payouts or a side game the pot odds now say that they are in chips. They read as if the prizes were counted.
+- Browse, node locking: "Least EV loss" tells you when you ask for an action the solve hardly ever takes. Which hands do it is a guess then, so look at them in the grid.
+- Reports: when a new report has the name of a size run, GTOpen asks whether to overwrite its size reports too, and says how many there are. It only named the run, and they were gone.
+- Starting GTOpen while it is already running says so and gives the address to open. It first said that it was running, and then that it could not start.
+- Share solves: the list of what is never sent names side games too. They never were sent.
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

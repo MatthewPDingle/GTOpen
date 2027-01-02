@@ -503,6 +503,17 @@ async function round(pick) {
   game = eight;
   await press('go');   // (TRY AGAIN)
   assert.ok(el.querySelector('[data-p="act"]'), 'and goes on once its own is open again');
+
+  // the pot odds say that they are in chips where chips are not all that counts
+  await press('odds');
+  assert.match(words(el), /Pot odds 40%: 1 to call/);
+  for (const more of [{ icm: { payouts: [50, 30] } }, { side_game: { kind: 'stand_up', amount: 2 } }]) {
+    await press('end');   // (nothing was answered: back to the picks)
+    game = { ...six, ...more };
+    await press('predeal');
+    await press('odds');
+    assert.match(words(el), /Pot odds 40% in chips: 1 to call/);
+  }
   assert.deepEqual(said, []);
   localStorage.removeItem('gtopen-practice-form');
   game = null;

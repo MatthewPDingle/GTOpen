@@ -1,7 +1,7 @@
 // The words the Browse tab's list of locks is built from (web/js/browse.js).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { shortAction, lockWhere, lockMix, handList, plainLockError, freezeableAncestors, solvesEnded } from '../web/js/browse.js';
+import { shortAction, lockWhere, lockMix, handList, plainLockError, freezeableAncestors, solvesEnded, guessNote } from '../web/js/browse.js';
 
 assert.equal(shortAction('Bet 4.25 (50%)'), 'Bet 4.25');
 assert.equal(shortAction('All-in 26'), 'All-in 26');
@@ -27,6 +27,12 @@ assert.ok(solvesEnded({ state: 'done', iteration: 170 }) > solvesEnded({ state: 
 assert.equal(lockMix(['Check', 'Bet 4.25 (50%)', 'All-in 26'], [1, 0, 0]), '100% Check');
 assert.equal(lockMix(['Check', 'All-in 26'], [0.594, 0.406]), '59% Check, 41% All-in 26');
 assert.equal(lockMix(['Fold', 'Call'], [0.004, 0.996]), '100% Call');
+
+// least EV loss onto an action the solve never takes: whose hands do it is a guess
+const sizes = ['Check', 'Bet 4.25 (50%)', 'All-in 26'];
+assert.equal(guessNote(sizes, [0.6, 0.4, 0], [50, 50, 0]), '');
+assert.match(guessNote(sizes, [0.6, 0.4, 0], [40, 50, 10]), /hardly ever takes All-in 26 here/);
+assert.match(guessNote(sizes, [1, 0, 0], [0.4, 0.5, 0.1]), /takes Bet 4.25 or All-in 26 here/);
 
 assert.equal(handList(['AA', 'AKs', 'AKo']), 'AA, AKs, AKo');
 assert.equal(handList(['AA', 'KK', 'QQ', 'JJ', 'TT', '99', '88', '77']), 'AA, KK, QQ, JJ, TT + 3 more');

@@ -18,7 +18,8 @@
 //! stack are exactly those of a kept one: a range somebody typed, pasted or
 //! edited never matches. Charts have their own export and are never kept.
 //! And only a plain solve is shared: no locks, no player model, no trust
-//! dial, no tournament payouts, and accurate to 1% of the pot or better.
+//! dial, no tournament payouts, no side game, and accurate to 1% of the pot
+//! or better.
 //!
 //! - a postflop solve that finishes on a flop shares that solve;
 //! - a report shares each flop it solved (not a sweep, not one against a
