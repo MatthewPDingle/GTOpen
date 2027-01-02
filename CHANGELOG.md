@@ -2,12 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.147.2 - 2027-01-02
+## 1.148.1 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
 - How: GTOpen now lets go of what it learned in the first rounds as fast as it has done with two players since 1.86.1. Those rounds are the worst guesses. Turns, rivers and four players solve as before. After a lock, a flop with three players takes about 4% more rounds than before.
 - If you save a solve soon after a lock and open it again, it goes on about as well as if it had kept running, with two and with three players. In our tests with three players it took up to half as many rounds again before. Older saves still open.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 742 this comes from.
+
+## 1.148.0 - 2027-01-02
+
+- Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.
+- For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
+- The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
+- For whoever builds a model: docs/spot_rule.md has the format.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the ranges it was given, so after that pick the model again on each seat that plays it, and solve the game again.
 
 ## 1.147.1 - 2027-01-02
 

@@ -47,6 +47,7 @@ fn dataset_contexts_replace_position_prior_and_preserve_measured_hands() {
         .collect();
     stats.dataset = Some(DatasetModel {
         raise_tilts: Default::default(),
+        spot_rule: None,
         contextual_reraise: None,
         site: "Test".into(),
         min_players: 5,
@@ -3442,6 +3443,7 @@ fn adaptive_profiles_learn_large_responses_and_preserve_locks() {
     p.buckets = vec![Some(flat_policy(1.0, 0.0)); NUM_BUCKETS];
     p.response = Some(ProfileResponse {
         raise_tilts: Default::default(),
+        spot_rule: None,
         usual_prices: Default::default(),
         painted_hands: Default::default(),
         contextual_reraise: None,
@@ -3523,6 +3525,7 @@ fn adaptive_gap_respects_fixed_actions_instead_of_reporting_their_bleed() {
     let mut p = profile_with(BUCKET_UNOPENED, flat_policy(0.0, 0.0), "fold first in");
     p.response = Some(ProfileResponse {
         raise_tilts: Default::default(),
+        spot_rule: None,
         usual_prices: Default::default(),
         painted_hands: Default::default(),
         contextual_reraise: None,
@@ -3800,20 +3803,134 @@ fn raise_tilts_tell_raisers_and_sizes_apart() {
         .map(|m| m.stats)
         .find(|s| s.dataset.is_some())
         .expect("a shipped model with measured ranges");
-    stats
-        .dataset
-        .as_mut()
-        .unwrap()
-        .raise_tilts
-        .insert("raise".into(), t);
+    let measured = stats.dataset.as_mut().unwrap();
+    measured.raise_tilts.insert("raise".into(), t);
+    measured.spot_rule = Some(solver::preflop::spot_rule::SpotRule {
+        hidden: 1,
+        rank: 1,
+        weights: vec![0.0; 38 + 1 + 1 + 1 + 4 + 4 + 169],
+    });
     let made = |stats: &solver::preflop::HudStats| {
         let (p, _) = s.generate_profile(3, stats, "measured").unwrap();
-        p.response.unwrap().raise_tilts.len()
+        let r = p.response.unwrap();
+        (r.raise_tilts.len(), r.spot_rule.is_some())
     };
-    assert_eq!(made(&stats), 1);
+    assert_eq!(made(&stats), (1, true));
     // ... but not to a what-if where every raise is a jam
     stats.raise_size = "jam".into();
-    assert_eq!(made(&stats), 0);
+    assert_eq!(made(&stats), (0, false));
+}
+
+/// A model with a spot rule tells apart what one answer per situation cannot:
+/// callers, a player who raised from one who called, and stacks first in.
+#[test]
+fn a_spot_rule_sees_callers_earlier_raises_and_stacks() {
+    use solver::preflop::{
+        spot_rule::{SpotRule, SPOT_INPUTS},
+        BucketPolicy, ProfileResponse, SeatProfile,
+    };
+    // one number per hand, and fold's log odds move by what this input is
+    let rule = |input: usize, by: f32| {
+        let mut weights = vec![0f32; SPOT_INPUTS];
+        weights[input] = 1.0; // (hidden = 1)
+        weights.extend([0.0, 1.0, 0.0]); // offset, second layer, offset
+        weights.extend([by, 0.0, 0.0, 0.0]); // fold, call, raise, all-in
+        weights.extend([0.0; 4]);
+        weights.extend([1.0; 169]);
+        SpotRule {
+            hidden: 1,
+            rank: 1,
+            weights,
+        }
+    };
+    let answer = BucketPolicy {
+        raise_multiples: vec![],
+        raise_sizes: vec![],
+        call: vec![0.3; 169],
+        raise: vec![0.3; 169],
+        jam: vec![0.0; 169],
+        raise_size: "max".into(),
+    };
+    let profile = |spot_rule| SeatProfile {
+        name: "follows the spot".into(),
+        buckets: vec![Some(answer.clone()); 5],
+        vs_raise_bands: None,
+        postflop: None,
+        limp_defense: Some(answer.clone()),
+        response: Some(ProfileResponse {
+            spot_rule,
+            ..Default::default()
+        }),
+    };
+    let solver = |stack: f64, spot_rule| {
+        let mut cfg = hu_push_fold_config(stack);
+        cfg.positions = ["CO", "BTN", "SB", "BB"].map(String::from).to_vec();
+        cfg.posts = vec![0.0, 0.0, 0.5, 1.0];
+        cfg.limp = true;
+        cfg.open_raises = vec![3.0];
+        cfg.add_allin = false;
+        cfg.raise_mults = vec![3.0];
+        cfg.max_raises = 3;
+        let mut s = legacy_solver(cfg, table()).unwrap();
+        s.set_table(vec![false; 4], vec![Some(profile(spot_rule)); 4])
+            .unwrap();
+        s
+    };
+    let view = |s: &PreflopSolver, plays: &[&str]| {
+        let mut path = vec![];
+        for want in plays {
+            let v = s.node_view(&path).unwrap();
+            let found = v.actions.iter().position(|a| a.kind == *want);
+            path.push(found.unwrap_or_else(|| panic!("no {want} after {path:?}")));
+        }
+        s.node_view(&path).unwrap()
+    };
+    let folds = |s: &PreflopSolver, plays: &[&str]| -> f32 {
+        let v = view(s, plays);
+        let i = v.actions.iter().position(|a| a.kind == "fold").unwrap();
+        v.strategy.unwrap()[i * 169 + 50]
+    };
+    let moved = |k: f32| 0.4 * k.exp() / (0.4 * k.exp() + 0.6);
+    let is = |got: f32, want: f32| assert!((got - want).abs() < 1e-4, "{got} is not {want}");
+
+    // callers of the raise (input 35 is a third of them)
+    let s = solver(100.0, Some(rule(35, -3.0)));
+    is(folds(&s, &["raise", "fold", "fold"]), 0.4);
+    is(folds(&s, &["raise", "call", "fold"]), moved(-1.0));
+    is(folds(&s, &["raise", "call", "call"]), moved(-2.0));
+    let evidence = view(&s, &["raise", "call", "call"]).model_evidence;
+    let why = evidence.unwrap().details;
+    assert!(
+        why[0].contains("CO raised to 3.0 bb, 100 bb effective, 2 callers"),
+        "{why:?}"
+    );
+
+    // before a raise the same input counts the limpers
+    is(folds(&s, &[]), 0.4);
+    is(folds(&s, &["call", "call"]), moved(-2.0));
+
+    // facing a 3-bet: the cutoff raised, the button only called
+    let s = solver(100.0, Some(rule(32, 1.0)));
+    let squeeze = ["raise", "call", "fold", "raise"];
+    is(folds(&s, &squeeze), moved(1.0));
+    is(folds(&s, &[&squeeze[..], &["fold"]].concat()), 0.4);
+
+    // first in, by stack (input 31 is ln(stack / 150), here above zero)
+    for (stack, by) in [(300.0, 2f32.ln()), (100.0, 0.0)] {
+        is(folds(&solver(stack, Some(rule(31, 1.0))), &[]), moved(by));
+    }
+
+    // without a rule all of these are one answer
+    let s = solver(100.0, None);
+    is(folds(&s, &["raise", "call", "call"]), 0.4);
+
+    // a rule with a number missing is refused
+    let mut broken = rule(35, 1.0);
+    broken.weights.pop();
+    let mut s = solver(100.0, None);
+    assert!(s
+        .set_table(vec![false; 4], vec![Some(profile(Some(broken))); 4])
+        .is_err());
 }
 
 /// After a point lock the old answer counts as a few rounds, so the seat that
