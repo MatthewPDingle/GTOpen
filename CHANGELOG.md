@@ -11,6 +11,10 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Three-player hands you checked before: open one and press WHY under it. That solves the flop again, which takes as long as it did the first time.
 - On the first street of the very biggest spots Practice has no WHY, the same as Browse.
 - This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 720 this comes from.
+## 1.143.2 - 2027-01-02
+
+- Browse, over a slow connection such as a phone away from home: after SOLVE or UNDO under "Solve further", a quick click on the next step could show the numbers from before it. They are always the new ones now.
+- Refresh the page to get this.
 
 ## 1.143.1 - 2027-01-02
 

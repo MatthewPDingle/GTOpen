@@ -15,6 +15,7 @@ const { Browser } = await import('../web/js/browse.js');
 const HELD = ['AhKh', 'AdKd', 'QdQc'].map(t => [t.slice(0, 2), t.slice(2)].map(cardFromString));
 const ACTIONS = [{ kind: 'check', label: 'Check' }, { kind: 'bet', label: 'Bet 30 (50%)', amount: 30 }];
 let players = 2, solves = 1, asked = [], slow = null, locks = 0;
+const onTheWay = new Map(); // the numbers of this decision are read at once, but the reply travels until the promise is kept
 /** Everybody checks or bets, for ever: what counts is which solve a number is from (the pot says it). */
 function decision(path, light) {
   const box = i => ({ kind: 'action', street: 0, player: i % players, pot: 60, stack: 100, actions: ACTIONS, chosen: path[i]?.index ?? null });
@@ -32,7 +33,9 @@ globalThis.fetch = async (url, opt = {}) => {
   if (what === 'node') {
     asked.push(text(body.path) + (body.strategy_only ? ' light' : ''));
     if (!body.strategy_only) await slow;
-    return reply(200, decision(body.path, body.strategy_only));
+    const view = decision(body.path, body.strategy_only), travels = !body.strategy_only && onTheWay.get(text(body.path));
+    if (travels) { onTheWay.delete(text(body.path)); await travels; }
+    return reply(200, view);
   }
   if (what === 'locks') return reply(200, []);
   if (what === 'locks/history') return reply(200, { undo: [], redo: [], profile_players: [], locked_nodes: 0, locks_moved: locks });
@@ -117,6 +120,49 @@ const shown = () => [text(b.viewPath), b.view.state, b.loadingNode];
   b.noteLockEdit();
   await b.navigate(steps('1'));
   assert.deepEqual(shown(), ['1', solves, false]);
+}
+/** The next full reply for this decision stays on its way until the returned function is called. */
+const late = line => { let come; onTheWay.set(line, new Promise(done => { come = done; })); return come; };
+const sent = line => until('the question', () => !onTheWay.has(line));
+for (const waits of [true, false]) {
+  // a lock while a decision is still read ahead, over a slow line: what comes is of before the lock
+  await begin();
+  const come = late('11');
+  await b.navigate(steps('1'));
+  await sent('11');
+  solves++;
+  b.noteLockEdit();
+  const again = b.refresh();
+  if (waits) { // the click on that very decision comes first
+    const step = b.navigate(steps('11'));
+    come();
+    await Promise.all([again, step]);
+    assert.deepEqual(shown(), ['11', solves, false]);
+  } else { // the new decisions are there first: they stay
+    await again;
+    await quiet();
+    come();
+    await quiet();
+    asked = [];
+    b.navigate(steps('11'));
+    assert.deepEqual([shown(), asked], [['11', solves, false], []]);
+  }
+}
+{
+  // three players: the same for EVs that come late
+  await begin(3);
+  const come = late('0101');
+  b.navigate(steps('0101'));
+  await sent('0101');
+  solves++;
+  b.noteLockEdit();
+  await b.refresh();
+  await quiet();
+  come();
+  await quiet();
+  asked = [];
+  b.navigate(steps('01010'));
+  assert.deepEqual([shown(), asked], [['01010', solves, false], []]);
 }
 {
   // three players: how the hands play comes first, the EVs when they are worked out, but not under somebody's hands
