@@ -163,7 +163,7 @@ impl PreflopSolver {
                         if self.stop_requested() {
                             return Err("conditional refinement canceled; discard copy".to_string());
                         }
-                        self.traverse(*root, p, &mut reaches.clone(), 0, 0);
+                        self.traverse(*root, p, &mut held(reaches), 0, 0);
                     }
                     let t = local_iteration as f64;
                     let pos = (t.powf(DCFR_ALPHA) / (t.powf(DCFR_ALPHA) + 1.0)) as f32;

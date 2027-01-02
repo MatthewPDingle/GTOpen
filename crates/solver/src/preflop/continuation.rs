@@ -1,7 +1,7 @@
 //! Diagnostics of existing terminal pricing, not a replacement value model.
 use serde::Serialize;
 
-use super::{PreflopSolver, KIND_POT_SHARE, NUM_CLASSES};
+use super::{reach::held, PreflopSolver, KIND_POT_SHARE, NUM_CLASSES};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ContinuationPlayerValue {
@@ -75,7 +75,7 @@ impl PreflopSolver {
             let values = self.traverse(
                 self.child(node, a),
                 p,
-                &mut reaches.clone(),
+                &mut held(&reaches),
                 if best_response { 2 } else { 1 },
                 0,
             );

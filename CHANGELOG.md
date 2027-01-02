@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.3 - 2027-01-02
+
+- Preflop Lab without a graphics card: solving takes about 15% less work of the processor, with the same answers to the last digit. GTOpen counts once what a range weighs and what two held cards leave of it, no longer at every way a hand can end.
+- Nothing changes on a graphics card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

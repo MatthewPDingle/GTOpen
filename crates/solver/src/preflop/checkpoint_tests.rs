@@ -102,11 +102,11 @@ fn reference(s: &PreflopSolver) -> (Vec<f64>, Vec<f64>) {
             let br = s.traverse(
                 0,
                 p,
-                &mut s.root_reaches(),
+                &mut held(&s.root_reaches()),
                 if s.constrained_br(p) { 3 } else { 2 },
                 0,
             );
-            let avg = s.traverse(0, p, &mut s.root_reaches(), 1, 0);
+            let avg = s.traverse(0, p, &mut held(&s.root_reaches()), 1, 0);
             let (mut g, mut ev) = (0f64, 0f64);
             for h in 0..NUM_CLASSES {
                 let w = class_prob(h) as f64;
@@ -121,8 +121,8 @@ fn parity(s: &PreflopSolver) {
     let before = s.arena_snapshot();
     for p in 0..s.n {
         for mode in [2, 3] {
-            let br = s.traverse(0, p, &mut s.root_reaches(), mode, 0);
-            let avg = s.traverse(0, p, &mut s.root_reaches(), 1, 0);
+            let br = s.traverse(0, p, &mut held(&s.root_reaches()), mode, 0);
+            let avg = s.traverse(0, p, &mut held(&s.root_reaches()), 1, 0);
             for needs in [
                 CheckpointNeeds {
                     br: true,
@@ -138,7 +138,7 @@ fn parity(s: &PreflopSolver) {
                 },
             ] {
                 let paired = s
-                    .traverse_checkpoint(0, p, &mut s.root_reaches(), mode, needs, 0)
+                    .traverse_checkpoint(0, p, &mut held(&s.root_reaches()), mode, needs, 0)
                     .unwrap();
                 if needs.br {
                     assert_eq!(
@@ -260,7 +260,7 @@ fn a_folded_seat_is_worth_the_same_played_out_to_the_end() {
         for p in (0..s.n).filter(|&p| nd.live & (1 << p) == 0) {
             assert_eq!(s.settled(nd, p), s.cfg.side_game.is_none());
             let full = played_out(s, node, p, reaches);
-            let short = s.traverse(node, p, &mut reaches.to_vec(), 1, PAR_DEPTH);
+            let short = s.traverse(node, p, &mut held(reaches), 1, PAR_DEPTH);
             for (h, (a, b)) in short.iter().zip(&full).enumerate() {
                 assert!(
                     (*a as f64 - b).abs() < near * b.abs().max(1e-3),
@@ -427,8 +427,8 @@ fn paired_checkpoint_sequential_roots_restore_nonunit_reaches() {
                             .collect()
                     })
                     .collect();
-                let old_br = s.traverse(0, p, &mut reaches.clone(), mode, PAR_DEPTH);
-                let old_avg = s.traverse(0, p, &mut reaches.clone(), 1, PAR_DEPTH);
+                let old_br = s.traverse(0, p, &mut held(&reaches), mode, PAR_DEPTH);
+                let old_avg = s.traverse(0, p, &mut held(&reaches), 1, PAR_DEPTH);
                 for needs in [
                     CheckpointNeeds {
                         br: true,
@@ -443,7 +443,7 @@ fn paired_checkpoint_sequential_roots_restore_nonunit_reaches() {
                         avg: true,
                     },
                 ] {
-                    let mut actual_reaches = reaches.clone();
+                    let mut actual_reaches = held(&reaches);
                     let got = s
                         .traverse_checkpoint(0, p, &mut actual_reaches, mode, needs, PAR_DEPTH)
                         .unwrap();
@@ -455,7 +455,7 @@ fn paired_checkpoint_sequential_roots_restore_nonunit_reaches() {
                     }
                     for q in 0..s.n {
                         assert_eq!(
-                            f32_bits(&actual_reaches[q]),
+                            f32_bits(actual_reaches[q].weights()),
                             f32_bits(&reaches[q]),
                             "restored seat {q}"
                         );
@@ -577,8 +577,8 @@ fn paired_checkpoint_all_fold_frontier_stress() {
             (0..s.n)
                 .into_par_iter()
                 .map(|p| {
-                    let br = s.traverse(0, p, &mut s.root_reaches(), 2, 0);
-                    let avg = s.traverse(0, p, &mut s.root_reaches(), 1, 0);
+                    let br = s.traverse(0, p, &mut held(&s.root_reaches()), 2, 0);
+                    let avg = s.traverse(0, p, &mut held(&s.root_reaches()), 1, 0);
                     let (mut g, mut ev) = (0f64, 0f64);
                     for h in 0..NUM_CLASSES {
                         let w = class_prob(h) as f64;

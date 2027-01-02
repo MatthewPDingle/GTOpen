@@ -467,7 +467,7 @@ impl PreflopSolver {
                 .traverse_checkpoint(
                     reference.children[nd.child_start as usize + a] as usize,
                     p,
-                    &mut child_reaches,
+                    &mut held(&child_reaches),
                     2,
                     CheckpointNeeds {
                         br: false,

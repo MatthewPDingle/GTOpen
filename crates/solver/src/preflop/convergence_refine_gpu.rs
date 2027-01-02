@@ -728,7 +728,7 @@ mod tests {
                     .traverse_checkpoint(
                         root,
                         p,
-                        &mut ranges.clone(),
+                        &mut held(&ranges),
                         if gpu.constrained_br(p) { 3 } else { 2 },
                         CheckpointNeeds {
                             br: true,

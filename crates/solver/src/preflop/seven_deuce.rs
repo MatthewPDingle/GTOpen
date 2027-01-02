@@ -18,6 +18,7 @@
 
 use super::{
     equity::{class_index, TieTable, NUM_CLASSES},
+    reach::Reach,
     removal, PNode, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 use crate::side_game::SideGame;
@@ -272,11 +273,12 @@ impl PreflopSolver {
         game: &SevenDeuce,
         node: usize,
         p: usize,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         prob: &[f64; NUM_CLASSES],
         out: &mut [f32],
     ) {
         let Some(stake) = game.at(node) else { return };
+        let reaches: Vec<&[f32]> = reaches.iter().map(Reach::weights).collect();
         let nd = &self.nodes[node];
         let weights = self.cfg.card_removal.then(removal::weights);
         let weight = |k: usize, j: usize| weights.map_or(1.0, |w| w[k * NUM_CLASSES + j] as f64);
@@ -341,7 +343,7 @@ impl PreflopSolver {
             // what is left of q's range once p holds its cards
             let mut mass = [0f64; NUM_CLASSES];
             if weights.is_some() {
-                removal::conditioned_mass(&reaches[q], &mut mass);
+                removal::conditioned_mass(reaches[q], &mut mass);
             } else {
                 mass.fill(reaches[q].iter().map(|&x| x as f64).sum());
             }

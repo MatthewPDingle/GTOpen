@@ -69,7 +69,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     equity::{class_prob, TieTable, NUM_CLASSES},
     multiway::CoupledDeck,
-    pots, reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
+    pots,
+    reach::Reach,
+    removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 pub use crate::icm::bounty::Bounties;
 use crate::{
@@ -1234,9 +1236,8 @@ impl Ranges {
     }
 
     /// Seat q comes with another range: what came of its last one is void.
-    fn replace(&mut self, q: usize, reach: &[f32]) {
+    fn replace(&mut self, q: usize, reach: &[f32], mass: f32) {
         self.reaches[q].copy_from_slice(reach);
-        let mass = reach_mass(reach);
         self.held &= !(1 << q);
         if mass > 0.0 {
             self.held |= 1 << q;
@@ -1253,15 +1254,15 @@ impl Ranges {
 }
 
 /// The ranges at one terminal, looked at when somebody asks for them.
-struct LazyRanges<'a> {
-    reaches: &'a [Vec<f32>],
+struct LazyRanges<'a, R> {
+    reaches: &'a [R],
     last: &'a mut Ranges,
     /// Seats whose range in `last` is the one they have here.
     seen: u16,
 }
 
-impl<'a> LazyRanges<'a> {
-    fn new(tables: &IcmTables, reaches: &'a [Vec<f32>], last: &'a mut Ranges) -> Self {
+impl<'a, R: Reach> LazyRanges<'a, R> {
+    fn new(tables: &IcmTables, reaches: &'a [R], last: &'a mut Ranges) -> Self {
         if last.tables != tables.id {
             last.tables = tables.id;
             last.pairs_known = 0;
@@ -1279,13 +1280,13 @@ impl<'a> LazyRanges<'a> {
         let bit = 1u16 << q;
         if self.seen & bit == 0 {
             self.seen |= bit;
-            let (had, has) = (&self.last.reaches[q], &self.reaches[q]);
+            let (had, has) = (&self.last.reaches[q], self.reaches[q].weights());
             let differ = had
                 .iter()
                 .zip(has)
                 .fold(0, |differ, (a, b)| differ | (a.to_bits() ^ b.to_bits()));
             if differ != 0 {
-                self.last.replace(q, has);
+                self.last.replace(q, has, self.reaches[q].mass());
             }
         }
         self.last.held & bit != 0
@@ -1382,7 +1383,7 @@ impl PreflopSolver {
     fn icm_range_odds(
         &self,
         tables: &IcmTables,
-        ranges: &mut LazyRanges<'_>,
+        ranges: &mut LazyRanges<'_, impl Reach>,
         set: u32,
     ) -> [f64; 9] {
         let mut out = [0.0f64; 9];
@@ -1426,9 +1427,9 @@ impl PreflopSolver {
         &self,
         node: usize,
         p: usize,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         prob: &[f64; NUM_CLASSES],
-        ranges: &mut LazyRanges<'_>,
+        ranges: &mut LazyRanges<'_, impl Reach>,
     ) -> Option<[f32; NUM_CLASSES]> {
         let nd = &self.nodes[node];
         let deck = kept_deck(self, nd.live.count_ones() as usize - 1)?;
@@ -1444,7 +1445,7 @@ impl PreflopSolver {
         let shares = ranges.deck_shares(deck, &seats[..count]);
         let mut plain = 1f64;
         for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
-            plain *= reach_mass(reach) as f64;
+            plain *= reach.mass() as f64;
         }
         let (pot, inv) = (nd.pot - self.rake_of(nd.pot), nd.invested[p]);
         // a flop three players see: the three-player net's correction, when it is on
@@ -1469,7 +1470,7 @@ impl PreflopSolver {
         tables: &IcmTables,
         node: usize,
         p: usize,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         prob: &[f64; NUM_CLASSES],
         out: &mut [f32],
     ) {
@@ -1653,7 +1654,11 @@ impl PreflopSolver {
 
     /// Chance that the two players still in split the pot, range against
     /// range (0 when either has no hand left).
-    fn icm_split_odds(tables: &IcmTables, live: u32, ranges: &mut LazyRanges<'_>) -> f64 {
+    fn icm_split_odds(
+        tables: &IcmTables,
+        live: u32,
+        ranges: &mut LazyRanges<'_, impl Reach>,
+    ) -> f64 {
         let mut seats = [0usize; 2];
         let mut count = 0usize;
         for q in 0..9 {
@@ -1686,7 +1691,7 @@ impl PreflopSolver {
         term: &Term,
         p: usize,
         live: u32,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         prob: &[f64; NUM_CLASSES],
         out: &mut [f32],
     ) {
@@ -1695,7 +1700,7 @@ impl PreflopSolver {
         if extra == 0.0 {
             return;
         }
-        let q = (live & !(1 << p)).trailing_zeros() as usize;
+        let opponent = reaches[(live & !(1 << p)).trailing_zeros() as usize].weights();
         let ties = &TieTable::standard().t; // symmetric: by hero and by opponent alike
         let mut add = |h: usize, tied: f64, all: f64| {
             if all > 0.0 {
@@ -1704,11 +1709,11 @@ impl PreflopSolver {
         };
         if self.cfg.card_removal {
             let w = removal::weights_by_opponent();
-            let (all, tied) = super::pairwise::conditioned_share(&reaches[q], w, ties);
+            let (all, tied) = super::pairwise::conditioned_share(opponent, w, ties);
             (0..NUM_CLASSES).for_each(|h| add(h, tied[h], all[h]));
         } else {
-            let all: f64 = reaches[q].iter().map(|&x| x as f64).sum();
-            let tied = super::pairwise::share(&reaches[q], ties);
+            let all: f64 = opponent.iter().map(|&x| x as f64).sum();
+            let tied = super::pairwise::share(opponent, ties);
             (0..NUM_CLASSES).for_each(|h| add(h, tied[h] as f64, all));
         }
     }
@@ -1959,7 +1964,7 @@ mod same_bits {
     use super::super::{
         equity::EquityTable,
         leaf3::{constant_net3, OUTPUTS3},
-        KIND_ACTION,
+        reach_mass, KIND_ACTION,
     };
     use super::*;
 
