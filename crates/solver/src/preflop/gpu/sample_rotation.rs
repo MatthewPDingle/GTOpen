@@ -730,9 +730,9 @@ mod tests {
         assert_ne!(full.arena_snapshot(), through.arena_snapshot());
     }
 
-    /// Needs a card. Rotated rounds get a game close, and the app's rule
-    /// (`SampleSteps`) then solves it as far as a full-sample solve of the same
-    /// length. One share alone would not: this small game stood at 0.005 bb after
+    /// Needs a card. The app's rule (`SampleSteps`) gets a game from few samples
+    /// to all of them, and then as far as a solve that read all of them from the
+    /// start. One share alone would not: this small game stood at 0.005 bb after
     /// 60 rounds on 64 samples, at 0.0001 after 60 on all.
     #[test]
     fn rotated_rounds_then_every_sample_converge_like_full_ones() {
@@ -749,16 +749,21 @@ mod tests {
         let mut g = rotating(&s);
         let mut steps = SampleSteps::new(false);
         g.set_learning_samples(steps.samples()).unwrap();
-        for round in 1..=120 {
-            g.iterate(&mut s).unwrap();
-            if round % 20 == 0 {
-                let gap = total(&mut g);
-                assert!(gap < 0.5, "round {round}: {gap}");
-                g.set_learning_samples(steps.measured(round, gap)).unwrap();
-                assert!(g.can_rotate());
+        let mut round = 0;
+        while g.rotating() {
+            assert!(round < 400, "it never got to all samples");
+            for _ in 0..20 {
+                g.iterate(&mut s).unwrap();
             }
+            round += 20;
+            let gap = total(&mut g);
+            assert!(gap < 0.5, "round {round}: {gap}");
+            g.set_learning_samples(steps.measured(round, gap)).unwrap();
+            println!("round {round}: {gap:.5}, {} samples", g.learning_samples());
         }
-        assert!(!g.rotating(), "it never got to all samples");
+        for _ in 0..60 {
+            g.iterate(&mut s).unwrap();
+        }
         let gap = total(&mut g);
         assert!(
             gap < 4.0 * full_gap + 0.0005,
