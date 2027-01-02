@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.3 - 2027-01-02
+
+- EXPLOIT in Browse, two players: the best reply is clear again on a line the other player hardly ever takes. There it could show two actions as equally good, half and half, although one of them wins many chips more. The EVs beside them were right. With three players it was right already.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 687 this is.
+
 ## 1.135.2 - 2027-01-02
 
 - My Hands notices when you locked a decision in the Preflop Lab after a session was checked. CHECK THE NEW HANDS then checked only the new hands against the game with the lock and left the others as they were, so the totals added up two different games. Now it checks them all again, as it does for other raise sizes or another rake.
