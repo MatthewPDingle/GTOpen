@@ -168,9 +168,15 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
   async function readSolves() {
     [S.solve, S.game] = await Promise.all([readSolve(), readGame()]);
     drawPick();
+    askAgain();
+  }
+  // A solve that runs is asked for again until it has stopped.
+  function askAgain() {
     clearTimeout(readSolves.timer);
     if ((S.solve.wait || S.game.wait) && shown() && S.view === 'pick') readSolves.timer = setTimeout(readSolves, 4000);
   }
+  /** DEAL cannot deal: the picks as they are now, and why. */
+  function cannotDeal(why) { drawPick(); askAgain(); toast(why, true); }
 
   async function readRounds() {
     const mine = kept(ROUNDS_KEY) || [];
@@ -244,7 +250,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
       S.solve = await readSolve();
       at = afterFlop();
       const why = at.line ? S.solve.why : at.why;   // (without an open spot the pick goes to a line of the Lab)
-      if (why) { drawPick(); return toast(why, true); }
+      if (why) return cannotDeal(why);
     }
     if (!at.fresh) return startSolve();
     if (!at.line) return startFlops({ title: `${at.names[1]} vs ${at.names[0]}, new flops`, names: at.names, spot: { ...S.solve.spot, board: '' } });
@@ -349,7 +355,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
   // DEAL under "Before the flop": from the game that is open now, as above.
   async function openGame() {
     S.game = await readGame();
-    if (S.game.why) { drawPick(); return toast(S.game.why, true); }
+    if (S.game.why) return cannotDeal(S.game.why);
     startGame();
   }
   function startGame(from = { ...S.game }) {

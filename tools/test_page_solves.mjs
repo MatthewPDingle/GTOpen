@@ -507,6 +507,25 @@ async function round(pick) {
   game = null;
 }
 
+// ----- it is being solved from another window: DEAL says so, and the picks come back by themselves once it has stopped -----
+{
+  const status = routes['/api/status'], view = new El('div'), el = new El('div'), said = [];
+  view.className = 'view active';   // (a page that is not on screen asks nothing)
+  view.append(el);
+  document.body.append(view);
+  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine() {}, openFlop() {}, sizes: () => ({ oop: [], ip: [] }), goTab() {} });
+  await app.show();
+  await until('the open solve is offered', () => el.querySelector('[data-p="deal"]'));
+  routes['/api/status'] = () => ({ ...status(), state: 'running' });
+  await el.querySelector('[data-p="deal"]').click();
+  await wait(30);
+  assert.match(said.join(), /^This spot is being solved/);
+  assert.equal(el.querySelector('[data-p="deal"]'), null);
+  routes['/api/status'] = status;
+  await until('DEAL is back', () => el.querySelector('[data-p="deal"]'));
+  app.hide();
+}
+
 // ----- the round is ended while a hand is being dealt: the missed ones are dealt again at once -----
 {
   const r = await round();
