@@ -74,7 +74,7 @@ use super::{
 pub use crate::icm::bounty::Bounties;
 use crate::{
     icm::{
-        ahead::{Ahead, Coming},
+        ahead::{self, Coming},
         icm_after_hand, malmuth_harville_groups,
         race::{Abreast, Race, ABREAST},
         state_count, Group,
@@ -246,31 +246,38 @@ impl IcmConfig {
         Ok(())
     }
 
-    /// What the next hands add to the prizes, for the stacks before this one.
-    fn ahead(&self, s: &PreflopSolver, start: &[f64], scale: f64, bal: &[f32]) -> Option<Ahead> {
+    /// What the next hands change for every seat after each of `stacks`, in big
+    /// blinds; nothing in a game that does not look ahead.
+    fn later(
+        &self,
+        s: &PreflopSolver,
+        start: &[f64],
+        stacks: &[Vec<f64>],
+        scale: f64,
+        bal: &[f32],
+    ) -> Vec<f64> {
+        if self.hands_ahead == 0 {
+            return Vec::new();
+        }
         let groups = self.groups();
         let dealt: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
-        (self.hands_ahead > 0).then(|| {
-            let field = self.players(s.n) - s.n;
-            let race = (field >= MANY_ELSEWHERE)
-                .then(|| Race::new(s.n, start.iter().sum(), &groups, &self.payouts));
-            Ahead::new(
-                start,
-                &Coming {
-                    hands: self.hands_ahead,
-                    small: s.cfg.posts[s.n - 2],
-                    big: s.cfg.posts[s.n - 1],
-                    ante: s.cfg.ante,
-                    big_ante: s.cfg.bb_ante,
-                    equity: bal,
-                    dealt: &dealt,
-                    scale,
-                    price: &|before, after| {
-                        equities_after(before, after, &groups, &self.payouts, race.as_ref())
-                    },
-                },
-            )
-        })
+        let field = self.players(s.n) - s.n;
+        let race = (field >= MANY_ELSEWHERE)
+            .then(|| Race::new(s.n, start.iter().sum(), &groups, &self.payouts));
+        let coming = Coming {
+            hands: self.hands_ahead,
+            small: s.cfg.posts[s.n - 2],
+            big: s.cfg.posts[s.n - 1],
+            ante: s.cfg.ante,
+            big_ante: s.cfg.bb_ante,
+            equity: bal,
+            dealt: &dealt,
+            scale,
+            price: &|before, after| {
+                equities_after(before, after, &groups, &self.payouts, race.as_ref())
+            },
+        };
+        ahead::corrections(start, stacks, &coming)
     }
 }
 
@@ -814,13 +821,7 @@ impl IcmTables {
         }
         let equities = equities_after(&start, &endings.stacks, &groups, &icm.payouts, None);
         let bal = pair_equities(s);
-        let ahead = icm.ahead(s, &start, scale, &bal);
-        let later: Vec<f64> = ahead.map_or_else(Vec::new, |ahead| {
-            let stacks = endings.stacks.par_iter();
-            stacks
-                .flat_map_iter(|stacks| ahead.change(stacks))
-                .collect()
-        });
+        let later = icm.later(s, &start, &endings.stacks, scale, &bal);
         let change = |end: &Ending, i: usize| -> f64 {
             let bounty = end.bounty.get(i).copied().unwrap_or(0.0);
             let later = later.get(end.stacks * n + i).copied().unwrap_or(0.0);

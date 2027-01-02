@@ -234,7 +234,8 @@ game). Config shape (see `PreflopConfig` in
   games get it (somebody with 12 bb or less, no bounties, no straddle, server
   level 91) and `IcmConfig::validate_ahead` refuses the rest. All of it is in
   the values `IcmTables::build` makes, so no kernel knows of it. `icm/ahead.rs`
-  adds a stack's correction up from a few hundred played hands: after a change
+  plays every hand out with three players; with more it adds a stack's
+  correction up from a few hundred played hands: after a change
   compare `Ahead::change` with hands played out, as its tests do. Endings where
   three are all in are the roughest. `icm/race.rs` prices tables with many
   players elsewhere. See "Hands ahead" in `docs/technical_reference.md`; tests
