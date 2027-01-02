@@ -1324,6 +1324,35 @@ fn exploit_view_vs_locked_station() {
     );
 }
 
+/// The best reply is as clear on a line the opponent hardly ever plays: the
+/// nuts call the bet and nothing else, however rarely it comes.
+#[test]
+fn exploit_view_on_a_rare_line() {
+    let config = SpotConfig {
+        board: "QcJc9c3d2d".to_string(),
+        range_oop: "AcKc,8h7h".to_string(),
+        range_ip: "QdQh".to_string(),
+        tree: TreeConfig {
+            starting_pot: 100.0,
+            effective_stack: 100.0,
+            ip: [sizing("", ""), sizing("", ""), sizing("100", "")],
+            ..Default::default()
+        },
+    };
+    let mut solver = Solver::new(Arc::new(Spot::new(config).unwrap()));
+    solver.iterate();
+    let path = [0, 1].map(|index| solver::PathStep::Action { index }); // check, bet
+    let freqs = vec![1.0, 2e-8];
+    solver
+        .lock_node(&path[..1], LockMode::Range { freqs }, "rare".into())
+        .unwrap();
+    let v = solver.exploit_view(&path, 0).unwrap();
+    for (combo, best) in [("AcKc", [0.0, 1.0]), ("8h7h", [1.0, 0.0])] {
+        let hand = &v.hands[hand_index(&solver.spot, 0, combo)];
+        assert_eq!(hand.br_strategy.as_ref().unwrap()[..], best, "{combo}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Regression tests for the 2026-09 audit fixes (locks vs suit isomorphism,
 // client-path robustness)

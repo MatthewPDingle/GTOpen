@@ -936,17 +936,18 @@ export class Browser {
     return this.view === this.before || this.sizes || this.locksPend() ? null : this.before;
   }
 
-  /** A lock changed since what is on screen was solved. */
+  /** A lock changed since what is on screen was solved, or nothing was solved
+   *  yet (also once the trust level has moved). */
   locksPend() {
-    return this.pendingLockEdits > 0 && !this.subgame?.covers(this.viewPath);
+    return neverSolved(this.live?.st) || (this.pendingLockEdits > 0 && !this.subgame?.covers(this.viewPath));
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
    *  until a solve has finished after it, or until the line on screen was solved
    *  further with them. EXPLOIT is never stale: it is worked out against the
-   *  locks as they stand. */
+   *  locks as they stand. Nor is a spot without a solve: it is NOT SOLVED. */
   staleSolve() {
-    return !!this.view && this.mode !== 'exploit' && this.locksPend();
+    return !!this.view && this.mode !== 'exploit' && this.locksPend() && !neverSolved(this.live?.st);
   }
 
   /** Say at the grid itself that it shows the solve from before the last
@@ -1000,12 +1001,13 @@ export class Browser {
     } catch (e) { this.fail(e); }
   }
 
-  /** Clear the note once a solve has finished past the edits' baseline.
+  /** Clear the note once a solve has finished past the edits' baseline. (With
+   *  two players for an older server only: see setLockHistory.)
    *  In multiway sessions, the server's `locks_moved` flag is checked on
    *  every refresh so loaded saves, multi-tab edits, stopped solves, and
    *  completed re-solves always stay in sync. */
   clearPendingAfterSolve() {
-    if (!this.multiway && (!this.pendingLockEdits || this._pendingBase == null)) return;
+    if (!this.multiway && (!this.pendingLockEdits || this._pendingBase == null || this.lockHistory?.locks_moved !== undefined)) return;
     const base = this._pendingBase;
     const gen = this._refreshGen;
     api.status().then(st => {
@@ -1201,11 +1203,11 @@ export class Browser {
     const el = this.liveNoteEl;
     if (!el) return;
     const { st, target, shown, ended } = this.live;
-    const even = neverSolved(st) && !this.view?.locked;
+    const even = neverSolved(st);
     // after a lock change the line about the locks stands there (renderStaleNote)
     const text = !st || !this.view || this.staleSolve() || this.sizes ? ''
       // (with another spot in SETUP the button would solve that one)
-      : even ? `This spot is not solved yet: every action is played equally often.${this.solveInfo?.().drift ? '' : ' Press SOLVE.'}`
+      : even ? `This spot is not solved yet: ${this.view.locked ? 'your lock shows here, but without one ' : ''}every action is played equally often.${this.solveInfo?.().drift ? '' : ' Press SOLVE.'}`
         : liveNote(st, target, shown, ended != null && solvesEnded(st) > ended);
     if (el._text === text) return;
     el._text = text;
@@ -2466,6 +2468,17 @@ export class Browser {
     this.lockHistory = h;
     this.paintLockHistory(this.els.actionList?.querySelector('.lock-history'));
     this.paintLockBadge(); // composition may include a range base from the history
+    // Is the solve from before the last lock change? With two players the history
+    // says so, also after a page refresh, of a save, and of a lock that was set in
+    // another window. (With three the status does: clearPendingAfterSolve.) A solve
+    // that runs has taken the locks up: the note stays until it has ended.
+    if (h.locks_moved === false && this.pendingLockEdits && !this.solveInfo?.().running) this.locksSolved();
+    if (!h.locks_moved || this.pendingLockEdits) return;
+    this.pendingLockEdits = 1;
+    this.renderLocksBar();
+    if (!this.before) return;
+    this.renderTiles(); // what the locks changed is not known until they are solved with
+    this.renderEqStats();
   }
 
   /** Undo / redo buttons in the lock panel head, labelled with the edit
@@ -2762,6 +2775,7 @@ export class Browser {
     }
     // the server gives no reasons off a solve that runs, and the numbers here move
     if (solve.running) return 'A solve is running. WHY shows when it stops or finishes.';
+    if (neverSolved(this.live?.st)) return `This spot is not solved yet, so there are no reasons to show. Press ${solve.label} first.`;
     return null;
   }
 

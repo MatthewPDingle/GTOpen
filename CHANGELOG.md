@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.2 - 2027-01-02
+## 1.135.7 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
@@ -10,6 +10,40 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.135.6 - 2027-01-02
+
+- My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
+- Flops with three players are still solved without the prize. The opened hand now says so.
+- For a session you checked against such a game, press CHECK AGAIN.
+- Preflop Lab, "trust the read" below 100% in a seven-deuce game: what the prize costs a player at a flop now goes by the hands that player really plays. Until now it went by the player model's hands, also where the player adapts. The EVs were off by about 0.01 bb; the play hardly changes. Only solves on the processor had this, and it needs a restart of GTOpen (it rebuilds itself).
+- Thanks to gag0712, whose pull requests 691 and 692 these come from.
+
+## 1.135.5 - 2027-01-02
+
+- My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
+- A session that you deleted on another page (a phone, or a second window) is called that. My Hands said "This needs the newer GTOpen program: close GTOpen, start it again", which changed nothing, and the session stayed in the list. Now it goes from the list. A hand you were typing in for it is kept, and SAVE puts it into a new session.
+- The time a flop takes is the average of those that were solved. Flops left out as too big for the graphics card were counted too, so a check looked faster than it was.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 688 this comes from.
+
+## 1.135.4 - 2027-01-02
+
+- Browse, two players: the note OLD SOLVE says that the numbers on screen are from before your last lock change. It now stays until you have solved again. It used to go when you refreshed the page or loaded a save, and a second window never had it, so old numbers looked like the answer to your lock. With three and four players it was right already.
+- For the same time LOCKS ON / OFF is greyed and no old number stands beside a new one, also after a refresh: what your lock changed is not known yet.
+- A spot that was never solved says NOT SOLVED after a lock, not OLD SOLVE. So does a spot after you move the trust level of a player model: until you solve again, every action is played equally often, and nothing said so.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 690 this comes from.
+
+## 1.135.3 - 2027-01-02
+
+- EXPLOIT in Browse, two players: the best reply is clear again on a line the other player hardly ever takes. There it could show two actions as equally good, half and half, although one of them wins many chips more. The EVs beside them were right. With three players it was right already.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 687 this is.
+
+## 1.135.2 - 2027-01-02
+
+- My Hands notices when you locked a decision in the Preflop Lab after a session was checked. CHECK THE NEW HANDS then checked only the new hands against the game with the lock and left the others as they were, so the totals added up two different games. Now it checks them all again, as it does for other raise sizes or another rake.
+- A session checked against a game with locks says so: "locked decisions" stands beside the game's name, as "player model" does.
+- A session that was checked against a game with a lock before this version is checked in full once more the next time you add hands to it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 689 this comes from.
 
 ## 1.135.1 - 2027-01-02
 
