@@ -15,7 +15,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{bounty::Bounties, icm_after_hand, malmuth_harville_groups, state_count, Group};
+use super::{
+    bounty::Bounties, can_price, icm_after_hand, malmuth_harville_groups, many_orders, race::Race,
+    Group,
+};
 use crate::{
     preflop::FieldGroup,
     side_game::Gains,
@@ -237,7 +240,7 @@ impl PostflopIcm {
                 "ICM payouts must pay a finite positive amount to the players still in".into(),
             );
         }
-        if state_count(players, &groups, self.payouts.len()).is_none() {
+        if !can_price(players, &groups, self.payouts.len()) {
             return Err("this ICM field is too large to price exactly: give the other players fewer distinct stacks".into());
         }
         if rake_pct != 0.0 {
@@ -274,6 +277,8 @@ pub struct IcmPricer {
     start_equity: Vec<f64>,
     /// Big blinds per unit of prize (bounties included).
     pub scale: f64,
+    /// Prices the stacks where there are many of their own.
+    race: Option<Race>,
 }
 
 impl IcmPricer {
@@ -284,7 +289,17 @@ impl IcmPricer {
         let prizes: f64 = icm.payouts.iter().take(players).sum();
         let chips = reference.iter().sum::<f64>()
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
-        let (mut start_equity, _) = malmuth_harville_groups(&reference, &groups, &icm.payouts);
+        let race = many_orders(reference.len(), &groups, &icm.payouts).then(|| {
+            let chips = reference.iter().sum();
+            Race::new(reference.len(), chips, &groups, &icm.payouts)
+        });
+        let mut start_equity = match &race {
+            Some(race) => {
+                let elsewhere = players - reference.len();
+                race.after_hand(&reference, &reference, elsewhere, &icm.payouts)
+            }
+            None => malmuth_harville_groups(&reference, &groups, &icm.payouts).0,
+        };
         let pool = icm.bounties.as_ref().map_or(0.0, Bounties::pool);
         for (e, stack) in start_equity.iter_mut().zip(&reference) {
             *e += pool * stack / chips;
@@ -299,6 +314,7 @@ impl IcmPricer {
             chips,
             start_equity,
             scale: chips / (prizes + pool),
+            race,
         }
     }
 
@@ -339,7 +355,13 @@ impl IcmPricer {
         // Keep the even pot split for the EV baseline and chip accounting.
         // Only the finishing order of simultaneous busts uses the true stacks.
         let before = self.before_hand.as_deref().unwrap_or(&self.reference);
-        let (mut eq, _) = icm_after_hand(before, &fin, &self.groups, &self.payouts);
+        let mut eq = match &self.race {
+            Some(race) => {
+                let elsewhere = self.groups.iter().map(|g| g.count).sum();
+                race.after_hand(before, &fin, elsewhere, &self.payouts)
+            }
+            None => icm_after_hand(before, &fin, &self.groups, &self.payouts).0,
+        };
         if let Some(b) = &self.bounties {
             for (e, money) in eq.iter_mut().zip(b.after_hand(&fin, self.chips, takers)) {
                 *e += money;
