@@ -31,7 +31,8 @@ new solver: trees walked together BY ACTION (fold/check/call alike, all-in with
 all-in, other bets in size order; where the trees part the new one is cold),
 average strategy empty, discount clock at `WARM_CLOCK` (20). The regrets fade
 as those of a solve 25 rounds older do (`WARM_AHEAD`, not on the river): at
-round 20 a two-player solve still forgets fast (`Discounts`). The solver then
+round 20 a solve of two players, or of three from the flop, still forgets fast
+(`Discounts`). The solver then
 runs as always to the same target, on the CPU or the GPU, so the result is a
 solve of the new tree to the usual accuracy, in fewer rounds. Measured: clock
 0 / 10 / 20 / 40 gave 1710 / 1330 / 1260 / 1270 rounds against 2240 cold;

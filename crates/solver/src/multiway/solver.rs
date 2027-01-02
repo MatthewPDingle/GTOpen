@@ -232,7 +232,7 @@ pub struct MwSolver {
     pub preds: Option<Box<[Store; NP]>>,
     pub iteration: u32,
     /// Iterations the regrets have behind them beyond `iteration`
-    /// (`Discounts::regrets_ahead`); not saved.
+    /// (`Discounts::regrets_ahead`).
     pub(crate) regrets_ahead: u32,
     pub algo: Algorithm,
     pub use_isomorphism: bool,
@@ -354,7 +354,7 @@ impl MwSolver {
         let moved = std::mem::take(&mut self.locks_moved);
         self.iteration += 1;
         let ahead = self.regrets_ahead;
-        let disc = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
+        let disc = Discounts::multiway(self.algo, NP, self.spot.board.len(), self.iteration, ahead);
         let done = self.on_few(self.part_from(0), || {
             (0..NP).all(|p| {
                 self.sweep(p, &disc, &exit);
@@ -417,7 +417,7 @@ impl MwSolver {
         self.sym_dirty = true;
         self.iteration += 1;
         let ahead = self.regrets_ahead;
-        let disc = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
+        let disc = Discounts::multiway(self.algo, NP, self.spot.board.len(), self.iteration, ahead);
         self.sweep(p, &disc, &Exit::when(&|| false));
     }
 
@@ -1369,7 +1369,7 @@ impl MwSolver {
         if rounds > crate::warm::WARM_CLOCK && self.algo == Algorithm::Dcfr {
             self.scale_averages(crate::warm::WARM_CLOCK as f32 / rounds as f32);
             self.iteration = crate::warm::WARM_CLOCK;
-            self.regrets_ahead = 0;
+            self.regrets_ahead = crate::warm::warm_ahead_of_three(self.spot.board.len());
             self.mark_sym_dirty();
             true
         } else {

@@ -13,6 +13,7 @@ use solver::{
     datagen3::{self, Inputs3, Record3, Skipped3},
     datagen_mix::Book,
     multiway::{MwSolver, MwSpot, NP},
+    Algorithm,
 };
 
 use super::{fail, mix_for, MixProblem, Opts};
@@ -37,6 +38,9 @@ pub const MAX_DIFF3: f64 = 0.30;
 pub const RECHECK_GB: f64 = 8.0;
 /// Most examples of one job file a check solves again.
 pub const RECHECK_MOST: usize = 2;
+/// The pool keeps the pace its solves have always had: a check compares them
+/// with its own, and uploads come from many versions.
+const PACE: Algorithm = Algorithm::DcfrPublished;
 
 pub fn job_path3(out: &Path, contributor: &str, job: u64) -> PathBuf {
     out.join(contributor).join(format!("job3-{job}.jsonl"))
@@ -121,7 +125,7 @@ fn solve_gpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
         budget_bytes: Some(budget),
         ..Default::default()
     };
-    let mut g = MwGpuSolver::with_options(spot.clone(), solver::Algorithm::Dcfr, &opts)?;
+    let mut g = MwGpuSolver::with_options(spot.clone(), PACE, &opts)?;
     let pot = spot.tree.config.starting_pot;
     let t0 = std::time::Instant::now();
     loop {
@@ -143,6 +147,7 @@ fn solve_gpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
 fn solve_cpu(spot: &Arc<MwSpot>, o: &Opts) -> Result<Solved, String> {
     use solver::multiway::solver::Dealt;
     let mut s = MwSolver::new(spot.clone(), solver::Storage::Compressed);
+    s.algo = PACE;
     let pot = spot.tree.config.starting_pot;
     let t0 = std::time::Instant::now();
     loop {
