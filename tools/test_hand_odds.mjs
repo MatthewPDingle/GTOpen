@@ -119,8 +119,8 @@ const turn = (extra = {}) => ({
   assert.deepEqual(rows.map(r => [r.label, r.value]), [['Call needs', '36%'], ['Equity', '34%'], ['EQR', '114%'], ['call − fold', '+0.40'], ['MDF', '57%']]);
   assert.equal(row('odds').text, '5.1 to call ÷ (12.4 pot + 5.1 call) = 29% in chips, +7% for the prizes');
   assert.match(row('odds').tip, /risk premium/);
-  assert.equal(row('eqr').text, '34% equity × 114% = 39% of what the pot is worth is what the call gets you');
-  assert.equal(row('net').text, 'you get 38.7%, you need 36.0%: +2.7% of the 15 ICM bb equivalents the pot is worth, so calling earns more');
+  assert.equal(row('eqr').text, '34% equity × 114% = 39% of the pot’s worth is what the call gets you');
+  assert.equal(row('net').text, 'you get 38.7%, you need 36.0%: +2.7% of a pot worth 15 ICM bb, so calling earns more');
   assert.equal(row('mdf').text, '7.3 pot ÷ (7.3 + 5.1 bet) = 59% in chips, −2% for the prizes · the solve continues 64% of your range');
   // every bar is read against what it needs with the payouts
   for (const key of ['eq', 'eqr']) near(row(key).mark, 5.4 / 15);
@@ -137,7 +137,7 @@ const turn = (extra = {}) => ({
   const side = oddsOf(h, 2, turn({ prices: { pot: 13.3, actions: [null, [5.1, 23.5], null], faced: [5.1, 18.4] } }), { side_gains: [[3, -3], [-3, 3]] }).rows;
   assert.equal(side[0].text, '5.1 to call ÷ (12.4 pot + 5.1 call) = 29% in chips, −7% for the side game');
   assert.doesNotMatch(side[0].tip, /risk premium/);
-  assert.match(side.find(r => r.key === 'net').text, /% of the 23\.5 bb the pot is worth with the side game, so calling earns more$/);
+  assert.match(side.find(r => r.key === 'net').text, /% of a pot worth 23\.5 bb with the side game, so calling earns more$/);
   // no price for the bet faced (a third player acted after it): that sum alone stays in chips
   const part = oddsOf(h, 2, turn({ prices: { actions: prices.actions, faced: null } }), spot).rows;
   assert.deepEqual(part.map(r => r.label), ['Call needs', 'Equity', 'EQR', 'call − fold', 'Chip MDF']);
@@ -371,7 +371,7 @@ const turn = (extra = {}) => ({
   const paid = d({ prices: { pot: 36, actions: [null, [30, 60]], faced: null }, evs: [27, 28.8] });
   near(freeOdds(paid, m, prizes).got, 0.8); near(freeOdds(paid, m, prizes).eqr, 1);
   const eqr = oddsOf(h(), 3, paid, prizes).rows[1];
-  assert.equal(eqr.text, '80% equity × 100% = 80% of the 36 ICM bb equivalents the pot is worth: your bet earns 28.8');
+  assert.equal(eqr.text, '80% equity × 100% = 80% of a pot worth 36 ICM bb: your bet earns 28.8');
   near(eqr.fill, 0.8); near(eqr.mark, 0.8);
   // a river check behind ends the hand: all of the equity, less rake, and the row says so
   const rd = extra => d({ street: 2, board: h().board, pot: 94.7, chosen: 0, mine: [1, 0], evs: [0.6 * 94.7 * 0.97, 40], eq: 0.6, ...extra });

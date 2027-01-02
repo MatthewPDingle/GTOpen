@@ -381,8 +381,8 @@ const TIPS = {
   netPaid: 'What you get less what you need, as a share of what the pot is worth, is what the call earns more than the fold. The same difference as in the list above.',
 };
 
-/** What a pot is worth, in words: "15 ICM bb equivalents the pot is worth". */
-const worthWords = (x, mode) => (mode.adds === 'the prizes' ? `${num(x)} ${mode.units} the pot is worth` : `${num(x)} bb the pot is worth with the side game`);
+/** What a pot is worth, in words: "a pot worth 15 ICM bb". */
+const worthWords = (x, mode) => (mode.adds === 'the prizes' ? `a pot worth ${num(x)} ICM bb` : `a pot worth ${num(x)} bb with the side game`);
 
 // Without what chips are worth (`d.prices`) the chip odds remain useful with
 // prizes or a side game, but a marker at that price would suggest it was also
@@ -454,7 +454,7 @@ export function oddsOf(hand, k, d, spot) {
     }
     if (c.eqr != null && paid) {
       rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds, paid, tip: TIPS.eqrPaid(mode),
-        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of what the pot is worth is what the call gets you` });
+        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot’s worth is what the call gets you` });
     } else if (c.eqr != null) {
       // On the river, or when the call puts the last chips in, no betting is
       // left that could change what the equity is worth: what is missing from
@@ -471,10 +471,10 @@ export function oddsOf(hand, k, d, spot) {
     }
     if (c.gain != null) {
       const more = Math.abs(c.gain) < (mode ? 0.005 : 0.05) ? 'calling and folding earn the same' : c.gain > 0 ? 'calling earns more' : 'folding earns more';
-      const of = paid ? worthWords(c.price[1], mode) : `${num(c.total)} bb pot`;
+      const of = paid ? worthWords(c.price[1], mode) : `the ${num(c.total)} bb pot`;
       rows.push({ key: 'net', label: 'call − fold', value: signed(c.gain, mode ? 2 : 1), fill: null, mark: null, over: c.gain >= 0, tip: paid ? TIPS.netPaid : mode ? evTip(mode) : TIPS.net,
         // the difference of the two numbers as they are written, so the line adds up as read
-        text: c.got == null ? `${more} · ${mode.units}` : `you get ${pct1(c.got)}, you need ${pct1(c.odds)}: ${signed(r1(c.got * 100) - r1(c.odds * 100))}% of the ${of}, so ${more}` });
+        text: c.got == null ? `${more} · ${mode.units}` : `you get ${pct1(c.got)}, you need ${pct1(c.odds)}: ${signed(r1(c.got * 100) - r1(c.odds * 100))}% of ${of}, so ${more}` });
     }
     const f = mdfOf(d, m);
     if (f) {
@@ -493,7 +493,7 @@ export function oddsOf(hand, k, d, spot) {
     if (w.eqr != null && w.worth) {
       const play = d.actions[w.best].kind === 'check' ? 'checking' : w.best === d.chosen ? `your ${d.actions[w.best].kind}` : d.actions[w.best].label;
       rows.push({ key: 'eqr', label: 'EQR', value: pct(w.eqr), fill: Math.max(0, Math.min(1, w.got)), mark: w.eq, over: w.got >= w.eq, paid: true, tip: TIPS.eqrPaid(mode),
-        text: `${pct(w.eq)} equity × ${pct(w.eqr)} = ${pct(w.got)} of the ${worthWords(w.worth, mode)}: ${play} earns ${num(w.ev)}` });
+        text: `${pct(w.eq)} equity × ${pct(w.eqr)} = ${pct(w.got)} of ${worthWords(w.worth, mode)}: ${play} earns ${num(w.ev)}` });
     } else if (w.eqr != null) {
       // A check that ends the hand leaves no betting that could change what
       // the equity is worth: what is missing from 100% is the rake, as after
