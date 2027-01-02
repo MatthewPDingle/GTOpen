@@ -231,13 +231,14 @@ until a build or load succeeds.
   is separate. Build chooses F32, then compressed if needed. Try turns,
   rivers or short stacks first. A deep flop can exceed RAM even compressed.
 - Four-player Setup offers Auto, GPU and CPU under Advanced when an NVIDIA
-  card is available. `four_players.js` shows it from server level 85 on.
+  or AMD card is available. `four_players.js` shows it from server level 85 on.
   Earlier servers still take the original request without an engine. POST
   `/api/mw4/solve` accepts `engine` set to `auto` (default), `gpu` or `cpu`.
   Auto checks memory, street, ranges, tree size, round count and the number
-  of solver threads; rivers for chips stay on the CPU. A machine without a
-  supported NVIDIA card uses the CPU quietly with no GPU selector or memory
-  note. A forced GPU request that cannot
+  of solver threads (`worth_upload`, for an AMD card `worth_upload_amd`);
+  rivers for chips stay on the CPU, and beside an AMD card every river. A
+  machine without a supported card uses the CPU quietly with no GPU selector
+  or memory note. A forced GPU request that cannot
   start returns HTTP 400 before standing down background work or changing
   the algorithm, iterations, locks or measurement. A running solve keeps
   its engine.
@@ -247,7 +248,7 @@ until a build or load succeeds.
   can expand skipped boards and changes the plan. Recheck free physical
   memory after compiling and before allocating, including the owner's
   `SOLVER_GPU_MEM_GB` and `SOLVER_GPU_MEM_MB` limits. See the
-  [four-player CUDA measurements and checks](../four-way-gpu.md).
+  [four-player measurements and checks](../four-way-gpu.md).
 - `solve`, `stop`, `status`, `node`, `exploit` and the lock routes follow the
   three-player shapes. Player indices are 0 through 3. Use the actual card
   on a path, including a suit twin. Freeze, Range and Hands are available.

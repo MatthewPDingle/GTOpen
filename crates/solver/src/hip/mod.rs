@@ -46,6 +46,7 @@ pub(crate) fn texts() -> Result<Vec<(&'static str, String)>, String> {
             "three players, small numbers",
             crate::multiway::gpu::SMALL_KERNELS,
         ),
+        ("four players", crate::multiway4::gpu::KERNELS),
     ]
     .map(|(name, text)| (name, text.into()))
     .into();

@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.147.0 - 2027-01-02
+
+- Four players after the flop: solves run on an AMD graphics card too. Until now that took an NVIDIA card.
+- It goes by itself: turns and flops go to the card where it is clearly faster, and the rest stays on the processor. That is every river, small trees and, in cash games with wide ranges, most turns and flops when the processor has more than six cores. "Solve on" under Advanced in Setup lets you pick.
+- On a Radeon RX 9070 XT beside an eight-core Ryzen 7 9800X3D, a turn with 50 hands for each player took 1.4 seconds for 20 rounds instead of 2.7. With tournament prizes, 10 rounds took 0.8 seconds instead of 2.5. A game was probably running on that PC as well, so on a quiet one the processor does better.
+- Before its first such solve the card has to get seven small spots right. If it gets one wrong, four players stay on the processor. One card has been tried so far, so a report about yours helps: [how to check it](docs/amd-cards.md#the-check).
+- This is in the copy you build yourself, and arrives the next time you start it. Nothing changes on an NVIDIA card.
+
 ## 1.146.1 - 2027-01-02
 
 - Preflop Lab without a graphics card: GTOpen works out what the flops are worth a little faster, with the same answers. Solving a cash game takes 2 to 3% less time on the PC we measured. Tournament games take as long as before there.

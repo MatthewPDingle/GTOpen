@@ -44,7 +44,7 @@ pub(super) fn price_len(spot: &Mw4Spot, idx: usize) -> u64 {
     }
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub(super) fn skip_checks(spot: &Mw4Spot, mut idx: usize) -> usize {
     while let [(_, child)] = spot.tree.nodes[idx].actions.as_slice() {
         idx = *child;
@@ -174,9 +174,9 @@ pub(super) const GROUP_HANDS: u32 = 128;
 pub(super) const PIVOT_HANDS: usize = 320;
 // The zero slot follows three tiles of 128 in PivotPairs, even when
 // the last tile isn't full.
-#[cfg(any(test, feature = "gpu"))]
+#[cfg(any(test, feature = "card"))]
 const NO_EDGE: usize = 384;
-#[cfg(any(test, feature = "gpu"))]
+#[cfg(any(test, feature = "card"))]
 const _: () = assert!(PIVOT_HANDS <= NO_EDGE);
 
 pub(super) fn partial_bytes(spot: &Mw4Spot) -> u64 {
@@ -203,7 +203,7 @@ pub(super) fn share_pairs(spot: &Mw4Spot) -> bool {
 
 // For short ranges a hand's conflicts with one seat fit in one word.
 // Build these after the budget check, never during an estimate.
-#[cfg(any(test, feature = "gpu"))]
+#[cfg(any(test, feature = "card"))]
 pub(super) fn conflicts(spot: &Mw4Spot) -> Vec<u64> {
     let hands = &spot.hands;
     if !uses_masks(spot) {
@@ -263,7 +263,7 @@ fn edge_count(spot: &Mw4Spot) -> u64 {
 
 // Prefixes point at each traverser's contiguous triangle list. Incidence
 // lists are transposed, so adjacent card lanes load adjacent indices.
-#[cfg(any(test, feature = "gpu"))]
+#[cfg(any(test, feature = "card"))]
 pub(super) fn edge_tables(spot: &Mw4Spot, lookup: &[u16]) -> (Vec<u64>, Vec<u16>) {
     if spot.hands.iter().all(|hs| hs.len() <= 32) {
         return (Vec::new(), Vec::new());
@@ -391,7 +391,7 @@ fn link_words(spot: &Mw4Spot) -> u64 {
     meta.next_multiple_of(32) as u64 + u64::from(words + rows * 32)
 }
 
-#[cfg(any(test, feature = "gpu"))]
+#[cfg(any(test, feature = "card"))]
 pub(super) fn links(spot: &Mw4Spot, lookup: &[u16], total: u32) -> Vec<u32> {
     let words = link_words(spot) as usize;
     if words == 0 {
@@ -464,7 +464,7 @@ pub(super) fn links(spot: &Mw4Spot, lookup: &[u16], total: u32) -> Vec<u32> {
     out
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub(super) fn rank_groups(
     spot: &Mw4Spot,
     ranks: &[u32],
@@ -501,9 +501,9 @@ pub(super) fn rank_groups(
 }
 
 pub(super) struct Layout {
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub counts: Counts,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     pub at: Offsets,
     pub bytes: u64,
 }
@@ -581,12 +581,12 @@ impl Layout {
             s_scale: reserve(scales),
             p_scale: reserve(scales * pcfr),
         };
-        #[cfg(not(feature = "gpu"))]
+        #[cfg(not(feature = "card"))]
         let _ = at;
         Self {
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             counts,
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             at,
             bytes,
         }

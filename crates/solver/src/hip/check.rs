@@ -9,6 +9,7 @@
 //! whoever asked for it solves on the CPU with the reason in its message. In a
 //! program with something to lose a second one goes first (apart.rs).
 
+mod four;
 mod lab;
 mod three;
 
@@ -68,11 +69,13 @@ pub enum Kernels {
     LabThreeWayNet,
     /// `leaf_icm.cu`
     LabPayoutNet,
+    /// `multiway4/kernels.cu`
+    Four,
 }
 
 impl Kernels {
     /// All of them, each at its number.
-    pub(super) const ALL: [Kernels; 16] = [
+    pub(super) const ALL: [Kernels; 17] = [
         Kernels::Basics,
         Kernels::Normal,
         Kernels::Small,
@@ -89,6 +92,7 @@ impl Kernels {
         Kernels::LabNet,
         Kernels::LabThreeWayNet,
         Kernels::LabPayoutNet,
+        Kernels::Four,
     ];
 }
 
@@ -143,6 +147,18 @@ pub fn lab_refused() -> Option<String> {
 /// The same for three players in small numbers.
 pub fn small_three_refused() -> Option<String> {
     known_trouble(&[Kernels::ThreeSmall])
+}
+
+/// The same for four players.
+pub fn four_refused() -> Option<String> {
+    known_trouble(&[Kernels::Four])
+}
+
+/// Whether the card has passed the check of `kernels`. Does not wait for one that
+/// is under way.
+pub fn has_passed(kernels: Kernels) -> bool {
+    let known = KNOWN[kernels as usize].try_lock();
+    known.is_ok_and(|known| matches!(*known, Some(Ok(()))))
 }
 
 /// What is known against solving with `needed`: a failed check, that there is no
@@ -229,6 +245,7 @@ fn here(kernels: Kernels) -> Result<(), String> {
         Kernels::LabNet => lab::Case::NET.run().map(drop),
         Kernels::LabThreeWayNet => lab::Case::THREE_WAY_NET.run().map(drop),
         Kernels::LabPayoutNet => lab::Case::PAYOUT_NET.run().map(drop),
+        Kernels::Four => (four::Case::SELF_CHECK.iter()).try_for_each(|s| s.run().map(drop)),
     };
     match result {
         Ok(()) => {
@@ -966,9 +983,10 @@ pub fn report(timed: bool, say: &mut dyn FnMut(&str)) -> bool {
     let engines = [
         ("two-player postflop", "two players"),
         ("three-player postflop", "three players"),
+        ("four-player postflop", "four players"),
         ("Preflop Lab", "preflop"),
     ];
-    let mut failed = [0; 3];
+    let mut failed = [0; 4];
     for (name, source) in &texts {
         let start = Instant::now();
         let result = nvrtc::compile_ptx_with_opts(source, Default::default())
@@ -1024,6 +1042,14 @@ pub fn report(timed: bool, say: &mut dyn FnMut(&str)) -> bool {
         tell(say, "speed on a middle-sized flop", tried(three::speed));
     }
     failed[1] += own();
+    say("four-player postflop, against the CPU:");
+    for case in four::Case::SELF_CHECK.iter().chain(&four::Case::MORE) {
+        tell(say, case.name, tried(|| case.run()));
+    }
+    if timed {
+        tell(say, "speed on a turn with wide ranges", tried(four::speed));
+    }
+    failed[2] += own();
     say("Preflop Lab, against the CPU:");
     for case in lab::Case::ALL {
         tell(say, case.name, tried(|| case.run()));
@@ -1031,7 +1057,7 @@ pub fn report(timed: bool, say: &mut dyn FnMut(&str)) -> bool {
     if timed {
         tell(say, "speed on a middle-sized game", tried(lab::speed));
     }
-    failed[2] += own();
+    failed[3] += own();
 
     say("engines:");
     for ((engine, _), own) in engines.into_iter().zip(failed) {
@@ -1128,7 +1154,7 @@ mod tests {
         };
         for needed in Kernels::ALL {
             assert!(refused(needed, Basics) && refused(needed, Normal));
-            for wrong in [Small, Three, ThreeSmall, Lab, LabStacks, LabNet] {
+            for wrong in [Small, Three, ThreeSmall, Lab, LabStacks, LabNet, Four] {
                 assert_eq!(refused(needed, wrong), needed == wrong);
             }
         }

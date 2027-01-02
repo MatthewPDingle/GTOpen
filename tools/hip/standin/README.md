@@ -4,7 +4,7 @@ Libraries with the names and calls of AMD's (`hip.cpp`) and NVIDIA's
 (`cuda.cpp`) that run the real kernels on the CPU of an Apple Silicon Mac. The
 kernel text is compiled with clang against `threads.h`, which plays the threads
 of a block, shared memory, barriers, shuffles and votes. So the host code of the
-three card engines runs from end to end without a card.
+card engines runs from end to end without a card.
 
 It shows that the calls fit together, that sizes, arguments and copies are
 right (a bad pointer or a copy past the end of a buffer is an error) and that
@@ -51,6 +51,14 @@ For the NVIDIA side set `DYLD_LIBRARY_PATH=/some/folder/cuda` instead of
   `gpu_small_numbers_only_to_fit` play such flops too. Run a copy with fewer
   rounds, and hold it to a CPU solve of the same rounds in the same storage: 16
   bits are behind full precision at the start.
+- Four players: 26 of the 39 tests in `--lib multiway4::gpu` end within two and a
+  half minutes each. The others, with wide ranges or whole solves, were not waited
+  for. Three of the server's count on a card's speed and need longer limits here,
+  up to ten minutes: `auto_uses_a_warm_card_for_a_turn`,
+  `stop_leaves_a_long_round` and
+  `gpu_stop_during_a_flop_keeps_completed_rounds_without_waiting_for_a_full_check`.
+  As an AMD card it does not get four players past the first check of a server: the
+  seven small spots take longer than the five minutes a server waits.
 - The Preflop Lab's tests `preflop_gpu` and `preflop_gpu_rnr` play up to 300
   rounds, hours with three players and more. A copy with 10 to 25 ends within an
   hour and passes. With all its rounds `gpu_matches_cpu` misses its limit here
@@ -66,5 +74,5 @@ For the NVIDIA side set `DYLD_LIBRARY_PATH=/some/folder/cuda` instead of
 - The NVIDIA side does nothing until somebody waits for it, and then no more
   than that, so what the host code forgot to wait for is missing. With
   `STANDIN_ORDER=early` the streams that only copy run ahead instead, as far as
-  their events allow, so what overwrites something too soon shows too. (So far
-  every engine has one stream for all it does.)
+  their events allow, so what overwrites something too soon shows too. Run a
+  test of copies that go on beside the work (paging) both ways.

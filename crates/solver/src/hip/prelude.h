@@ -12,10 +12,19 @@
 #define __shared__ __attribute__((shared))
 #define __constant__ __attribute__((constant))
 #define __forceinline__ inline __attribute__((always_inline))
-#define __launch_bounds__(threads) __attribute__((amdgpu_flat_work_group_size(1, threads)))
+// (how many blocks should fit on the card at a time is for NVIDIA's compiler)
+#define __launch_bounds__(threads, ...) __attribute__((amdgpu_flat_work_group_size(1, threads)))
+// The functions CUDA is told to leave apart become part of their kernels here:
+// only then does the compiler see which addresses lie in shared memory, and an
+// AMD card is slow at reading one that can lie there or not.
+#define __noinline__ __forceinline__
 #define GTO_HERE static __device__ __forceinline__
 
 typedef __SIZE_TYPE__ size_t;
+
+struct __attribute__((aligned(8))) uint2 { unsigned int x, y; };
+struct float3 { float x, y, z; };
+GTO_HERE float3 make_float3(float x, float y, float z) { return {x, y, z}; }
 
 // from the compiler's own library
 extern "C" {
@@ -60,9 +69,12 @@ GTO_HERE bool isnan(float x) { return __builtin_isnan(x); }
 GTO_HERE int abs(int x) { return __builtin_abs(x); }
 GTO_HERE int min(int x, int y) { return x < y ? x : y; }
 GTO_HERE int max(int x, int y) { return x > y ? x : y; }
+GTO_HERE unsigned int min(unsigned int x, unsigned int y) { return x < y ? x : y; }
+GTO_HERE unsigned int max(unsigned int x, unsigned int y) { return x > y ? x : y; }
 GTO_HERE unsigned int __popc(unsigned int x) { return __builtin_popcount(x); }
 GTO_HERE int __clz(int x) { return __ockl_clz_u32((unsigned int)x); }
 GTO_HERE int __ffs(unsigned int x) { return (x == 0 ? -1 : __builtin_ctz(x)) + 1; }
+GTO_HERE int __ffsll(unsigned long long x) { return (x == 0 ? -1 : __builtin_ctzll(x)) + 1; }
 GTO_HERE unsigned int __float_as_uint(float x)
 {
     unsigned int bits;
@@ -75,6 +87,32 @@ GTO_HERE float __uint_as_float(unsigned int bits)
     __builtin_memcpy(&x, &bits, sizeof(x));
     return x;
 }
+GTO_HERE float __int_as_float(int bits) { return __uint_as_float((unsigned int)bits); }
+GTO_HERE int __float2int_rn(float x) { return (int)__builtin_rintf(x); }
+GTO_HERE float frexpf(float x, int* exponent)
+{
+    *exponent = __builtin_amdgcn_frexp_expf(x);
+    return __builtin_amdgcn_frexp_mantf(x);
+}
+GTO_HERE float ldexpf(float x, int exponent) { return __builtin_amdgcn_ldexpf(x, exponent); }
+// Each of these is rounded by itself. Left to the compiler, a product and the
+// sum behind it become one operation.
+GTO_HERE float __fadd_rn(float x, float y)
+{
+#pragma clang fp contract(off)
+    return x + y;
+}
+GTO_HERE float __fsub_rn(float x, float y)
+{
+#pragma clang fp contract(off)
+    return x - y;
+}
+GTO_HERE float __fmul_rn(float x, float y)
+{
+#pragma clang fp contract(off)
+    return x * y;
+}
+GTO_HERE float __fmaf_rn(float x, float y, float z) { return __builtin_fmaf(x, y, z); }
 
 // the threads of a block, and of all blocks
 GTO_HERE void __syncthreads()
@@ -100,6 +138,14 @@ GTO_HERE float atomicAdd(float* to, float x)
     GTO_ANY_MEMORY {
         return __hip_atomic_fetch_add(to, x, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
     }
+}
+GTO_HERE unsigned int atomicAdd(unsigned int* to, unsigned int x)
+{
+    return __hip_atomic_fetch_add(to, x, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
+}
+GTO_HERE unsigned int atomicMin(unsigned int* to, unsigned int x)
+{
+    return __hip_atomic_fetch_min(to, x, __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_AGENT);
 }
 GTO_HERE unsigned int atomicExch(unsigned int* to, unsigned int x)
 {
@@ -136,4 +182,20 @@ __device__ inline T gto_of(int lane, __attribute__((maybe_undef)) T x)
 #define __shfl_down_sync(mask, x, by) gto_of(__lane_id() + (by) > 31 ? __lane_id() : __lane_id() + (by), (x))
 #define __shfl_xor_sync(mask, x, lanes) gto_of(__lane_id() ^ (lanes), (x))
 #define __ballot_sync(mask, x) __builtin_amdgcn_ballot_w32((x) != 0)
+#define __any_sync(mask, x) (__ballot_sync(mask, x) != 0)
 #define __all_sync(mask, x) __ockl_wfall_i32(x)
+
+// Whether any thread of the block says so: the waves write their votes down, one
+// word each, and everybody reads them.
+GTO_HERE int __syncthreads_or(int x)
+{
+    __shared__ unsigned int votes[1024 / 32];
+    unsigned int threads = blockDim.x * blockDim.y * blockDim.z;
+    unsigned int thread = threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z);
+    __syncthreads(); // (the last votes are read)
+    votes[thread / 32] = __ballot_sync(0xffffffffu, x);
+    __syncthreads();
+    unsigned int any = 0;
+    for (unsigned int wave = 0; wave < (threads + 31) / 32; wave++) any |= votes[wave];
+    return any != 0;
+}

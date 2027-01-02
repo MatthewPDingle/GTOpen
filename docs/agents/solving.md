@@ -499,10 +499,11 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
 ## AMD cards
 
 - The card engines (`gpu/` for two players after the flop, `multiway/gpu.rs`
-  for three, `preflop/gpu.rs` for the Preflop Lab) speak to `crate::device`,
-  not to cudarc. With feature `gpu` alone that IS cudarc; `rocm` puts AMD's HIP
-  behind the same names (`hip/`); with both, the card that is there decides at
-  run time (`device_either.rs`). What the two share is behind feature `card`.
+  for three, `multiway4/gpu.rs` for four, `preflop/gpu.rs` for the Preflop Lab)
+  speak to `crate::device`, not to cudarc. With feature `gpu` alone that IS
+  cudarc; `rocm` puts AMD's HIP behind the same names (`hip/`); with both, the
+  card that is there decides at run time (`device_either.rs`). What the two share
+  is behind feature `card`.
   The kernels are one text for both, with `hip/prelude.h` in front on AMD.
 - Six cards passed `hip-check`, as their owners report (issue 483,
   December 2026): an RX 6800 XT (switz, the first commit of PR 498), an RX 6800
@@ -548,6 +549,14 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
     chooses its layout while it runs has nearly all of its reads of that kind.
   - Searches, where every number is waited for before the next one is asked for.
   - Much shared memory for a block: fewer blocks run at the same time.
+- Four players (`multiway4/kernels.cu`, set `Four` of the check) run the text
+  NVIDIA gets. Two things are AMD's own, both in `prelude.h`: the functions the text
+  keeps apart (`__noinline__`) become part of their kernels, so that the compiler
+  sees which addresses lie in shared memory, and `__fadd_rn`, `__fsub_rn` and
+  `__fmul_rn` are never joined to one operation, which the sums with a carry in the
+  text count on. When a spot goes on the card by itself was measured on the RX 9070
+  XT (`worth_upload_amd`, [timings](../four-way-gpu.md#on-an-amd-card)). A slower
+  card beside a fast processor can lose where that one wins.
 - Tried there and left out: 128 threads instead of 256 for a showdown (slower),
   `-mcumode` (two players 2 to 5% faster, three no difference) and stores past
   the caches (`__builtin_nontemporal_store`: up to three times as fast in a
@@ -588,8 +597,10 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   `gpu_rnr.rs`, `first_pass.rs`, `river_games.rs`, `river_oracle.rs`,
   `preflop_gpu.rs`, `preflop_gpu_rnr.rs`, `--lib gpu::` and
   `--lib multiway -- --ignored --skip write_the_small_save_of_today`, with
-  `--features rocm` and `--test-threads=1`; and the server's with `-p server
-  --features rocm`. That took about half an hour on the RX 9070 XT.
+  `--features rocm` and `--test-threads=1`; `--lib multiway4::gpu`, which needs
+  no `--ignored`; and the server's with `-p server --features rocm`. That took
+  about half an hour on the RX 9070 XT. One of four players has more room there
+  than on NVIDIA: [rounding](../four-way-gpu.md#on-an-amd-card).
   `solve-cli hip-check` is what a user runs.
 
 ### The Preflop Lab on AMD
@@ -619,7 +630,7 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   launches and hands them over as one piece. In a big Preflop Lab game that can
   be more than ten seconds of work (an estimate).
 - So `hip/driver.rs` waits for the card after a number of blocks of threads
-  (`Piece`), for all three engines and on every system. How long a block takes
+  (`Piece`), for all engines and on every system. How long a block takes
   depends on the card and the kernel, so it begins with 250,000 blocks, takes
   half as many after a piece of more than 0.25 seconds, and twice as many, up to
   2 million, after one of less than a quarter of that. The wait costs less than

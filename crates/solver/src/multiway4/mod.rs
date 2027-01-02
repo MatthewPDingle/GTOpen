@@ -23,7 +23,7 @@
 
 pub mod eval;
 pub mod game;
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 pub mod gpu;
 mod layout;
 mod ordered;

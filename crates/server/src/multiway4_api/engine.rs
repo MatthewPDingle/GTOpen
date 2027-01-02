@@ -14,25 +14,25 @@ pub(super) struct Info {
     pub gpu_note: String,
 }
 
-#[cfg(not(feature = "gpu"))]
-const NO_CUDA: &str = "Four-player GPU solves need NVIDIA support in this copy of GTOpen.";
+#[cfg(not(feature = "card"))]
+const NO_CUDA: &str = "Four-player GPU solves need NVIDIA or AMD support in this copy of GTOpen.";
 
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(feature = "card"))]
 fn budget() -> Result<u64, String> {
     Err(NO_CUDA.into())
 }
 
-#[cfg(not(feature = "gpu"))]
+#[cfg(not(feature = "card"))]
 fn static_budget() -> Result<u64, String> {
     Err(NO_CUDA.into())
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn budget() -> Result<u64, String> {
     solver::multiway4::gpu::vram_budget_bytes()
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(feature = "card")]
 fn static_budget() -> Result<u64, String> {
     solver::multiway4::gpu::vram_static_limit_bytes()
 }
@@ -40,7 +40,7 @@ fn static_budget() -> Result<u64, String> {
 impl Info {
     pub fn estimate(bytes: u64) -> Self {
         let room = budget();
-        #[cfg(feature = "gpu")]
+        #[cfg(feature = "card")]
         // Get the card program ready while the user is still in Setup, but
         // only for a four-player spot: every page asks for the idle status.
         if bytes > 0 && room.as_ref().is_ok_and(|&cap| cap > 0 && bytes <= cap) {
@@ -61,7 +61,7 @@ impl Info {
 
 pub(super) enum Engine {
     Cpu,
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     Cuda {
         solver: Box<solver::multiway4::gpu::Mw4GpuSolver>,
         _card: crate::card::CardUse<'static>,
@@ -95,28 +95,64 @@ fn worth_upload(
     width >= 4 && entries >= workers * floor
 }
 
+/// The same for an AMD card, as timed with an RX 9070 XT beside the eight cores of
+/// a Ryzen 7 9800X3D (docs/four-way-gpu.md). A game most likely slowed that
+/// processor down, so the card has to be half as fast again. On rivers it is not.
+fn worth_upload_amd(
+    street: u8,
+    mut hands: [usize; 4],
+    entries: u64,
+    prizes: bool,
+    workers: usize,
+) -> bool {
+    hands.sort_unstable();
+    // Up to how many cores that is so, and the smallest tree with bets that was timed.
+    let (cores, least) = match (prizes, hands[1]) {
+        (true, _) => (12, 37_000),
+        (false, ..=35) => (18, 3_000_000),
+        (false, ..=160) => (10, 3_000_000),
+        (false, _) => (6, 3_000_000),
+    };
+    street < 2 && workers <= cores && entries >= least
+}
+
+fn on_amd() -> bool {
+    #[cfg(feature = "card")]
+    return solver::device::is_amd();
+    #[cfg(not(feature = "card"))]
+    false
+}
+
 fn prefer_cpu(solver: &Mw4Solver, rounds: u32) -> Option<&'static str> {
     let spot = solver.spot();
     let tree = spot.tree();
-    if !worth_upload(
-        tree.nodes[0].street,
-        spot.hands().each_ref().map(Vec::len),
-        tree.entries,
-        spot.config().tree.icm.is_some(),
-        rounds,
-        rayon::current_num_threads(),
-    ) {
+    let street = tree.nodes[0].street;
+    let hands = spot.hands().each_ref().map(Vec::len);
+    let prizes = spot.config().tree.icm.is_some();
+    let workers = rayon::current_num_threads();
+    let card_first = match on_amd() {
+        true => worth_upload_amd(street, hands, tree.entries, prizes, workers),
+        false => worth_upload(street, hands, tree.entries, prizes, rounds, workers),
+    };
+    if !card_first {
         return Some("Using the CPU, which is faster for this spot.");
     }
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     {
         let large_tree = tree.nodes[0].street < 2 && tree.entries >= 200_000;
         solver::multiway4::gpu::auto_cpu_reason(large_tree)
     }
-    #[cfg(not(feature = "gpu"))]
+    #[cfg(not(feature = "card"))]
     {
         None
     }
+}
+
+/// What is said of an AMD card begins in the middle of a sentence.
+fn sentence(why: &str) -> String {
+    let mut letters = why.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 impl Engine {
@@ -137,7 +173,8 @@ impl Engine {
             return Ok(());
         }
         let bytes = solver_gpu_bytes(solver, algo);
-        let room = static_budget().map_err(|why| format!("Cannot solve on the GPU. {why}"))?;
+        let room = static_budget()
+            .map_err(|why| format!("Cannot solve on the GPU. {}", sentence(&why)))?;
         let limit = room.min(cap);
         if bytes > limit {
             let size = |b: u64| {
@@ -191,20 +228,22 @@ impl Engine {
                 Ok((engine, info))
             }
             Err(why) if stop.load(std::sync::atomic::Ordering::Acquire) => Err(why),
-            Err(why) if name == "gpu" => Err(format!("Cannot solve on the GPU. {why}")),
+            Err(why) if name == "gpu" => {
+                Err(format!("Cannot solve on the GPU. {}", sentence(&why)))
+            }
             Err(why) => {
-                info.gpu_note = format!("Using the CPU. {why}");
+                info.gpu_note = format!("Using the CPU. {}", sentence(&why));
                 Ok((Self::Cpu, info))
             }
         }
     }
 
-    #[cfg(not(feature = "gpu"))]
+    #[cfg(not(feature = "card"))]
     fn upload(_: &Mw4Solver, _: Algorithm, _: &Arc<AtomicBool>, _: u64) -> Result<Self, String> {
         Err(NO_CUDA.into())
     }
 
-    #[cfg(feature = "gpu")]
+    #[cfg(feature = "card")]
     fn upload(
         s: &Mw4Solver,
         algo: Algorithm,
@@ -229,7 +268,7 @@ impl Engine {
     ) -> Result<bool, String> {
         match self {
             Self::Cpu => Ok(cpu.iterate_until(quit)),
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             Self::Cuda { solver, .. } => {
                 let whole = solver.iterate_until(quit)?;
                 solver.sync_to_cpu(cpu)?;
@@ -245,7 +284,7 @@ impl Engine {
     ) -> Result<Option<Mw4Progress>, String> {
         match self {
             Self::Cpu => Ok(cpu.progress_until(quit)),
-            #[cfg(feature = "gpu")]
+            #[cfg(feature = "card")]
             Self::Cuda { solver, .. } => solver.progress_until(quit),
         }
     }
@@ -286,6 +325,48 @@ mod tests {
         assert!(worth_upload(1, [8; 4], 6_000, false, 10, 4));
         assert!(!worth_upload(1, [8; 4], 6_000, false, 10, 32));
         assert!(!worth_upload(1, [1, 2, 150, 600], 90_000, true, 10, 32));
+    }
+
+    /// What an RX 9070 XT and the eight cores of a Ryzen 7 9800X3D took. The times
+    /// of the processor may be half too long.
+    #[test]
+    fn auto_takes_an_amd_card_where_it_is_faster() {
+        for (street, hands, entries, prizes, card_ms, cores_ms) in [
+            (2, [24; 4], 8_160, false, 31.5, 5.0),
+            (2, [490; 4], 31_360, false, 177.3, 52.7),
+            (2, [50; 4], 3_200, true, 80.0, 28.9),
+            (2, [100; 4], 6_400, true, 88.7, 80.2),
+            (1, [32; 4], 6_272, false, 11.6, 4.9),
+            (1, [156, 467, 249, 197], 52_381, false, 93.8, 68.6),
+            (1, [20; 4], 3_282_320, false, 247.3, 872.5),
+            (1, [50; 4], 8_205_800, false, 1411.6, 2660.3),
+            (1, [150; 4], 24_617_400, false, 3261.3, 6718.2),
+            (1, [250; 4], 41_029_000, false, 9263.3, 11781.9),
+            (1, [156, 467, 249, 197], 9_048_016, false, 3052.9, 4238.4),
+            (1, [6; 4], 37_248, true, 44.8, 104.2),
+            (1, [50; 4], 310_400, true, 801.1, 2474.3),
+            (1, [156, 467, 249, 197], 52_381, true, 98.0, 299.1),
+            (0, [6; 4], 19_173_888, false, 1195.5, 4941.6),
+            (0, [20; 4], 63_912_960, false, 3784.3, 17753.8),
+        ] {
+            let on = |workers| worth_upload_amd(street, hands, entries, prizes, workers);
+            // This many of those cores are as fast as the card.
+            let even = 8. * cores_ms / 1.5 / card_ms;
+            assert_eq!(on(8), even > 8., "{hands:?} {entries}: {even}");
+            for workers in 1..=64 {
+                assert!(!on(workers) || even > workers as f64, "{hands:?}: {even}");
+            }
+        }
+        // The turn that hip-check times: 107 ms a round, and 164 on four cores.
+        let wide = |workers| worth_upload_amd(1, [194, 203, 236, 255], 3_894_144, false, workers);
+        assert!(wide(4) && !wide(8));
+    }
+
+    #[test]
+    fn a_reason_reads_as_a_sentence() {
+        assert_eq!(sentence("this AMD card failed."), "This AMD card failed.");
+        assert_eq!(sentence("The driver."), "The driver.");
+        assert_eq!(sentence(""), "");
     }
 
     #[test]
