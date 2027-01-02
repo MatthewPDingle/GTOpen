@@ -28,7 +28,7 @@ use solver::{
 
 type ApiError = (StatusCode, String);
 
-#[cfg(any(feature = "card", test))]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos"), test))]
 use solver::check_plan::CopyPace;
 use solver::preflop::sample_steps::SampleSteps;
 
@@ -39,6 +39,8 @@ mod card_ready;
 mod hands;
 #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
 mod metal;
+#[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+mod metal_preflop;
 mod multiway4_api;
 mod multiway_api;
 mod other_sites;
@@ -78,6 +80,8 @@ mod card_lock_tests;
 #[cfg(all(test, feature = "card"))]
 mod report_tests;
 
+#[cfg(all(test, feature = "metal", target_os = "macos", not(feature = "card")))]
+mod metal_preflop_tests;
 #[cfg(all(test, feature = "metal", target_os = "macos", not(feature = "card")))]
 mod metal_tests;
 
@@ -508,8 +512,24 @@ struct PfSize {
     /// not cover the game.
     gpu_large_tree_mb: f64,
     gpu_large_policy_mb: f64,
+    /// What of the tables is still to come into memory (MB): a Mac's GPU works in
+    /// the same. Nothing once the game was loaded or has had a solve.
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    copy_mb: f64,
+    /// Why the game is not one for the Mac's GPU, however much memory is free.
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    cpu_only: Option<&'static str>,
 }
 
+impl PfSize {
+    /// What the game takes in RAM besides the copies of a GPU solve (MB).
+    fn ram_mb(&self) -> f64 {
+        self.arena_mb + self.nodes as f64 * PF_TREE_BYTES_PER_NODE / 1e6
+    }
+}
+
+// (a build for the Mac's GPU has its own of these, in metal_preflop.rs)
+#[cfg(not(all(feature = "metal", target_os = "macos", not(feature = "card"))))]
 impl PfSize {
     fn of(s: &solver::preflop::PreflopSolver) -> Self {
         #[cfg(feature = "card")]
@@ -529,6 +549,26 @@ impl PfSize {
             gpu_policy_mb,
             gpu_large_tree_mb,
             gpu_large_policy_mb,
+        }
+    }
+
+    /// The same for a game that is not built yet.
+    #[cfg_attr(not(feature = "card"), allow(unused_variables))]
+    fn before(cfg: &solver::preflop::PreflopConfig, est: &solver::preflop::TreeEstimate) -> Self {
+        #[cfg(feature = "card")]
+        let (gpu_tree_mb, gpu_large_tree_mb) = (
+            solver::preflop::gpu::minimum_need_of(cfg, est),
+            solver::preflop::gpu::large_need_of(cfg, est),
+        );
+        #[cfg(not(feature = "card"))]
+        let (gpu_tree_mb, gpu_large_tree_mb) = (0.0, f64::INFINITY);
+        PfSize {
+            arena_mb: est.arena_len as f64 * 8.0 / 1e6,
+            nodes: est.nodes as usize,
+            gpu_tree_mb,
+            gpu_policy_mb: 0.0,
+            gpu_large_tree_mb,
+            gpu_large_policy_mb: 0.0,
         }
     }
 
@@ -568,8 +608,13 @@ struct PfEnginePlan {
     gpu_limit_mb: f64,
     /// The card's side of the plan, for the lab to word on its own line:
     /// "fits" | "too_big" (for the card even when empty) | "busy" (too
-    /// little free right now) | "none" | "refused" | "off" | "unsupported".
+    /// little free right now) | "none" | "refused" | "off" | "unsupported" |
+    /// "unused" (a Mac's GPU leaves the game to the CPU, for `reason`).
     card: &'static str,
+    /// The GPU works in the computer's own memory (a Mac's): what it needs is
+    /// a part of `ram_mb`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared: bool,
 }
 
 /// The tree outside the two big tables: about 400 bytes a node (measured
@@ -601,6 +646,7 @@ const CARDS: &str = match (cfg!(feature = "gpu"), cfg!(feature = "rocm")) {
     _ => "NVIDIA",
 };
 
+#[cfg(not(all(feature = "metal", target_os = "macos", not(feature = "card"))))]
 fn pf_card() -> PfCard {
     #[cfg(feature = "card")]
     {
@@ -630,6 +676,7 @@ fn pf_card() -> PfCard {
     PfCard::NoEngine
 }
 
+#[cfg(not(all(feature = "metal", target_os = "macos", not(feature = "card"))))]
 fn pf_engine_plan(
     arena_mb: f64,
     nodes: usize,
@@ -1371,9 +1418,15 @@ fn lab_game_mb(state: &AppState) -> f64 {
     if !cfg!(target_os = "macos") || mem_cap_is_manual() {
         return 0.0;
     }
-    let size = (lock_unpoisoned(&state.preflop).as_ref())
-        .and_then(|game| lock_unpoisoned(&game.status).size);
-    0.8 * size.map_or(0.0, |s| s.plan().ram_mb)
+    let held = lock_unpoisoned(&state.preflop).as_ref().map(|game| {
+        let st = lock_unpoisoned(&game.status);
+        match &st.plan {
+            // (the Mac's GPU keeps what it works in for as long as it solves)
+            Some(plan) if st.state == "running" => plan.ram_mb,
+            _ => st.size.map_or(0.0, |size| size.ram_mb()),
+        }
+    });
+    0.8 * held.unwrap_or(0.0)
 }
 
 /// What the memory cap gains when an open spot of `arena_mb` makes room. A
@@ -2941,24 +2994,18 @@ async fn pf_estimate(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let est = tokio::task::spawn_blocking(move || {
         let est = solver::preflop::estimate_tree(&cfg)?;
-        #[cfg(feature = "card")]
-        let gpu_need_mb = (
-            solver::preflop::gpu::minimum_need_of(&cfg, &est),
-            solver::preflop::gpu::large_need_of(&cfg, &est),
-        );
-        #[cfg(not(feature = "card"))]
-        let gpu_need_mb = (0.0, f64::INFINITY);
+        let plan = PfSize::before(&cfg, &est).plan();
         // what a pot is worth in the side game, for the form to say
         let side_gains = cfg
             .side_game
             .as_ref()
             .and_then(|game| game.gains(cfg.positions.len()));
-        Ok::<_, String>((est, gpu_need_mb, side_gains))
+        Ok::<_, String>((est, plan, side_gains))
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
-    let (est, (gpu_need_mb, gpu_large_mb), side_gains) = est;
+    let (est, plan, side_gains) = est;
     let arena_mb = est.arena_len as f64 * 8.0 / 1e6;
     let (limit_nodes, limit_mb) = (
         solver::preflop::limit_nodes(),
@@ -2973,7 +3020,7 @@ async fn pf_estimate(
         "ok": ok,
         "limit_nodes": limit_nodes,
         "limit_arena_mb": limit_mb,
-        "plan": pf_engine_plan(arena_mb, est.nodes as usize, gpu_need_mb, gpu_large_mb),
+        "plan": plan,
         "side_gains": side_gains,
     })))
 }
@@ -2993,7 +3040,10 @@ struct PfSolveRequest {
     target_gap: f64,
     /// Versioned opt-in: publish real learned snapshots from iteration 2 on.
     // only a GPU solve publishes previews; the field keeps the opt-in on the wire
-    #[cfg_attr(not(feature = "card"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(feature = "card", all(feature = "metal", target_os = "macos"))),
+        allow(dead_code)
+    )]
     #[serde(default)]
     early_preview: bool,
 }
@@ -3007,7 +3057,7 @@ fn pf_default_target() -> f64 {
 /// The first preview comes after two rounds, later ones when `copies` says so.
 /// Cadence is independent of the accuracy/convergence schedule and solver math.
 // only a GPU solve publishes previews; the tests pin the cadence
-#[cfg(any(feature = "card", test))]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos"), test))]
 fn pf_preview_due(done: u32, enabled: bool, copies: &CopyPace) -> bool {
     enabled && (done == 2 || (done > 2 && copies.due()))
 }
@@ -3015,7 +3065,7 @@ fn pf_preview_due(done: u32, enabled: bool, copies: &CopyPace) -> bool {
 /// Caller holds the solver mutex throughout the transactional download and
 /// metadata commit. Failed transfers leave the previous CPU generation tagged.
 /// The download callback must itself stage both arenas before modifying either.
-#[cfg(any(feature = "card", test))]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos"), test))]
 fn pf_publish_gpu_snapshot(
     s: &mut solver::preflop::PreflopSolver,
     status: &Mutex<PreflopStatus>,
@@ -3186,9 +3236,30 @@ impl PreflopStatus {
             size.gpu_policy_mb = solver::preflop::gpu::policy_need_mb(s);
             size.gpu_large_policy_mb = solver::preflop::gpu::large_policy_need_mb(s);
         }
-        #[cfg(not(feature = "card"))]
+        #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+        if let Some(size) = self.size.as_mut() {
+            size.gpu_policy_mb = metal_preflop::policy_mb(s);
+        }
+        #[cfg(not(any(feature = "card", all(feature = "metal", target_os = "macos"))))]
         let _ = s;
     }
+}
+
+/// A solve's use of the graphics card, once one that is still stopping has given
+/// it back: its page says that it waits.
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
+fn pf_take_card(stop: &Arc<AtomicBool>, status: &Mutex<PreflopStatus>) -> card::CardUse<'static> {
+    let waiting = std::cell::Cell::new(false);
+    let card = card::take(stop, || {
+        waiting.set(true);
+        lock_unpoisoned(status).phase = "waiting".into();
+    });
+    if waiting.get() {
+        let mut st = lock_unpoisoned(status);
+        st.phase = "iterating".into();
+        st.plan = st.size.map(|size| size.plan());
+    }
+    card
 }
 #[derive(Serialize)]
 struct PfPublished<T> {
@@ -3310,19 +3381,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
             // VRAM budget; anything else — including a card that fails in the
             // middle — falls back to the CPU + system RAM without losing progress.
             #[cfg(feature = "card")]
-            let _card = gpu_enabled().then(|| {
-                let waiting = std::cell::Cell::new(false);
-                let card = card::take(&stop, || {
-                    waiting.set(true);
-                    lock_unpoisoned(&status).phase = "waiting".into();
-                });
-                if waiting.get() {
-                    let mut st = lock_unpoisoned(&status);
-                    st.phase = "iterating".into();
-                    st.plan = st.size.map(|size| size.plan());
-                }
-                card
-            });
+            let _card = gpu_enabled().then(|| pf_take_card(&stop, &status));
             // Pots on the sample deals: rounds learn on a share of the deals, and
             // on more of them the closer the solve gets.
             // GTOPEN_FULL_SAMPLES=1 is for comparing against that.
@@ -3456,6 +3515,26 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                 let s = lock_unpoisoned(&solver);
                 s.locks_moved() && s.iteration > solver::warm::WARM_CLOCK
             };
+            // the Mac's own GPU first: what it leaves goes on below
+            #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+            {
+                if metal_preflop::solve(
+                    &solver,
+                    &status,
+                    &stop,
+                    &abandon,
+                    &req,
+                    &mut start_round,
+                    &mut plan,
+                    &mut weigh_locks,
+                    (!learns_on_all).then_some(&mut sample_steps),
+                ) {
+                    return;
+                }
+                let mut s = lock_unpoisoned(&solver);
+                s.learn_on((!learns_on_all).then_some(&sample_steps));
+                done += s.iteration - start_round;
+            }
 
             loop {
                 pf_yield_to_waiters();

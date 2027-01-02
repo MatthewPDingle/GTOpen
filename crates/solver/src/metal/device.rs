@@ -54,6 +54,11 @@ impl Buf {
         self.raw.gpuAddress()
     }
 
+    /// Entries of `T` it holds.
+    pub fn len<T>(&self) -> usize {
+        self.bytes / size_of::<T>()
+    }
+
     /// # Safety
     /// No kernel that writes the buffer may be queued.
     pub unsafe fn slice<T>(&self) -> &[T] {

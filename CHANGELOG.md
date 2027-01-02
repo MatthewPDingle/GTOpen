@@ -2,12 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.149.0 - 2027-01-02
+## 1.150.0 - 2027-01-03
 
-- On an Apple silicon Mac, solves with three players run on the Mac's own GPU too: Solve Postflop, "Other bet sizes" in Browse, reports and My Hands. On an M1 Max turns and flops take about a third of the time, for the same answers. A newer Mac can gain less, because its processor is faster.
-- It covers different stacks and side pots, rake, tournament payouts, bounties, side games, locks and player models, and GTOpen picks the faster part of the chip by itself.
-- My Hands checks flops that three players saw with more bet sizes on such a Mac, where its memory allows it.
-- A flop with three players needs a lot of memory. One that does not fit solves on the processor as before, and BUILD TREE says so. Most rivers stay there too.
+- On an Apple silicon Mac (M1 or newer, macOS 13), the Preflop Lab solves on the Mac's own GPU too, by itself: cash games and tournaments, with side games, locks, player models, HERO and "trust the read". On an M1 Max a six-handed game of 100 bb takes about half the time, one with different stacks a quarter, and a small game as long as before, for the same answers. A newer Mac can gain less, because its processor is faster.
+- The line under the game's settings says where a game will solve. Very small games, heads-up with the usual sizes for example, stay on the processor, and so does a game that does not fit in the free memory.
 - This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes on other computers.
 
 ## 1.148.2 - 2027-01-02

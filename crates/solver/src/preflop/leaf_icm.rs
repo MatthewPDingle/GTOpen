@@ -38,7 +38,7 @@ const TABLE: usize = 13;
 const ADDS: usize = 6;
 const OUT: usize = ADDS + 1;
 /// The numbers of one player at one flop, as the card reads them.
-#[cfg(feature = "card")]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
 pub(crate) const PER_SIDE: usize = TABLE + ADDS + 5;
 
 /// A payout net that ships in cache/.
@@ -291,7 +291,7 @@ impl PayoutFlop {
 
     /// The numbers of both players for the card: table, adds, gap, bounds and
     /// the all-in chance, [`PER_SIDE`] each.
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn numbers(&self) -> [f32; 2 * PER_SIDE] {
         let mut out = [0f32; 2 * PER_SIDE];
         for side in 0..2 {

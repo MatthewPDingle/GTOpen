@@ -17,6 +17,7 @@ pub(crate) use device::untouched_bytes;
 #[allow(dead_code, clippy::needless_range_loop)]
 #[path = "../gpu/plan.rs"]
 pub(crate) mod plan;
+pub mod preflop;
 pub mod three;
 
 use std::{

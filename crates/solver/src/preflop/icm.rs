@@ -232,6 +232,14 @@ impl IcmConfig {
         Ok(())
     }
 
+    /// Whether a split pot can be worth something else than half a win and half
+    /// a loss to one of `table` players.
+    pub(crate) fn may_split(&self, table: usize) -> bool {
+        self.bounties.is_some()
+            || self.hands_ahead > 0
+            || !payouts_affine(&self.payouts, self.players(table))
+    }
+
     fn validate_ahead(&self, cfg: &PreflopConfig, n: usize) -> Result<(), String> {
         if self.hands_ahead > MOST_AHEAD {
             return Err(format!("ICM hands_ahead can be {MOST_AHEAD} at most"));
@@ -731,8 +739,7 @@ impl IcmTables {
             .collect();
         let groups = icm.groups();
         let players = icm.players(n);
-        let maybe_splits =
-            icm.bounties.is_some() || icm.hands_ahead > 0 || !payouts_affine(&icm.payouts, players);
+        let maybe_splits = icm.may_split(n);
         let prizes: f64 = icm.payouts.iter().take(players).sum();
         let chips = start.iter().sum::<f64>()
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();

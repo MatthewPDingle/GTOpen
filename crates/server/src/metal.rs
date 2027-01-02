@@ -2,8 +2,8 @@
 //! `metal` feature. With two players: Solve Postflop, OTHER BET SIZES, reports,
 //! size comparisons, My Hands and WHY. With three: Solve Postflop, OTHER BET SIZES,
 //! reports and My Hands, which run them where the card's are (`multiway_api`,
-//! `resize`, `three_reports`, `hands_three`). Preflop, four players and SHARE SOLVES
-//! stay on the CPU.
+//! `resize`, `three_reports`, `hands_three`). The Preflop Lab has
+//! `metal_preflop.rs`; four players and SHARE SOLVES stay on the CPU.
 //!
 //! Whether a solve goes to the GPU is decided here, by the size of its tree
 //! and the memory free at the time; `SOLVER_GPU=0` keeps every solve on the

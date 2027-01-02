@@ -226,8 +226,14 @@ async fn estimate_and_status_report_the_same_plan() {
         assert!(plan["engine"] == "gpu" || plan["engine"] == "cpu", "{plan}");
         assert!(plan["ram_mb"].as_f64().unwrap() > est["arena_mb"].as_f64().unwrap());
     }
+    // (how much is free is asked each time, and moves meanwhile on a Mac)
+    let said = [&est, &status].map(|reply| {
+        let mut plan = reply["plan"].clone();
+        plan.as_object_mut().unwrap().remove("gpu_free_mb");
+        plan
+    });
     assert_eq!(
-        est["plan"], status["plan"],
+        said[0], said[1],
         "the estimate before the build and the built game agree"
     );
     assert!(
