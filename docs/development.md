@@ -19,10 +19,11 @@ For installing and using the app, start with the [README](../README.md). For wor
 
 ### Using the solver crate on its own
 
-`crates/solver` does not build from `crates/` alone. It compiles in three files from
+`crates/solver` does not build from `crates/` alone. It compiles in four files from
 other folders, so a sparse or vendored checkout needs these as well:
 
 - `tools/datagen/mixes.json`
+- `cache/preflop_tie169_exact.bin`
 - `cache/contextual/ignition-nl10-reraise-v1.json`
 - `research/preflop-evolution/behavior/pass3/evidence-metadata.json`
 
