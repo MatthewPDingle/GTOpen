@@ -24,6 +24,7 @@ use crate::{
     seven_deuce::HandPrize,
     store::{ArenaBuf, Store},
     tree::{Node, Tree, KIND_ACTION, KIND_CHANCE, SENTINEL},
+    without_locks::KeepsPlay,
     Algorithm, Solver, Storage,
 };
 
@@ -957,6 +958,7 @@ impl Refinement {
         for block in &mut blocks {
             block.swap(parent);
         }
+        parent.solved_with_locks |= parent.has_locks();
         let average_epoch = parent.average_epoch;
         if parent.iteration == 0 && average_epoch == 0 {
             parent.average_epoch = 1;

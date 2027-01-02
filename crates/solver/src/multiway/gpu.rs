@@ -3709,7 +3709,7 @@ impl MwGpuSolver {
         s.algo = self.algo;
         s.iteration = self.iteration;
         s.regrets_ahead = self.regrets_ahead;
-        s.locks_moved = self.locks_moved;
+        s.set_locks_moved(self.locks_moved);
         Ok(())
     }
 }

@@ -63,9 +63,15 @@ const isOpen = what => [...document.querySelectorAll(what)].some(el => el.getCli
  *  A key pressed while a decision is still being read (`busy()`) means the one
  *  after it, so it waits for `ready()`. A step along the line needs no answer
  *  and goes at once. A key that is held down steps on only where that is a way
- *  to look through (cards, the line), and no faster than the answers come. */
-export function walkByKeys({ shown, busy, press }) {
+ *  to look through (cards, the line), and no faster than the answers come.
+ *
+ *  `hold(key, down)` is asked first, for a key that does something only while it
+ *  is down: whether this is one. It hears of its end too, also when the page
+ *  loses the keyboard meanwhile. */
+export function walkByKeys({ shown, busy, press, hold }) {
   const waiting = [];
+  let held = null;
+  const letGo = () => { if (held) hold(held, false); held = null; };
   const waits = key => busy() && !ALONG.test(key);
   /** Presses what waits as far as it can be, and says whether the last one did anything. */
   const go = () => {
@@ -80,10 +86,14 @@ export function walkByKeys({ shown, busy, press }) {
     if (!WALKS.test(key)) return;
     // (an open menu follows the line: a step back with Backspace is not one of its keys)
     if (key !== 'Backspace' && isOpen(MENUS)) return;
+    if (held === key) return;
+    if (!held && !e.repeat && hold?.(key, true)) { held = key; return; }
     if (e.repeat && (busy() || /^[A-Z0-9]$/.test(key))) { e.preventDefault(); return; }
     if (waiting.length < 8) waiting.push(key);
     if (go() || waiting.length) e.preventDefault();
   });
+  document.addEventListener('keyup', e => { if (held === pressed(e)) letGo(); });
+  window.addEventListener('blur', letGo);
   return {
     /** The decision that was asked for is on screen. */
     ready() { if (shown()) go(); else waiting.length = 0; },

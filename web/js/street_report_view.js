@@ -204,7 +204,7 @@ export function initStreetReports(el, ctx) {
   // not throw the whole read away.
   // `light`: the strategy is all that is wanted (three players: no EVs then,
   // which can take minutes at the flop of a big solve)
-  const readNode = (path, light = false) => SR.retry(() => api.node(path, light));
+  const readNode = (path, light = false) => SR.retry(() => api.node(path, { light }));
   const readWhy = (...args) => SR.retry(() => api.why(...args), { tries: 2 });
   /** Keep an error to show, beside the control at `at` when the tab has one. */
   const fail = (e, at = null) => {

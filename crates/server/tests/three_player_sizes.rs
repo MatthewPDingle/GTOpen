@@ -87,6 +87,7 @@ fn a_menu_per_seat_over_http() {
     // solve, lock, save, load: menus, locks and strategies come back
     let st = s.solve("cpu");
     assert!(st["exploit_pct"].as_f64().unwrap() <= 0.5, "{st}");
+    s.post("save", json!({"name": "unlocked"}));
     let lock = json!({"path": [], "mode": {"kind": "range", "freqs": [50, 50]}});
     s.post("lock", lock);
     let st = s.solve("cpu");
@@ -110,13 +111,15 @@ fn a_menu_per_seat_over_http() {
     }
 
     // the first line of a file says which it is: an older GTOpen opens the
-    // one with a menu for all, and refuses the other
+    // one with a menu for all, and refuses the others. After a lock the play
+    // from before it is in there too
     let line = |name: &str| {
         let file = std::fs::read(s.dir.join(format!("saves/3way/{name}.gtomw"))).unwrap();
         String::from_utf8_lossy(&file[..7]).into_owned()
     };
     assert_eq!(line("same"), "GTOMWT\n");
-    assert_eq!(line("apart"), "GTOMWM\n");
+    assert_eq!(line("unlocked"), "GTOMWM\n");
+    assert_eq!(line("apart"), "GTOMWU\n");
 
     // "Play as model" for BB, who has two bets and a raise of their own: the
     // model holds BB's decisions, the others answer it, and a save keeps it
@@ -130,7 +133,7 @@ fn a_menu_per_seat_over_http() {
     let st = s.solve("cpu");
     assert_eq!(st["state"], "done", "{st}");
     s.post("save", json!({"name": "model"}));
-    assert_eq!(line("model"), "GTOMWM\n");
+    assert_eq!(line("model"), "GTOMWU\n");
     s.post("spot", shared);
     let st = s.post("load", json!({"name": "model"}));
     assert_eq!(st["spot_request"]["seat_sizes"], apart["seat_sizes"]);

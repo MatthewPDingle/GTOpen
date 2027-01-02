@@ -622,6 +622,9 @@ With "trust the read" below 100% the play of the free villain is packed behind
 that of the two players, and the header's `trust` is the level and whether he is
 there. Before the first round at that level he has no play of his own yet.
 
+A solve with locks that began as one without them also has the play from before
+the locks in its file, packed in the same way. Browse shows it with LOCKS OFF.
+
 A player model multiplies the shares it finds (`rake_to_target`), so it can raise
 an action a hand takes once in 50,000 times and not one it never takes. In steps
 of 1/960 both are 0. With two players the file therefore also says how rare such
@@ -658,10 +661,11 @@ that kind first, and its files open here too.
 | `GTOSOLVEV` | | small, "trust the read" below 100% |
 | `GTOSOLVEW` | | small, "trust the read" below 100% and a side game |
 | `GTOSOLVEX` | | small, seven-deuce prize, whatever else is in it |
+| `GTOSOLVEU` | `GTOMWU` | small, with the play from before the locks, whatever else is in it |
 | `GTOSOLVEP`, `GTOSOLVET`, `GTOSOLVES`, `GTOSOLVED` | | the same four from the fork, which do not say how rare a rare action is: opened, never written |
 
 Four players have one kind, `GTO4PF01` (`multiway4/save.rs`). It holds the whole
-solve.
+solve, and the play from before the locks when the header has `without_locks`.
 
 **Batch mode** solves the same ranges/tree across many boards (file with one
 board per line, or an inline `b1,b2,..` list), prints one row per board

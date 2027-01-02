@@ -23,6 +23,7 @@ import { evMode, evTip, NO_EQR } from './postflop_ev.js';
 import { liveNote, neverSolved, rereadDue, shownPct } from './live_solve.js';
 import { actionKeys, nextCard, otherCard, pressed, walkByKeys } from './line_keys.js';
 import { RunoutMap, runoutMapShows } from './hand_runouts.js';
+import { lockSwitch, switchTips, wasText, WITHOUT_LOCKS_LEVEL } from './without_locks.js';
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
@@ -197,6 +198,13 @@ export class Browser {
     this.seats = null;     // seat names of a multiway spot, in the order they act
     this.positions = null; // [first, last] position names of a two-player spot, else null
     this.view = null;
+    // LOCKS ON / OFF (switchLocks): the decision on screen in the solve and as
+    // it was before the locks. `view` is one of them.
+    this.solved = null;
+    this.before = null;
+    this.locksOff = false;
+    this.modeOn = null;    // EXPLOIT or WHY, which read the solve: back with ON
+    this.peeked = false;   // where the switch goes back to when L is let go
     this.sizes = null;     // a decision solved again with other bet sizes is on screen (showSizes)
     // a solve that is running (followSolve): its last status and its aim; how
     // accurate it was when what is on screen was read (`shown`), how many
@@ -265,7 +273,7 @@ export class Browser {
     this.selectedCell = null; // pinned by click
     this.hoverCell = null;    // transient mouse-over
     this.handsTab = 'hands';
-    this.runouts = new RunoutMap({ ask: api.handRunouts, go: path => this.navigate(path) });
+    this.runouts = new RunoutMap({ ask: (...at) => api.handRunouts(...at, this.locksOff), go: path => this.navigate(path) });
     // Filters tab state (persists across navigation)
     this.filterMode = 'include';
     this.filterCats = new Set();  // made/draw/eq bucket keys
@@ -327,6 +335,7 @@ export class Browser {
       shown: () => !!this.view && this.onScreen(),
       busy: () => this.loadingNode,
       press: key => this.pressKey(key),
+      hold: (key, down) => this.holdKey(key, down),
     });
     // Ctrl+Z = undo a lock, Escape = unpin
     document.addEventListener('keydown', e => {
@@ -624,6 +633,7 @@ export class Browser {
   /** Record a lock/fit edit: the displayed strategy is stale until the next
    *  solve, and the list of locks says so until one has run. */
   noteLockEdit() {
+    this.switchLocks(false);
     this.leaveSizes(); // they were worked out without this lock
     this.subgame?.reset();
     this.pendingLockEdits += 1;
@@ -680,7 +690,7 @@ export class Browser {
     const lv = this.locksView;
     const labels = this.lockLabels || [];
     const profile = lv?.profile || [0, 0];
-    const count = lv ? lv.locks.length + profile.reduce((n, c) => n + (c ? 1 : 0), 0) : labels.length;
+    const count = this.lockCount();
     const pending = this.pendingLockEdits > 0;
     const solve = this.solveInfo?.() || { label: 'RE-SOLVE', drift: false, running: false };
     const shown = !!this.view && (count > 0 || pending);
@@ -705,18 +715,24 @@ export class Browser {
     const dial = dialFor !== null ? this.modelDial?.() || null : null;
     // repaint only on a real change: this runs on every status poll, and a
     // rebuilt bar would drop the tooltip or the focus the user has on it
-    const key = JSON.stringify([lv, lv ? null : labels, pending, solve, this.path, this.player,
+    const onOff = this.lockSwitch();
+    const key = JSON.stringify([onOff, lv, lv ? null : labels, pending, solve, this.path, this.player,
       this.villainLocked, dial?.label, models.map(m => m?.name), [...this.lockCells].map(([at, cells]) => [at, cells.size])]);
-    // open or closed is set on the chip as it stands: a chip rebuilt under
-    // the pointer would leave its tooltip behind
-    const syncModelChip = () => {
+    // open or closed, on or off is set on the button as it stands: one rebuilt
+    // under the pointer would leave its tooltip behind
+    const syncOpen = () => {
+      for (const b of bar.querySelectorAll('.lb-seg button')) {
+        const on = (b.dataset.v === 'off') === this.locksOff;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
       const main = bar.querySelector('.lb-chip.model .lb-go');
       if (!main || !dial) return;
       main.setAttribute('aria-expanded', dial.open ? 'true' : 'false');
       if (dial.open) delete main.dataset.tip; // the open box says it all, and the tip would cover it
       else main.dataset.tip = main._tip;
     };
-    if (key === this._locksBarKey) { syncModelChip(); return; }
+    if (key === this._locksBarKey) { syncOpen(); return; }
     this._locksBarKey = key;
     bar.style.display = 'flex';
     bar.innerHTML = '';
@@ -724,6 +740,7 @@ export class Browser {
     head.className = 'lb-head';
     head.textContent = 'LOCKS';
     bar.appendChild(head);
+    if (onOff) bar.appendChild(this.lockSwitchButtons(onOff));
 
     const here = JSON.stringify(this.path);
     const chip = (text, tip, { current = false, go = null, remove = null, removeTip = '', model = false } = {}) => {
@@ -810,7 +827,7 @@ export class Browser {
       all.addEventListener('click', () => this.clearAllLocks());
       bar.appendChild(all);
     }
-    syncModelChip();
+    syncOpen();
     if (!pending || solve.running) { this.onLocksBar?.(); return; }
     // the next step after a lock change sits with the locks; the grid itself
     // says that it is out of date (renderStaleNote)
@@ -831,12 +848,105 @@ export class Browser {
     this.onLocksBar?.();
   }
 
+  /** How many locks there are; a player model that is on is one. */
+  lockCount() {
+    const lv = this.locksView;
+    return lv ? lv.locks.length + (lv.profile || []).filter(Boolean).length : this.lockLabels?.length || 0;
+  }
+
+  /** What LOCKS ON / OFF can do now (without_locks.js). */
+  lockSwitch() {
+    return lockSwitch({
+      level: this.serverLevel, locks: this.lockCount(), pending: this.locksPend(), here: !!this.before, st: this.live.st, sizes: !!this.sizes,
+    });
+  }
+
+  lockSwitchButtons({ why }) {
+    const seg = document.createElement('div');
+    seg.className = 'seg lb-seg';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', 'The play with your locks, or before them');
+    const tips = switchTips({ st: this.live.st, key: !matchMedia('(hover: none)').matches });
+    for (const v of ['on', 'off']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.v = v;
+      b.innerHTML = v === 'on' ? 'ON' : 'OFF<kbd class="with-keyboard">L</kbd>';
+      b.dataset.tip = v === 'off' && why ? why : tips[v];
+      // (greyed it still has to say why)
+      if (v === 'off' && why) b.setAttribute('aria-disabled', 'true');
+      b.addEventListener('click', () => this.switchLocks(v === 'off'));
+      seg.appendChild(b);
+    }
+    return seg;
+  }
+
+  /** LOCKS ON / OFF: the decision on screen in the solve, or as it was before
+   *  the locks. Nothing is solved and, as both came together, nothing is read. */
+  switchLocks(off) {
+    if (off === this.locksOff || (off && this.lockSwitch()?.why !== '')) return;
+    this.setLocksOff(off);
+    if (off && !this.before) { this.refresh({ same: true }); return; } // (it takes long to read, and was left out)
+    const back = this.keepPlace();
+    this.showPlay();
+    back();
+  }
+
+  /** The switch alone, for a page that is painted next. */
+  setLocksOff(off) {
+    if (off === this.locksOff) return;
+    this.locksOff = off;
+    // these two read the solve
+    if (off && (this.mode === 'exploit' || this.mode === 'why')) {
+      this.modeOn = this.mode;
+      this.mode = 'strategy';
+    } else if (!off) {
+      if (this.modeOn && this.mode === 'strategy') this.mode = this.modeOn;
+      this.modeOn = null;
+    }
+    document.getElementById('view-browse')?.classList.toggle('locks-off', off);
+    const panel = document.getElementById('panel-actions');
+    panel?.querySelectorAll('.bs-browse').forEach(el => { el.inert = off; });
+    panel?.toggleAttribute('data-tip-follow-pointer', off);
+    if (off) panel?.setAttribute('data-tip', 'The play from before your locks. What is greyed here works on the solve itself: switch LOCKS back to ON to use it.');
+    else panel?.removeAttribute('data-tip');
+  }
+
+  /** L held down: a quick look at the other one. */
+  holdKey(key, down) {
+    if (key !== 'L' || (down && this.lockSwitch()?.why !== '')) return false;
+    if (down) this.peeked = this.locksOff;
+    this.switchLocks(down ? !this.peeked : this.peeked);
+    return true;
+  }
+
+  /** Paint the play the switch stands on. The tools for the solve itself stay
+   *  as they are (see renderActions), so that nothing moves. */
+  showPlay() {
+    this.view = this.locksOff ? this.before : this.solved;
+    this.indexHands();
+    this.renderLocksBar();
+    this.renderActions();
+    this.renderPlay();
+  }
+
+  /** The same decision before the locks, where `view` shows what the locks
+   *  changed: old numbers stand beside the new ones. */
+  compared() {
+    return this.view === this.before || this.sizes || this.locksPend() ? null : this.before;
+  }
+
+  /** A lock changed since what is on screen was solved. */
+  locksPend() {
+    return this.pendingLockEdits > 0 && !this.subgame?.covers(this.viewPath);
+  }
+
   /** Is the solve on screen older than the locks? True from a lock change
    *  until a solve has finished after it, or until the line on screen was solved
    *  further with them. EXPLOIT is never stale: it is worked out against the
    *  locks as they stand. */
   staleSolve() {
-    return !!this.view && this.pendingLockEdits > 0 && this.mode !== 'exploit' && !this.subgame?.covers(this.viewPath);
+    return !!this.view && this.mode !== 'exploit' && this.locksPend();
   }
 
   /** Say at the grid itself that it shows the solve from before the last
@@ -909,18 +1019,22 @@ export class Browser {
           }
           return;
         }
-        if (this.pendingLockEdits && st.state !== 'running') {
-          this.pendingLockEdits = 0;
-          this._pendingBase = null;
-          this.renderLocksBar();
-        }
+        if (this.pendingLockEdits && st.state !== 'running') this.locksSolved();
         return;
       }
       if (st.state === 'running' || solvesEnded(st) <= base) return;
-      this.pendingLockEdits = 0;
-      this._pendingBase = null;
-      this.renderLocksBar();
+      this.locksSolved();
     }).catch(() => {});
+  }
+
+  /** A solve has taken in the last lock edit: what it changed can be told. */
+  locksSolved() {
+    this.pendingLockEdits = 0;
+    this._pendingBase = null;
+    this.renderLocksBar();
+    if (!this.compared()) return;
+    this.renderTiles();
+    this.renderEqStats();
   }
 
   // ----- lock composition -----
@@ -1067,7 +1181,12 @@ export class Browser {
   followSolve(st, target) {
     const live = this.live, pct = shownPct(st);
     const running = st.state === 'running';
+    if (running && live.st?.state !== 'running') this.switchLocks(false); // what is new shows there
     Object.assign(live, { st, target });
+    if (!st.without_locks?.kept) { // a solve without locks: it is gone
+      this.switchLocks(false);
+      this.before = null;
+    }
     // nothing measured, or far worse than what was read: a lock or the trust
     // level moved, and what is on screen is from before that
     if (running && (pct == null || pct > 1.5 * live.shown)) live.shown = null;
@@ -1130,6 +1249,7 @@ export class Browser {
    *  to it stays, and what comes after it is the new tree. `at`: { id, row,
    *  path, name } of the solved menu. The loaded solve is untouched. */
   showSizes(at) {
+    this.switchLocks(false);
     const { line, lineHistory } = this.sizes || this;
     this.sizes = { ...at, line, lineHistory };
     this.line = at.path.slice();
@@ -1216,9 +1336,13 @@ export class Browser {
     const fetchPath = this.path.slice();
     const locksP = api.locks().catch(() => this.lockLabels || []);
     const listP = api.locksList().catch(() => null); // an older server has no list
+    // The play from before the locks comes along, unless one of the two takes
+    // long to read and nobody asked. It is the same all through a solve.
+    const keep = still && this.before;
+    const before = sizes || keep || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
     let view, reply = null;
     try {
-      view = await (sizes ? api.resizeNode(sizes.id, sizes.row, fetchPath) : api.node(fetchPath));
+      view = await (sizes ? api.resizeNode(sizes.id, sizes.row, fetchPath) : api.node(fetchPath, { before }));
       // EXPLOIT: the best reply comes along, or the grid would go grey for it
       if (still && !late() && this.mode === 'exploit' && !this.exploitUnavailable()) {
         reply = await api.exploit(fetchPath, this.player);
@@ -1242,7 +1366,7 @@ export class Browser {
       // GTOpen was restarted and holds nothing: the page says that in its own words
       if (!/spot built yet$/.test(e.message)) this.fail(e, () => this.refresh());
       if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
-      this.view = null;
+      this.view = this.solved = this.before = null;
       this.viewPath = [];
       this.subgame?.reset();
       this.renderLocksBar();
@@ -1266,7 +1390,9 @@ export class Browser {
     }
     Object.assign(live, known, { last: Date.now(), took: Date.now() - began });
     this.loadingNode = false;
-    this.view = view;
+    this.before = sizes ? null : view.without_locks || keep || null;
+    if (!this.before) this.setLocksOff(false);
+    this.view = this.solved = view;
     document.getElementById('view-browse')?.classList.remove('unread');
     this.viewPath = fetchPath;
     this.lockLabels = lockLabels; // which nodes hold a lock
@@ -1293,26 +1419,10 @@ export class Browser {
       this.line = this.path.slice();
       this.lineHistory = this.view.history;
     }
-    // index hands by combo for matrix lookup
     const every = this.everyPlayer();
     // HANDS OF may still point at a third player after a two-player spot loads
     if (this.player >= every.length) this.player = 0;
-    this.handIdx = every.map(() => new Map());
-    for (const p of every) {
-      this.view.players[p].hands.forEach((h, i) => {
-        this.handIdx[p].set(comboIndex(h.c1, h.c2), i);
-      });
-    }
-    // classify every hand for the Filters tab (cheap, done per node)
-    const boardCards = this.view.board.map(cardFromString);
-    // Dead cards remove possible combos just like board cards, but do not change hand ranks.
-    this.boardSet = new Set(boardCards);
-    if (this.np === 4) for (const card of this.view.dead || []) this.boardSet.add(cardFromString(card));
-    this.cats = every.map(p =>
-      this.view.players[p].hands.map(h => ({
-        ...classify(boardCards, h.c1, h.c2, h.eq),
-        suits: suitTags(h.c1, h.c2),
-      })));
+    this.indexHands();
     // auto-follow actor: matrix shows the player to act when at action node
     if (this.view.node_type === 'action' && !same) this.player = this.view.player;
     // WHY is for two and three players
@@ -1345,13 +1455,8 @@ export class Browser {
     else this.subgame?.node(view, fetchPath, this.serverLevel, this.currentSpot?.());
     if (!still) this.onNodeChange?.(this.view, this.path); // e.g. Browse "find best size"
     else this.onReread?.(this.view, this.path); // "other bet sizes": a solve may have ended
-    this.renderMatrix();
-    this.renderLegend();
-    this.renderHandsPanel();
-    this.buildEqCurves();
-    this.renderEqStats();
-    this.drawEquityChart();
-    this.syncSegs();
+    if (this.locksOff) this.showPlay(); // (above is what belongs to the solve)
+    else this.renderPlay();
     // matrix opacity is owned by renderMatrix(): it clears the loading dim on a
     // normal paint and keeps the .45 dim while EXPLOIT data for this node loads
     this.els.pot.textContent =
@@ -1376,6 +1481,32 @@ export class Browser {
     kept?.();
     this.clearPendingAfterSolve();
     this.walk?.ready();
+  }
+
+  /** Look up the hands of `view` by combo, and sort them for the FILTERS tab
+   *  (cheap, done per node). */
+  indexHands() {
+    const every = this.everyPlayer(), hands = p => this.view.players[p].hands;
+    this.handIdx = every.map(p => new Map(hands(p).map((h, i) => [comboIndex(h.c1, h.c2), i])));
+    const boardCards = this.view.board.map(cardFromString);
+    // Dead cards remove possible combos just like board cards, but do not change hand ranks.
+    this.boardSet = new Set(boardCards);
+    if (this.np === 4) for (const card of this.view.dead || []) this.boardSet.add(cardFromString(card));
+    this.cats = every.map(p => hands(p).map(h => ({
+      ...classify(boardCards, h.c1, h.c2, h.eq),
+      suits: suitTags(h.c1, h.c2),
+    })));
+  }
+
+  /** Everything that shows how `view` is played, but for the action tiles. */
+  renderPlay() {
+    this.renderMatrix();
+    this.renderLegend();
+    this.renderHandsPanel();
+    this.buildEqCurves();
+    this.renderEqStats();
+    this.drawEquityChart();
+    this.syncSegs();
   }
 
   /** Where everything that scrolls stands, as a function that puts it back. */
@@ -1408,7 +1539,8 @@ export class Browser {
     this.subgame?.reset();
     this._refreshGen++; // a decision still being read is one of the solve before: its answer is not taken over
     this.loadingNode = false;
-    this.view = null;
+    this.setLocksOff(false);
+    this.view = this.solved = this.before = null;
     this.sizes = null;
     // what is drawn is of the solve before: out of sight until this one is read
     document.getElementById('view-browse')?.classList.add('unread');
@@ -1696,6 +1828,11 @@ export class Browser {
 
   renderActions() {
     const el = this.els.actionList;
+    if (this.locksOff && this.view === this.before) {
+      for (const part of el.children) part.inert = !part.matches('.act-tiles, .act-sumbar');
+      this.renderTiles();
+      return;
+    }
     const picker = this.els.cardPicker;
     el.innerHTML = '';
     picker.classList.add('hidden');
@@ -1705,93 +1842,9 @@ export class Browser {
 
     if (this.view.node_type === 'action') {
       const colors = this.actionColors();
-      const actor = this.view.player;
-      const hands = this.handsFor(actor);
       this.els.actionsTitle.textContent =
-        `${this.posLabel(actor)} to act — street ${['flop','turn','river'][this.view.street]}`;
-      // Combo counts stay in units of hands even when card removal affects play frequencies.
-      let totalReach = 0;
-      const freqs = this.view.actions.map(() => 0);
-      const combos = this.view.actions.map(() => 0);
-      const evs = this.view.actions.map(() => ({ n: 0, d: 0 }));
-      hands.forEach(h => {
-        if (!h.strategy) return;
-        const mass = playWeight(h, this.np);
-        totalReach += mass;
-        const w = h.reach * (h.valid != null ? h.valid : 1);
-        h.strategy.forEach((s, a) => {
-          freqs[a] += s * mass;
-          combos[a] += s * h.reach;
-          if (h.evs && h.evs[a] != null) { evs[a].n += h.evs[a] * w * s; evs[a].d += w * s; }
-        });
-      });
-      // Action tiles. Navigation lives in the history ribbon;
-      // clicking a tile filters the grid to that action's range instead.
-      const tiles = document.createElement('div');
-      tiles.className = 'act-tiles';
-      const evHint = valueTip(this);
-      const keys = actionKeys(this.view.actions);
-      this.view.actions.forEach((a, k) => {
-        const freq = totalReach > 0 ? freqs[k] / totalReach : 0;
-        const ev = evs[k].d > 1e-9 ? evs[k].n / evs[k].d : null;
-        // in WHY the marked tile is the bet being explained
-        const whyOn = this.mode === 'why' && !this.whyBlock();
-        const sel = whyOn ? k === this.whyTarget() : this.actionFilter === k;
-        const explains = a.kind === 'bet' || a.kind === 'raise';
-        // a toggle button: the badge + aria-pressed say the grid is filtered
-        const tile = document.createElement('button');
-        tile.type = 'button';
-        tile.className = 'act-tile' + (sel ? ' sel' : '');
-        tile.setAttribute('aria-pressed', sel ? 'true' : 'false');
-        tile.style.background = colors[k];
-        tile.style.font = 'inherit';
-        tile.style.textAlign = 'left';
-        tile.dataset.tip = `${a.label}: average EV ${ev != null ? fmt(ev) : '—'}. ` +
-          (evHint ? evHint + ' ' : '') +
-          (whyOn ? (explains ? 'Click to have WHY explain this one. ' : '')
-            : 'Click to show only the hands that take it. ') + `The arrow, or the key ${keys[k]}, goes to what happens after it.`;
-        tile.innerHTML = `
-          <div class="at-label">${sel ? `<span class="at-badge" aria-hidden="true">${whyOn ? 'why' : 'filter'}</span>` : ''}${esc(a.label)}</div>
-          <div class="at-foot">
-            <span class="at-pct">${(freq * 100).toFixed(1)}%</span>
-            <span class="at-combos">${combos[k].toFixed(1)}<small>combos</small></span>
-          </div>`;
-        tile.addEventListener('click', () => {
-          if (whyOn && !explains) return; // WHY explains bets and raises
-          this.actionFilter = this.actionFilter === k ? null : k;
-          this.renderActions();
-          this.renderMatrix();
-          this.renderLegend();
-          if (this.handsTab === 'why') this.renderHandsPanel();
-        });
-        // the tile filters; this arrow follows the action, like its name in the line above
-        const go = document.createElement('span');
-        go.className = 'at-go';
-        go.setAttribute('role', 'button');
-        go.tabIndex = 0;
-        go.innerHTML = `<kbd>${keys[k]}</kbd>›`;
-        go.setAttribute('aria-label', `go to what happens after ${a.label}`);
-        go.setAttribute('aria-keyshortcuts', keys[k]);
-        go.dataset.tip = `Go to what happens after ${shortAction(a.label)}. Its key is ${keys[k]}.`;
-        const follow = e => {
-          e.stopPropagation();
-          e.preventDefault();
-          this.takeAction(k);
-        };
-        go.addEventListener('click', follow);
-        go.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') follow(e); });
-        tile.querySelector('.at-label').prepend(go);
-        tiles.appendChild(tile);
-      });
-      el.appendChild(tiles);
-      // overall split bar
-      const sumbar = document.createElement('div');
-      sumbar.className = 'act-sumbar';
-      sumbar.innerHTML = this.view.actions.map((_, k) => {
-        const freq = totalReach > 0 ? freqs[k] / totalReach : 0;
-        return `<i style="width:${(freq * 100).toFixed(2)}%;background:${colors[k]}"></i>`;
-      }).join('');
-      el.appendChild(sumbar);
+        `${this.posLabel(this.view.player)} to act — street ${['flop','turn','river'][this.view.street]}`;
+      el.append(...this.actionTiles(colors));
       this.renderDrill(el);
       if (this.multiway && !this.threeWayLocksSupported()) {
         this.renderTwoOnly(el, ['Node locking', 'Find best size', 'Other bet sizes']);
@@ -1862,6 +1915,110 @@ export class Browser {
     }
   }
 
+  /** How often the player to act takes each action in `view`, and with how many
+   *  combos and what average EV. */
+  actionStats(view, hands) {
+    let all = 0;
+    const sums = view.actions.map(() => ({ played: 0, combos: 0, ev: 0, of: 0 }));
+    for (const h of hands) {
+      if (!h.strategy) continue;
+      // Combo counts stay in units of hands even when card removal affects play frequencies.
+      const mass = playWeight(h, this.np), w = h.reach * (h.valid != null ? h.valid : 1);
+      all += mass;
+      h.strategy.forEach((s, a) => {
+        sums[a].played += s * mass;
+        sums[a].combos += s * h.reach;
+        if (h.evs && h.evs[a] != null) { sums[a].ev += h.evs[a] * w * s; sums[a].of += w * s; }
+      });
+    }
+    return sums.map(({ played, combos, ev, of }) => (
+      { share: all > 0 ? played / all : 0, combos, ev: of > 1e-9 ? ev / of : null }));
+  }
+
+  /** A tile for each action, and the bar under them. */
+  actionTiles(colors = this.actionColors()) {
+    const actor = this.view.player;
+    const stats = this.actionStats(this.view, this.handsFor(actor));
+    // (EXPLOIT shows the best reply, which was never solved)
+    const before = this.mode === 'exploit' ? null : this.compared();
+    const old = before && this.actionStats(before, before.players[actor].hands);
+    // Navigation lives in the history ribbon;
+    // clicking a tile filters the grid to that action's range instead.
+    const tiles = document.createElement('div');
+    tiles.className = 'act-tiles';
+    const evHint = valueTip(this);
+    const keys = actionKeys(this.view.actions);
+    this.view.actions.forEach((a, k) => {
+      const { share, combos, ev } = stats[k];
+      const was = old ? wasText(old[k].share, share, percent) : '';
+      // in WHY the marked tile is the bet being explained
+      const whyOn = this.mode === 'why' && !this.whyBlock();
+      const sel = whyOn ? k === this.whyTarget() : this.actionFilter === k;
+      const explains = a.kind === 'bet' || a.kind === 'raise';
+      // a toggle button: the badge + aria-pressed say the grid is filtered
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'act-tile' + (sel ? ' sel' : '');
+      tile.setAttribute('aria-pressed', sel ? 'true' : 'false');
+      tile.style.background = colors[k];
+      tile.style.font = 'inherit';
+      tile.style.textAlign = 'left';
+      tile.dataset.tip = `${a.label}: average EV ${ev != null ? fmt(ev) : '—'}. ` +
+        (evHint ? evHint + ' ' : '') +
+        (was ? `Taken ${was} of the time before your locks, ${percent(share)} with them. ` : '') +
+        (whyOn ? (explains ? 'Click to have WHY explain this one. ' : '')
+          : 'Click to show only the hands that take it. ') + `The arrow, or the key ${keys[k]}, goes to what happens after it.`;
+      tile.innerHTML = `
+        <div class="at-label">${sel ? `<span class="at-badge" aria-hidden="true">${whyOn ? 'why' : 'filter'}</span>` : ''}${esc(a.label)}</div>
+        <div class="at-foot">
+          <span class="at-pct">${was ? `<small>${was} →</small> ` : ''}${percent(share)}</span>
+          <span class="at-combos">${combos.toFixed(1)}<small>combos</small></span>
+        </div>`;
+      tile.addEventListener('click', () => {
+        if (whyOn && !explains) return; // WHY explains bets and raises
+        this.actionFilter = this.actionFilter === k ? null : k;
+        this.renderActions();
+        this.renderMatrix();
+        this.renderLegend();
+        if (this.handsTab === 'why') this.renderHandsPanel();
+      });
+      // the tile filters; this arrow follows the action, like its name in the line above
+      const go = document.createElement('span');
+      go.className = 'at-go';
+      go.setAttribute('role', 'button');
+      go.tabIndex = 0;
+      go.innerHTML = `<kbd>${keys[k]}</kbd>›`;
+      go.setAttribute('aria-label', `go to what happens after ${a.label}`);
+      go.setAttribute('aria-keyshortcuts', keys[k]);
+      go.dataset.tip = `Go to what happens after ${shortAction(a.label)}. Its key is ${keys[k]}.`;
+      const follow = e => {
+        e.stopPropagation();
+        e.preventDefault();
+        this.takeAction(k);
+      };
+      go.addEventListener('click', follow);
+      go.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') follow(e); });
+      tile.querySelector('.at-label').prepend(go);
+      tiles.appendChild(tile);
+    });
+    // overall split bar
+    const sumbar = document.createElement('div');
+    sumbar.className = 'act-sumbar';
+    sumbar.innerHTML = stats.map(({ share }, k) => `<i style="width:${(share * 100).toFixed(2)}%;background:${colors[k]}"></i>`).join('');
+    return [tiles, sumbar];
+  }
+
+  /** Only the tiles again: the lock box under them keeps what is typed in it. */
+  renderTiles() {
+    const row = this.els.actionList?.querySelector('.act-tiles');
+    if (!row || this.view.node_type !== 'action') return;
+    const [tiles, bar] = this.actionTiles();
+    // without the old numbers they can be lower, and what is under them would move
+    if (this.locksOff) tiles.style.minHeight = `${row.offsetHeight}px`;
+    this.els.actionList.querySelector('.act-sumbar').replaceWith(bar);
+    row.replaceWith(tiles);
+  }
+
   /** DRILL HERE: PRACTICE deals hands at this decision. Only where it can: the
    *  server says so (`drill`: solved with the locks as they are, and a line the solve takes; never with four players). */
   renderDrill(el) {
@@ -1896,7 +2053,7 @@ export class Browser {
   /** True when a click in the grid picks hands for the lock box: the grid
    *  shows the hands of the player whose decision this is. */
   canPickHands() {
-    return !!this.view && !this.sizes && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
+    return !!this.view && !this.sizes && !this.locksOff && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
   }
 
   /** The acting player's combos in a grid cell, as [{ name, hi }], skipping
@@ -2588,6 +2745,7 @@ export class Browser {
     if (!this.view) return 'No spot loaded.';
     if (this.np === 4) return 'WHY is for two and three players only for now.';
     if (this.sizes) return 'WHY reads the loaded solve. Go back to it to see the reasons.';
+    if (this.locksOff) return 'WHY reads the solve with your locks. Switch LOCKS back to ON to see the reasons.';
     if (this.view.node_type !== 'action') return 'Nobody acts here. WHY explains a bet: pick a decision in the line above.';
     if (!this.view.actions.some(a => a.kind === 'bet' || a.kind === 'raise')) {
       return `${this.posLabel(this.view.player)} cannot bet or raise here, so there is no bet to explain.`;
@@ -4313,18 +4471,21 @@ export class Browser {
     const pot = ev ? null : this.view.pot;
     const tip = ev ? `${ev} ${NO_EQR}`
       : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.';
-    const np = this.np;
+    const np = this.np, before = this.compared();
     el.classList.toggle('multi', np > 2);
     el.innerHTML = this.everyPlayer().map(p => {
       // the COMPARE tab shows the same four numbers (range_compare.js)
       const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pot);
+      const was = before ? wasText(rangeStats(before.players[p].hands).ev, avgEv, fmt) : '';
+      const evCell = `<span${was ? ` data-tip="${esc(this.posLabel(p))}'s average EV here: ${was} before your locks, ${fmt(avgEv)} with them."` : ''}>` +
+        `<label>EV</label><div>${was ? `<small>${was} →</small> ` : ''}${avgEv != null ? fmt(avgEv) : '—'}</div></span>`;
       // Multiway: one row of numbers per player.
       if (np > 2) {
         const out = !this.isLive(p);
         return `<div class="eqstat" data-tip="${out ? 'This player has folded.' : tip}">
         <div class="eqstat-head"><i style="background:${playerColor(p, np)}"></i>${esc(this.posLabel(p))}<small>${out ? 'folded' : r.toFixed(1) + ' combos'}</small></div>
         <div class="eqstat-grid">
-          <span><label>EV</label><div>${avgEv != null ? fmt(avgEv) : '—'}</div></span>
+          ${evCell}
           <span><label>Equity</label><div>${avgEq != null ? (avgEq * 100).toFixed(1) + '%' : '—'}</div></span>
           <span><label>EQR</label><div>${eqr != null ? `${Math.round(eqr * 100)}%` : '—'}</div></span>
         </div></div>`;
@@ -4332,7 +4493,7 @@ export class Browser {
       return `<div class="eqstat" data-tip="${tip}">
         <div class="eqstat-head"><i style="background:${EQ_COLORS[p]}"></i>${esc(this.posLabel(p))}</div>
         <div class="eqstat-grid">
-          <span><label>EV</label><div>${avgEv != null ? fmt(avgEv) : '—'}</div></span>
+          ${evCell}
           <span><label>Equity</label><div>${avgEq != null ? (avgEq * 100).toFixed(1) + '%' : '—'}</div></span>
           <span><label>EQR</label><div>${eqr != null ? `${Math.round(eqr * 100)}%` : '—'}</div></span>
           <span><label>Combos</label><div>${r.toFixed(1)}</div></span>
@@ -4701,7 +4862,7 @@ export class Browser {
     this.els.segMode.querySelectorAll('button').forEach(b => {
       b.classList.toggle('active', b.dataset.v === this.mode);
       if (b.dataset.v === 'why') b.style.display = np === 4 ? 'none' : '';
-      if (b.dataset.v === 'why' || b.dataset.v === 'exploit') b.disabled = !!this.sizes; // they read the loaded solve
+      if (b.dataset.v === 'why' || b.dataset.v === 'exploit') b.disabled = !!this.sizes || this.locksOff; // they read the loaded solve
       // EQ, EXPLOIT and WHY say who the hands are up against
       const tips = MODE_TIPS[b.dataset.v];
       if (tips) b.dataset.tip = tips[np > 2 ? 1 : 0];
@@ -4817,6 +4978,8 @@ function revealHistoryStep(el) {
 function playWeight(hand, players, reach = hand.reach) {
   return players === 4 ? reach * (hand.valid ?? 1) : reach;
 }
+
+const percent = share => `${(share * 100).toFixed(1)}%`;
 
 function fmt(x) {
   if (x == null || Number.isNaN(x)) return '—';

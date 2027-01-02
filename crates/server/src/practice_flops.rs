@@ -562,7 +562,7 @@ pub(crate) async fn open(
         .unwrap_or_else(|| Err(gone()))?;
     replace_postflop_beside(state, move |app, old| {
         drop(old);
-        let info = install_solved(app, flop.solver.clone(), Some(flop.exploit_pct));
+        let info = install_solved(app, flop.solver.clone(), Some(flop.exploit_pct), false);
         if let Some(round) = app.flops.current() {
             let mut desk = round.desk();
             if let Some(now) = desk.now.as_mut().filter(|f| f.name == flop.name) {
