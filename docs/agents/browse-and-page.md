@@ -194,7 +194,8 @@ shows how the hands play first and the EVs when they are worked out.
 - A kept decision is only as good as the solve it is from. Whatever changes the
   numbers calls `clearNodeCache`: a lock, an applied or undone "solve further",
   another spot. `followSolve` does it when a solve runs or has ended, also one
-  that ended while another tab was open.
+  that ended while another tab was open. A reply that was asked for before it can
+  come after it: `_keptEra` tells, and such a reply is neither kept nor waited for.
 - Another window (a phone beside the PC) can lock and solve without this page
   hearing of it. So after a step to a kept decision the page asks once the clicks
   have stopped for 400 ms whether `solve` and `state` are still the same. Asking

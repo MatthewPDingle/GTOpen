@@ -218,6 +218,7 @@ export class Browser {
     this._nodeCacheTag = null;
     this._lastLocksMoved = null;
     this._prefetchGen = 0;
+    this._keptEra = 0; // one more with every clearNodeCache
     this._prefetchTimer = null;
     this._prefetchInFlight = null; // { key, promise }
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
@@ -1341,7 +1342,7 @@ export class Browser {
     // a step back to before the decision leaves the other sizes behind
     if (this.sizes && !isPrefix(this.sizes.path, this.path)) this.leaveSizes();
     const sizes = this.sizes;
-    const live = this.live, began = Date.now();
+    const live = this.live, began = Date.now(), era = this._keptEra;
     const fetchPath = this.path.slice();
     if (!still) this.cancelPrefetch();
     const canCache = !still && live.st?.state !== 'running';
@@ -1448,7 +1449,7 @@ export class Browser {
       gen = ++this._refreshGen;
     }
     const keep = still && this.before;
-    if (!useHit && !useLight && !still && live.st?.state !== 'running') {
+    if (!useHit && !useLight && !still && era === this._keptEra && live.st?.state !== 'running') {
       this.storeNodeCache(fetchPath, sizes, view);
     }
     Object.assign(live, known, { last: Date.now(), took: Date.now() - began });
@@ -1546,7 +1547,7 @@ export class Browser {
         this.schedulePrefetch();
       };
       fullP.then(full => {
-        if (live.st?.state !== 'running') this.storeNodeCache(fetchPath, null, full);
+        if (era === this._keptEra && live.st?.state !== 'running') this.storeNodeCache(fetchPath, null, full);
         show(full);
       }).catch(e => { if (!late()) this.fail(e, () => this.refresh()); });
     } else if (!still && !sizes && live.st?.state !== 'running') {
@@ -1630,6 +1631,9 @@ export class Browser {
 
   clearNodeCache() {
     this.cancelPrefetch();
+    // a reply still on its way is of before this too: not kept when it comes, and no step waits for it
+    this._keptEra = (this._keptEra || 0) + 1;
+    this._prefetchInFlight = null;
     this._nodeCache?.clear();
     this._nodeCacheTag = null;
   }
@@ -1704,6 +1708,7 @@ export class Browser {
     const queue = this.prefetchPaths();
     if (!queue.length) return;
     const before = !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
+    const era = this._keptEra;
     for (const item of queue) {
       if (gen !== this._prefetchGen || this.loadingNode || this.sizes || this.live.st?.state === 'running') return;
       if (this._nodeCache?.has(item.key)) continue;
@@ -1711,7 +1716,7 @@ export class Browser {
       const flight = this._prefetchInFlight = { key: item.key, before, promise };
       try {
         const view = await promise;
-        if (this.live.st?.state !== 'running') {
+        if (era === this._keptEra && this.live.st?.state !== 'running') {
           this.storeNodeCache(item.path, null, view);
         }
       } catch {
