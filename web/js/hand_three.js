@@ -165,4 +165,4 @@ export function browseThree(job, from = 0) {
 export const spotOf = job => job?.three?.spot || job?.spot;
 
 /** What the page says beside the solve's play in a pot of three. */
-export const THREE_TIP = 'Three players saw this flop. A three-way solve is less exact than one of two players, so trust the big mistakes and take small losses as close calls. WHY is worked out for flops of two players only.';
+export const THREE_TIP = 'Three players saw this flop. A three-way solve is less exact than one of two players, so trust the big mistakes and take small losses as close calls.';

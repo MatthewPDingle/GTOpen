@@ -7,6 +7,16 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.
 - This needs the new server part: restart GTOpen (it rebuilds itself), then build and solve the game again. Thanks to iseeulie, whose pull request 716 this is.
 
+## 1.144.0 - 2027-01-02
+
+- My Hands: WHY works on flops that three players saw. At each of your decisions after the flop, under the table, your play is compared with the others the solve has: a bet with a check, a raise with a call or a fold, a call with a fold. It goes by what the other two do after it: both fold, one of them stays in, or both do. For each you see how often it happens, what the two plays make then in big blinds, how often you are ahead and what the others mostly have. Where your play lost chips, the best one comes first.
+- Practice shows the same after your answer when you play against a three-player solve. On a big flop it can take some seconds the first time. You can go on without waiting for it.
+- After a call with a player still to act behind you, WHY shows how often that player folds or stays in, and what your call makes then. When nobody acts behind you it shows what you are up against; the price of the call is in ODDS, as before.
+- A play the solve makes less than 5% of the time is left out, because what comes after it was never solved. The hand says so. If you made such a play yourself, My Hands solves on for it and does explain it.
+- Three-player hands you checked before: open one and press WHY under it. That solves the flop again, which takes as long as it did the first time.
+- On the first street of the very biggest spots Practice has no WHY, the same as Browse.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 720 this comes from.
+
 ## 1.143.3 - 2027-01-02
 
 - Two players with tournament stacks in millions of chips, such as 7,230,547 in the pot and 23,253,439 behind: nobody can raise over an all-in any more. In some of these spots Browse offered the player who faces an all-in **All-in** once more, next to **Call**. Both are the same play, so the answer was split: Call 14% and All-in 14% where it is Call 29%. What rounding leaves of a chip had counted as a stack. Spots in bb never had this, and nothing changes in them.
@@ -2008,6 +2018,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - My Hands: the progress bar of a check now fills with the number of flops solved, so it agrees with "flop 216 of 1,395" beside it. With the quickest first it went by the size of the flops and stood near empty for a long time. The time left still goes by size, and pointing at it says why. A refresh of the page is enough for this one.
 - My Hands: the pace of a check says what it is. "2.1 s a flop now" is how fast the flops went over about the last minute; before, it was the average since the check began, which says little once the quick flops are done. Pointing at it gives that average too. Also a refresh only.
 - My Hands, GPU only: a flop that would fit the graphics card but not the memory other programs leave free on it right now is left out and marked, like one too big for the whole card. Before, it ended the check. The check still stops with a note when the card has no room at all or stops answering. GTOpen has to be closed and started again for this one.
+
 ## 1.34.0 - 2026-12-11
 
 - **Share your solves with the public pool (off unless you turn it on).** A new switch at the right of the top bar, SHARE SOLVES. With it on, each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool's bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab's flop values. It stops the moment you solve something yourself.
@@ -2251,6 +2262,7 @@ Postflop Reports got a round of work:
 - Worth knowing: the learned flop values were trained on pots as big as one straddle makes. A double straddle goes somewhat past that and a triple well past it, so read triple-straddle results as rough. The pre-solved charts cover only the 2 bb UTG straddle.
 - A game with one of the new straddles saves in a new format that an older GTOpen refuses to open.
 - Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
 ## 1.14.6 - 2026-12-01
 
 - Browse, Find best size: a **progress bar** now runs under the box while the sizes solve, and the minutes beside it count up all the time (before, they only moved when the next size started). The bar fills one share per size, with up to three extra solves between the best size's neighbours at the end. Those extra solves are skipped when the best size is the smallest or largest one you gave, so the result can appear while the bar is a little past half.

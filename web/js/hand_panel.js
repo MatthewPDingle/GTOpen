@@ -12,13 +12,14 @@ import { num, sideWords, sizedDecision } from './hand_words.js';
 import { endWords } from './hand_replay.js';
 import { cardsHtml as cards } from './hand_table.js';
 import { RARE_STEP } from './preflop_reach.js';
-import { decisionWhys, lacksWhy, whyNote, oldNote } from './hand_why.js';
+import { decisionWhys, lacksWhy, whyNote, oldNote, leftOutNote } from './hand_why.js';
 import { oddsOf, oddsNote, oddsLevel } from './hand_odds.js';
 import { WHO_LEVEL, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
 import { sizesOf } from './hand_sizes.js';
 import { answerOf } from './hand_answer.js';
 import { WHY_COLORS, WHY_COST, WHO_COST } from './why.js';
-import { THREE_TIP } from './hand_three.js';
+import { amount, splitTip, waysHtml } from './why_three.js';
+import { THREE_TIP, threeAt } from './hand_three.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pc = x => `${Math.round((x || 0) * 100)}%`;
@@ -35,6 +36,11 @@ export const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossCl
  *  the user's action against every other choice (26 kept the bet against the
  *  check only, and nothing for a fold). */
 export const WHY_LEVEL = 27;
+/** The same on a flop that three players saw, and for an answer in practice
+ *  against a solve of three. */
+export const THREE_WHY_LEVEL = 96;
+/** The level that works out the WHY a decision lacks (`lacksWhy`). */
+export const whyLevel = d => (d.players ? THREE_WHY_LEVEL : WHY_LEVEL);
 /** The server level whose WHY names every gain and cost by how it comes
  *  about (`RULES` in hand_why.js). */
 export const RULES_LEVEL = 37;
@@ -125,7 +131,7 @@ export function decisionNotes(d) {
   if (d.off) notes.push('The solve hardly ever makes this play here, so nobody was trained on what comes after it and it has no price.');
   if (d.rough) notes.push('The solve never makes this play here, so what it costs is rough.');
   if (d.aside) notes.push('The solve hardly makes this play here. To price it, the flop was solved on with the play allowed.');
-  if (d.unpriced) notes.push('This spot is too big to work out what each play is worth on its first street while you wait. Your answer is judged by how often the solve makes it with your cards.');
+  if (d.unpriced) notes.push('This spot is too big to work out what each play is worth, or WHY, on its first street while you wait. Your answer is judged by how often the solve makes it with your cards.');
   else if (!d.evs) notes.push('What each action is worth needs the newer GTOpen program: restart GTOpen.');
   return notes;
 }
@@ -183,15 +189,17 @@ export function handPanel({ level, fold }) {
     // the other player still in the hand: the WHY lines' hands are theirs
     const other = h.seats.findIndex((seat, i) => i !== h.hero && f.live[i]);
     const who = h.seats[other]?.pos || 'the other player';
-    const whys = decisionWhys(d, h.cards).map(w => whyBlock(w, who, fix)).join('');
+    // (three players: by what the two others do, each named by their seat)
+    const three = d.players ? threeAt(h)?.seats : null, named = p => h.seats[three?.[p]]?.pos || 'another player';
+    const whys = decisionWhys(d, h.cards, named).map(w => (w.story ? waysBlock(w) : whyBlock(w, who, fix))).join('');
     const m = sizesOf(d, h.cards), sizes = m ? sizesBlock(m, h, who) : '';
     return {
       say: head(`<span class="v ${cls}">${verdict}</span>`) +
         moneyLine(h, e) +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}${d.players ? ` <button type="button" class="info-dot" aria-label="About a solve of three players" data-tip="${esc(THREE_TIP)}">?</button>` : ''}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
-        note(oddsNote(d, odds, { canAdd: can(oddsLevel(d)), whyToo: lacksWhy(d) && can(WHY_LEVEL), spot })) + note(whyNote(d, can(WHY_LEVEL))) +
-        note(oldNote(d, h.cards, can(RULES_LEVEL))),
+        note(oddsNote(d, odds, { canAdd: can(oddsLevel(d)), whyToo: lacksWhy(d) && can(whyLevel(d)), spot })) + note(whyNote(d, can(whyLevel(d)))) +
+        note(oldNote(d, h.cards, can(RULES_LEVEL))) + note(leftOutNote(d)),
       // SIZES is as tall as two or three WHY blocks: they share a column
       under: whys || sizes ? `<div class="mh-whys">${whys && sizes ? `<div class="col">${whys}</div>` : whys}${sizes}</div>` : '',
     };
@@ -302,6 +310,13 @@ export function handPanel({ level, fold }) {
     return blockHtml('why', 'WHY', tip, esc(w.head), w.type || '', rows ? [[net, signed(w.net)]] : [],
       rows ? `<div class="rows">${rows}<span class="sep"></span><span class="l net">${net}</span><span class="n net">${signed(w.net)}</span><span class="t net">${esc(w.foot)}</span></div>`
         : `<div class="dim sm-note">${esc(w.foot)}</div>`);
+  }
+
+  // One comparison with three players: every way it can go after the louder of
+  // two actions, as Browse's popup has it for a hand (why_three.js).
+  function waysBlock(w) {
+    return blockHtml('why', 'WHY', `${splitTip(w.verbs)} In bb, as WHY in Browse.`, esc(w.head), '',
+      [[`${w.verbs.act} − ${w.verbs.base}`, amount(w.story.net)]], `${waysHtml(w.story, w.nameOf, w.verbs)}<div class="ways-foot">${esc(w.foot)}</div>`);
   }
 
   // What each size of bet would have earned on the river (sizesOf): a column

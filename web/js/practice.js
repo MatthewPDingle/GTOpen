@@ -25,7 +25,7 @@ import { counted, bbText } from './hand_check.js';
 import { tableHtml, cardsHtml as cards } from './hand_table.js';
 import { initReads } from './reads.js';
 import { recordCost } from './reads_deck.js';
-import { handPanel, youHtml, barHtml, solveWords, lossClass } from './hand_panel.js';
+import { handPanel, youHtml, barHtml, solveWords, lossClass, THREE_WHY_LEVEL } from './hand_panel.js';
 import { sameSpot } from './street_report.js';
 import { PHONE } from './live_page.js';
 import { pressed } from './line_keys.js';
@@ -441,10 +441,10 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
       }
       if (t.waiting && out.decision) { goOn(); } else draw();
     } else if (S.R !== R || t.first !== g) return;   // TRY IT AGAIN: the first answer still gets its WHY, for the list at the end
-    // (Practice has WHY against one other player only)
-    if (t.d.actions.length > 1 && !g.off && held.length === 2) {
+    // (three players: an older program has none, and a first street too big to price has none either)
+    if (t.d.actions.length > 1 && !g.off && !g.unpriced && (held.length === 2 || S.level >= THREE_WHY_LEVEL)) {
       g.whyWait = true; if (mine()) draw();
-      try { Object.assign(g, await api.practiceWhy({ solve, path, cards: held[hero], chosen: i })); } catch { /* the answer stands without it */ }
+      try { Object.assign(g, await api.practiceWhy({ solve, path, hero, cards: held, chosen: i })); } catch { /* the answer stands without it */ }
       g.whyWait = false;
       if (S.R === R) draw();
     }
@@ -564,9 +564,9 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
 
   function flopBox() {
     const at = afterFlop(), x = S.solve, f = S.form, lines = S.game.lines || [];
-    // the open spot of three players: no new flops and no WHY, and the box says so
+    // the open spot of three players has no new flops, and the box says so
     const three = !at.line && x.names?.length === 3;
-    const head = `<h3>After the flop</h3><p>Whole hands from the flop on. You play one seat, the solve plays the other${three ? ` two. With three players every hand is on the ${x.board.length > 3 ? 'board' : 'flop'} of the open solve, and the answers have no WHY` : ''}.</p>`;
+    const head = `<h3>After the flop</h3><p>Whole hands from the flop on. You play one seat, the solve plays the other${three ? ` two. With three players every hand is on the ${x.board.length > 3 ? 'board' : 'flop'} of the open solve` : ''}.</p>`;
     if (!x.names && !lines.length) {
       const lab = S.level >= FLOPS_LEVEL && x.go ? ' Or solve a game in the Preflop Lab: then you can practice its lines here.' : '';
       return head + cannot({ ...x, why: x.why + lab });

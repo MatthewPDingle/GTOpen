@@ -42,7 +42,7 @@ import { ANSWER_LEVEL, canAnswer } from './hand_answer.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import { NUMBERS, FEW, poolOf, median, modelOf } from './hand_pool.js';
 import {
-  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, RULES_LEVEL,
+  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, whyLevel, RULES_LEVEL,
 } from './hand_panel.js';
 import { initLivePage, PHONE } from './live_page.js';
 import { sideGameName, usesSevenDeuce } from './preflop_side_game.js';
@@ -1512,7 +1512,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   // and the other player's folds, or what chips are worth in a tournament or a
   // side game, its ODDS (it reads ODDS when only they lack).
   function whyButton(r, post) {
-    const why = S.level >= WHY_LEVEL && post.some(e => lacksWhy(e.d));
+    const why = post.some(e => lacksWhy(e.d) && S.level >= whyLevel(e.d));
     const spot = spotOf(r.job), lacking = post.filter(e => lacksOdds(e.d, spot) && S.level >= oddsLevel(e.d));
     const odds = lacking.length > 0;
     // all that is missing is what the prizes or the side game make of the sums
@@ -1556,7 +1556,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     }
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
       `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips.${prices ? ` It also counts ${evMode(spot).adds} in ODDS.` : ` It also adds ${equity} to ODDS.`}">` +
+      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips.${prices ? ` It also counts ${evMode(spot).adds} in ODDS.` : odds ? ` It also adds ${equity} to ODDS.` : ''}">` +
       `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 

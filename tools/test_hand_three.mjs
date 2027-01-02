@@ -1,11 +1,18 @@
 // My Hands, a flop that three players saw (web/js/hand_three.js): the job for
 // the hands worker, what the list says about such a hand with the choice on
-// and off, and its odds.
+// and off, its odds and its WHY.
 import assert from 'node:assert/strict';
 import { readHand } from '../web/js/hand_history.js';
 import { threeAt, threeOnFlop, threeJob, browseThree, spotOf, THREE_MENUS, THREE_LEVEL } from '../web/js/hand_three.js';
 import { rowsOf, summaryOf } from '../web/js/my_hands.js';
 import { moneyAt, mdfOf, bluffsOf, oddsOf, bareOdds } from '../web/js/hand_odds.js';
+import { lacksWhy, oldRules, whyNote, leftOutNote, decisionWhys } from '../web/js/hand_why.js';
+import { handPanel, whyLevel, WHY_LEVEL, THREE_WHY_LEVEL } from '../web/js/hand_panel.js';
+import { timeline } from '../web/js/hand_words.js';
+import { replayFrames } from '../web/js/hand_replay.js';
+import { graded } from '../web/js/practice_deck.js';
+import { GROUPS } from '../web/js/why.js';
+import { waysHtml } from '../web/js/why_three.js';
 import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -290,6 +297,121 @@ const result = (extra = {}) => ({ ok: true, players: 3, menu: 0, decisions: [flo
   assert.match(bare, /27/);
   assert.match(bare, /BTN and SB have here/);
   assert.doesNotMatch(bare, /MDF/);
+}
+
+// ----- a flop checked before WHY was kept with three players: the button -----
+{
+  const d = flopCall();
+  assert.equal(lacksWhy(d), true);
+  assert.equal(whyLevel(d), THREE_WHY_LEVEL);
+  assert.equal(whyLevel({ ...d, players: undefined }), WHY_LEVEL);
+  assert.ok(NEEDS_SERVER_LEVEL >= THREE_WHY_LEVEL && THREE_WHY_LEVEL > THREE_LEVEL);
+  assert.deepEqual(decisionWhys(d, hand().cards), []);
+  assert.match(whyNote(d, true), /Press WHY under the hand to work it out/);
+  assert.equal(whyNote(d, false), '', 'nothing is offered that the running server cannot do');
+  assert.equal(leftOutNote(d), '');
+}
+
+// ----- WHY as the check keeps it: what the two others do, for the user's cards -----
+// the seats by the solve's order: SB, BB (the user), BTN
+const nameOf = p => ['SB', 'BB', 'BTN'][p];
+const G = key => GROUPS.findIndex(g => g[0] === key);
+const goes = (often, ev, base_ev, over = {}) =>
+  ({ often, ev, base_ev, gain: often * (ev - base_ev), raised: 0, ahead: 0, ties: 0, folds_better: 0, kinds: [], ...over });
+// (`reach` 0: the solve would not be here with these cards)
+const split = (base, target, groups, parts) =>
+  ({ base, target, groups, hands: [{ combo: 'Td9s', c1: 33, c2: 31, reach: 0, freq: 0.5, base_freq: 0.5, gain: parts.reduce((s, g) => s + g.gain, 0), groups: parts }] });
+const FOUR = [{ folds: [0, 2], stays: [] }, { folds: [0], stays: [2] }, { folds: [2], stays: [0] }, { folds: [], stays: [0, 2] }];
+const bets = split(0, 1, FOUR, [
+  goes(0.5, 7, 5, { folds_better: 0.1, kinds: [[0, G('underpair'), 1], [2, G('ace_high'), 1]] }),
+  goes(0.3, 4, 3, { ahead: 0.7, raised: 0.1, kinds: [[0, G('underpair'), 1], [2, G('top_pair'), 1]] }),
+  goes(0.15, 3, 4, { ahead: 0.6, kinds: [[0, G('fd'), 1], [2, G('ace_high'), 1]] }),
+  goes(0.05, 1, 2, { ahead: 0.4, kinds: [[0, G('fd'), 1], [2, G('top_pair'), 1]] }),
+]);
+const LEFT = [{ folds: [2], stays: [] }, { folds: [], stays: [2] }];
+const raises = split(1, 2, LEFT, [goes(0.4, 10, 6), goes(0.6, 0, 6, { ahead: 0.3, kinds: [[2, G('set'), 1]] })]);
+const overFold = split(0, 2, LEFT, [goes(0.4, 10, 0), goes(0.6, 0, 0, { ahead: 0.3 })]);
+const CB = [{ kind: 'check', label: 'Check', amount: 0 }, { kind: 'bet', label: 'Bet 25.00', amount: 25 }];
+const checked = flopCall({ pot: 33, actions: CB, freqs: [0.8, 0.2], mine: null, chosen: 0, evs: [4, 5.1], loss: 1.1, folds: [null, 0.5], why: null, whys: [bets] });
+const raised = flopCall({ players: 2, freqs: [0.3, 0.5, 0.2], mine: [0, 1, 0], chosen: 2, evs: [0, 6, 4], loss: 2, why: null, whys: [overFold, raises] });
+for (const d of [checked, raised]) assert.equal(lacksWhy(d) || oldRules(d) || !!whyNote(d) || !!leftOutNote(d), false);
+{
+  // the check was a mistake: the bet that beats it, by what SB and BTN do
+  const [w, ...more] = decisionWhys(checked, hand().cards, nameOf);
+  assert.equal(more.length, 0);
+  assert.equal(w.head, 'Bet 25.00 is best, compared with your check');
+  assert.equal(w.foot, 'Betting is better.');
+  assert.equal(w.mine, false);
+  assert.deepEqual(w.story.ways.map(x => x.label), ['Both fold', 'Heads-up with BTN', 'Heads-up with SB', 'Three-way']);
+  near(w.story.net, 1.1);
+  near(w.story.ev - w.story.base_ev, checked.evs[1] - checked.evs[0]);
+}
+{
+  // two left: whether BTN folds or stays. The best action first, the fold after it
+  const ws = decisionWhys(raised, hand().cards, nameOf);
+  assert.deepEqual(ws.map(w => w.head), ['Call is best: your raise compared with a call', 'your raise compared with a fold']);
+  assert.deepEqual(ws.map(w => w.foot), ['Calling is better.', 'Raising is better.']);
+  assert.deepEqual(ws[0].story.ways.map(x => x.label), ['BTN folds', 'BTN stays']);
+  assert.deepEqual(ws.map(w => +w.story.net.toFixed(6)), [-2, 4]);
+}
+{
+  // a call nobody acts behind, made and not made: one way, and the words say so
+  const call = split(0, 1, [{ folds: [], stays: [2] }], [goes(1, -1.5, 0, { ahead: 0.2, kinds: [[2, G('set'), 1]] })]);
+  const river = chosen => flopCall({ street: 2, players: 2, actions: FCR.slice(0, 2), freqs: [0.6, 0.4], mine: null, chosen, evs: [0, -1.5], loss: chosen ? 1.5 : 0, folds: [null, null], why: null, whys: [call] });
+  const [made] = decisionWhys(river(1), hand().cards, nameOf), [not] = decisionWhys(river(0), hand().cards, nameOf);
+  assert.equal(made.head, 'Fold is best: your call compared with a fold');
+  assert.equal(not.head, 'Call compared with your fold');
+  for (const w of [made, not]) {
+    assert.deepEqual(w.story.ways.map(x => x.label), ['Heads-up with BTN']);
+    assert.equal(w.foot, 'Folding is better. Nobody is left to act behind you, so a call always goes this way.');
+    // (one way: adding it up would only say the line again)
+    assert.doesNotMatch(waysHtml(w.story, nameOf, w.verbs), /Together/);
+  }
+}
+{
+  // what the solve hardly does was never solved: said, and only by name
+  const rare = (freqs, chosen, over = {}) => leftOutNote({ ...raised, whys: [], freqs, chosen, ...over });
+  assert.equal(rare([0.5, 0.48, 0.02], 1), 'WHY leaves out Raise 36.00: the solve hardly ever makes this play here, so nobody was trained on what comes after it.');
+  assert.match(rare([0.96, 0.03, 0.01], 0), /^WHY leaves out Call and Raise 36\.00: the solve hardly ever makes these plays here, .* after them\.$/);
+  assert.equal(rare([0.02, 0.5, 0.48], 1), '', 'nothing is played behind a fold, so it needs no solve');
+  assert.equal(rare([0.5, 0.48, 0.02], 2), '', 'the play of the user was solved on');
+  assert.equal(rare([0.5, 0.48, 0.02], 2, { off: true }), '');
+  assert.equal(rare([0.5, 0.48, 0.02], 1, { unpriced: true }), '', 'a spot too big for any WHY');
+  assert.equal(rare([0.5, 0.48, 0.02], 1, { players: undefined }), '', 'two players have no such note');
+}
+{
+  // the hand dealt again in practice, and answered another way: the raise it
+  // was played with, which the solve hardly makes, is compared all the same
+  const again = graded({ ...raised, freqs: [0.3, 0.68, 0.02] }, 1);
+  assert.deepEqual(decisionWhys(again, hand().cards, nameOf).map(w => w.head), ['Raise 36.00 compared with your call']);
+  assert.equal(leftOutNote(again), '');
+  // (and a hand checked before WHY was kept says so whatever the answer)
+  for (const i of [0, 1, 2]) assert.equal(lacksWhy(graded(flopCall(), i)), true);
+}
+
+// ----- the opened hand draws it: a block for each comparison -----
+{
+  // both check to the button, who bets 12; the small blind folds and the user raises to 36
+  const h = hand({ flop: [{ p: 2, a: 'check' }, { p: 3, a: 'check' }, { p: 1, a: 'bet', to: 12 }, { p: 2, a: 'fold' }, { p: 3, a: 'raise', to: 36 }, { p: 1, a: 'call', to: 36 }], turn: [], river: [], board: ['9d', '8d', '4s'] });
+  const entries = timeline(h), k = entries.findIndex(e => e.street === 0 && e.a === 'raise');
+  const f = replayFrames(h).find(x => x.mine === k);
+  const draw = (d, level = 99, fold = {}) => handPanel({ level: () => level, fold }).decision(h, f, { ...entries[k], d }, { what: 'x' });
+  const p = draw(raised);
+  assert.match(p.say, /MISTAKE · LOST 2\.0 bb/);
+  assert.doesNotMatch(p.say, /WHY/);
+  assert.equal(p.under.match(/class="ways"/g).length, 2);
+  const text = p.under.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  // what BTN does after the raise, what the raise and the call make then
+  assert.match(text, /Call is best: your raise compared with a call after the raise happens raise makes call makes adds BTN folds 40% 10\.00 6\.00 \+1\.60/);
+  assert.match(text, /BTN stays 60% 0\.00 6\.00 −3\.60 Ahead 30% of the time\. BTN has sets\. Together 4\.00 6\.00 −2\.00 Calling is better\./);
+  assert.doesNotMatch(text, /value|bluff/i);
+  // folded to its band: the one number
+  assert.match(draw(raised, 99, { why: true }).under.replace(/<[^>]*>/g, ' '), /raise − call\s+−2\.00/);
+  // checked before WHY was kept: no block, and the button only where it works
+  const before = flopCall({ players: 2, chosen: 2, loss: 1.7 });
+  assert.equal(draw(before).under, '');
+  assert.match(draw(before).say, /Press WHY under the hand to work it out/);
+  assert.doesNotMatch(draw(before, THREE_WHY_LEVEL - 1).say, /WHY/);
 }
 
 console.log('hand three: ok');

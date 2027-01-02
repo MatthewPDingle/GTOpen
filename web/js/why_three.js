@@ -7,14 +7,17 @@
 // crates/solver/src/multiway/reasons.rs): both fold, one stays, both stay. For
 // each it says how often it happens, what the bet makes then and what a check
 // would have made against the same hands. This file turns that into rows,
-// colours and words. No DOM here; tools/test_why_three.mjs.
+// colours and words. An opened hand of My Hands and practice show the same
+// for the user's own two cards (hand_why.js). No DOM here;
+// tools/test_why_three.mjs.
 
-import { GROUPS, MIXES, QUIET, WHY_COLORS, balanceText, evens, howRarely, kindsOf, listOf, percents, signed, weighing } from './why.js';
+import { GROUPS, MIXES, QUIET, WHY_COLORS, WHY_COST, balanceText, evens, howRarely, kindsOf, listOf, percents, signed, weighing } from './why.js';
 
 /** The ways it can go, by how many stay in, in the order the bars draw them. */
 export const WAYS = ['folds', 'one', 'both'];
 export const WAY_COLORS = { folds: WHY_COLORS.bluff, one: WHY_COLORS.draw, both: WHY_COLORS.value };
 
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const upper = t => t[0].toUpperCase() + t.slice(1);
 const lower = t => t[0].toLowerCase() + t.slice(1);
 /** An amount with its sign, and none where it rounds to nothing. */
@@ -26,7 +29,8 @@ export function readSplit(reply, nameOf) {
   const groups = reply?.groups || [];
   const others = groups.length ? [...groups[0].folds, ...groups[0].stays] : [];
   // one of the two was out before the bet: only the other is left to name
-  const last = others.length === 1 ? nameOf(others[0]) : null;
+  // (a call nobody acts behind goes one way: heads-up with him, or three-way)
+  const last = others.length === 1 && groups.length > 1 ? nameOf(others[0]) : null;
   const names = last ? { folds: `${last} folds`, one: `${last} stays` } : { folds: 'Both fold', one: 'Heads-up', both: 'Three-way' };
   const ways = groups.map(({ folds, stays }) => {
     const part = WAYS[stays.length];
@@ -134,6 +138,21 @@ export function wayRows(story, nameOf) {
   const max = Math.max(...story.ways.map(w => Math.abs(w.gain)), 1e-9);
   return story.ways.filter(w => w.often >= 0.005 || Math.abs(w.gain) >= 0.005)
     .map(w => ({ ...w, width: Math.abs(w.gain) / max, text: wayText(w, nameOf) }));
+}
+
+/** The rows as a table (HTML): how often it goes each way, what the bet and
+ *  the check make then and what that adds, with the words below, and all of it
+ *  together where there is more than one. `v`: verbsOf() of the two actions. */
+export function waysHtml(story, nameOf, v) {
+  const rows = wayRows(story, nameOf), ev = x => amount(x).replace('+', '');
+  const row = (label, often, x, gain, bar) => `<b class="l">${esc(label)}</b><span>${often}</span><span>${ev(x.ev)}</span><span>${ev(x.base_ev)}</span>` +
+    `<b class="v${gain < 0 ? ' cost' : ''}">${amount(gain)}</b>${bar}`;
+  return `<div class="ways"><span class="h l">after the ${v.act}</span><span class="h">happens</span><span class="h">${v.act} makes</span>` +
+    `<span class="h">${v.base} makes</span><span class="h">adds</span><span></span>` +
+    rows.map(r => row(r.label, `${Math.round(r.often * 100)}%`, r, r.gain,
+      `<span class="bar"><i style="width:${(r.width * 100).toFixed(0)}%;background:${r.gain > 0 ? WAY_COLORS[r.part] : WHY_COST}"></i></span>`) +
+      `<span class="w">${esc(r.text)}</span>`).join('') +
+    (rows.length > 1 ? `<i class="sum"></i>` + row('Together', '', story, story.net, '') : '') + `</div>`;
 }
 
 /** One entry per combo, as comboStories() gives them for two players. */

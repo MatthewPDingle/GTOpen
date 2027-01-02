@@ -244,12 +244,28 @@ what the bet moved in three spots), and no rule can share that out.
   makes against the group's own holdings, so that line is walked too),
   `ahead`, `ties` and `folds_better` on the board as it lies, and `kinds`
   (player, label, share; under 1% left out). It works in turns, the newest
-  question wins and the last eight answers are kept, as with two players;
-  `GET /api/mw/why/progress` is `{running, done, total}`.
+  question wins, as with two players, and the last 32 answers are kept;
+  `GET /api/mw/why/progress` is `{running, done, total}`. `base` may be a fold;
+  Browse asks for bets and raises only.
+- ONE HAND: My Hands and Practice (server level `THREE_WHY_LEVEL`) compare the
+  user's own action with every other choice that has solved play behind it, for
+  their two cards ([my-hands-replay.md](my-hands-replay.md#why),
+  [practice.md](practice.md#three-players)). Both get a split in the reply's
+  shape with one hand in it (`of_hand` in `why_three.rs`), so the page reads all
+  three with `readSplit` and draws them with `waysHtml`.
+  `MwReasonsPlan::for_hand` splits for one hand alone: the best play is still
+  picked against the whole ranges, only the groups walk less.
+- A fold is what a call or a raise is compared with there. A raise against a
+  fold says how often the others give up. A call against a fold says what the
+  player behind it does, which ODDS does not have. When nobody acts behind the
+  call there is one group and nothing to split: the row says how often the hand
+  is ahead and what the others have, the last line says why there is one row,
+  and the price is in ODDS.
 - Refused, in words: a bet or a check the range takes under 5% of the time, or a
   step like that on the way there; locks that changed after the solve; a running
   solve; the first street of a very big tree, where Browse has no EVs either
-  (`ev_budget`: over 1.2 billion entries). Prizes, side games and locks are
+  (`quick` in the plan, from `ev_budget`: over 1.2 billion entries; My Hands does
+  not ask, its solve took far longer). Prizes, side games and locks are
   played as with two players. There is no private copy of a three-player solve,
   so a rare size picked on its tile is refused too (`unsolvedNote`). The words
   do not send anybody to NODE LOCKING for it: the owner ruled that out for two
