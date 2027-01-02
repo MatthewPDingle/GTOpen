@@ -493,6 +493,7 @@ impl PreflopSolver {
         // an all-in those that would go all-in raise)
         (nd.bucket, nd.raises, offers("raise"), offers("jam")).hash(&mut hash);
         (nd.aggressor, chips).hash(&mut hash);
+        (nd.limpers, nd.callers).hash(&mut hash);
         let amounts = [put(seat), self.faced_to(node), self.plays_for(node), nd.pot];
         amounts.map(f64::to_bits).hash(&mut hash);
         hash.finish()
