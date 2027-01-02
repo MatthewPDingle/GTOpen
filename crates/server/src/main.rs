@@ -4005,11 +4005,14 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
                     #[cfg(feature = "card")]
-                    let on_card = gpu.as_ref().map(|g| g.can_rotate());
+                    let (learns, on_card) = match &gpu {
+                        Some(g) => (g.can_rotate(), true),
+                        None => (on_a_share, false),
+                    };
                     #[cfg(not(feature = "card"))]
-                    let on_card = None;
-                    if on_card.unwrap_or(on_a_share) {
-                        st.run.learns_on(&sample_steps, on_card.is_some());
+                    let (learns, on_card) = (on_a_share, false);
+                    if learns {
+                        st.run.learns_on(&sample_steps, on_card);
                         st.sample_steps = Some(sample_steps.clone());
                     }
                     st.checks
