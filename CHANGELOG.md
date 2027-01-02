@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.145.2 - 2027-01-02
+
+- Short stacks in a tournament with three players: the Preflop Lab really plays the next three hands out now, where it estimated them before. Ranges move most in the small blind. With 6, 9 and 4 bb it shoves 67% of its hands when the button folds, not 63%. With 3, 5 and 8 bb it shoves 64%, not 74%. Building such a game takes up to about two seconds longer, and solving is as fast as before.
+- This needs the new server part: restart GTOpen (it rebuilds itself), then build and solve the game again. Thanks to iseeulie, who found the difference (issue 679).
+
 ## 1.145.1 - 2027-01-02
 
 - Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.
