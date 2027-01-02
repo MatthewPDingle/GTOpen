@@ -30,6 +30,8 @@ function node(path) {
 }
 const db = new Map(), asked = [], failing = new Set();   // `failing`: paths whose next request does not get through
 let running = null, done = 0, ran = null, shares = false;
+let progress = {}, ended = {};   // what the server says besides of a running check, and of one that has ended
+let toasts = null;   // what the page says at its edge, where that is expected
 let card = true, gap = 0.0049;   // can the program use a graphics card; how far the Lab's game is from solved
 let walked = () => {};   // told of every decision of the Lab that is asked for, which waits for what it returns
 let late = null;   // the results of a running check are on their way until this promise is kept
@@ -47,7 +49,7 @@ const routes = {
   '/api/hands/note': b => { const s = db.get(b.name); s.notes = { ...s.notes, [b.id]: { note: b.note } }; return { ok: true }; },
   '/api/hands/delete': b => { db.delete(b.name); return { ok: true }; },
   '/api/hands/run': b => { running = b.name; ran = b; return { ok: true }; },
-  '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0 } : { running: false }),
+  '/api/hands/status': () => (running ? { running: true, name: running, done, total: 9, seconds: 0, ...progress } : { running: false, ...ended }),
   '/api/share': () => ({ on: true, hands: true }),
   '/api/preflop/session': () => ({ config, locks_mark, state: 'done', iteration: 500, seats: [], publication: { gap_total: gap } }),
   '/api/preflop/node': async b => { await walked(); await wait(0); return node(b.path || []); },
@@ -68,7 +70,7 @@ const { initMyHands } = await import('../web/js/my_hands.js');
 async function page(listed = true) {
   const els = Object.fromEntries(['main', 'sessions', 'drop', 'file', 'liveOpen', 'live', 'addNote', 'count'].map(k => [k, new El('div')]));
   document.body.append(...Object.values(els));
-  const app = initMyHands({ els, toast: text => assert.fail(text), openHand() {}, namesLab: () => shares });
+  const app = initMyHands({ els, toast: text => (toasts ? toasts.push(text) : assert.fail(text)), openHand() {}, namesLab: () => shares });
   await app.show();
   if (listed) await until('the sessions are listed', () => els.sessions.querySelector('.mh-lib'));
   return {
@@ -496,6 +498,92 @@ for (const has of [true, undefined, false]) {
   await until('the check has ended', () => !pc.app.busy());
   await wait(60);
   assert.equal(db.get('A').doc.game.gap, gap, 'it is kept with what it was checked against');
+}
+
+// ----- a check stops with an error while another session is open: the message is not about that one -----
+{
+  db.clear(); asked.length = 0; done = 0;
+  startA(); db.set('B', doneB());
+  const pc = await page();
+  await pc.open('A');
+  pc.check();
+  await until('the flops are being solved', () => asked.includes('/api/hands/run'));
+  await pc.open('B');
+  [toasts, ended, running] = [[], { name: 'A', error: 'The disk is full.' }, null];
+  await until('the check has ended', () => !pc.app.busy());
+  await wait(60);
+  assert.deepEqual([...new Set(toasts)], ['“A”: The disk is full.'], 'once from every page that followed it');
+  assert.doesNotMatch(pc.text(), /The disk is full/);
+  // that message goes by itself: the session still says it when it is opened, once
+  await pc.open('A');
+  assert.match(pc.text(), /The disk is full/);
+  await pc.open('B'); await pc.open('A');
+  assert.doesNotMatch(pc.text(), /The disk is full/);
+  // and where it is the one on screen, the page says it there
+  await pc.open('A');
+  asked.length = 0;
+  await pc.els.main.querySelector('[data-act="rest"]').click();
+  await until('the flops are being solved again', () => asked.includes('/api/hands/run'));
+  running = null;
+  await until('the check has ended again', () => !pc.app.busy());
+  await wait(60);
+  assert.match(pc.text(), /The disk is full/);
+  [toasts, ended] = [null, {}];
+
+  // flops left out as too big took no time: the pace is of those that were solved
+  progress = { done: 3, left: 3, seconds: 40 };
+  await pc.els.main.querySelector('[data-act="rest"]').click();
+  await until('three were left out', () => /3 left out/.test(pc.text()));
+  assert.match(pc.text(), /running \d+ s/);
+  assert.doesNotMatch(pc.text(), /a flop|about .* left/);
+  progress = { done: 5, left: 3, seconds: 40 };
+  await until('two are solved', () => /Solving flop 6 of 9/.test(pc.text()));
+  assert.match(pc.text(), /20 s a flop/);
+  solveAll('A'); progress = {};
+  await until('the check is over', () => !pc.app.busy());
+}
+
+// ----- a session is deleted on another page while this one shows it -----
+{
+  const G = { seats: 6, sb: 1, bb: 2, stack: 200 }, live = { game: G, unit: '$' };
+  let d = { ...newDraft(G, 3), cards: ['Ah', 'Kh'] };
+  for (let i = 0; i < 12 && play(d).turn >= 0; i++) d = act(d, play(d).turn === 3 ? 'raise' : 'fold', 6);
+  const hands = ['one', 'two'].map(id => toHand(d, { id, date: '2026-12-26 20:00' }));
+  const show = async () => {
+    db.clear();
+    db.set('B', doneB());
+    db.set('Live', { doc: { v: 1, name: 'Live', title: 'Live', bb: 2, live, hands, summary: { typed: true, hands: 2, live } }, results: {} });
+    const pc = await page();
+    await pc.open('Live');
+    return pc;
+  };
+  const gone = (pc, how) => {
+    assert.match(pc.text(), /This session is not there any more: it was deleted on another page\./, how);
+    assert.deepEqual([...pc.els.sessions.querySelectorAll('.mh-lib')].map(e => e.dataset.name), ['B'], how);
+  };
+  let pc = await show();
+  await pc.open('B');
+  db.delete('Live');
+  await pc.open('Live'); gone(pc, 'opened from the list');
+  pc = await show();
+  db.delete('Live');
+  pc.check(); await wait(60); gone(pc, 'checked');
+  assert.ok(!pc.app.busy());
+  pc = await show();
+  await pc.els.main.querySelector('.mh-row[data-id="two"]').click(); await wait(20);
+  db.delete('Live');
+  await pc.els.main.querySelector('[data-act="tdel"]').click(); await wait(60); gone(pc, 'one of its hands deleted');
+  // a hand typed in for it is not lost: the next SAVE begins a session with it
+  pc = await show();
+  localStorage.setItem('gtopen-live-hand', JSON.stringify({ d, unit: '$', session: 'Live', title: 'Live', at: Date.now() }));
+  await pc.els.liveOpen.click(); await wait(20);
+  db.delete('Live');
+  const save = async () => { await pc.els.live.querySelector('[data-l="save"]').click(); await wait(60); };
+  await save();
+  assert.match(words(pc.els.live), /deleted on another page\. Save the hand once more and it goes into a new one\./);
+  await save();
+  const [name, made] = [...db].at(-1);
+  assert.deepEqual([db.size, /^Live 1-2/.test(name), made.doc.hands.map(h => h.cards.join(''))], [2, true, ['AhKh']]);
 }
 
 console.log('hand run: ok');
