@@ -4,7 +4,10 @@
 //! must the raked cash games with a side game, which go the same way, and
 //! those with a seven-deuce prize, which comes on top of the chips.
 use super::*;
-use crate::preflop::{equity::EquityTable, three_way::tests::small, IcmConfig, PreflopConfig};
+use crate::preflop::{
+    equity::EquityTable, sample_steps::SampleSteps, three_way::tests::small, IcmConfig,
+    PreflopConfig,
+};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -393,6 +396,7 @@ fn check_packed_games(to_gap: bool) {
                 }
                 g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
                 let mut plan = crate::check_plan::CheckPlan::preflop(0, 0.005, true);
+                let mut steps = SampleSteps::new(true);
                 let (gaps, evs) = loop {
                     if !to_gap && s.iteration == 20 {
                         g.set_rotating(false).unwrap();
@@ -411,7 +415,8 @@ fn check_packed_games(to_gap: bool) {
                             break check;
                         }
                         plan.measured(s.iteration, gap);
-                        g.set_rotating(gap >= ROTATE_ABOVE_GAP).unwrap();
+                        g.set_learning_samples(steps.measured(s.iteration, gap))
+                            .unwrap();
                     }
                     assert!(s.iteration < 30000, "{game} {n} mixed={mixed}");
                 };

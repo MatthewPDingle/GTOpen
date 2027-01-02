@@ -34,15 +34,12 @@ pub const POSTFLOP_EVERY: u32 = 10;
 /// The same in the Preflop Lab. Leafnet refreshes on these rounds too, and a
 /// check where it just ran does not need it again.
 pub const PREFLOP_EVERY: u32 = 50;
-/// Below this gap (bb) a preflop solve on the graphics card learns on every
-/// sample (`ROTATE_ABOVE_GAP`), so it wants to know when it gets there.
-pub const SWITCH_GAP: f64 = 0.01;
 
 /// When one solve checks its accuracy next.
 #[derive(Debug, Clone)]
 pub struct CheckPlan {
-    /// Gaps the solve wants to notice, falling; the last one is its target.
-    marks: Vec<f64>,
+    /// The gap the solve is to get down to.
+    target: f64,
     /// Checks fall on multiples of this many rounds.
     grid: u32,
     /// A caller's own fixed spacing instead of a plan.
@@ -54,15 +51,11 @@ pub struct CheckPlan {
 
 impl CheckPlan {
     /// A plan for a solve that stands at round `base` and would look every
-    /// `grid` rounds. `marks`: the target, and before it any larger gap at
-    /// which the solve changes its ways. The first check is `first` steps of
-    /// the grid away.
-    pub fn new(base: u32, marks: &[f64], grid: u32, first: u32) -> CheckPlan {
-        let mut marks = marks.to_vec();
-        marks.sort_by(|a, b| b.total_cmp(a));
+    /// `grid` rounds. The first check is `first` steps of the grid away.
+    pub fn new(base: u32, target: f64, grid: u32, first: u32) -> CheckPlan {
         let grid = grid.max(1);
         CheckPlan {
-            marks,
+            target,
             grid,
             fixed: None,
             seen: Vec::new(),
@@ -72,7 +65,7 @@ impl CheckPlan {
 
     /// Two or three players after the flop; `target` in % of the pot.
     pub fn postflop(base: u32, target: f64) -> CheckPlan {
-        CheckPlan::new(base, &[target], POSTFLOP_EVERY, 1)
+        CheckPlan::new(base, target, POSTFLOP_EVERY, 1)
     }
 
     /// The Preflop Lab; `target` is the summed gap in bb. `slow`: every seat
@@ -80,12 +73,7 @@ impl CheckPlan {
     /// the first step and moves everything, so nothing can end there.
     pub fn preflop(base: u32, target: f64, slow: bool) -> CheckPlan {
         let first = if base == 0 && slow { 2 } else { 1 };
-        CheckPlan::new(
-            base,
-            &[target.max(SWITCH_GAP), target],
-            PREFLOP_EVERY,
-            first,
-        )
+        CheckPlan::new(base, target, PREFLOP_EVERY, first)
     }
 
     /// Check every `rounds` rounds from `base` on instead (a caller that asks
@@ -125,19 +113,19 @@ impl CheckPlan {
     fn step(&self, round: u32, gap: f64) -> f64 {
         let (n, near) = (round as f64, self.grid as f64);
         let far = (STRETCH * n).clamp(near, MOST_STEPS * near);
-        let Some(&mark) = self.marks.iter().find(|&&m| gap > m) else {
+        if gap.is_nan() || gap <= self.target {
             // at its target and waiting for something else (a fit)
             return near;
-        };
-        match self.expected(round, gap, mark) {
+        }
+        match self.expected(round, gap) {
             Some(expected) => (REACH * (expected - n)).clamp(near, far),
             // no slope yet, or the gap went up
             None => (far / 2.0).max(near),
         }
     }
 
-    /// The round at which the gap is expected to reach `mark`.
-    fn expected(&self, round: u32, gap: f64, mark: f64) -> Option<f64> {
+    /// The round at which the gap is expected to reach the target.
+    fn expected(&self, round: u32, gap: f64) -> Option<f64> {
         let mut from = None;
         for &(n, g) in self.seen.iter().rev() {
             if g > gap {
@@ -149,7 +137,7 @@ impl CheckPlan {
         }
         let (n, g) = from?;
         let power = (g / gap).ln() / (round as f64 / n as f64).ln();
-        Some(round as f64 * (gap / mark).powf(1.0 / power.clamp(1.0, 4.0)))
+        Some(round as f64 * (gap / self.target).powf(1.0 / power.clamp(1.0, 4.0)))
     }
 }
 
@@ -313,11 +301,10 @@ mod tests {
     }
 
     #[test]
-    fn preflop_looks_for_the_switch_and_then_for_the_target() {
+    fn preflop_looks_on_the_rounds_leafnet_refreshes_at() {
         let gap = |n: u32| 0.01 * (690.0 / n as f64).powi(2);
         let seen = checks(CheckPlan::preflop(0, 0.005, true), 0.005, gap);
-        assert_eq!(seen, [100, 150, 250, 400, 600, 700, 900, 950, 1000]);
-        assert_eq!(gap(700).max(0.0095), gap(700), "just under the switch");
+        assert_eq!(seen, [100, 150, 250, 400, 600, 800, 950, 1000]);
         // a game that may be done in a moment: from the first step on
         assert!(CheckPlan::preflop(0, 0.005, false).due(50));
         // gone on after STOP at an odd round: back on the refresh rounds
