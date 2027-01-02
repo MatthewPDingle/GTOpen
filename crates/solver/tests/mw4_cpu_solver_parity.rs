@@ -33,6 +33,7 @@ fn spot(board: &str, game: Game, raise: bool) -> Arc<Mw4Spot> {
         Game::Icm | Game::Pko => {
             tree.stacks = [4., 7., 10., 10.];
             tree.icm = Some(PostflopIcm {
+                before_hand: None,
                 payouts: vec![100., 50., 25., 10.],
                 others: vec![20.],
                 behind: None,

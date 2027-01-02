@@ -165,6 +165,7 @@ impl Case {
             (tree.rake_pct, tree.rake_cap) = (0.05, 3.0);
         }
         tree.icm = self.icm.then(|| PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![120.0, 250.0],

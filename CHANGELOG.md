@@ -10,6 +10,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - It also works with GTOpen open in two windows: a save that is being written or read is not deleted, the question is about the save as it is at that moment, and a window that still has a deleted solve open asks before it lets go of it.
 - This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 708 this comes from.
 
+## 1.137.2 - 2027-01-02
+
+- Tournaments, three players on the flop: when two go out in the same hand, the one who had more chips before the blinds and antes finishes higher. GTOpen went by the chips left after them, which was wrong with a big blind ante. All-ins change by 1 to 2 points. Send the flop from the Preflop Lab again to get it.
+- SEND TO POSTFLOP with three players keeps the pot and the stacks exact. They were rounded to cents, so a player with one chip left could count as out.
+- A knockout game with a different bounty for every seat stays a knockout game when you refresh the page or load it. It came back as a mystery bounty game with other bounties.
+- Mystery bounties: a 0 at the end of the payouts is not a paid place. It was counted as one, so bounties were on before the money.
+- Preflop Lab: blockers count when two players are left and a folded player put in more than the shorter stack. It only comes up with stacks of a few big blinds at the table.
+- Restart GTOpen to get this (it rebuilds itself). Thanks to iseeulie, whose pull request 694 this comes from.
+
 ## 1.137.1 - 2027-01-02
 
 - Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.

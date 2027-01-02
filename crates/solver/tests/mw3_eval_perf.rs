@@ -71,6 +71,7 @@ fn prizes(field: bool) -> PostflopIcm {
     };
     let group = group.map(|(stack, count)| solver::preflop::FieldGroup { stack, count });
     PostflopIcm {
+        before_hand: None,
         payouts,
         behind: None,
         others,

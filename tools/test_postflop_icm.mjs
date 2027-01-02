@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { icmFingerprint, parseStacks, payoutsText, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
+import { El } from './mini_dom.mjs';
+import { createPostflopIcm, icmFingerprint, parseStacks, payoutsText, spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
 import { extraLabel, moneyText } from '../web/js/postflop_ev.js';
 
 // What the page sends for a tournament spot, and what the server echoes back
@@ -25,7 +26,55 @@ assert.equal(icmFingerprint(null), null);
 assert.equal(icmFingerprint(undefined), null);
 assert.notEqual(icmFingerprint(bare), null, 'payouts on is not the same as payouts off');
 
+// Identical pots and chips behind can come from different forced bets.
+// Preserve the actual order for a rebuild, including after a saved spot loads.
+{
+  const field = new El('div');
+  document.body.append(field);
+  let key = '7/8.5/8/18';
+  const panel = createPostflopIcm(field, { seats: 3, stackKey: () => key });
+  const fromLab = { payouts: [100, 60, 20], before_hand: [10.5, 11, 20] };
+  panel.set(fromLab);
+  const request = panel.request();
+  assert.equal(icmFingerprint(request), icmFingerprint(fromLab));
+  assert.deepEqual(request.before_hand, fromLab.before_hand);
+  assert.notEqual(icmFingerprint(request), icmFingerprint({ ...request, before_hand: [10.5, 10.9999, 20] }));
+  panel.set(JSON.parse(JSON.stringify(request)));
+  assert.deepEqual(panel.request().before_hand, fromLab.before_hand);
+  panel.setSeats(2);
+  assert.equal(panel.request().before_hand, undefined);
+  panel.setSeats(3);
+  key = '7/8.5/9/18';
+  assert.equal(panel.request().before_hand, undefined);
+  key = '7/8.5/8/18';
+  assert.deepEqual(panel.request().before_hand, fromLab.before_hand);
+  panel.set({ payouts: fromLab.payouts });
+  assert.equal(panel.request().before_hand, undefined);
+}
+
 // ----- bounties -----
+{
+  const field = new El('div');
+  document.body.append(field);
+  const panel = createPostflopIcm(field, { seats: 3 });
+  const payouts = document.querySelectorAll('.postflop-icm').at(-1).querySelector('textarea');
+  const b = { start: 5, paid: 0.41275, seats: [0, 7.50001, 7.50002], elsewhere: 10 };
+  const game = { payouts: [100, 50], others: [0.000125], field_groups: [{ stack: 1e-7, count: 2 }], bounties: b };
+  panel.set(game);
+  assert.deepEqual(panel.request(), game, 'the stack of a folded player must not round to zero');
+  assert.notEqual(icmFingerprint(game), icmFingerprint({ ...game, others: [0.00025] }));
+  payouts.value = '120, 60';
+  await payouts.fire('input');
+  assert.deepEqual(panel.request().bounties, b, 'editing payouts retains the imported cash share and heads');
+  panel.set({ payouts: [100, 50], bounties: { start: 5, paid: 0, seats: [10, 10, 10] } });
+  payouts.value = '100, 50, 0';
+  await payouts.fire('input');
+  assert.equal(panel.request().bounties.paid, 0);
+  payouts.value = '100, 50, 1';
+  await payouts.fire('input');
+  assert.equal(panel.request().bounties.paid, 1);
+}
+
 // 100 players left of 1,000 in a progressive tournament, 2 in the hand
 const rest = { payouts: [50, 30, 20], ...parseStacks('35, 22, 96x25') };
 const form = { bounty: 'pko', startBounty: '0.1', avgBounty: '3', rows: { OOP: '7.5', IP: '' } };

@@ -1173,6 +1173,7 @@ mod tests {
             }
             "icm" | "pko" => {
                 tree.icm = Some(PostflopIcm {
+                    before_hand: None,
                     payouts: vec![50., 30., 20.],
                     behind: Some(vec![30., 46.]),
                     others: vec![12., 25.],

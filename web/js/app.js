@@ -9,7 +9,7 @@ import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.j
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
-import { cents, findLabExport, labBrowseContext } from './lab_context.js';
+import { chips, findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
@@ -149,7 +149,10 @@ const STRIP_TABS = new Set(['setup', 'browse', 'reports']);
 // ---------------------------------------------------------------------------
 
 // Tournament payouts (ICM) for the spot, under Pot & stack.
-const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), { seats: 2, seatNames: () => seatNames(), onChange: () => postflopSide.refresh() });
+const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), {
+  seats: 2, seatNames: () => seatNames(), onChange: () => postflopSide.refresh(),
+  stackKey: () => JSON.stringify([+$('cfg-pot').value, ...stacks()]),
+});
 // The side game of a flop from the Preflop Lab, under the payouts.
 const postflopSide = createPostflopSideGame(document.querySelector('#panel-money .postflop-icm'), {
   names: () => (setupPlayers > 2 ? seatNames() : positionNames() || ['OOP', 'IP']),
@@ -490,10 +493,11 @@ function showExportNote(ex) {
 async function applyExportedThreeWay(ex) {
   treeWindow.hideNotes();
   setSetupPlayers(3);
-  $('cfg-pot').value = cents(ex.pot_bb);
+  // Keep the chips as dealt. A fraction of a blind can decide a knockout.
+  $('cfg-pot').value = chips(ex.pot_bb);
   ex.positions.forEach((pos, i) => {
     $(`cfg-seat-${i}`).value = cleanName(pos) || SEAT_DEFAULTS[i];
-    $(`cfg-stack-${i}`).value = cents(ex.stacks_bb[i]);
+    $(`cfg-stack-${i}`).value = chips(ex.stacks_bb[i]);
   });
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
@@ -2246,7 +2250,7 @@ const preflopLab = initPreflopLab({
   gotoSetup: () => showTab('setup'),
   // a three-player flop: the same page, with Players on 3
   onExport3: async (ex, lineText) => {
-    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 ${lineText}`;
+    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${chips(ex.pot_bb)}bb pot \u00b7 ${lineText}`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
     try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }

@@ -54,6 +54,7 @@ fn config(
 /// Five are left and four get a prize.
 fn final_table() -> PostflopIcm {
     PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0, 12.0],
         behind: None,
         others: vec![22.0],
@@ -65,6 +66,7 @@ fn final_table() -> PostflopIcm {
 /// Sixty are left, 27 get a prize, and half of a bounty is paid in cash.
 fn knockout() -> PostflopIcm {
     PostflopIcm {
+        before_hand: None,
         payouts: (0..27).map(|k| 30.0 / (k as f64 + 1.0)).collect(),
         behind: None,
         others: vec![15.0, 25.0, 33.0, 47.0, 60.0, 81.0],

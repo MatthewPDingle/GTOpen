@@ -34,6 +34,8 @@ const files = {
   'old cash game': chips,
   'simple tournament': { ...chips, realization: 'balanced', leaf_net: undefined, icm },
   'with both': { ...chips, icm: { ...icm, stack_off_3p: 0.3 }, leaf_net_3p: 'v1' },
+  'individual heads': { ...chips, icm: { ...icm, bounties: { start: 10, seats: [20, 30, 40, 0], paid: 1 } } },
+  'custom progressive': { ...chips, icm: { ...icm, bounties: { start: 10, seats: [20, 30.0012, 40, 0], paid: 0.41275 } } },
 };
 const built = [];
 let level = NET_3P_PRIZES_LEVEL, games = 0;
@@ -117,6 +119,20 @@ assert.deepEqual(await build(), [2 * STACK_OFF_3P, 'v1'], 'until one is typed');
 await load('with both');
 await stage('t2');
 assert.deepEqual(await build(), BOTH, 'or another stage is picked');
+
+// ----- LOAD then BUILD GAME keeps every bounty and the cash rate -----
+const kind = panel.querySelectorAll('select')[1];
+for (const [name, id] of [['individual heads', 'ko'], ['custom progressive', 'pko']]) {
+  await load(name);
+  assert.equal(kind.value, id);
+  await build();
+  assert.deepEqual(built[0].icm.bounties, files[name].icm.bounties);
+}
+assert.match(kind.querySelector('option[value="pko"]').textContent, /41.275%/);
+await set(kind, 'ko');
+await set(kind, 'pko');
+await build();
+assert.equal(built[0].icm.bounties.paid, 0.5, 'picking Progressive anew resets the loaded cash share');
 
 // ----- a server from before the two -----
 level--;

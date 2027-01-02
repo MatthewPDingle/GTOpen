@@ -700,6 +700,7 @@ impl Case {
                 oop: sizing()?,
                 ip: sizing()?,
                 icm: self.icm.then(|| PostflopIcm {
+                    before_hand: None,
                     payouts: vec![50.0, 30.0, 20.0],
                     behind: Some(vec![200.0, 310.0]),
                     others: vec![120.0, 250.0],

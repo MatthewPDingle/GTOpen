@@ -935,6 +935,7 @@ mod tests {
         type Change = fn(&mut TreeConfig);
         let icm: Change = |t| {
             t.icm = Some(PostflopIcm {
+                before_hand: None,
                 payouts: vec![50.0, 30.0, 20.0],
                 behind: Some(vec![16.0, 23.0]),
                 others: vec![12.0, 25.0],

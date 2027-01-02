@@ -501,13 +501,18 @@ struct SidePots {
     start: Vec<u32>,
     amount: Vec<f32>,
     mask: Vec<i32>,
-    // Symmetrized pairwise equity, transposed like the equity table.
+    // Symmetrized pairwise equity followed, with blockers, by deal weights.
+    // Both tables are opponent class first.
     bal: Vec<f32>,
     count: usize,
     coupled: usize,
 }
 
 impl SidePots {
+    fn table_len(blockers: bool) -> usize {
+        (1 + usize::from(blockers)) * NUM_CLASSES * NUM_CLASSES
+    }
+
     fn build(s: &PreflopSolver, coupled_model: bool) -> Self {
         let mut nodes: Vec<usize> = (0..s.nodes.len())
             .filter(|&i| !s.nodes[i].side_pots.is_empty())
@@ -543,7 +548,7 @@ impl SidePots {
             if nodes.is_empty() {
                 1
             } else {
-                NUM_CLASSES * NUM_CLASSES
+                Self::table_len(s.cfg.card_removal)
             }
         ];
         if !nodes.is_empty() {
@@ -551,6 +556,10 @@ impl SidePots {
                 for j in 0..NUM_CLASSES {
                     bal[j * NUM_CLASSES + h] = s.balanced_raw_equity(h, j);
                 }
+            }
+            if s.cfg.card_removal {
+                bal[NUM_CLASSES * NUM_CLASSES..]
+                    .copy_from_slice(crate::preflop::removal::weights_by_opponent());
             }
         }
         let count = nodes.len();
@@ -1322,11 +1331,11 @@ pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) ->
     bytes += 4.0; // the placeholder for locked strategies
     if g.side_pot_terminals > 0 {
         // SidePots::bytes: terminals, their starts, amounts and masks, the
-        // equity table and the multiway list
+        // equity and optional deal tables, and the multiway list
         bytes += (2 * g.side_pot_terminals + 1 + 2 * g.side_pots + g.side_pot_multiway.max(1))
             as f64
             * 4.0
-            + nc * nc * 4.0;
+            + SidePots::table_len(cfg.card_removal) as f64 * 4.0;
     }
     if g.multiway_terminals > 0 {
         let (terms, union) = (g.multiway_terminals as f64, g.multiway_tables as f64);
@@ -3119,6 +3128,7 @@ impl PreflopGpu {
                 .map_err(e)?;
             self.removal_heads_up(p)?;
             if self.sp_nterms > 0 {
+                let blockers = i32::from(self.removal.is_some());
                 self.stream
                     .launch_builder(&self.f_side_pot_terminal)
                     .arg(&self.d_sp_terms)
@@ -3130,6 +3140,7 @@ impl PreflopGpu {
                     .arg(&self.d_sp_amount)
                     .arg(&self.d_sp_mask)
                     .arg(&self.d_sp_bal)
+                    .arg(&blockers)
                     .arg(&self.d_eq)
                     .arg(&self.d_reach_src)
                     .arg(&self.d_reach)
