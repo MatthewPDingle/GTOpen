@@ -46,9 +46,18 @@ const parseList = text => String(text || '').split(/[\s,]+/).filter(Boolean).map
 export const STACK_OFF = 0.4;
 export const STACK_OFF_3P = 0.2;
 
+/** The box for the stacks at other tables with a point for each decimal comma,
+ *  which is the only comma of its word and has one digit behind it: "12,5" is
+ *  twelve and a half, "12, 5" are two players and "9,8,7" three. */
+const withPoints = text => String(text || '').split(/\s+/)
+  .map(word => word.replace(/^([^,.]*\d),(\d),?$/, '$1.$2')).join(' ');
+
 /** Every stack typed for the players at other tables ("35, 22, 3x18"), or null
  *  when the box holds one number or nothing. */
-const typedStacks = text => (isStackList(text) ? parseStacks(text) : null);
+export function typedStacks(text) {
+  const box = withPoints(text);
+  return isStackList(box) ? parseStacks(box) : null;
+}
 
 /** The players at other tables in the engine's words: so many at one stack (none
  *  typed: this table's), or each with the stack typed for them. */
@@ -64,7 +73,7 @@ function otherTables(state, tableStack) {
       ...(typed.field_groups.length ? { field_groups: typed.field_groups } : {}),
     };
   }
-  const [stack = tableStack] = parseList(state.fieldStack);
+  const [stack = tableStack] = parseList(withPoints(state.fieldStack));
   if (count > 0 && !(stack > 0)) throw new Error('Other tables need a positive average stack.');
   return count > 0 ? { field_groups: [{ stack, count }] } : {};
 }
@@ -209,7 +218,8 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
   const stackLabel = document.createElement('label');
   stackLabel.className = 'pfl-icm-pay';
   stackLabel.dataset.tip = 'The average stack at the other tables, or every stack there: 35, 22, 3x18 is five players, '
-    + 'three of them with 18 bb. Leave empty to use this table’s stack.';
+    + 'three of them with 18 bb. Put a space between two stacks: 12,5 is twelve and a half. '
+    + 'Leave empty to use this table’s stack.';
   stackLabel.append('Their stacks (bb): the average, or each one ', fieldStack);
   const stackOff = document.createElement('input');
   stackOff.type = 'number'; stackOff.min = '0'; stackOff.step = '0.25'; stackOff.placeholder = '0.4';
