@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.7 - 2027-01-02
+## 1.135.8 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
@@ -10,6 +10,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.135.7 - 2027-01-02
+
+- Picking a board with the keyboard in Setup goes on from the card you just picked. Before, you lost your place after every card and had to press Tab all the way back to the next one.
+- Escape closes the "display" menu in Browse. Before, the menu stayed open and Browse let go of the hand you had picked.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 703 this is.
 
 ## 1.135.6 - 2027-01-02
 
