@@ -213,6 +213,23 @@ pub struct ActionView {
     pub amount: f64,
 }
 
+/// What chips are worth at a decision where the pot is not played for its
+/// chips alone (tournament payouts, a side game), in the units of the EVs. For
+/// chips put in: what they cost when they are lost, and what winning the pot
+/// they are then in is worth over giving it up. In chips those two are the bet
+/// and the pot with it in. A call breaks even when it wins as often as the
+/// first is of the second, and so does a bluff that only a fold can win.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Prices {
+    /// What winning the pot is worth to the player to act, without a bet that
+    /// they have not called.
+    pub pot: f32,
+    /// For the chips of each action; `None` for one that puts none in.
+    pub actions: Vec<Option<[f32; 2]>>,
+    /// For those of the bet or raise faced, to the player who made it.
+    pub faced: Option<[f32; 2]>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HandView {
     pub combo: String,
@@ -770,6 +787,55 @@ impl Solver {
             *sum /= all;
         }
         Ok((self.action_views(walk.node_idx), sums))
+    }
+
+    /// `Prices` at the decision at `path`: read off the tree, no solve needed.
+    /// `None` where the chips say it all (`TreeConfig::chip_ev`), and with a
+    /// prize for 7-2, which hangs on the cards that win.
+    pub fn prices(&self, path: &[PathStep]) -> Result<Option<Prices>, String> {
+        let tree = &self.spot.tree;
+        let cfg = &tree.config;
+        let idx = self.walk_path(path)?.node_idx;
+        let node = &tree.nodes[idx as usize];
+        if node.kind != KIND_ACTION || cfg.chip_ev() || cfg.seven_deuce.is_some() {
+            return Ok(None);
+        }
+        let prizes = cfg.icm.as_ref().map(|icm| icm.heads_up(cfg));
+        // p wins the pot of a node, as far as it matched it, or gives it up
+        let worth = |i: u32, p: usize| {
+            let put = tree.nodes[i as usize].put;
+            let theirs = put[1 - p].min(put[p]);
+            let won = match (&prizes, &cfg.side_gains) {
+                (Some((pricer, stacks)), _) => {
+                    let mut after = *stacks;
+                    after[p] += theirs;
+                    after[1 - p] -= theirs;
+                    pricer.value_heads_up(after)[p]
+                }
+                (None, gains) => theirs + gains.as_ref().map_or(0.0, |g| g[p][p]),
+            };
+            won - self.given_up(i, p)
+        };
+        let price = |from: u32, to: u32, p: usize| {
+            let put = |i: u32| tree.nodes[i as usize].put[p];
+            let cost = self.given_up(from, p) - self.given_up(to, p);
+            (put(to) > put(from)).then(|| [cost, worth(to, p)].map(|x| x as f32))
+        };
+        let p = node.player as usize;
+        let kids = node.children_start as usize;
+        let kids = &tree.children[kids..kids + node.num_children as usize];
+        let faced = match path.split_last() {
+            // (a check or a call puts in no more than the other player has)
+            Some((PathStep::Action { .. }, before)) if node.put[1 - p] > node.put[p] => {
+                price(self.walk_path(before)?.node_idx, idx, 1 - p)
+            }
+            _ => None,
+        };
+        Ok(Some(Prices {
+            pot: worth(idx, p) as f32,
+            actions: kids.iter().map(|&to| price(idx, to, p)).collect(),
+            faced,
+        }))
     }
 
     /// Map every card step to its suit-isomorphism orbit representative, so

@@ -358,6 +358,9 @@ named: the SPOT line, the form of a report and the heading of one (`moneyText`).
 With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
+What the chips of an action cost when they are lost, and what the pot they are
+in is worth: `Solver::prices` and `multiway::query::prices`. A call and a bluff
+break even at the one over the other ([ODDS](my-hands-replay.md#odds)).
 Keep the fit's common offset unchanged for bit stability. Test with
 `cargo test --locked -p solver --release --lib browse_` and the lock tests.
 Four players: `Payoffs::given_up` and `prices` in `multiway4/`.

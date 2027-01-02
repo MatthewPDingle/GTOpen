@@ -130,13 +130,8 @@ river shove: "Keep it called EQR, just make the description clarify that in
 spots like these it's less than 100% due to rake"): with rake in the hand's
 spot and under 100% the sum reads "40% equity × 97% after rake = 39% of the
 pot", and the tip says no betting is left and about how many bb of the pot
-the rake takes ((1 − EQR) × the pot with the call in it). For a [payout or side-game solve](postflop.md#browse-ev-with-payouts-or-a-side-game)
-My Hands and Practice keep the call minus fold difference and the cards'
-equity. They omit EQR and the inferred fraction of the pot returned by
-calling. Chip odds, MDF and bluff thresholds stay labelled as chip figures
-without a break-even marker, including when a bet ended the check.
-Read the spot that priced the hand, even in a saved check.
-MDF = pot before the bet ÷ (that pot + the bet), beside
+the rake takes ((1 − EQR) × the pot with the call in it). With payouts or a
+side game all of it counts them (below). MDF = pot before the bet ÷ (that pot + the bet), beside
 `1 − freqs[fold]`, what the solve continues of the user's RANGE. A bluff:
 for the user's own bet or raise, and for each one the solve makes with their
 cards (the best action, or 5% of the mix), when its WHY split against the
@@ -177,10 +172,33 @@ get, the line on it their equity. The heading says who checked ("SB checks to
 you, pot 39.5") and stays when a bluff row follows. A river check that ends
 the hand (`moneyAt(...).last`, and the solve checks the cards) is 100% less
 rake and says "after rake" as the river call does. A tree with no bet for the
-user (no donk size) has the check alone and still gets the rows. With payouts
-or a side game only Equity shows. Practice gets the same rows through
-`oddsOf`. A hand checked before level 28 has no `eq`: no block, and the note
+user (no donk size) has the check alone and still gets the rows. Practice
+gets the same rows through `oddsOf`. A hand checked before level 28 has no `eq`: no block, and the note
 under the decision points at the ODDS button.
+
+ODDS WITH PAYOUTS OR A SIDE GAME (`evMode` of the spot that priced the hand, in
+a saved check too). The values count the prizes or the side game and the pot is
+chips, so sums in chips do not close. The worker keeps with each decision what
+chips are worth there (`prices`, server level 95, `PRICES_LEVEL`;
+`Solver::prices` and `multiway::query::prices`, read off the tree, no solve
+needed): for the chips of each action what they cost when they are lost and what
+winning the pot they are in is worth over giving it up, in `faced` the same for
+the bet faced, to the player who made it (with three players only where it was
+the last action), and in `pot` what the pot is worth with nothing to call. What
+a call or a bluff has to win is the first over the second, MDF is 1 less that of
+the bet faced, a call gets back (gain + cost) ÷ worth, and EQR with nothing to
+call is EV ÷ (equity × `pot`). In chips cost and worth are the call and the pot,
+so the rows close here as they do there, and EQR means the same. A bounty is in
+the worth of a pot that busts somebody: it takes the price of a call down, not
+that of a bluff nobody calls. The row of the call reads "Call needs", and the
+line of each sum ends with what it is in chips and what the prizes make of it
+(`inChips`; tournament players call that the risk premium). Where a bet the
+solve hardly makes ended the check the cut keeps them (`cut.prices`). In a hand
+checked before level 95, at the other decisions without a solve and with a prize
+for 7-2 (what it adds hangs on the cards that win) the sums stay in chips and
+say so, with no line at the number they would be read against and no EQR
+(`chipBenchmarks`). The ODDS button under the hand adds what an old check lacks
+(`lacksOdds`, `oddsLevel`).
 
 ODDS ON A DECISION THAT WAS NOT CHECKED (Matt, 2026-12-24, of a fold to an
 all-in the solve makes 0% of the time: "I still would have liked to see my
