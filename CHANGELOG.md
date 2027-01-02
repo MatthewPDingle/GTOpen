@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.143.3 - 2027-01-02
+
+- Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.
+- This needs the new server part: restart GTOpen (it rebuilds itself), then build and solve the game again. Thanks to iseeulie, whose pull request 716 this is.
+
 ## 1.143.1 - 2027-01-02
 
 - ODDS in tournament hands says why EQR can be over 100% with no betting left: when you often split the pot, half of it is worth more than half of winning it all. The numbers are as before. Refresh the page to get this.

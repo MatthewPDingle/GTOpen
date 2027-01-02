@@ -435,6 +435,62 @@ fn folded_seat_collects_the_ladder() {
     assert!(summary.field.is_empty());
 }
 
+/// BTN jams, SB calls and BB folds QQ. For each of the six ways to hold AA
+/// only one AA but all six KK can sit beside it. With equal stacks BB cares
+/// only about a split; with unequal stacks it also matters who wins outright.
+#[test]
+fn folded_blind_prices_the_live_ranges_on_compatible_deals() {
+    let [aa, kk, qq] = [12, 11, 10].map(|r| equity::class_index(r, r, false));
+    let payouts = [50.0, 30.0, 20.0];
+    for (sb, reverse, freq) in [(4.0, false, 1.0), (7.0, false, 0.25), (7.0, true, 1.0)] {
+        for blockers in [false, true] {
+            let stacks = [4.0, sb, 4.0];
+            let c = cfg(serde_json::json!({
+                "positions": ["BTN", "SB", "BB"], "posts": [0, 0.5, 1], "stack": 4,
+                "stacks": stacks, "open_raises": [], "raise_mults": [], "max_raises": 1,
+                "add_allin": true, "realization": "raw", "card_removal": blockers
+            }));
+            let s = PreflopSolver::new(with_icm(c, &payouts, &[]), exact_table()).unwrap();
+            let mut node = 0;
+            for kind in ["jam", "call", "fold"] {
+                let a = s.nodes[node]
+                    .actions
+                    .iter()
+                    .position(|a| a.kind == kind)
+                    .unwrap();
+                node = s.child(node, a);
+            }
+            let mut w = vec![vec![0.0; NUM_CLASSES]; 3];
+            w[0][aa] = class_prob(aa);
+            w[1][aa] = class_prob(aa);
+            w[usize::from(!reverse)][kk] = class_prob(kk) * freq as f32;
+            let mut out = [0.0; NUM_CLASSES];
+            s.terminal_value(node, 2, &w, &mut out);
+            let scale = stacks.iter().sum::<f64>() / payouts.iter().sum::<f64>();
+            let got = out[qq] as f64 / s.opponent_mass(2, &w)[qq] / scale;
+
+            let win = brute_icm(&[9.0, sb - 4.0, 3.0], &payouts)[2];
+            let lose = brute_icm(&[0.0, sb + 5.0, 3.0], &payouts)[2];
+            let split = brute_icm(&[4.5, sb + 0.5, 3.0], &payouts)[2];
+            // Wins, ties and losses over all C(48, 5) boards for each legal
+            // pair of hands, as in the two-player model (no folded cards).
+            let price = |w: f64, t: f64, l: f64| (w * win + t * split + l * lose) / (w + t + l);
+            let aces = price(223_260., 9_827_304., 223_260.);
+            let kings = if reverse {
+                price(10_986_372., 285_228., 50_371_344.)
+            } else {
+                price(50_371_344., 285_228., 10_986_372.)
+            };
+            let ratio = freq * if blockers { 6.0 } else { 1.0 };
+            let want = (aces + ratio * kings) / (1.0 + ratio) - brute_icm(&stacks, &payouts)[2];
+            assert!(
+                (got - want).abs() < 1e-5,
+                "{sb} {reverse} {blockers}: {got} vs {want}"
+            );
+        }
+    }
+}
+
 fn brute_icm(stacks: &[f64], payouts: &[f64]) -> Vec<f64> {
     fn rec(
         st: &[f64],
