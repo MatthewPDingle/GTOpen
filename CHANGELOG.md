@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.138.2 - 2027-01-02
+
+- Clicking a new or alternate action in Browse's history bar highlights it right away while the next decision loads, instead of waiting on the server.
+- Browse remembers recently visited decisions and prepares nearby next and alternate actions in the background once a solve is finished, so stepping or switching back (such as check to bet) feels instant.
+- On three-player spots when viewing ranges, Browse now shows the next player's range and strategy immediately and fills in EVs and equities right after.
+- Nothing to restart: refresh the page.
+
 ## 1.138.1 - 2027-01-02
 
 - Clicking the turn or river card box above the matrix opens the card picker right under it, so you can deal or change the card without moving down to the panel on the right.
