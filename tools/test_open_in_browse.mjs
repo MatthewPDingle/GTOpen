@@ -21,7 +21,7 @@ const part = start => { const at = app.indexOf(start), end = app.indexOf('\n}', 
     api: { load: async name => { did.push(name); tab = clicked; }, status: async () => ({ spot_request: {} }), locks: async () => [] },
     browser: { reset: () => did.push('reset'), setPositions() {}, refresh: () => did.push('read again') },
     isThreeWay: () => false, applySpotToSetup: async (spot, { from }) => did.push(`SETUP, from ${from}`), pollStatus: async () => did.push('status'),
-    clearError() {}, toast() {}, reportError: e => { throw e; },
+    clearError() {}, toast() {}, refreshSaves() {}, reportError: e => { throw e; },
   };
   let clicked = 'setup';
   const loadPicked = new Function('page', `with (page) { ${app.slice(at, end)}; ${part('async function mayGo')} ${part('async function showOpened')} return loadPicked; }`)(page);

@@ -1343,6 +1343,7 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
   // a new tree throws the node locks away (a save made after them keeps a
   // copy), so every discard question names them. Editing a field never
   // raises a modal on its own (the run line carries it).
+  if (!sure && state.saved) await refreshSaves(); // is it still there?
   const locks = state.built && !sure ? await api.locks().catch(() => null) : [];
   const lockNote = locks === null
     ? ' Node locks could not be checked and will be discarded if any exist.'
@@ -1859,6 +1860,8 @@ $('run-target').addEventListener('input', () => drawChart(chartHistory));
 // ---------------------------------------------------------------------------
 
 let savedSolves = []; // [{ name, players, bytes, saved }], for the list and the overwrite confirm
+/** The solve that is open is in this very save. */
+const isOpenSave = sv => state.saved && state.savedAs?.players === sv.players && fileKey(state.savedAs.name) === fileKey(sv.name);
 async function refreshSaves() {
   try {
     const now = await api.saves();
@@ -1872,6 +1875,7 @@ async function refreshSaves() {
       o.selected = !!picked && sv.name === picked.name && sv.players === picked.players;
       sel.appendChild(o);
     });
+    if (state.saved && !savedSolves.some(isOpenSave)) state.saved = false; // deleted, maybe in another window
     syncDelete();
   } catch {}
 }
@@ -1946,6 +1950,7 @@ async function loadPicked() {
 }
 /** Ask before the open solve goes. `what` would drop it: "loading a save". */
 async function mayGo(what) {
+  if (state.saved) await refreshSaves(); // is it still there?
   // a running solve is stopped and dropped by the session swap — confirm it
   // (state.solved is false mid-run, so the unsaved check below can't fire).
   // Node locks go with it, also those set before the first iteration;
@@ -1995,16 +2000,19 @@ $('btn-load').addEventListener('click', loadSolve);
 
 /** Deletes the picked save. The solve that is open stays: it is in memory. */
 async function deleteSave() {
-  const pick = savedSolves[+$('load-select').value];
-  if ($('load-select').value === '' || !pick) return reportError(new Error('pick a save'));
-  const isOpen = () => state.saved && state.savedAs?.players === pick.players && fileKey(state.savedAs.name) === fileKey(pick.name);
-  if (!confirm(deleteQuestion(pick, 'solve', isOpen()))) return;
+  const was = savedSolves[+$('load-select').value];
+  if ($('load-select').value === '' || !was) return reportError(new Error('pick a save'));
+  $('btn-delete').disabled = true; // (a double click asks once)
+  await refreshSaves(); // another window may have written over it: the question is about what is there now
+  syncDelete();
+  const pick = savedSolves.find(sv => sv.name === was.name && sv.players === was.players);
+  if (!pick) return reportError(new Error(`"${was.name}" is not there any more`));
+  if (!confirm(deleteQuestion(pick, 'solve', isOpenSave(pick)))) return;
   $('load-select').disabled = true; // until it is read again
   try {
     const { freed } = await whileBusy($('btn-delete'), 'deleting…', () =>
-      api.deleteSave(pick.name, pick.players).finally(refreshSaves)); // (also when another window was first)
+      api.deleteSave(pick.name, pick.players).finally(refreshSaves)); // (also when another window was first; what is open is unsaved then)
     clearError();
-    if (isOpen()) state.saved = false;
     toast(deletedText(pick.name, freed));
   } catch (e) { reportError(e, deleteSave); }
   $('load-select').disabled = false;

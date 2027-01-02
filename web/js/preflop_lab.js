@@ -1402,8 +1402,13 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
 
   /** Deletes the picked save. The game that is open stays: it is in memory. */
   els.deleteGame.addEventListener('click', async () => {
-    const pick = savedGames.find(g => g.name === els.savedSel.value);
-    if (!pick) return;
+    const name = els.savedSel.value;
+    if (!name) return;
+    els.deleteGame.disabled = true; // (a double click asks once)
+    await refreshSavedGames(); // another window may have written over it: the question is about what is there now
+    syncSavedGame();
+    const pick = savedGames.find(g => g.name === name);
+    if (!pick) return toast(`"${name}" is not there any more`, true);
     const isOpen = () => gameSaved() && !!S.savedName && fileKey(S.savedName) === fileKey(pick.name);
     if (!confirm(deleteQuestion(pick, 'game', isOpen()))) return;
     els.savedSel.disabled = els.loadGame.disabled = els.deleteGame.disabled = true; // until the list is read again

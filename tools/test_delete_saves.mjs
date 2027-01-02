@@ -52,6 +52,7 @@ async function setup(level, disk) {
   const sent = [], state = {};
   const page = {
     $, document, confirm, toast, state, serverLevel: Promise.resolve(level), spotPlayers: () => 2, clearError() {}, reportError: e => toast(e.message, true),
+    syncRunState() {}, syncSolveActions() {}, browser: { renderEmptyState() {} },
     fileKey, writtenOver, saveLine, deleteQuestion, deletedText, DELETE_SAVES_LEVEL,
     api: {
       saves: async () => [...disk.list], save: async () => {},
@@ -97,10 +98,31 @@ async function setup(level, disk) {
   assert.match(asked.pop(), /It is open now/);
   assert.equal(told.pop(), 'Deleted “K72” · 3.2 MB freed');
 
+  // another window wrote over it after the list was read: the question is about what is there now
+  await pick(list, '0');
+  disk.list = [{ ...disk.list[0], bytes: 77e6 }];
+  asked = [];
+  yes = false;
+  await Promise.all([button.click(), button.disabled || button.click()]);
+  yes = true;
+  assert.equal(asked.length, 1, 'a double click asks once');
+  assert.match(asked.pop(), /77 MB/);
+  assert.ok(!button.disabled);
+
+  // another window deleted the save of the solve that is open here: it is not saved any more, and not dropped unasked
+  Object.assign(state, { solved: true, saved: true, savedAs: { name: 'gone', players: 3 } });
+  yes = false;
+  await $('btn-load').click();
+  yes = true;
+  assert.match(asked.pop(), /has not been saved/);
+  assert.equal(state.saved, false);
+
   // another window was first
   await pick(list, '0');
   disk.list = [];
+  asked = [];
   await button.click();
+  assert.deepEqual([asked, sent], [[], []], 'nothing is there to ask about');
   assert.deepEqual([told.pop(), lines(list), list.value, button.disabled, button.textContent], ['! "new" is not there any more', [], '', true, 'delete']);
   assert.ok(!list.disabled);
 }
@@ -166,11 +188,16 @@ async function lab() {
   assert.match(chip(), /unsaved/);
 
   await pick(savedSel, 'a "new" one');
+  games = [{ ...games[0], bytes: 77e6 }]; // written over in another window
+  yes = false;
+  await deleteGame.click();
+  yes = true;
+  assert.match(asked.pop(), /77 MB/);
+  assert.ok(!deleteGame.disabled);
   games = [];
   asked = [];
   await deleteGame.click();
-  assert.doesNotMatch(asked.pop(), /It is open now/);
-  assert.deepEqual([told.pop(), lines(savedSel)], ['! 400 — "a "new" one" is not there any more', []]);
+  assert.deepEqual([asked, sent, told.pop(), lines(savedSel)], [[], [], '! "a "new" one" is not there any more', []]);
 }
 {
   level = DELETE_SAVES_LEVEL - 1;

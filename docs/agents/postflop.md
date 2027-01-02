@@ -414,7 +414,9 @@ holds the whole solve.
   refused (409) as long as somebody does: a load reads the file twice, and the open
   solve is gone by the second time. What a save that was cut off left behind goes
   with the save: `leftovers` knows the temporary names, so a new kind of save needs
-  its own there. Tests: `cargo test --release -p server --bin gto-server saves`,
+  its own there. The page reads the list again before it asks, and before it lets
+  go of a solve that counts as saved: another window may have written over the save
+  or deleted it. Tests: `cargo test --release -p server --bin gto-server saves`,
   `--test delete_saves` and `node tools/test_delete_saves.mjs`.
 - `pack.rs` works out many hands at once and takes shortcuts by tables. Whatever
   is made faster there, the bytes stay: `pack_parity` compares files, and the
