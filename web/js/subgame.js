@@ -161,7 +161,10 @@ export class Subgame {
       if (kind === 'undo') this.lines.length = Math.min(this.lines.length, this.undoTo);
       else if (changed) this.undoTo = this.lines.push(info.path) - 1;
       else if (ended && accurate(info)) this.lines.push(info.path);
-      notify = changed || this.running !== wasRunning;
+      // solved further before this page was opened: the server forgets it with the next lock change
+      const found = kind === 'read' && !ended && info.applied && !this.covers(info.path);
+      if (found) this.undoTo = this.lines.push(info.path) - 1;
+      notify = changed || found || this.running !== wasRunning;
     } catch (e) {
       if (id !== this.epoch) return;
       this.error.textContent = e.message;
