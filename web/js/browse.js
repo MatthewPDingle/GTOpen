@@ -214,6 +214,12 @@ export class Browser {
     // read, how many are not answered yet and a wait for the next
     this.live = { st: null, target: null, shown: null, ended: null, last: 0, took: 0, read: null, reading: 0, timer: null };
     this._refreshGen = 0;  // serializes overlapping /api/node refreshes (stale-response guard)
+    this._nodeCache = new Map(); // cached NodeView replies keyed by solve/state + path (when idle)
+    this._nodeCacheTag = null;
+    this._lastLocksMoved = null;
+    this._prefetchGen = 0;
+    this._prefetchTimer = null;
+    this._prefetchInFlight = null; // { key, promise }
     this.lockHistory = null; // server's lock undo/redo stacks (labels), see setLockHistory
     this.lockStepBusy = false;
     // Lock option: also freeze the earlier decisions on the line. On by
@@ -237,7 +243,7 @@ export class Browser {
     this.serverLevel = null;    // what the running server can do (see version.js)
     if (els.subgame) this.subgame = new Subgame(els.subgame, changed => {
       this.onSubgameChange?.(changed);
-      if (changed) this.refresh(); // current cursor, including its EV, WHY and best response
+      if (changed) { this.clearNodeCache(); this.refresh(); } // current cursor, including its EV, WHY and best response
     });
     api.version().then(v => {
       this.serverLevel = v?.server_level ?? 0;
@@ -646,6 +652,7 @@ export class Browser {
   /** Record a lock/fit edit: the displayed strategy is stale until the next
    *  solve, and the list of locks says so until one has run. */
   noteLockEdit() {
+    this.clearNodeCache();
     this.switchLocks(false);
     this.leaveSizes(); // they were worked out without this lock
     this.subgame?.reset();
@@ -1333,15 +1340,27 @@ export class Browser {
     if (this.sizes && !isPrefix(this.sizes.path, this.path)) this.leaveSizes();
     const sizes = this.sizes;
     const live = this.live, began = Date.now();
+    const fetchPath = this.path.slice();
+    if (!still) this.cancelPrefetch();
+    const canCache = !still && live.st?.state !== 'running';
+    const cacheKey = canCache ? this.nodeCacheKey(fetchPath, sizes) : null;
+    const hit = cacheKey ? this._nodeCache.get(cacheKey) : null;
+    const useHit = !!hit && (sizes || !this.locksOff || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) || !!hit.view.without_locks);
+    const inFlight = !useHit && canCache && cacheKey && this._prefetchInFlight?.key === cacheKey
+      && (sizes || !this.locksOff || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) || this._prefetchInFlight.before === 'yes')
+      ? this._prefetchInFlight
+      : null;
     // what the last status says of the numbers that are read now
     const known = { shown: shownPct(live.st), ended: live.st ? solvesEnded(live.st) : null };
     clearTimeout(live.timer); // whatever is read now is the newest
     live.timer = null;
     // loading feedback: node EV queries can take a couple of seconds on big trees
-    if (!still) {
+    if (!still && !useHit) {
       this.hideHandPop(); // stale combo popup would show the previous node
       if (this.els.pot) this.els.pot.textContent = 'computing…';
       if (this.els.matrix) this.els.matrix.style.opacity = '.55';
+    } else if (!still && useHit) {
+      this.hideHandPop();
     }
     // Serialize overlapping navigations: the ribbon stays clickable during the
     // multi-second fetch, so only the LATEST refresh may apply its response
@@ -1349,59 +1368,74 @@ export class Browser {
     let gen = still ? this._refreshGen : ++this._refreshGen;
     const read = live.read = {};
     const late = () => gen !== this._refreshGen || read !== live.read;
-    if (!still) {
+    if (!still && !useHit) {
       this.loadingNode = true;
       this.subgame?.loading();
       // Prevent stale lock controls from acting while navigation is in flight.
       this.els.actionList?.querySelectorAll?.('.lock-panel button')?.forEach(b => { b.disabled = true; });
     }
     this.renderEmptyState();
-    const fetchPath = this.path.slice();
-    const locksP = api.locks().catch(() => this.lockLabels || []);
-    const listP = api.locksList().catch(() => null); // an older server has no list
-    // The play from before the locks comes along, unless one of the two takes
-    // long to read and nobody asked. It is the same all through a solve.
-    const keep = still && this.before;
-    const before = sizes || keep || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
-    let view, reply = null;
-    try {
-      view = await (sizes ? api.resizeNode(sizes.id, sizes.row, fetchPath) : api.node(fetchPath, { before }));
-      // EXPLOIT: the best reply comes along, or the grid would go grey for it
-      if (still && !late() && this.mode === 'exploit' && !this.exploitUnavailable()) {
-        reply = await api.exploit(fetchPath, this.player);
-        reply._path = JSON.stringify(fetchPath);
-      }
-    } catch (e) {
-      if (late()) return; // superseded: a newer refresh owns the UI
-      if (sizes && e.status === 409) { // a lock or a solve since, or another window
-        toast(`${e.detail} This is the solve again.`, true);
-        this.backToSolve();
+    const useLight = !still && !same && !useHit && !inFlight && !sizes && this.np === 3
+      && this.mode === 'strategy' && !this.locksOff && !live.st?.without_locks?.kept
+      && live.st?.state !== 'running';
+    let view, reply = null, lockLabels, locksView, fullP = null;
+    if (useHit) {
+      this._nodeCache.delete(cacheKey);
+      this._nodeCache.set(cacheKey, hit);
+      view = hit.view;
+      lockLabels = this.lockLabels || [];
+      locksView = this.locksView;
+    } else {
+      const locksP = api.locks().catch(() => this.lockLabels || []);
+      const listP = api.locksList().catch(() => null); // an older server has no list
+      // The play from before the locks comes along, unless one of the two takes
+      // long to read and nobody asked. It is the same all through a solve.
+      const keep = still && this.before;
+      const before = sizes || keep || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
+      try {
+        view = inFlight
+          ? await inFlight.promise
+          : useLight
+            ? await api.node(fetchPath, { light: true })
+            : await (sizes ? api.resizeNode(sizes.id, sizes.row, fetchPath) : api.node(fetchPath, { before }));
+        // EXPLOIT: the best reply comes along, or the grid would go grey for it
+        if (still && !late() && this.mode === 'exploit' && !this.exploitUnavailable()) {
+          reply = await api.exploit(fetchPath, this.player);
+          reply._path = JSON.stringify(fetchPath);
+        }
+      } catch (e) {
+        if (late()) return; // superseded: a newer refresh owns the UI
+        if (sizes && e.status === 409) { // a lock or a solve since, or another window
+          toast(`${e.detail} This is the solve again.`, true);
+          this.backToSolve();
+          return;
+        }
+        if (still) {
+          // what is on screen stays; while the solve runs the next status asks again
+          live.last = Date.now();
+          if (live.st?.state !== 'running') this.fail(e, () => this.reread());
+          return;
+        }
+        this.loadingNode = false;
+        this.walk?.forget();
+        // GTOpen was restarted and holds nothing: the page says that in its own words
+        if (!/spot built yet$/.test(e.message)) this.fail(e, () => this.refresh());
+        if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
+        this.view = this.solved = this.before = null;
+        this.viewPath = [];
+        this.subgame?.reset();
+        this.renderLocksBar();
+        if (this.els.matrix) this.els.matrix.style.opacity = '';
+        if (this.els.pot) this.els.pot.textContent = '—';
+        this.renderEmptyState();
+        this.recheck?.();
         return;
       }
-      if (still) {
-        // what is on screen stays; while the solve runs the next status asks again
-        live.last = Date.now();
-        if (live.st?.state !== 'running') this.fail(e, () => this.reread());
-        return;
-      }
-      this.loadingNode = false;
-      this.walk?.forget();
-      // GTOpen was restarted and holds nothing: the page says that in its own words
-      if (!/spot built yet$/.test(e.message)) this.fail(e, () => this.refresh());
-      if (this.path.length) { this.path = []; this.viewPath = []; this.line = []; this.lineHistory = null; return this.refresh(); }
-      this.view = this.solved = this.before = null;
-      this.viewPath = [];
-      this.subgame?.reset();
-      this.renderLocksBar();
-      if (this.els.matrix) this.els.matrix.style.opacity = '';
-      if (this.els.pot) this.els.pot.textContent = '—';
-      this.renderEmptyState();
-      this.recheck?.();
-      return;
+      if (late()) return; // stale response: user navigated again mid-flight
+      [lockLabels, locksView] = await Promise.all([locksP, listP]);
+      if (late()) return; // superseded while waiting for lock metadata
+      if (useLight) fullP = api.node(fetchPath, { before });
     }
-    if (late()) return; // stale response: user navigated again mid-flight
-    const [lockLabels, locksView] = await Promise.all([locksP, listP]);
-    if (late()) return; // superseded while waiting for lock metadata
     if (still) {
       // busy by now, or EXPLOIT wants another best reply than this one: again in a moment
       const other = this.mode === 'exploit' && !this.exploitUnavailable() && reply?.exploiter !== this.player;
@@ -1410,6 +1444,10 @@ export class Browser {
         return;
       }
       gen = ++this._refreshGen;
+    }
+    const keep = still && this.before;
+    if (!useHit && !useLight && !still && live.st?.state !== 'running') {
+      this.storeNodeCache(fetchPath, sizes, view);
     }
     Object.assign(live, known, { last: Date.now(), took: Date.now() - began });
     this.loadingNode = false;
@@ -1485,7 +1523,7 @@ export class Browser {
     this.els.pot.textContent =
       `pot ${fmt(this.view.pot)} · ` + every.map(p => `${this.posLabel(p)} in ${fmt(this.view.put[p])}`).join(' / ');
     // a three-player spot too big to price every hand while browsing says so
-    if (this.view.ev_skipped) {
+    if (this.view.ev_skipped && !fullP) {
       const dot = document.createElement('button');
       dot.type = 'button';
       dot.className = 'info-dot';
@@ -1501,6 +1539,41 @@ export class Browser {
     kept?.();
     this.clearPendingAfterSolve();
     this.walk?.ready();
+    if (fullP) {
+      fullP.then(full => {
+        if (live.st?.state !== 'running') this.storeNodeCache(fetchPath, null, full);
+        if (late()) return;
+        const place = this.keepPlace();
+        this.before = full.without_locks || null;
+        if (!this.before) this.setLocksOff(false);
+        this.view = this.solved = full;
+        this.indexHands();
+        this.renderActions();
+        if (!sizes) this.subgame?.node(full, fetchPath, this.serverLevel, this.currentSpot?.());
+        if (this.locksOff) this.showPlay();
+        else this.renderPlay();
+        if (full.ev_skipped) {
+          this.els.pot.textContent =
+            `pot ${fmt(full.pot)} · ` + this.everyPlayer().map(p => `${this.posLabel(p)} in ${fmt(full.put[p])}`).join(' / ');
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'info-dot';
+          dot.textContent = '?';
+          dot.style.marginLeft = '8px';
+          dot.setAttribute('aria-label', 'Why some EVs are missing here');
+          dot.setAttribute('data-tip-click', '');
+          dot.dataset.tip = (full.ev_skipped === 'all'
+            ? 'No EVs at this point: '
+            : 'EVs for the player to act only at this point: ') +
+            'this spot is too big to work the rest out while you browse. They are all there from the next street on.';
+          this.els.pot.appendChild(dot);
+        }
+        place?.();
+        if (live.st?.state !== 'running') this.schedulePrefetch();
+      }).catch(() => {});
+    } else if (!still && !sizes && live.st?.state !== 'running') {
+      this.schedulePrefetch();
+    }
   }
 
   /** Why a three-player spot has no EVs here. */
@@ -1560,8 +1633,137 @@ export class Browser {
 
   // ----- action history bar -----
 
+  clearNodeCache() {
+    this.cancelPrefetch();
+    this._nodeCache?.clear();
+    this._nodeCacheTag = null;
+  }
+
+  cancelPrefetch() {
+    this._prefetchGen = (this._prefetchGen || 0) + 1;
+    clearTimeout(this._prefetchTimer);
+    this._prefetchTimer = null;
+  }
+
+  /** Build the prioritized list of likely next/alternate action paths to
+   *  precompute in the background while the user inspects the current node. */
+  prefetchPaths(limit = 8) {
+    if (!this.view) return [];
+    const paths = [];
+    const seen = new Set();
+    const add = path => {
+      if (paths.length >= limit) return;
+      const key = JSON.stringify(path);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const cacheKey = this.nodeCacheKey(path, null);
+      if (!cacheKey || this._nodeCache.has(cacheKey)) return;
+      paths.push({ path, key: cacheKey });
+    };
+    // 1. Actions from the decision currently on screen.
+    if (this.view.node_type === 'action' && Array.isArray(this.view.actions)) {
+      const base = this.viewPath || this.path || [];
+      for (let k = 0; k < this.view.actions.length; k++) {
+        add([...base, { type: 'action', index: k }]);
+      }
+    }
+    // 2. Alternate actions along the history bar, closest to the cursor first.
+    const hist = this.lineHistory || this.view.history || [];
+    const start = Math.min((this.viewPath?.length ?? 0) - 1, hist.length - 1);
+    for (let i = start; i >= 0 && paths.length < limit; i--) {
+      const h = hist[i];
+      if (!h || h.kind !== 'action' || !Array.isArray(h.actions)) continue;
+      const prefix = this.line.slice(0, i);
+      for (let k = 0; k < h.actions.length; k++) {
+        if (k !== h.chosen) add([...prefix, { type: 'action', index: k }]);
+      }
+    }
+    return paths;
+  }
+
+  schedulePrefetch() {
+    this.cancelPrefetch();
+    if (!this.view || this.loadingNode || this.sizes || this.np === 4 || this.live.st?.state === 'running') return;
+    if (this.solved?.solve == null || this.solved?.state == null) return;
+    const gen = this._prefetchGen;
+    this._prefetchTimer = setTimeout(() => {
+      this._prefetchTimer = null;
+      this.runPrefetch(gen);
+    }, 0);
+  }
+
+  async runPrefetch(gen) {
+    if (this.np === 4) return;
+    const queue = this.prefetchPaths();
+    if (!queue.length) return;
+    const before = !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
+    for (const item of queue) {
+      if (gen !== this._prefetchGen || this.loadingNode || this.sizes || this.live.st?.state === 'running') return;
+      if (this._nodeCache.has(item.key)) continue;
+      const promise = api.node(item.path, { before });
+      const flight = this._prefetchInFlight = { key: item.key, before, promise };
+      try {
+        const view = await promise;
+        if (this.live.st?.state !== 'running') {
+          this.storeNodeCache(item.path, null, view);
+        }
+      } catch {
+        return; // silently stop speculative prefetch on error
+      } finally {
+        if (this._prefetchInFlight === flight) this._prefetchInFlight = null;
+      }
+    }
+  }
+
+  nodeCacheKey(fetchPath, sizes) {
+    if (sizes) return `sizes:${sizes.id}:${sizes.row}:${JSON.stringify(fetchPath)}`;
+    if (this.solved?.solve == null || this.solved?.state == null) return null;
+    return `solve:${this.solved.solve}:${this.solved.state}:${JSON.stringify(fetchPath)}`;
+  }
+
+  storeNodeCache(fetchPath, sizes, view) {
+    if (!this._nodeCache || !view) return;
+    let key;
+    if (sizes) {
+      key = `sizes:${sizes.id}:${sizes.row}:${JSON.stringify(fetchPath)}`;
+    } else if (view.solve != null && view.state != null) {
+      const tag = `${view.solve}:${view.state}`;
+      if (this._nodeCacheTag !== tag) {
+        this._nodeCache.clear();
+        this._nodeCacheTag = tag;
+      }
+      key = `solve:${tag}:${JSON.stringify(fetchPath)}`;
+    } else {
+      return;
+    }
+    this._nodeCache.delete(key);
+    this._nodeCache.set(key, { view });
+    if (this._nodeCache.size > 64) {
+      this._nodeCache.delete(this._nodeCache.keys().next().value);
+    }
+  }
+
+  /** Show an immediate visual highlight on the clicked history chip while the
+   *  new node loads. Replaced cleanly by renderHistory() once the fetch lands. */
+  previewHistoryChoice(at, actIndex) {
+    const el = this.els.history;
+    if (!el?.querySelectorAll) return;
+    for (const seg of el.querySelectorAll('.hist-seg[data-hist-idx]')) {
+      const idx = Number(seg.dataset.histIdx);
+      seg.classList.toggle('current', idx === at);
+      seg.classList.toggle('pending', idx > at);
+      if (idx === at) {
+        for (const chip of seg.querySelectorAll('.hist-chip[data-hist-act]')) {
+          chip.classList.toggle('taken', Number(chip.dataset.histAct) === actIndex);
+        }
+      }
+    }
+  }
+
   /** Reset the line + cursor (call when a new spot is built/loaded). */
   reset() {
+    this.clearNodeCache();
+    this._lastLocksMoved = null;
     this.subgame?.reset();
     this._refreshGen++; // a decision still being read is one of the solve before: its answer is not taken over
     this.loadingNode = false;
@@ -1771,6 +1973,7 @@ export class Browser {
       const isCursor = i === cursor;
       if (h.kind === 'action') {
         const s = seg(i, isCursor ? 'current' : '');
+        s.dataset.histIdx = String(i);
         const hd = head(s, this.posLabel(h.player), fmt(h.stack), 'stack');
         const locked = lockAtStep(i);
         if (locked) {
@@ -1783,6 +1986,7 @@ export class Browser {
         h.actions.forEach((a, k) => {
           const chip = document.createElement('button');
           chip.className = 'hist-chip' + (h.chosen === k ? ' taken' : '');
+          chip.dataset.histAct = String(k);
           chip.textContent = a.label;
           chip.dataset.tip = h.chosen === k
             ? ''
@@ -1792,7 +1996,10 @@ export class Browser {
             // taken action on a past node -> just view it (keep the line);
             // a different action (or any action at the frontier) -> branch/advance
             if (h.chosen === k) this.viewDepth(i);
-            else this.navigate([...prefix, { type: 'action', index: k }]);
+            else {
+              this.previewHistoryChoice(i, k);
+              this.navigate([...prefix, { type: 'action', index: k }]);
+            }
           });
           s.appendChild(chip);
         });
@@ -2561,6 +2768,12 @@ export class Browser {
 
   setLockHistory(h) {
     if (!h) return;
+    if (h.locks_moved != null) {
+      if (this._lastLocksMoved != null && h.locks_moved !== this._lastLocksMoved) {
+        this.clearNodeCache();
+      }
+      this._lastLocksMoved = h.locks_moved;
+    }
     this.lockHistory = h;
     this.paintLockHistory(this.els.actionList?.querySelector('.lock-history'));
     this.paintLockBadge(); // composition may include a range base from the history

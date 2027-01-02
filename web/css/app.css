@@ -642,6 +642,7 @@ textarea {
 .hist-seg.current { border-color: var(--accent); cursor: default; }
 .hist-seg.current:hover { border-color: var(--accent); }
 .hist-seg.dim { opacity: .45; }
+.hist-seg.pending { opacity: .45; }
 .hist-head {
   display: flex; justify-content: space-between; align-items: baseline; gap: 6px;
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
