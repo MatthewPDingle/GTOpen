@@ -318,6 +318,7 @@ fn why_check() {
         cap_mb: 12_000.0,
         gpu_only,
         share: &shared,
+        seen: &|_, _| {},
         batch: None,
     };
     let todo: Vec<usize> = (0..games.len())
