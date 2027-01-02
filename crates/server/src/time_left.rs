@@ -49,7 +49,7 @@ const EARLY_STEPS: u32 = 3;
 /// deals more than it reads, checks included: on a graphics card, and on the
 /// processor...
 const BESIDES: f64 = 128.0;
-const BESIDES_ON_PROCESSOR: f64 = 700.0;
+const BESIDES_ON_PROCESSOR: f64 = 2500.0;
 /// ...and under this gap (bb) their noise holds the game up: after `TURN` the
 /// gap falls to this power of the round count only (docs/agents/solving.md).
 const NOISY: f64 = 0.015;

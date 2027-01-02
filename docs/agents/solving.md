@@ -243,17 +243,23 @@ many deals each round read; try a mystery bounty as well as a cash game.
 
 ON THE PROCESSOR the steps are the same, but not every pot reads as many
 (`preflop/sample_share.rs`): one that counts reads four times the step's deals, and one
-that hardly ever comes up 8 of them. A round then takes about as long as 700 deals
-more than a big pot reads (`BESIDES_ON_PROCESSOR`; 255 to 1,800 in five games). The
+that hardly ever comes up 8 of them. A round then takes hardly
+longer when it reads more: 256 deals instead of 128 cost 10% in small games and nothing
+in big ones (`BESIDES_ON_PROCESSOR`, for the time left). The
 checks leave out deals of the rarest pots as well, which moved no gap by more than
 0.0000002 bb. Seconds to 0.005 bb on an M1 Max that did nothing else, checks included:
 
 | Game | Every deal | Share | Rounds, every deal and share |
 |---|---|---|---|
-| Cash, four seats, 40 bb | 12.6 | 3.5 | 275 and 275 |
-| Cash, five seats, 40 bb, limps | 77 | 10.6 | 350 and 350 |
-| Final table, six seats | 73 | 13.4 | 175 and 200 |
-| Cash, six seats, 100 bb | about 2,300 (a round 3.3) | 515 (a round 0.7) | 750 with the share |
+| Cash, four seats, 40 bb | 1.7 | 1.1 | 275 and 275 |
+| Cash, five seats, 40 bb, limps | 7.2 | 3.5 | 350 and 350 |
+| Final table, six seats | 11.3 | 5.1 | 200 and 175 |
+| Mystery bounty, six seats, 20 bb | 10.5 | 3.8 | 125 and 125 |
+| Cash, six seats, 100 bb | about 470 (a round 0.60) | 195 (a round 0.19) | 750 with the share |
+
+Time such a thing with the repository's own release profile. A build without link-time
+optimization prices these pots several times slower and makes the share look better than
+it is.
 
 Reading twice or eight times the step's deals in the pots that count instead of four
 times made no clear difference: to 0.001 bb the three smaller games took 750, 975 and 425
