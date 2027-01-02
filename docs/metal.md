@@ -6,8 +6,8 @@ a few people to run it on their own Macs.
 
 ## What it covers
 
-- Two-player postflop: Solve Postflop, reports, size comparisons, My Hands and
-  the hidden solve of WHY.
+- Two-player postflop: Solve Postflop, "Other bet sizes" in Browse, reports, size
+  comparisons, My Hands and the hidden solve of WHY.
   Node locks, player models, rake, ICM, bounties, side games, suit symmetry,
   DCFR and CFR+.
 - Not covered, and solved on the CPU: the seven-deuce prize where somebody can
