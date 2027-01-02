@@ -222,6 +222,19 @@ impl Solver {
         self.trust
     }
 
+    /// Who the free villain is while the dial is on, his regrets and the sums
+    /// behind his average strategy.
+    pub fn free_villain(&self) -> Option<(usize, &Store, &Store)> {
+        let free = self.free_arenas.as_deref()?;
+        Some((free.villain, &free.regrets, &free.strat))
+    }
+
+    /// `free_villain`, to put other numbers there.
+    pub fn free_villain_mut(&mut self) -> Option<(usize, &mut Store, &mut Store)> {
+        let free = self.free_arenas.as_deref_mut()?;
+        Some((free.villain, &mut free.regrets, &mut free.strat))
+    }
+
     /// The player whose regrets were cleared by the latest restart (e.g. the
     /// hero during villain-profile adaptation), if any.
     pub fn forgot_regrets(&self) -> Option<usize> {
