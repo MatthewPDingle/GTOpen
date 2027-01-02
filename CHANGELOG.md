@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.143.2 - 2027-01-02
+
+- Browse, over a slow connection such as a phone away from home: after SOLVE or UNDO under "Solve further", a quick click on the next step could show the numbers from before it. They are always the new ones now.
+- Refresh the page to get this.
+
 ## 1.143.1 - 2027-01-02
 
 - ODDS in tournament hands says why EQR can be over 100% with no betting left: when you often split the pot, half of it is worth more than half of winning it all. The numbers are as before. Refresh the page to get this.
