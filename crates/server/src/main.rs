@@ -30,7 +30,6 @@ type ApiError = (StatusCode, String);
 
 #[cfg(any(feature = "card", test))]
 use solver::check_plan::CopyPace;
-#[cfg(feature = "card")]
 use solver::preflop::sample_steps::SampleSteps;
 
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
@@ -442,8 +441,7 @@ struct PreflopStatus {
     left_secs: Option<f64>,
     #[serde(skip)]
     run: time_left::Run,
-    /// How the last solve on a card read the sample deals.
-    #[cfg(feature = "card")]
+    /// How the last solve read the sample deals.
     #[serde(skip)]
     sample_steps: Option<SampleSteps>,
     #[serde(skip)]
@@ -3035,7 +3033,7 @@ fn pf_publish_gpu_snapshot(
 /// strategies being measured, not the blend the solve iterates on.
 fn pf_measured_gaps(s: &mut solver::preflop::PreflopSolver) -> (Vec<f64>, Vec<f64>) {
     s.leaf_measure_begin();
-    let out = s.gaps_and_evs();
+    let out = s.check_accuracy();
     s.leaf_measure_end();
     out
 }
@@ -3325,18 +3323,24 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                 }
                 card
             });
+            // Pots on the sample deals: rounds learn on a share of the deals, and
+            // on more of them the closer the solve gets.
+            // GTOPEN_FULL_SAMPLES=1 is for comparing against that.
+            let learns_on_all = std::env::var_os("GTOPEN_FULL_SAMPLES").is_some();
             // A game that was measured goes on with the deals its gap asks for,
             // and with what its solve before this one learned about it.
-            #[cfg(feature = "card")]
-            let mut sample_steps = {
-                let s = lock_unpoisoned(&solver);
+            let (mut sample_steps, on_a_share) = {
+                let mut s = lock_unpoisoned(&solver);
                 let st = lock_unpoisoned(&status);
                 let new = SampleSteps::new(s.cfg.icm.is_some());
-                if st.accuracy_iteration == Some(s.iteration) {
+                let steps = if st.accuracy_iteration == Some(s.iteration) {
                     (st.sample_steps.clone().unwrap_or(new)).go_on(st.gap_total)
                 } else {
                     new
-                }
+                };
+                // (what the processor's rounds go by, if there are any)
+                s.learn_on((!learns_on_all).then_some(&steps));
+                (steps, !learns_on_all && s.has_sampled_pots())
             };
             #[cfg(feature = "card")]
             // no card (or no driver for it) is the processor's job, not an error
@@ -3356,12 +3360,11 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     }
                     match engine {
                         Ok((mut g, selection)) => {
-                            // Pots on the sample deals: learn on a rotating
-                            // share of the sample deals, check on all of them. The
+                            // The card's rounds learn on a rotating share of the
+                            // sample deals, its checks read all of them. The
                             // engine says where that does not apply (the trust
                             // dial, no such pots) and stays as it was.
-                            // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
-                            let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
+                            let rotation = if learns_on_all {
                                 Err("GTOPEN_FULL_SAMPLES is set".to_string())
                             } else {
                                 use solver::preflop::gpu::{LEARN_SAMPLES, LEARN_SEED};
@@ -3953,9 +3956,11 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         .map(|(g, _)| g)
                         .sum();
                     // More sample deals as the gap falls, or when it no longer does.
+                    sample_steps.measured(iteration, total);
+                    s.learn_on((!learns_on_all).then_some(&sample_steps));
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
-                        let want = sample_steps.measured(iteration, total);
+                        let want = sample_steps.samples();
                         if g.can_rotate() && g.learning_samples() != want {
                             match g.set_learning_samples(want) {
                                 Ok(()) => println!(
@@ -3973,7 +3978,6 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         if let Some(keep) = pf_restart_for_locks(&mut s, total, req.target_gap) {
                             start_round = s.iteration;
                             plan.restart(start_round);
-                            #[cfg(feature = "card")]
                             sample_steps.restart();
                             lock_unpoisoned(&status).invalidate_accuracy(start_round);
                             #[cfg(feature = "card")]
@@ -4001,8 +4005,14 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
                     #[cfg(feature = "card")]
-                    if gpu.as_ref().is_some_and(|g| g.can_rotate()) {
-                        st.run.learns_on(&sample_steps);
+                    let (learns, on_card) = match &gpu {
+                        Some(g) => (g.can_rotate(), true),
+                        None => (on_a_share, false),
+                    };
+                    #[cfg(not(feature = "card"))]
+                    let (learns, on_card) = (on_a_share, false);
+                    if learns {
+                        st.run.learns_on(&sample_steps, on_card);
                         st.sample_steps = Some(sample_steps.clone());
                     }
                     st.checks

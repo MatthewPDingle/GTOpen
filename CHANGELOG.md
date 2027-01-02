@@ -2,13 +2,29 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.147.0 - 2027-01-02
+## 1.148.0 - 2027-01-02
 
 - Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.
 - For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
 - The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
 - For whoever builds a model: docs/spot_rule.md has the format.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the ranges it was given, so after that pick the model again on each seat that plays it, and solve the game again.
+
+## 1.147.1 - 2027-01-02
+
+- Preflop Lab without a graphics card: games without learned flop values now get to the accuracy you ask for. These are older saved games and games built by scripts. With deep stacks they could stop short of it: one with four players and 200 bb stayed at 0.0054 bb however long it went on, and now gets to 0.005 bb in 275 rounds.
+- The processor used to skip every action that no hand took at the moment, and all the play behind it. That play stayed old, and the accuracy check found a gain in it that was not there.
+- A round takes longer now, so a game that had no such trouble can take up to half as long again. New games have learned flop values and never skipped anything, and graphics cards do not either: nothing changes for them.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 746 this is.
+
+## 1.147.0 - 2027-01-02
+
+- Preflop Lab without a graphics card: games of four and more players solve about twice as fast, to the same accuracy. On an M1 Max a five-handed game 40 bb deep with limps takes 3.5 seconds instead of 7.2, and a six-handed one 100 bb deep 3.3 minutes instead of about 8.
+- Most of that time went into the pots that four and more players see. Each was worked out on 1,024 sample deals in every round. Now a round reads only some of the deals, other ones each time, as it does on a graphics card, and a pot that hardly ever comes up reads the fewest. Closer to your target a round reads more of them, and if a game gets no closer, all.
+- What you read off a chart is still worked out on every deal. The accuracy on screen leaves out some deals of the rarest pots: near your target it is what it would be on every deal, to about 0.000001 bb.
+- A game you solve again does not come out with the same last digits as before. Two solves to the same accuracy never did.
+- Games of two and three players take as long as before, and so do all games on a graphics card.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 743 this is.
 
 ## 1.146.2 - 2027-01-02
 
