@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.143.1 - 2027-01-02
+
+- ODDS in tournament hands says why EQR can be over 100% with no betting left: when you often split the pot, half of it is worth more than half of winning it all. The numbers are as before. Refresh the page to get this.
+
 ## 1.143.0 - 2027-01-02
 
 - Browse: stepping through a line is much faster on big flops and with three players. GTOpen keeps the decisions you have seen and works out the likely next ones while you look at the one on screen. On a big flop in our test a step took 0.2 to 0.6 seconds and now mostly takes about 0.04.
