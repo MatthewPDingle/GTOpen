@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.145.2 - 2027-01-02
+
+- Preflop Lab without a graphics card: working out what the flops are worth takes about half the time, with the same answers. Today that makes a whole solve only about 1% shorter.
+- With a graphics card it helps where "trust the read" is below 100%, because the processor works out the flops there too. Other solves on a card take as long as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.145.1 - 2027-01-02
 
 - Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.
