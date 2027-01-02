@@ -47,6 +47,9 @@ const CHIP: f64 = 1e-9;
 /// prize of every player, one ending after another.
 pub(crate) type Price<'a> = dyn Fn(&[f64], &[Vec<f64>]) -> Vec<f64> + Sync + 'a;
 
+/// The corrections of stacks at the start of a hand, given its big blind.
+type Later<'a> = dyn Fn(usize, &[f64]) -> Vec<f64> + 'a;
+
 /// The rules of the hands to come.
 pub(crate) struct Coming<'a> {
     pub hands: usize,
@@ -306,15 +309,14 @@ impl Ahead {
 }
 
 /// Play one hand from `stacks`: every seat's correction, and how it is played.
-/// When more hands follow, `later` gives the corrections of the stacks it ends
-/// in, for the next big blind.
+/// `later` prices the stacks it ends in when more hands follow.
 fn play(
     big: usize,
     stacks: &[f64],
     coming: &Coming,
     rounds: usize,
     from: Option<&Plan>,
-    later: Option<&dyn Fn(usize, &[f64]) -> Vec<f64>>,
+    later: Option<&Later>,
 ) -> (Vec<f64>, Plan) {
     let n = stacks.len();
     let seats: Vec<usize> = {
