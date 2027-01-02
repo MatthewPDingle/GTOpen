@@ -8,6 +8,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - It is a guess from how the solve has gone so far, like the one beside a solve on Setup, and it shows from the second accuracy check on. A flop that takes seconds says nothing.
 - This needs the new server part: restart GTOpen (it rebuilds itself).
 
+## 1.138.2 - 2027-01-02
+
+- The Preflop Lab solves games with learned flop values (every new game has them) in about half the rounds, to the same accuracy. To 0.005 bb a six-handed 100 bb game with limps takes 750 rounds instead of 1,650.
+- How: what a flop is worth depends on the hands that get there, and those change while the game solves. GTOpen now works the flops out again every 5 rounds and not every 50, so the solve runs after old values for less time.
+- With "trust the read" below 100% on a graphics card the processor works out the flops, which takes longer. There it happens every 25 rounds.
+- Solving a game again gives slightly other numbers than before, just as close to the answer.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 693 this comes from.
+
+## 1.138.1 - 2027-01-02
+
+- Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
+- This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
+- A smaller error stays in such pots, mostly because a split pot between three players still counts as part of a win. Cash games and winner-take-all payouts play as before.
+- Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
+- Tournament games you saved open as before. Solve them again to get the new play.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
