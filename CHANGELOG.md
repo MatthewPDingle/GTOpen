@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.3 - 2027-01-02
+
+- Preflop Lab, squid game: a "higher price" that makes one more squid worth less than before is refused, and the message gives the least price that works. With 1 bb a squid and 0.5 bb each from three on, the third one would take money from the player who wins it. The Lab cannot solve that: aces and 72 came out worth the same in such a pot. If you solved a game like that, set the price again.
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
