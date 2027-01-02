@@ -32,7 +32,7 @@ fn enabled() -> bool {
 
 /// Whether the GPU is tried for a solve beside the one in the solve bar: this
 /// Mac has one, and it is the faster engine for this tree and covers it.
-fn tries(solver: &Solver) -> bool {
+pub(crate) fn tries(solver: &Solver) -> bool {
     enabled()
         && budget().is_some()
         && worthwhile(&solver.spot)
@@ -40,11 +40,8 @@ fn tries(solver: &Solver) -> bool {
 }
 
 /// The GPU's side of a solve whose rounds the caller plays (`resize/solve.rs`).
-/// None when the CPU has to solve it.
+/// Ask `tries` first. None when the CPU has to solve it.
 pub(crate) fn unwatched(solver: &Solver) -> Option<MetalSolver> {
-    if !tries(solver) {
-        return None;
-    }
     MetalSolver::for_solve(solver)
         .map_err(|why| println!("solving on the CPU: {why}"))
         .ok()

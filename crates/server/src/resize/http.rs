@@ -480,4 +480,14 @@ async fn a_macs_gpu_solves_what_somebody_asked_for() {
             assert!((a.0 - b.0).abs() <= a.1 + b.1, "{a:?} {b:?}");
         }
     }
+    // a solve that was stopped and still holds its memory is waited for
+    let held = crate::card::take(&Arc::new(AtomicBool::new(true)), || {});
+    let node = ok(&app, "/api/node", json!({"path":[]})).await;
+    let ask = json!({"solve":node["solve"],"path":[],"menus":["60"]});
+    ok(&app, "/api/resize", ask).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let st = ok(&app, "/api/resize", Value::Null).await;
+    assert!(st["running"] == true && st["exploit_pct"].is_null(), "{st}");
+    drop(held);
+    assert_eq!(done(&app, "/api/resize").await["rows"][0]["gpu"], true);
 }

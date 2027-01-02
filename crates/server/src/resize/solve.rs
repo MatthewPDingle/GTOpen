@@ -67,8 +67,14 @@ impl Run<'_> {
         let Game::Two(r) = game else {
             return None;
         };
-        if !self.wanted || keeps_to_processor(r) {
+        if !self.wanted || keeps_to_processor(r) || !crate::metal::tries(&r.solver) {
             return None;
+        }
+        // (a solve that was stopped just now still holds its memory, and the next
+        // one waits for this one's in the same way)
+        let _card = crate::card::take(self.stop, || {});
+        if self.stopped() {
+            return Some(false);
         }
         let s = &mut r.solver;
         let mut gpu = crate::metal::unwatched(s)?;
