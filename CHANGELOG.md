@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.138.1 - 2027-01-02
+
+- In three-seat Preflop Lab games, each hand now counts which hands both opponents can hold together. This can change close decisions such as whether to four-bet from the big blind. Restart GTOpen to pick up the change.
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.

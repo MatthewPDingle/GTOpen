@@ -79,10 +79,16 @@ impl RemovalGpu {
         if hu.is_empty() {
             hu.push(0);
         }
+        // Keep the rank matrices out of the larger games' shared memory.
+        let scale = if s.n == 3 && s.cfg.folded_cards {
+            "pf_removal_three"
+        } else {
+            "pf_removal_scale"
+        };
         Ok(Some(Self {
             f_rank_mass: module.load_function("pf_removal_rank_mass").map_err(e)?,
             f_heads_up: module.load_function("pf_removal_heads_up").map_err(e)?,
-            f_scale: module.load_function("pf_removal_scale").map_err(e)?,
+            f_scale: module.load_function(scale).map_err(e)?,
             d_rank_mass: stream.alloc_zeros::<f32>(reach_blocks * 13).map_err(e)?,
             d_eq_w: stream.clone_htod(&eq_w).map_err(e)?,
             d_hu_terms: stream.clone_htod(&hu).map_err(e)?,

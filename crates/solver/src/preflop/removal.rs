@@ -18,10 +18,10 @@
 //!
 //! `folded_cards` adds what those seats' cards do to each other, folded seats
 //! included: players who fold mostly hold low cards, so more high cards are
-//! left for the seats still to act. Each line gets one more factor for that,
-//! the same for every hero class ([`CardsOut`]). It changes how likely each
-//! outcome is. The share of a pot, and the board, still take no notice of
-//! folded cards.
+//! left for the seats still to act. With three seats we count compatible deals
+//! for each hero class. Larger games use one factor per line ([`CardsOut`]).
+//! This changes how likely each outcome is. The share of a pot, and the
+//! board, still take no notice of folded cards.
 //!
 //! Games with tournament payouts use the same chances and the same share of
 //! each pot: icm.rs turns that share into prize money and scales every
@@ -91,7 +91,158 @@ fn conditioned_mass_and_ranks(reach: &[f32], out: &mut [f64; NUM_CLASSES]) -> (f
     (total, per_card)
 }
 
-/// The cards the hero's opponents hold, added up seat by seat
+// Each pair of ranks has a 4 x 4 suit matrix with just two distinct
+// entries, s on the diagonal and o elsewhere. Its values on the uniform
+// suit vector and the three orthogonal directions are s+3o and s-o.
+// Multiplication of two such blocks is two scalar products instead of
+// separate cases for the two suits of the hero at each shared card.
+const W: usize = 16;
+type RankRows = [[f64; W]; 13];
+
+#[derive(Default)]
+struct JointRange {
+    sum: RankRows,
+    diff: RankRows,
+    card: [f64; W],
+    hand: RankRows,
+    total: f64,
+}
+
+impl JointRange {
+    #[inline]
+    fn new(reach: &[f32]) -> Self {
+        let rows = reach[..NUM_CLASSES].as_chunks::<13>().0;
+        let mut d = Self::default();
+        for i in 0..13 {
+            for j in 0..=i {
+                let (s, o) = if i == j {
+                    (0., rows[i][i] as f64 * (1. / 6.))
+                } else {
+                    (rows[i][j] as f64 * 0.25, rows[j][i] as f64 * (1. / 12.))
+                };
+                d.hand[i][j] = s;
+                d.hand[j][i] = o;
+                d.sum[i][j] = s + 3. * o;
+                d.sum[j][i] = s + 3. * o;
+                d.diff[i][j] = s - o;
+                d.diff[j][i] = s - o;
+            }
+        }
+        for row in &d.sum {
+            for (p, v) in d.card.iter_mut().zip(row) {
+                *p += v;
+            }
+        }
+        d.total = 2. * d.card.iter().sum::<f64>();
+        d
+    }
+}
+
+// For very concentrated ranges a subtraction can erase all the remaining
+// mass. Recompute just that hand using nonnegative terms on physical cards.
+#[cold]
+#[inline(never)]
+fn thin_joint(a: &JointRange, b: &JointRange, h: usize) -> f64 {
+    let (x, y) = (h / 13, h % 13);
+    let dead = (1u64 << (4 * x)) | (1u64 << (4 * y + usize::from(x <= y)));
+    let hands = |d: &JointRange| {
+        let mut v = Vec::new();
+        for j in 0..52 {
+            if dead & (1u64 << j) != 0 {
+                continue;
+            }
+            for k in 0..j {
+                let mask = (1u64 << j) | (1u64 << k);
+                if dead & mask == 0 {
+                    let p = if j % 4 == k % 4 {
+                        d.hand[j / 4][k / 4]
+                    } else {
+                        d.hand[k / 4][j / 4]
+                    };
+                    if p > 0. {
+                        v.push((mask, p));
+                    }
+                }
+            }
+        }
+        v
+    };
+    let (a, b) = (hands(a), hands(b));
+    let mut total = 0.;
+    for (m, p) in a {
+        let mut s = 0.;
+        for &(n, q) in &b {
+            if m & n == 0 {
+                s += q;
+            }
+        }
+        total += p * s;
+    }
+    total
+}
+
+fn joint_reach(a: &[f32], b: &[f32], chance: &mut [f64; NUM_CLASSES]) {
+    let a = JointRange::new(a);
+    let b = JointRange::new(b);
+    let mut uniform = [[0.; W]; 13];
+    let mut contrast = [[0.; W]; 13];
+    let mut near = [0.; W];
+    let mut common = 0.;
+    for r in 0..13 {
+        common += a.card[r] * b.card[r];
+        for j in 0..W {
+            near[j] += a.card[r] * b.sum[r][j] + b.card[r] * a.sum[r][j];
+        }
+    }
+    for i in 0..13 {
+        let mut sum = [0.; W];
+        let mut diff = [0.; W];
+        for r in 0..13 {
+            let u = a.sum[r][i];
+            let v = a.diff[r][i];
+            for j in 0..W {
+                sum[j] += u * b.sum[r][j];
+                diff[j] += v * b.diff[r][j];
+            }
+        }
+        uniform[i] = sum;
+        contrast[i] = diff;
+    }
+    // Subtract shared cards and restore identical hands once. The diagonal
+    // is the identical-hand mass at one given card of each rank.
+    let mut all = -4. * common;
+    for i in 0..13 {
+        let twice = 0.5 * (uniform[i][i] + 3. * contrast[i][i]);
+        all += twice;
+        near[i] -= twice;
+    }
+    let scale = DECK_SCALE * 1326. / 1128.;
+    let small = 1e-8 * a.total * b.total;
+    for (i, row) in chance.as_chunks_mut::<13>().0.iter_mut().enumerate() {
+        for j in 0..13 {
+            let x = a.hand[i][j];
+            let y = b.hand[i][j];
+            let u = uniform[i][j] + uniform[j][i];
+            let d = contrast[i][j] + contrast[j][i];
+            let cross = 0.25 * (u + if i > j { 3. * d } else { -d });
+            let prod =
+                (a.total - a.card[i] - a.card[j] + x) * (b.total - b.card[i] - b.card[j] + y);
+            let shared = all + near[i] + near[j] - cross
+                + (a.card[i] - x) * (b.card[i] - y)
+                + (a.card[j] - x) * (b.card[j] - y)
+                + x * y;
+            row[j] = prod + shared;
+        }
+        for (j, mass) in row.iter_mut().enumerate() {
+            if *mass < small {
+                *mass = thin_joint(&a, &b, i * 13 + j);
+            }
+            *mass *= scale;
+        }
+    }
+}
+
+/// At larger tables, the cards the hero's opponents hold, added up seat by seat
 /// (`folded_cards`; the GPU does the same in `pf_removal_scale`).
 #[derive(Default)]
 struct CardsOut {
@@ -137,6 +288,17 @@ fn reach_chances(
     folded_cards: bool,
     chance: &mut [f64; NUM_CLASSES],
 ) -> f64 {
+    if folded_cards && reaches.len() == 3 {
+        let a = &reaches[(p + 1) % 3];
+        let b = &reaches[(p + 2) % 3];
+        let plain = reach_mass(a) as f64 * reach_mass(b) as f64;
+        if plain == 0.0 {
+            chance.fill(0.0);
+            return 0.0;
+        }
+        joint_reach(a, b, chance);
+        return plain;
+    }
     chance.fill(1.0);
     let mut mass = [0f64; NUM_CLASSES];
     let mut plain = 1f64;
@@ -493,6 +655,74 @@ mod tests {
         eprintln!("raises: dealt {real:.4}, today {today:.4}, with folded cards {counted:.4}");
         assert!(real - today > 0.01, "{real} {today}");
         assert!((counted - real).abs() < 0.3 * (real - today), "{counted}");
+    }
+
+    #[test]
+    fn three_seat_reaches_match_physical_deals_and_add_across_actions() {
+        let combos = all_combos();
+        let a = range(|j| matches!(j, 168 | 165 | 151 | 77));
+        let mut b = range(|j| matches!(j, 168 | 167 | 155 | 80));
+        b[154] = class_prob(154) * 1e-4;
+        let split = range(|j| j == 168);
+        let rest: Vec<_> = b.iter().zip(&split).map(|(x, y)| x - y).collect();
+        let mut full = [0.0; NUM_CLASSES];
+        let mut one = full;
+        let mut other = full;
+        joint_reach(&a, &b, &mut full);
+        joint_reach(&a, &split, &mut one);
+        joint_reach(&a, &rest, &mut other);
+        for (h, &actual) in full.iter().enumerate() {
+            let &(_, x, y) = combos.iter().find(|c| c.0 == h).unwrap();
+            let mut expected = 0.0;
+            for &(j, c, d) in &combos {
+                if a[j] == 0.0 || [x, y].contains(&c) || [x, y].contains(&d) {
+                    continue;
+                }
+                for &(k, e, f) in &combos {
+                    if b[k] == 0.0 || [x, y, c, d].contains(&e) || [x, y, c, d].contains(&f) {
+                        continue;
+                    }
+                    expected +=
+                        a[j] as f64 / class_combos(j) as f64 * b[k] as f64 / class_combos(k) as f64;
+                }
+            }
+            expected *= DECK_SCALE * 1326.0 / 1128.0;
+            assert!((actual - expected).abs() < 1e-14, "class {h}");
+            assert!((actual - one[h] - other[h]).abs() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn two_pocket_pairs_exhaust_a_rank_only_for_heroes_holding_it() {
+        let any = range(|_| true);
+        for r in 0..13 {
+            let pair = range(|j| j == 14 * r);
+            let half: Vec<_> = pair.iter().map(|x| x * 0.5).collect();
+            let mut chance = [0.0; NUM_CLASSES];
+            reach_chances(1, &[half, any.clone(), pair], true, &mut chance);
+            for (h, &mass) in chance.iter().enumerate() {
+                if h / 13 == r || h % 13 == r {
+                    assert_eq!(mass, 0.0);
+                } else {
+                    // Six ordered deals, one action taken half the time.
+                    assert!((mass - 3.0 / (1225.0 * 1128.0)).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn three_seats_keep_legal_deals_with_a_rare_second_pair() {
+        let a = range(|h| h == 168);
+        let mut b = a.clone();
+        b[154] = class_prob(154) * 1e-18;
+        // Holding AA leaves just one of six AA combos and all six KK.
+        let expected = a[168] as f64 / 6. * b[154] as f64 * DECK_SCALE * 1326. / 1128.;
+        let mut joint = [0.; NUM_CLASSES];
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            joint_reach(x, y, &mut joint);
+            assert!((joint[168] / expected - 1.).abs() < 1e-12);
+        }
     }
 
     #[test]

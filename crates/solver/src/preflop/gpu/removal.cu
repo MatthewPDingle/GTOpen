@@ -8,10 +8,12 @@
 //  2. pf_removal_heads_up (after pf_terminal): heads-up single-pot showdowns
 //     and flop leaves are repriced with the opponent's range conditioned on
 //     each hero class's cards, still times the plain reach product.
-//  3. pf_removal_scale (after every other terminal kernel): each class's
+//  3. pf_removal_scale or pf_removal_three (after the other terminal kernels):
+//     each class's
 //     value is rescaled from the plain reach product to its own conditioned
 //     one, and with folded cards on (`folded_cards`) by how well the hands of
-//     the other seats go together, one number to a terminal.
+//     the other seats go together, per class with two opponents or one
+//     number per terminal with more.
 //
 // 2 and 3 run in blocks of 192 threads, one for each hand class. Neighbours in
 // a list of terminals are neighbours in the tree, where most seats' ranges are
@@ -243,9 +245,154 @@ extern "C" __global__ __launch_bounds__(192) void pf_removal_heads_up(
     }
 }
 
-// Every terminal: plain reach product -> each class's own. With `folded_cards`
-// also times what the opponents' cards do to each other (CardsOut::add on the
-// CPU), seat by seat in the same order.
+// If nearly every deal clashes, subtracting two large masses can hide
+// the only hands that fit. Count positive terms only, each in the same
+// units as the fast path (twelve times a single holding's weight).
+__device__ double pf_thin_joint(u32 x, u32 y, const float* a, const float* b)
+{
+    unsigned long long hero = (1ull << (4 * x)) | (1ull << (4 * y + (x <= y)));
+    double joint = 0.0;
+    #pragma unroll 1
+    for (u32 j = 0; j < NC; j++) {
+        if (a[j] == 0.f) continue;
+        u32 hi = j / NR, lo = j % NR;
+        double weight = (hi == lo ? 2.0 : hi > lo ? 3.0 : 1.0) * a[j];
+        #pragma unroll 1
+        for (u32 suits = 0; suits < 16; suits++) {
+            u32 u = suits >> 2, v = suits & 3;
+            if (hi == lo ? u >= v : (hi > lo) != (u == v)) continue;
+            unsigned long long hand = (1ull << (4 * hi + u)) | (1ull << (4 * lo + v));
+            if (hero & hand) continue;
+            unsigned long long free_cards = ~(hero | hand);
+            // Four bits per rank. Equal-suit holdings use the intersection.
+            double fits = 0.0;
+            #pragma unroll 1
+            for (u32 k = 0; k < NC; k++) {
+                if (b[k] == 0.f) continue;
+                u32 r = k / NR, s = k % NR;
+                u32 left = (free_cards >> (4 * r)) & 15u;
+                u32 right = (free_cards >> (4 * s)) & 15u;
+                int n = __popc(left), same = __popc(left & right);
+                int ways = r == s ? n * (n - 1) : r > s ? 3 * same : n * __popc(right) - same;
+                fits += (double)b[k] * ways;
+            }
+            joint += weight * fits;
+        }
+    }
+    return joint;
+}
+
+// For one card of each rank, let S and O be the weight of the two-card
+// holding with equal suits and with different suits. Its four-by-four
+// block has diagonal S and off-diagonal O. On the uniform suit vector
+// it acts by T = S + 3 O, on the three orthogonal vectors by D = S - O.
+// Thus the inner product of two rows with the same suit is (TT+3DD)/4,
+// with different suits (TT-DD)/4. On the rank diagonal S is zero.
+struct PfRemovalPair {
+    double a, b;
+};
+
+// Exact compatibility for two opposing ranges. Each lane does just two
+// rank dot products and shares both directions with its transposed lane.
+// Same arguments as pf_removal_scale, one 192-thread block per terminal.
+extern "C" __global__ __launch_bounds__(192) void pf_removal_three(
+    const u32* __restrict__ terms, int count, int p, int,
+    const u32* __restrict__ src, const float* __restrict__ reach,
+    const float* __restrict__ mass, const float*,
+    int, const u32* __restrict__ slots, float* val)
+{
+    if (blockIdx.x >= (u32)count) return;
+    u32 node = terms[blockIdx.x];
+    __shared__ PfRemovalPair t[NR][NR], d[NR][NR], products[NR][NR], degree[NR];
+    __shared__ double beside[NR], identical[NR], common, both, scale;
+    __shared__ PfRemovalPair total;
+    u32 h = threadIdx.x, x = h / NR, y = h % NR;
+    u32 left = src[(size_t)node * 3 + (p == 0 ? 1 : 0)];
+    u32 right = src[(size_t)node * 3 + (p == 2 ? 1 : 2)];
+    if (mass[left] <= 0.f || mass[right] <= 0.f) return;
+    // Work in twelfths of a class to avoid dividing by 4, 6 and 12.
+    double a = 0.0, b = 0.0;
+    if (h < NC) {
+        u32 i = x > y ? h : y * NR + x;
+        u32 j = x > y ? y * NR + x : h;
+        const float* ra = reach + (size_t)left * NC;
+        const float* rb = reach + (size_t)right * NC;
+        double sa = x == y ? 0.0 : 3.0 * ra[i];
+        double sb = x == y ? 0.0 : 3.0 * rb[i];
+        double oa = (x == y ? 2.0 : 1.0) * ra[j];
+        double ob = (x == y ? 2.0 : 1.0) * rb[j];
+        t[x][y] = {sa + 3.0 * oa, sb + 3.0 * ob};
+        d[x][y] = {sa - oa, sb - ob};
+        a = x > y ? sa : oa;
+        b = x > y ? sb : ob;
+    } else if (h == NC) {
+        scale = (1326.0 / 1225.0) * (1326.0 / 1128.0)
+              / (144.0 * mass[left] * mass[right]);
+    }
+    __syncthreads();
+    if (h < NC) {
+        double tt = 0.0, dd = 0.0;
+        #pragma unroll
+        for (u32 r = 0; r < NR; r++) {
+            tt += t[r][x].a * t[r][y].b;
+            dd += d[r][x].a * d[r][y].b;
+        }
+        products[x][y] = {tt, dd};
+        if (x == y) identical[x] = 0.25 * (tt + 3.0 * dd);
+    } else if (h < NC + NR) {
+        double ax = 0.0, bx = 0.0;
+        #pragma unroll
+        for (u32 r = 0; r < NR; r++) {
+            ax += t[r][h - NC].a;
+            bx += t[r][h - NC].b;
+        }
+        degree[h - NC] = {ax, bx};
+    }
+    __syncthreads();
+    if (h < NR) {
+        double pair = 0.0;
+        #pragma unroll
+        for (u32 r = 0; r < NR; r++) {
+            pair += t[r][h].a * degree[r].b + t[r][h].b * degree[r].a;
+        }
+        beside[h] = pair - identical[h];
+    } else if (h == NR) {
+        double ma = 0.0, mb = 0.0, same = 0.0, met = 0.0;
+        #pragma unroll
+        for (u32 r = 0; r < NR; r++) {
+            ma += degree[r].a;
+            mb += degree[r].b;
+            same += identical[r];
+            met += degree[r].a * degree[r].b;
+        }
+        total = {2.0 * ma, 2.0 * mb};
+        both = 2.0 * same;
+        common = 4.0 * met;
+    }
+    __syncthreads();
+    if (h >= NC) return;
+    float* out = val + (size_t)slots[node] * NC + h;
+    float v = *out;
+    if (v == 0.f) return;
+    PfRemovalPair u = degree[x], w = degree[y];
+    PfRemovalPair first = products[x][y], second = products[y][x];
+    double cross = 0.25 * (first.a + second.a
+                           + (x > y ? 3.0 : -1.0) * (first.b + second.b));
+    double product = (total.a - u.a - w.a + a) * (total.b - u.b - w.b + b);
+    // Subtract all shared-card deals that avoid both hero cards, then
+    // put back identical hands (each counted as sharing two cards).
+    double shared = common - beside[x] - beside[y] + cross
+                  - (u.a - a) * (u.b - b) - (w.a - a) * (w.b - b);
+    double equal = both - identical[x] - identical[y] + a * b;
+    double joint = product - shared + equal;
+    if (joint < 1e-8 * total.a * total.b) {
+        joint = pf_thin_joint(x, y, reach + (size_t)left * NC, reach + (size_t)right * NC);
+    }
+    *out = (float)(v * joint * scale);
+}
+
+// Every terminal: replace plain reach by its conditioned value. The
+// multi-seat approximation follows CardsOut::add in seat order.
 // Launch contract: requires blockDim.x == 192.
 extern "C" __global__ __launch_bounds__(192) void pf_removal_scale(
     const u32* __restrict__ terms, int count, int p, int np,

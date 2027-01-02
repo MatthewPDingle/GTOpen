@@ -330,6 +330,68 @@ fn three_handed(extra: serde_json::Value) -> PreflopConfig {
     cfg(v)
 }
 
+/// BTN opens to 2, SB makes it 6, BB can fold or make it 12. Everyone
+/// folds to a jam, so the value of the four-bet needs no equity table.
+#[test]
+fn kjo_four_bet_counts_compatible_button_and_small_blind_hands() {
+    let c = three_handed(serde_json::json!({
+        "stack": 35, "raise_mults_by_seat": [[10], [3], [2]], "max_raises": 4,
+        "limp": false, "no_cold_call_seats": [2], "add_allin": false,
+        "icm": {"payouts": [100, 70, 10]}
+    }));
+    let mut s = PreflopSolver::new(c, table()).unwrap();
+    let mut lock = |path: &[usize], raise: usize, hands: &str| {
+        let actions = &s.nodes[s.node_at(path).unwrap()].actions;
+        assert_eq!(actions[0].kind, "fold");
+        let mut sigma = vec![0.0; actions.len() * NUM_CLASSES];
+        for h in 0..NUM_CLASSES {
+            let label = equity::class_label(h);
+            let a = if hands.split_whitespace().any(|x| x == label) {
+                raise
+            } else {
+                0
+            };
+            sigma[a * NUM_CLASSES + h] = 1.0;
+        }
+        s.lock_point_strategy(path, sigma).unwrap();
+    };
+    lock(
+        &[],
+        1,
+        "AA KK QQ JJ TT 99 88 77 66 55 AKs AQs AJs ATs A9s A8s A7s A6s A5s A4s A3s A2s
+                  KQs KJs KTs QJs QTs JTs T9s 98s AKo AQo AJo ATo KQo KJo",
+    );
+    lock(
+        &[1],
+        2,
+        "AA KK QQ JJ TT 99 AKs AQs AJs KQs AKo AQo A5s A4s A3s A2s",
+    );
+    lock(&[1, 2, 0], 2, "AA KK QQ JJ AKs AQs AKo");
+    lock(&[1, 2, 0, 2], 0, "");
+    let jam = "AA KK QQ AKs AKo";
+    lock(&[1, 2, 1], 2, jam);
+    lock(&[1, 2, 1, 0], 2, jam);
+    lock(&[1, 2, 1, 2], 0, "");
+    lock(&[1, 2, 1, 0, 2], 0, "");
+    lock(&[1, 2, 1, 2, 0], 0, "");
+
+    // For any one KJo, 12,342 pairs of disjoint hands take this line.
+    // Count each possible winner and price BB's first and second places.
+    let prize = |btn: f64, sb: f64, bb: f64| {
+        10.0 + bb / 105.0 * (90.0 + 60.0 * (btn / (sb + bb) + sb / (btn + bb)))
+    };
+    let fold = 2073.0 * prize(42., 29., 34.) + 10269.0 * prize(33., 38., 34.);
+    let raise = 1614.0 * prize(53., 29., 23.)
+        + 3534.0 * prize(33., 49., 23.)
+        + 7194.0 * prize(33., 29., 43.);
+    let expected = (raise - fold) / 12342.0;
+    let values = s.action_values(&[1, 2]).unwrap();
+    let h = class_index(11, 9, false);
+    let gain = (values[NUM_CLASSES + h].unwrap() - values[h].unwrap()) as f64
+        / s.icm_summary().unwrap().bb_per_prize;
+    assert!((gain - expected).abs() < 1e-5, "{gain} vs {expected}");
+}
+
 /// Behind a button that folds only low cards, the big blind calls a small
 /// blind's shove more often than out of a full deck.
 #[test]
