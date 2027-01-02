@@ -272,6 +272,21 @@ impl DatasetModel {
             .ok_or_else(|| "dataset: this table position has no supplied context".into())
     }
 
+    /// Whether the hands behind this model were played with a straddle. Without
+    /// one the big blind never decides first in: its range there only stands
+    /// for the free check, and every hand "calls".
+    pub(super) fn knows_straddles(&self, cfg: &PreflopConfig) -> bool {
+        self.resolve(cfg, cfg.posts.len() - 1)
+            .ok()
+            .and_then(|r| r.opening.as_ref())
+            .is_some_and(|p| p.call.iter().any(|&c| c < 0.99))
+    }
+
+    /// Whether the model is carried over to a straddled game it never saw.
+    pub(super) fn straddle_is_new(&self, cfg: &PreflopConfig) -> bool {
+        cfg.has_straddle() && !self.knows_straddles(cfg)
+    }
+
     pub fn note(&self, cfg: &PreflopConfig) -> String {
         let mut note = format!(
             "{} · {}. {}",
@@ -299,12 +314,13 @@ impl DatasetModel {
         if cfg.splash != 0.0 {
             note.push_str(" Splash pot: source hands have none; transfer is unvalidated.");
         }
-        if cfg.utg_straddle {
-            note.push_str(" Live UTG straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
-        } else if cfg.has_straddle() {
-            note.push_str(" Live straddle: source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
-        }
-        if cfg.has_straddle() {
+        if self.straddle_is_new(cfg) {
+            note.push_str(if cfg.utg_straddle {
+                " Live UTG straddle:"
+            } else {
+                " Live straddle:"
+            });
+            note.push_str(" source histories are unstraddled; transferred hand policies and sizes are estimates, not measured straddle behavior.");
             note.push_str(" BB unopened entry is inferred from aggregate stats; its unstraddled free-check placeholder is not a paid calling range.");
         }
         if let Some(sb) = self.small_blind_bb {
