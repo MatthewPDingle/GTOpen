@@ -201,6 +201,9 @@ does (issue 347: the all-in threshold and short all-ins with different stacks)
 and `old_chip_limit`. With the latter unset "no chips left" grows with the
 amounts (`eps`): from 8.4 million chips on, rounding leaves more of an all-in
 than any fixed limit that suits a spot in bb, and that player would act for ever.
+With two players it is the same: a switch in `TreeConfig` that the loaders set
+(`single_action_rows`, `old_chip_limit`). There the limit (`chip_limit`) keeps an
+all-in of millions from being raised by what rounding leaves of it.
 
 `/api/mw/node` with `strategy_only: true` leaves out equities and EVs, which
 take nearly all of its time (0.6 s against 3 ms on a turn of a flop with 1.3

@@ -11,6 +11,15 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Three-player hands you checked before: open one and press WHY under it. That solves the flop again, which takes as long as it did the first time.
 - On the first street of the very biggest spots Practice has no WHY, the same as Browse.
 - This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 720 this comes from.
+
+## 1.143.3 - 2027-01-02
+
+- Two players with tournament stacks in millions of chips, such as 7,230,547 in the pot and 23,253,439 behind: nobody can raise over an all-in any more. In some of these spots Browse offered the player who faces an all-in **All-in** once more, next to **Call**. Both are the same play, so the answer was split: Call 14% and All-in 14% where it is Call 29%. What rounding leaves of a chip had counted as a stack. Spots in bb never had this, and nothing changes in them.
+- Such a spot you have saved opens as it was solved, with both. Solve it again for the plain answer.
+- Other bet sizes in Browse, three players, on a graphics card: faster where one of the three has folded before the decision on screen. The card does no more work for the player who is out. The answers are the same.
+- Browse, two players: locking a whole range with **Least exploitable** where that player can only check no longer moves the whole solve from the graphics card to the processor. The answers were right, only slow.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull requests 713, 714 and 721 this comes from.
+
 ## 1.143.2 - 2027-01-02
 
 - Browse, over a slow connection such as a phone away from home: after SOLVE or UNDO under "Solve further", a quick click on the next step could show the numbers from before it. They are always the new ones now.
@@ -2004,6 +2013,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - My Hands: the progress bar of a check now fills with the number of flops solved, so it agrees with "flop 216 of 1,395" beside it. With the quickest first it went by the size of the flops and stood near empty for a long time. The time left still goes by size, and pointing at it says why. A refresh of the page is enough for this one.
 - My Hands: the pace of a check says what it is. "2.1 s a flop now" is how fast the flops went over about the last minute; before, it was the average since the check began, which says little once the quick flops are done. Pointing at it gives that average too. Also a refresh only.
 - My Hands, GPU only: a flop that would fit the graphics card but not the memory other programs leave free on it right now is left out and marked, like one too big for the whole card. Before, it ended the check. The check still stops with a note when the card has no room at all or stops answering. GTOpen has to be closed and started again for this one.
+
 ## 1.34.0 - 2026-12-11
 
 - **Share your solves with the public pool (off unless you turn it on).** A new switch at the right of the top bar, SHARE SOLVES. With it on, each flop you solve with ranges from a Preflop Lab solve is solved once more on the pool's bet sizes, while nothing else is solving, and added to the public training data behind the Preflop Lab's flop values. It stops the moment you solve something yourself.
@@ -2247,6 +2257,7 @@ Postflop Reports got a round of work:
 - Worth knowing: the learned flop values were trained on pots as big as one straddle makes. A double straddle goes somewhat past that and a triple well past it, so read triple-straddle results as rough. The pre-solved charts cover only the 2 bb UTG straddle.
 - A game with one of the new straddles saves in a new format that an older GTOpen refuses to open.
 - Needs a restart of GTOpen after you update (it rebuilds itself). Until then the header shows "restart GTOpen".
+
 ## 1.14.6 - 2026-12-01
 
 - Browse, Find best size: a **progress bar** now runs under the box while the sizes solve, and the minutes beside it count up all the time (before, they only moved when the next size started). The bar fills one share per size, with up to three extra solves between the best size's neighbours at the end. Those extra solves are skipped when the best size is the smallest or largest one you gave, so the result can appear while the bar is a little past half.

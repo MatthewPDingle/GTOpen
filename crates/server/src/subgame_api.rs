@@ -734,6 +734,8 @@ mod tests {
         let state = Arc::new(AppState::default());
         let app = router(&state);
         send(&app, "/api/spot", spot()).await;
+        // LOOK makes way for other work, the three-player solves of other tests too
+        let _mw = crate::multiway_api::MW_TEST_LOCK.lock().await;
         send(&app, "/api/solve", json!({"max_iterations":40})).await;
         wait(&app, "/api/status", |s| s["state"] == "done").await;
         let ask = json!({"path":path()});
