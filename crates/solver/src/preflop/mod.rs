@@ -4225,6 +4225,24 @@ impl PreflopSolver {
         })
     }
 
+    /// A short text for the point locks, the same for as long as they are:
+    /// how far the solve has come does not count, as it does in
+    /// `point_locks_view`. None without a lock.
+    pub fn point_locks_mark(&self) -> Option<String> {
+        let mut locks: Vec<_> = self.point_locks.iter().collect();
+        locks.sort_unstable_by_key(|(&node, _)| node);
+        // (FNV-1a)
+        let mut mark = 0xcbf2_9ce4_8422_2325_u64;
+        for (&node, mix) in &locks {
+            for x in std::iter::once(node).chain(mix.iter().map(|f| f.to_bits())) {
+                for b in x.to_le_bytes() {
+                    mark = (mark ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+        (!locks.is_empty()).then(|| format!("{mark:x}"))
+    }
+
     /// Every active point lock in tree order (sorted by DFS-preorder node index),
     /// with its path, line of actions, reach-weighted action frequencies (falling
     /// back to starting-range `class_prob` when the actor's arriving reach is

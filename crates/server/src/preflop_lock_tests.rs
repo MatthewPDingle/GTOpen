@@ -331,6 +331,14 @@ async fn a_lock_changed_around_hero_mode_restarts_the_hero_and_then_the_table() 
     assert_eq!(clock(&state), (restarted, false));
 }
 
+/// `locks_mark` of the game: My Hands tells by it whether a session was checked
+/// against the same locks.
+async fn mark(state: &Arc<AppState>) -> Value {
+    let (code, game) = get_json(state, "/api/preflop/session").await;
+    assert_eq!(code, StatusCode::OK, "{game}");
+    game["locks_mark"].clone()
+}
+
 /// HTTP E2E for per-hand raise-size `strategy` locks, mutual exclusion,
 /// `GET /api/preflop/locks`, `/session`, `/load`, `/locks/clear`, no-op lock
 /// accuracy preservation, and `PfPathRequest` rejecting unknown fields.
@@ -408,6 +416,8 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
     let (code, sess) = get_json(&state, "/api/preflop/session").await;
     assert_eq!(code, StatusCode::OK, "{sess}");
     assert_eq!(sess["locks"].as_array().unwrap().len(), 1);
+    let first = mark(&state).await;
+    assert!(first.is_string(), "{first}");
 
     let (code, node) = post_raw(&state, "/api/preflop/node", serde_json::json!({"path": []})).await;
     assert_eq!(code, StatusCode::OK, "{node}");
@@ -425,6 +435,7 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
         serde_json::json!({"path": [], "strategy": &strat}),
     )
     .await;
+    assert_eq!(mark(&state).await, first, "the solve went on, same locks");
     assert_eq!(
         pf_session(&state)
             .unwrap()
@@ -454,6 +465,8 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
         None,
         "changed lock must invalidate accuracy_iteration"
     );
+    let second = mark(&state).await;
+    assert!(second.is_string() && second != first);
 
     // Save + unlock + load restores locks in the /load response.
     {
@@ -473,6 +486,7 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
         assert_eq!(code, StatusCode::OK, "{unlocked}");
         assert_eq!(unlocked["removed"], true);
         assert_eq!(unlocked["locks"], serde_json::json!([]));
+        assert_eq!(mark(&state).await, Value::Null);
 
         let (code, loaded) = post_raw(
             &state,
@@ -483,6 +497,7 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
         assert_eq!(code, StatusCode::OK, "{loaded}");
         assert_eq!(loaded["locks"].as_array().unwrap().len(), 1);
         assert_eq!(loaded["locks"][0]["path"], serde_json::json!([]));
+        assert_eq!(mark(&state).await, second, "the save has the same locks");
     }
 
     // Lock a second node, check 409 while running, then clear all locks.
@@ -494,6 +509,7 @@ async fn http_point_locks_strategy_list_clear_and_load_roundtrip() {
     .await;
     let (_, listed) = get_json(&state, "/api/preflop/locks").await;
     assert_eq!(listed["locks"].as_array().unwrap().len(), 2);
+    assert_ne!(mark(&state).await, second);
 
     pf_session(&state).unwrap().2.lock().unwrap().state = "running".into();
     let (code, _) = post_raw(&state, "/api/preflop/locks/clear", serde_json::json!(null)).await;
