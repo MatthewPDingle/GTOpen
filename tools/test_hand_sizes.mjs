@@ -1,10 +1,11 @@
 // My Hands, SIZES on the river (web/js/hand_sizes.js): what the block shows,
 // made from what the hands worker keeps on a decision (river_sizes.rs).
 import assert from 'node:assert/strict';
-import { sizesOf, sizeWords, lacksSizes, placeOf, KIND_ROWS } from '../web/js/hand_sizes.js';
+import { sizesOf, sizeWords, lacksSizes, sizesLevel, placeOf, KIND_ROWS, SIZES_LEVEL, THREE_SIZES_LEVEL } from '../web/js/hand_sizes.js';
 import { MADE_ORDER, DRAW_ORDER } from '../web/js/classify.js';
 import { whoCell } from '../web/js/hand_who.js';
 import { SAME_HAND } from '../web/js/why.js';
+import { NEEDS_SERVER_LEVEL } from '../web/js/version.js';
 
 const kind = made => 8 * MADE_ORDER.indexOf(made) + DRAW_ORDER.indexOf('no_draw');
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} vs ${b}`);
@@ -130,5 +131,11 @@ assert.equal(lacksSizes({ ...decision(), sizes: null }), false);
 assert.equal(lacksSizes(decision()), false);
 assert.equal(lacksSizes({ ...decision(), sizes: undefined, street: 1 }), false);
 assert.equal(lacksSizes({ ...decision(), sizes: undefined, actions: [{ kind: 'fold' }, { kind: 'call' }] }), false);
+// on a flop that three players saw such a check kept null, and with all three still in it stays null
+assert.deepEqual([2, 3].map(players => lacksSizes({ ...decision(), sizes: null, players })), [true, false]);
+assert.equal(lacksSizes({ ...decision(), sizes: null, players: 2, actions: [{ kind: 'fold' }, { kind: 'call' }] }), false);
+for (const sizes of [decision().sizes, { none: 'one' }]) assert.equal(lacksSizes({ ...decision(), sizes, players: 2 }), false);
+assert.deepEqual([undefined, 2].map(players => sizesLevel({ ...decision(), players })), [SIZES_LEVEL, THREE_SIZES_LEVEL]);
+assert.ok(NEEDS_SERVER_LEVEL >= THREE_SIZES_LEVEL);
 
 console.log('hand sizes: ok');

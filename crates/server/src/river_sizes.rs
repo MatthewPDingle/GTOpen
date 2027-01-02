@@ -25,6 +25,10 @@
 //!   is that plus what the bet earns more than a check IN ITS OWN solve: for
 //!   a user who acts first a check is worth something else in each of them.
 //!
+//! A flop that three players saw is compared in the same way once two of them
+//! are left on the river (`two_left` in hands_three.rs). With all three in
+//! there is no comparison.
+//!
 //! Always on the processor, also in a check that uses the graphics card only:
 //! a river is done before a card would have started.
 
@@ -109,14 +113,11 @@ fn sizes_for(pot: f64, stack: f64, bet: Option<f64>) -> Vec<Size> {
 
 /// The river from the user's decision on.
 struct River<'a> {
-    /// The check's spot as a solve takes it: rake, payouts, side games.
-    base: SpotConfig,
+    /// The check's spot taken up there: the pot, the stacks and the two ranges
+    /// of the decision, rake, payouts and side games as they were.
+    spot: SpotConfig,
     who: usize,
     want: (u8, u8),
-    /// The two ranges at the decision, as the solver reads a range.
-    ranges: [String; 2],
-    board: String,
-    pot: f64,
     stop: &'a AtomicBool,
 }
 
@@ -145,7 +146,9 @@ pub(crate) fn range_text(hands: &[(u8, u8, f32)], keep: &[(u8, u8)]) -> String {
 }
 
 /// What a player brings to a decision: their hands, each with its reach.
-pub(crate) fn reach_of(view: &NodeView, p: usize) -> Vec<(u8, u8, f32)> {
+pub(crate) type Reach = Vec<(u8, u8, f32)>;
+
+pub(crate) fn reach_of(view: &NodeView, p: usize) -> Reach {
     let hands = view.players[p].hands.iter();
     hands.map(|h| (h.c1, h.c2, h.reach)).collect()
 }
@@ -191,11 +194,11 @@ impl River<'_> {
     }
 
     fn config(&self, sizes: &[Size]) -> SpotConfig {
-        let mut cfg = spot_from(&self.base, &self.board, self.pot, self.ranges.clone());
+        let mut cfg = self.spot.clone();
         let tree = &mut cfg.tree;
         let bets = sizes.iter().map(|s| match s.all_in {
             true => BetSize::AllIn,
-            false => BetSize::PotPct(s.to / self.pot * 100.0),
+            false => BetSize::PotPct(s.to / tree.starting_pot * 100.0),
         });
         let mine = StreetSizing {
             bet: bets.collect(),
@@ -335,23 +338,39 @@ pub(crate) fn compare(
     if view.street != 2 || !can_check || stack <= 1e-6 {
         return Ok(Some(serde_json::Value::Null));
     }
-    let sizes = sizes_for(view.pot, stack, bet);
+    let here = spot_from(&base, &view.board.concat(), view.pot, Default::default());
+    let brings = [0, 1].map(|p| reach_of(view, p));
+    compare_from(here, brings, who, want, bet, stop)
+}
+
+/// The comparison on `here`, a river that starts where player `who` may check
+/// or bet: first to act, or once the other player has checked. `brings`: the
+/// two ranges there (`here` has none yet). The rest as in `compare`, never
+/// `null`.
+pub(crate) fn compare_from(
+    mut here: SpotConfig,
+    brings: [Reach; 2],
+    who: usize,
+    want: (u8, u8),
+    bet: Option<f64>,
+    stop: &AtomicBool,
+) -> Result<Option<serde_json::Value>, String> {
+    let (pot, stack) = (here.tree.starting_pot, here.tree.effective_stack);
+    let sizes = sizes_for(pot, stack, bet);
     if sizes.len() < 2 {
         return Ok(Some(serde_json::json!({ "none": "one" })));
     }
+    [here.range_oop, here.range_ip] = [0, 1].map(|p| {
+        let keep: &[(u8, u8)] = if p == who { &[want] } else { &[] };
+        range_text(&brings[p], keep)
+    });
+    let board = solver::cards::parse_cards(&here.board)?;
     let river = River {
-        base,
+        spot: here,
         who,
         want,
-        ranges: [0, 1].map(|p| {
-            let keep: &[(u8, u8)] = if p == who { &[want] } else { &[] };
-            range_text(&reach_of(view, p), keep)
-        }),
-        board: view.board.concat(),
-        pot: view.pot,
         stop,
     };
-    let board = solver::cards::parse_cards(&river.board)?;
     let strength = |c1: u8, c2: u8| {
         let mut seven = board.clone();
         seven.extend([c1, c2]);
@@ -423,7 +442,7 @@ pub(crate) fn compare(
         *w /= sizes.len() as f64;
     }
     Ok(Some(serde_json::json!({
-        "pot": view.pot,
+        "pot": pot,
         "stack": stack,
         "you": sizes.iter().position(|s| s.own).map_or(0, |k| k + 1),
         "check": check,

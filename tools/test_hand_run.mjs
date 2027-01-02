@@ -480,6 +480,38 @@ const doneT = (ids, waiting = 0) => ({
   assert.ok(saved('A').lost > 0);
 }
 
+// ----- a river of two after a flop of three, checked before its bet sizes were compared: SIZES solves that hand again -----
+{
+  db.clear(); ran = null;
+  const old = doneT(['t1', 't2']), at = (players, sizes) => ({ ...LOST, street: 2, players, eq: 0.5, why: null, whys: [], sizes });
+  const spot = { board: '9d8d4s', ranges: ['#0', '#0', '#0'], starting_pot: 8.5, stacks: [97.5, 97.5, 97.5], sizes: [] };
+  old.doc.ranges = ['AA'];
+  for (const id of ['t1', 't2']) old.doc.jobs[id] = { id, hero: 1, combo: 'Td9s', steps: [], three: { spot, menus: [] } };
+  // in the other hand all three were in to the end: nothing to compare, before or after
+  old.results = { t1: { ok: true, players: 3, decisions: [at(2, null)], cut: null }, t2: { ok: true, players: 3, decisions: [at(3, null)], cut: null } };
+  db.set('T', old);
+  const press = async (pc, id) => { await pc.els.main.querySelector(`.mh-row[data-id="${id}"]`).click(); await wait(20); return pc.els.main.querySelector('[data-act="why"]'); };
+  const version = routes['/api/version'];
+  routes['/api/version'] = () => ({ version: '1', server_level: 98 });
+  const older = await page();
+  await older.open('T');
+  assert.ok(!await press(older, 't1'), 'an older GTOpen would leave them out again');
+  routes['/api/version'] = version;
+  const pc = await page();
+  await pc.open('T');
+  assert.ok(!await press(pc, 't2'));
+  const button = await press(pc, 't1');
+  assert.equal(button.textContent, 'SIZES');
+  assert.match(button.dataset.tip, /before GTOpen compared bet sizes on the river of a flop that three players saw/);
+  button.click();
+  await until('that flop is being solved', () => ran);
+  assert.deepEqual(ran.jobs.map(j => [j.id, j.three.spot.ranges[0]]), [['t1', 'AA']]);
+  db.get('T').results.t1.decisions = [at(2, { none: 'one' })];
+  running = null;
+  await until('the check has ended', () => !pc.app.busy());
+  assert.ok(!pc.els.main.querySelector('[data-act="why"]'), 'checked, whatever there was to compare');
+}
+
 // ----- "GPU only" on a GTOpen that has no part for graphics cards: it would stop every check -----
 for (const has of [true, undefined, false]) {
   db.clear(); asked.length = 0; ran = null;

@@ -19,7 +19,8 @@
 //             a solve with every size in it; `own` the same per kind of hand
 // (kinds, cells and shares as in hand_who.js; the rest in thousandths), or
 // { none: 'one' | 'failed' } where there is nothing to compare, or null where
-// there was no bet to make. This file turns that into what the block shows.
+// there was no bet to make or three players were still in. This file turns that
+// into what the block shows.
 // Pure: `node tools/test_hand_sizes.mjs`.
 
 import { GROUPS, SAME_HAND, storyGroup } from './why.js';
@@ -30,6 +31,10 @@ import { NOISE_BB } from './hand_check.js';
 
 /** The server level whose check compares the river's bet sizes. */
 export const SIZES_LEVEL = 49;
+/** The same on a flop that three players saw, once two are left. */
+export const THREE_SIZES_LEVEL = 99;
+/** The level that compares the sizes a decision lacks (`lacksSizes`). */
+export const sizesLevel = d => (d.players ? THREE_SIZES_LEVEL : SIZES_LEVEL);
 
 /** Two sizes this close, as a share of the pot, are equally good for a hand:
  *  the river is solved to a small fraction of that, but the ranges come from
@@ -47,8 +52,10 @@ const REST = 0.01;
  *  a line beside the chart, nor a cell a colour. */
 const THIN_KIND = 0.01, THIN_CELL = 0.0005;
 
-/** A river decision with a bet to make that was checked before SIZES_LEVEL. */
-export const lacksSizes = d => d?.street === 2 && d.sizes === undefined && !!d.actions?.some(a => a.kind === 'check');
+/** A river decision with a bet to make that was checked before its
+ *  `sizesLevel`. On a flop of three (`players`: how many are still in) such a
+ *  check kept null for it, and with all three in there is nothing to compare. */
+export const lacksSizes = d => d?.street === 2 && (d.players ? d.players === 2 && !d.sizes : d.sizes === undefined) && !!d.actions?.some(a => a.kind === 'check');
 
 /** Where another action than the one played stands among the sizes: 0 for a
  *  check, else 1 + the row of that bet, or -1 when no row is within 5% of it

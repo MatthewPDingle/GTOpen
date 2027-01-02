@@ -399,6 +399,13 @@ How the numbers come about, and why so:
   0.8 bb in a pot of 9 between two sizes that both earned nothing more.
 - Rake, payouts, bounties, side games and the seven-deuce prize carry over;
   with payouts `behind` loses the chips that went in since the flop.
+- On a flop that three players saw it is there once two of them are left on the
+  river (January 2027; server level 99, `THREE_SIZES_LEVEL`). `two_left` in
+  `hands_three.rs` makes that river a spot of two: the money of the one who
+  folded is in the pot, and their stack and the bounty on them are among those
+  outside the hand. They also took two cards along that nobody else can have. A
+  solve of two has no place for that, so each hand counts by how much of the
+  folded range is left beside it. With all three in `sizes` is null.
 - The columns are 25, 50, 75, 100, 150% and all-in (a size over 85% of the
   stack is left out). The user's own size takes the nearest one's place, or
   a column of its own when it is far off the menu.
@@ -412,7 +419,10 @@ or of what stays in, so the few hands that call are never the ones dropped. The
 block is as tall as two or three WHY blocks, which share the column beside it
 (`.mh-whys .col`). A hand checked before level 49 has no `sizes` (`null` is a
 decision with no bet to make): a SIZES button under the hand runs its job
-again, as WHY's does (`lacksSizes`). Practice shows the block with YOU on the
+again, as WHY's does (`lacksSizes`). On a flop of three a check from before
+level 99 kept `null` everywhere. A newer one never keeps it on a river of two
+with a bet to make, so a `null` there brings the same button.
+Practice shows the block with YOU on the
 answer given there (`placeOf`), or on none when that size has no column. Not built: sizes of a raise over a river
 bet, flop and turn sizes, and the user's sizing habits over a session.
 
