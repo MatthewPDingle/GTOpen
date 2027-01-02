@@ -26,9 +26,12 @@ decision later in the hand is played as locked (`settled`, `plays_a_model`). The
 solve is
 only read, and a hand carries the name of the solve it
 was dealt from: `/act` and `/why` refuse it once another spot is open, a round
-takes no hand of another solve (`dealSolve`), and SHOW IN BROWSE opens one only
+takes no hand of another solve (`dealSolve`) nor of another game in the Lab
+(`dealGame`), and SHOW IN BROWSE opens one only
 while its spot is open (`sameSpot`): its line means something else in another
-(`node tools/test_page_solves.mjs`). `/act`
+(`node tools/test_page_solves.mjs`). DEAL first reads again what is open
+(`startFlop`, `openGame`): a phone may have opened something else since the
+picks were drawn. `/act`
 and `/why` are asked while the user reads, so CONTINUE is ready. The first
 answer counts, TRY IT AGAIN does not. DRILL HERE under Browse's actions
 (`renderDrill`, `practice.drill`, `drillTitle`) is a round from one decision:
