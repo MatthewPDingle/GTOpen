@@ -2253,7 +2253,7 @@ fn gpu_solve_loop(
         return Ok(());
     }
     let had_headstart = headstart.is_some();
-    let (mut gpu, mut full, pot, run_base) = {
+    let (gpu, mut full, pot, run_base) = {
         let mut s = lock_unpoisoned(solver);
         // fits restart their node's average before the arenas are uploaded
         s.prepare_fits();
@@ -2317,13 +2317,24 @@ fn gpu_solve_loop(
     println!("solving on GPU");
     // the time shown is the user's wait, so a first pass counts
     let start = started.unwrap_or_else(std::time::Instant::now);
+    let mut engine = Some(gpu);
     let result = gpu_solve_inner(
-        &mut gpu, &mut full, solver, stop, lock_gen, app, req, run_base, pot, start,
+        &mut engine,
+        budget,
+        &mut full,
+        solver,
+        stop,
+        lock_gen,
+        app,
+        req,
+        run_base,
+        pot,
+        start,
     );
-    if result.is_err() {
+    if let (Err(_), Some(gpu)) = (&result, &mut engine) {
         // best-effort final sync — see the fallback guarantee above
         let mut s = lock_unpoisoned(solver);
-        let _ = full.copy_back(&mut gpu, &mut s, app);
+        let _ = full.copy_back(gpu, &mut s, app);
     }
     result
 }
@@ -2410,10 +2421,13 @@ fn first_pass(
     }
 }
 
+/// `engine`: the solver on the card. An error leaves none where locks came and
+/// the tree does not fit whole: `solver` then has all that was learned.
 #[cfg(feature = "card")]
 #[allow(clippy::too_many_arguments)]
 fn gpu_solve_inner(
-    gpu: &mut solver::gpu::GpuSolver,
+    engine: &mut Option<solver::gpu::GpuSolver>,
+    budget: u64,
     full: &mut FullNumbers,
     solver: &Arc<Mutex<Solver>>,
     stop: &AtomicBool,
@@ -2437,6 +2451,26 @@ fn gpu_solve_inner(
         if g != seen_gen {
             seen_gen = g;
             let mut s = lock_unpoisoned(solver);
+            let prev_epoch = engine.as_ref().map(|gpu| gpu.average_epoch());
+            let in_parts = engine.take_if(|gpu| !gpu.groups().is_empty() && s.has_locks());
+            if let Some(mut gpu) = in_parts {
+                // a part at a time the card takes no locks: on with the tree
+                // whole, in the numbers that fit so
+                let copied = full.copy_back(&mut gpu, &mut s, app);
+                drop(gpu);
+                if Some(s.average_epoch) != prev_epoch {
+                    // a new trust level had emptied the averages: those that
+                    // came back are from before it
+                    s.restart_averages_again();
+                }
+                copied?;
+                let gpu = solver::gpu::GpuSolver::new_auto(&s, budget)
+                    .map_err(|why| format!("with locks the tree has to fit whole: {why}"))?;
+                println!("whole on the GPU for the locks: {}", gpu.describe());
+                *full = FullNumbers::prepare(&gpu, &s);
+                *engine = Some(gpu);
+            }
+            let gpu = engine.as_mut().expect("on the card");
             // keep the device's dual progress for fits that stay, then a fit
             // added mid-solve restarts its node's average on both sides
             gpu.download_fits(&mut s)?;
@@ -2453,12 +2487,11 @@ fn gpu_solve_inner(
                 // counted on the card: the copy here is of the last sync
                 s.restart_after_locks(gpu.iteration);
             }
-            let prev_epoch = gpu.average_epoch();
             if let Err(err) = gpu.update_locks(&s) {
                 // the last sync brings the card's old averages back: whatever
                 // restarted them here, a lock or a new trust level, has to
                 // restart them again on the processor
-                if moved || s.average_epoch != prev_epoch {
+                if moved || Some(s.average_epoch) != prev_epoch {
                     s.mark_locks_moved();
                 }
                 return Err(err);
@@ -2467,7 +2500,7 @@ fn gpu_solve_inner(
                 s.accept_locks();
             }
             gpu.update_fits(&s, &fresh)?;
-            if gpu.average_epoch() != prev_epoch || gpu.iteration < base {
+            if Some(gpu.average_epoch()) != prev_epoch || gpu.iteration < base {
                 // a new trust level (POST /api/trust) or a lock restarted the
                 // averages: the budget and chart start again
                 base = gpu.iteration;
@@ -2484,6 +2517,7 @@ fn gpu_solve_inner(
                 st.history.pop_if(|h| h.iteration == gpu.iteration);
             }
         }
+        let gpu = engine.as_mut().expect("on the card");
         // a warm start has no strategy to show before its first round, nor has
         // a solve whose averages were just restarted
         let bare = restarted || (base == solver::warm::WARM_CLOCK && gpu.iteration == base);

@@ -443,7 +443,12 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   would cost it rounds). Scaling the regrets down is worse. So the iteration
   count RESTARTS with a re-solve: use `solves` in `/api/status`, not
   `iteration`, to tell whether a solve ran since (`solvesEnded` in
-  `web/js/browse.js`).
+  `web/js/browse.js`). A card that solves two players a part at a time takes no
+  locks that way: `gpu_solve_inner` copies the solve back and builds it again in
+  one piece, in smaller numbers. On six flops that took 0.8 of the memory of the
+  whole tree in 16 bits, so a lock stays on the card where at least that much is
+  free. Otherwise the processor goes on, and nearly always for a player model,
+  whose table alone takes another 0.2.
 - AFTER A PREFLOP POINT LOCK the same happens in the Preflop Lab
   (`PreflopSolver::restart_after_locks`): `/api/preflop/solve` checks the
   accuracy before its first round (`pf_restart_for_locks`) and restarts only
@@ -481,7 +486,8 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   spot with fewer sizes gained nothing at 1.1M nodes, lost 15 to 30% on one of
   two flops at 3.4M and won 4 to 16% at 5.6M (RTX 5090).
 - Tests: `tests/restart.rs`, `tests/warm.rs`, `resolve_tests.rs` in the server,
-  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`; before the
+  `tests/gpu.rs::gpu_lock_change_restarts_the_averages_in_place`,
+  `a_solve_in_parts_goes_on_whole_for_a_lock` in the server (with a card); before the
   flop `preflop_lock_tests.rs` in the server and the tests with `lock` in their
   name in `tests/preflop.rs`, `preflop_gpu.rs`, `preflop_gpu_rnr.rs`. Manual bench,
   old against new with a long solve as the judge: `tests/resolve_bench.rs`.

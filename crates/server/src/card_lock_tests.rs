@@ -279,3 +279,78 @@ async fn a_least_ev_loss_lock_right_before_stop_keeps_the_solve() {
     })
     .await;
 }
+
+/// `change` comes into a solve that the card has room for only a part at a time,
+/// and STOP two accuracy checks later. With a lock the tree would fit whole, in
+/// the smallest numbers.
+#[cfg(feature = "card")]
+async fn changed_in_parts(change: impl Fn(&mut Solver)) -> (Arc<Mutex<Solver>>, StatusInfo) {
+    let state = Arc::new(AppState::default());
+    let mut req = request("KsQs2d7h");
+    req.effective_stack = 600.0;
+    for street in req.oop.iter_mut().chain(&mut req.ip) {
+        street.bet = "33,75".into();
+    }
+    let _ = build_spot(State(state.clone()), Json(req)).await.unwrap();
+    let (solver, lock_gen) = session_solver(&state).unwrap();
+    let room_mb = {
+        let mut s = lock_unpoisoned(&solver);
+        s.keep_in(Storage::Compressed);
+        let whole = solver::gpu::estimate_locked_bytes(&s.spot, true, s.storage, None);
+        let mb = whole / 1_000_000 + 1;
+        let gpu = solver::gpu::GpuSolver::new_auto(&s, mb * 1_000_000).unwrap();
+        assert!(!gpu.groups().is_empty(), "{}", gpu.describe());
+        mb
+    };
+    std::env::set_var("SOLVER_GPU_MEM_MB", room_mb.to_string());
+    start(&state, 0.0, 1_000_000).await;
+    while status(&state).iteration < WARM_CLOCK + 10 {
+        pause().await;
+    }
+    std::env::remove_var("SOLVER_GPU_MEM_MB");
+    let since = {
+        let mut s = lock_unpoisoned(&solver);
+        change(&mut s);
+        lock_gen.fetch_add(1, Ordering::Relaxed);
+        std::time::Instant::now()
+    };
+    let checks = |st: StatusInfo| st.history.iter().filter(|h| h.at > since).count();
+    while checks(status(&state)) < 2 {
+        pause().await;
+    }
+    let stop = lock_unpoisoned(&state.session)
+        .as_ref()
+        .unwrap()
+        .stop
+        .clone();
+    stop.store(true, Ordering::Relaxed);
+    (solver, end(&state).await)
+}
+
+/// A part at a time the card takes no locks. For one that comes while it solves
+/// it goes on with the tree whole.
+#[cfg(feature = "card")]
+#[tokio::test]
+async fn a_solve_in_parts_goes_on_whole_for_a_lock() {
+    let (solver, st) = changed_in_parts(|s| {
+        let freqs = vec![0.9, 0.05, 0.05];
+        s.lock_node(&[], LockMode::Range { freqs }, "x".into())
+            .unwrap();
+    })
+    .await;
+    assert!(st.gpu && st.state == "stopped", "{}", st.gpu_note);
+    assert_shown_is_real(&solver, &st);
+}
+
+/// "Trust the read" takes more memory than a lock: the processor goes on.
+#[cfg(feature = "card")]
+#[tokio::test]
+async fn a_solve_in_parts_leaves_the_card_where_it_does_not_fit_whole() {
+    let (solver, st) = changed_in_parts(|s| {
+        s.lock_profile(1, &station(), Some(1)).unwrap();
+        s.set_trust(Some(0.5)).unwrap();
+    })
+    .await;
+    assert!(!st.gpu && st.gpu_note.contains("whole"), "{}", st.gpu_note);
+    assert_shown_is_real(&solver, &st);
+}
