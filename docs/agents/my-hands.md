@@ -276,7 +276,11 @@ session again before a check or a hand's WHY starts: CHECK THE REST on a page th
 a newer check solved the older one's flops, with that game's ranges. The same
 before a typed hand is added, changed or deleted (`sessionNow`) and before the
 endings a dropped file brings are filled in: never write a session back from
-`S.doc`, another page may have added hands since. Dropped files are read one drop
+`S.doc`, another page may have added hands since. What goes wrong in a check is
+said of its own session (`told`), which may not be the one on screen by then. A
+session that was deleted on another page is a 404, like an endpoint an older
+program lacks: `isGone` tells them apart, the page takes it off the list, and a
+hand typed in for it goes into a new one with the next SAVE. Dropped files are read one drop
 at a time (`addFiles`), because the next one has to know the hands and the
 session names the one before it took (`node tools/test_hand_run.mjs`).
 Reports and solves are NOT told of each other across programs. The server's

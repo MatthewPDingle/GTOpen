@@ -249,7 +249,8 @@ export const OPTS_LEVEL = 18;
  *  the flops sized up (`work`, the share of the work done) the clock goes by
  *  size, because the quickest-first order keeps the long solves for the end. */
 export function secondsLeft(run) {
-  if (!run || !(run.done > 0) || !(run.seconds > 0)) return null;
+  // (flops left out as too big took no time: they say nothing about the rest)
+  if (!run || !(run.done > (run.left || 0)) || !(run.seconds > 0)) return null;
   if (run.work > 0) return run.seconds * (1 - Math.min(run.work, 1)) / run.work;
   return (run.total - run.done) * run.seconds / run.done;
 }
@@ -438,10 +439,14 @@ const sameGame = (was, now) => !!now && now.iteration >= was.iteration && rulesO
 const isGameOf = (was, now) => !!was && was.text === now.text && String(was.positions) === String(now.positions)
   && (was.rules === undefined || was.rules === now.rules);
 
+/** The session was deleted on another page: an endpoint that an older program
+ *  lacks is a 404 too. */
+const isGone = e => e?.status === 404 && /no such session/.test(e.message);
 /** A plain sentence for something that went wrong. */
 function plain(e) {
   if (e?.plain) return e.message;
   if (e?.status === 0) return 'GTOpen is not answering. Is it still running?';
+  if (isGone(e)) return 'This session is not there any more: it was deleted on another page.';
   if (e?.status === 404 || e?.status === 405) return 'This needs the newer GTOpen program: close GTOpen, start it again, then refresh this page.';
   const text = String(e?.message || e || 'something went wrong');
   return text.replace(/^\d{3} — /, '');
@@ -542,6 +547,11 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   /** The line that says what went wrong: beside CHECK, or under the hand it
    *  is about (`id`), where its button was pressed. */
   function tell(text, id = null) { S.note = text; S.noteFor = id; }
+  /** The same about the check of the session `name`. The user may have gone to
+   *  another one meanwhile: then a message names it. */
+  function told(name, text, id = null) {
+    if (S.name === name) tell(text, id); else toast(`“${titleOf(name)}”: ${text}`, true);
+  }
 
   async function select(name) {
     closeMark();
@@ -555,7 +565,10 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       S.doc = got.doc; S.results = got.results || {};
       takeMarks(got.notes, asked);
       rebuild();
-    } catch (e) { tell(plain(e)); }
+    } catch (e) {
+      tell(plain(e));
+      if (isGone(e)) await loadSessions();
+    }
     renderSide(); render();
     refreshGame();
     // a check that ended while no page was open left its numbers out of the list
@@ -668,14 +681,17 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   let lastTyped = null;
   /** A session as it is now: this page's copy knows nothing of a hand that came
    *  in on another one (a phone beside the PC), and would write it away. */
-  const sessionNow = name => api.handsGet(name).catch(e => { throw e?.status === 404 ? say('This session is not there any more: it was deleted on another page.') : e; });
+  const sessionNow = name => api.handsGet(name);
   async function saveTyped({ hand, session, title, live, check: now, replaces }) {
     let name = session, doc, results = {}, mine = null;
     if (name) {
       // the check writes the session back when it has walked its hands before the flop
       if (S.run?.phase === 'pre' && S.run.name === name) throw say('This session is being checked. Try again in a moment.');
       if (replaces) mine = await marksOn(name, replaces);
-      try { ({ doc, results = {} } = await sessionNow(name)); } catch (e) { throw say(plain(e)); }
+      try { ({ doc, results = {} } = await sessionNow(name)); } catch (e) {
+        if (isGone(e)) await loadSessions();
+        throw Object.assign(say(plain(e)), { gone: isGone(e) });
+      }
       const at = replaces ? doc.hands.findIndex(h => h.id === replaces) : -1;
       if (at >= 0) { doc.hands[at] = hand; dropChecked(doc, replaces); } else doc.hands.push(hand);
     } else {
@@ -729,7 +745,10 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
         rebuild();
         if (S.marks[id]) mark(id, { tag: '', note: '' });
       }
-    } catch (e) { toast(plain(e), true); }
+    } catch (e) {
+      if (isGone(e) && S.name === name) return void await select(name);
+      toast(plain(e), true);
+    }
     await loadSessions();
     render();
   }
@@ -1051,7 +1070,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
         if (lacks.length) {
           // (without them the flops of two players still go on)
           try { await addThree(name, doc, lacks); }
-          catch (e) { if (!summaryOf(doc, rowsOf(doc, results, false, 'off')).waiting) throw e; tell(plain(e)); }
+          catch (e) { if (!summaryOf(doc, rowsOf(doc, results, false, 'off')).waiting) throw e; told(name, plain(e)); }
           if (stopAsked) throw say('Stopped. Nothing was changed.');
         }
       }
@@ -1077,7 +1096,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       poll();
     } catch (e) {
       S.run = null;
-      tell(plain(e));
+      if (isGone(e) && S.name === name) return void await select(name);
+      told(name, plain(e));
       rebuild(); render(); renderSide();
     }
   }
@@ -1134,7 +1154,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       poll();
     } catch (e) {
       S.run = null;
-      tell(plain(e), id);
+      if (isGone(e) && S.name === name) return void await select(name);
+      told(name, plain(e), id);
       rebuild(); render();
     }
   }
@@ -1150,7 +1171,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       if (st.running && st.name === run.name) {
         Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
         if (run.sizing) run.seen = 0;
-        run.marks = run.sizing ? [] : notePace(run.marks, st.done, st.seconds);
+        run.marks = run.sizing ? [] : notePace(run.marks, st.done - run.left, st.seconds);
         // the list fills in while the flops are solved (the worker saves every few hands)
         if (S.name === run.name && !run.sizing && st.done >= run.seen + 4) {
           run.seen = st.done;
@@ -1165,7 +1186,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
         return;
       }
       S.run = null;
-      if (st.error && st.name === run.name) tell(st.error, run.one);
+      if (st.error && st.name === run.name) told(run.name, st.error, run.one);
       await finish(run.name);
     }, 1500);
   }
@@ -2083,9 +2104,10 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   // watched that long, the average of the check until then. The tooltip says
   // which, and gives the other.
   function paceHtml(run) {
-    if (!(run.done > 0)) return `running ${esc(ranText((Date.now() - run.since) / 1000))}`;
-    const all = run.seconds / run.done, now = recentPace(run.marks);
-    if (now == null) return `<span data-tip="The average over the ${many(run.done)} flops solved in this check so far.">${esc(paceText(all))} so far</span>`;
+    const solved = run.done - (run.left || 0);   // one left out as too big took no time
+    if (!(solved > 0)) return `running ${esc(ranText((Date.now() - run.since) / 1000))}`;
+    const all = run.seconds / solved, now = recentPace(run.marks);
+    if (now == null) return `<span data-tip="The average over the ${many(solved)} flops solved in this check so far.">${esc(paceText(all))} so far</span>`;
     return `<span data-tip="How fast the flops went over about the last minute of solving. The average over the whole check so far is ${esc(paceText(all))}.">${esc(paceText(now))} now</span>`;
   }
 
