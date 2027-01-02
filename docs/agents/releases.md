@@ -14,7 +14,9 @@ each feature as it is built. Both run the same server and page.
   later) and for every 64-bit one. The app picks. The first solves as fast as a
   build for the machine's own processor (measured 2026-12-29: a flop on the
   processor, ten rounds, 11.4 to 12.3 s against 11.9 to 12.8 s; the second 15.3 to
-  16.2 s). The Mac app holds the program for Apple silicon and for Intel.
+  16.2 s). The Mac app holds the program for Apple silicon, which solves on the
+  Mac's GPU too ([metal.md](../metal.md)), and the one for Intel. GitHub's Macs have
+  a GPU that it does not use, so the check there solves on the processor.
 - `web/`, the files at the top of `cache/`, `CHANGELOG.md` and the license: what
   Git tracks, never what else lies in a working copy.
 - On Windows, `cache/card-programs`: the programs the NVIDIA card runs, compiled

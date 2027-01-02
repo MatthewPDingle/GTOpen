@@ -116,9 +116,9 @@ def mac():
     programs, resources = app / "MacOS", app / "Resources"
     programs.mkdir(parents=True)
     copy_shipped_files(resources)
-    # one app for both kinds of Mac
+    # one app for both kinds of Mac; Apple silicon solves on its GPU too (docs/metal.md)
     builds = [
-        cargo("apple-m1", "-p", "server", "-p", "desktop", target="aarch64-apple-darwin"),
+        cargo("apple-m1", "-p", "server", "--features", "metal", "-p", "desktop", target="aarch64-apple-darwin"),
         cargo("x86-64-v3", "-p", "server", "-p", "desktop", target="x86_64-apple-darwin"),
     ]
     for program in ["gto-server", "GTOpen"]:

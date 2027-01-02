@@ -441,9 +441,8 @@ method from the machine), and nothing ships that makes a solve slower.
   (`docs/agents/releases.md`). Games of the Preflop Lab with prizes or the trust
   dial cannot be solved a part at a time, on no card.
 - **Graphics cards of other makes.** Apple silicon solves two-player turns
-  and flops on its GPU in a build from the source (`docs/metal.md`). Still open:
-  the downloaded Mac app, once a few people have run it on their own Macs
-  (asked for in issue 648); the Preflop Lab and three players. Intel cards solve
+  and flops on its GPU (`docs/metal.md`). Still open: less memory for big flops
+  (issue 648), the Preflop Lab and three players. Intel cards solve
   on the CPU. The kernels (`crates/solver/src/gpu/`, `preflop/kernels.cu`) are
   close to plain C: keep the CPU-against-GPU equivalence tests as the gate.
 - **CPU and GPU on one solve.** A flop tree that does not fit the card is
