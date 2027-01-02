@@ -193,7 +193,8 @@ game). Config shape (see `PreflopConfig` in
   Saves as `GTOPREFLOPF` (v15). See "Side games" in
   `docs/technical_reference.md`; tests in `crates/solver/src/side_game.rs`,
   `crates/solver/src/preflop/side_game_tests.rs`,
-  `crates/solver/tests/side_game.rs` and `node tools/test_preflop_side_game.mjs`.
+  `crates/solver/tests/side_game.rs`, `side_game_rounds.rs` beside it and
+  `node tools/test_preflop_side_game.mjs`.
 - Folded cards: `folded_cards` (the page sends it with `card_removal` for every
   new game of three or more players, no switch) counts what the cards of the
   other seats do to each other, folded seats included. It is one factor per

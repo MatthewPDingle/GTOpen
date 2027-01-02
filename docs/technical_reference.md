@@ -407,7 +407,7 @@ Tests: `crates/solver/tests/seven_deuce.rs`, `gpu_seven_deuce_matches_cpu`, `pre
 
 ### Tests
 
-`side_game`, `preflop::side_game_tests` and `multiway::tests::side_game_terminals_match_brute_force` in the solver library, `crates/solver/tests/side_game.rs`, the side game cases of the GPU suites, `node tools/test_preflop_side_game.mjs`.
+`side_game`, `preflop::side_game_tests` and `multiway::tests::side_game_terminals_match_brute_force` in the solver library, `crates/solver/tests/side_game.rs`, `side_game_rounds.rs` (rounds counted pot by pot from the rules) and `river_three.rs` (a river with three players counted by hand, with one and without) beside it, the side game cases of the GPU suites, `node tools/test_preflop_side_game.mjs`.
 
 ## The raise cap
 
