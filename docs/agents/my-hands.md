@@ -157,6 +157,8 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   `gameNotes` says so under the opened hand. With two it goes along (`flopJob`).
 - WHY goes by what the two others do, as in Browse
   ([my-hands-replay.md](my-hands-replay.md#why)).
+- SIZES is there on a river that two of the three reach
+  ([my-hands-replay.md](my-hands-replay.md#sizes-on-the-river)).
 - NOT BUILT: which hands a line of WHY means, SHARE SOLVES, and four players or
   more.
 - OPEN IN BROWSE fills the three-player Setup (`browseThree`): one list of

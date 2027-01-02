@@ -14,13 +14,19 @@
 //! by what the two others do, not by what they hold: the splits (`whys`) are
 //! those Browse gets for three players, with the user's hand alone in each
 //! (`why_three::of_hand`), and `why` is null. A check from before WHY was kept
-//! has no `why` and empty `whys`: the page goes by that.
+//! has no `why` and empty `whys`: the page goes by that. SIZES is there on a
+//! river that one of the three has folded before; a check from before it was
+//! kept has a null there.
 
-use solver::multiway::{query::prices, MwSize, MwSolver, MwSpot, MwSpotConfig, NP};
+use solver::multiway::{
+    query::{prices, strategy_view},
+    MwSize, MwSolver, MwSpot, MwSpotConfig, NP,
+};
 
 use super::*;
 use crate::{
     multiway_api::{shared_sizes, spot_config, MwSpotRequest, SizeRow},
+    river_sizes::{compare_from, Reach},
     why_three,
 };
 
@@ -533,6 +539,68 @@ fn whys(
     Ok(out)
 }
 
+/// The decision at `path`, which one of the three has folded before, as the
+/// start of a spot of two players (for SIZES, `river_sizes::compare_from`): who
+/// the two are, the spot, and what each brings there.
+///
+/// The player who folded took two cards along that nobody else can have. A
+/// solve of two players has no place for that, so each hand counts by how much
+/// of the folded range is left beside it: exact for one hand by itself, and
+/// close to it for two together.
+fn two_left(
+    solver: &MwSolver,
+    path: &[PathStep],
+) -> Result<([usize; 2], SpotConfig, [Reach; 2]), String> {
+    let view = strategy_view(solver, path)?;
+    let (cfg, root) = (&solver.spot.tree.config, solver.spot.tree.root_put());
+    let gone = view.live.iter().position(|live| !live);
+    let gone = gone.ok_or("all three players are in")?;
+    let two = [[1, 2], [0, 2], [0, 1]][gone];
+    let left = |k: usize| cfg.stacks[k] - (view.put[k] - root);
+    let icm = cfg.icm.clone().map(|mut icm| {
+        // (it only tells apart players who go out in the same hand)
+        icm.before_hand = None;
+        icm.behind = Some(two.map(left).to_vec());
+        icm.others.push(left(gone));
+        if let Some(bounties) = &mut icm.bounties {
+            bounties.elsewhere += bounties.seats[gone];
+            bounties.seats = two.map(|k| bounties.seats[k]).to_vec();
+        }
+        icm
+    });
+    let gains = cfg.side_gains.as_ref();
+    let here = SpotConfig {
+        board: view.board.concat(),
+        // (what the two bring goes beside it)
+        range_oop: String::new(),
+        range_ip: String::new(),
+        tree: TreeConfig {
+            starting_pot: view.pot,
+            effective_stack: left(two[0]).min(left(two[1])),
+            rake_pct: cfg.rake_pct,
+            rake_cap: cfg.rake_cap,
+            oop: cfg.sizing[two[0]].clone(),
+            ip: cfg.sizing[two[1]].clone(),
+            icm,
+            side_gains: gains.map(|g| two.map(|w| two.map(|p| g[w][p]).to_vec()).to_vec()),
+            ..Default::default()
+        },
+    };
+    let cards = |c1: u8, c2: u8| 1u64 << c1 | 1u64 << c2;
+    let brings = two.map(|k| {
+        let hands = view.players[k].hands.iter();
+        hands
+            .map(|h| {
+                let folded = view.players[gone].hands.iter();
+                let beside = folded.filter(|f| cards(f.c1, f.c2) & cards(h.c1, h.c2) == 0);
+                let beside: f64 = beside.map(|f| f.reach as f64).sum();
+                (h.c1, h.c2, (h.reach as f64 * beside) as f32)
+            })
+            .collect()
+    });
+    Ok((two, here, brings))
+}
+
 /// Last step: the hand walked through its solved flop, as `read_job` does.
 pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json::Value, JobErr> {
     let Flop3 {
@@ -647,12 +715,30 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             Some(i) => whys(check, &solver, &path, (&at.actions, &at.freqs), chosen, i)?,
             None => Vec::new(),
         };
+        // how many are still in, the user among them
+        let players = at.live.iter().filter(|&&l| l).count();
+        // the river alone, once per bet size, when two are left to play it
+        let can_check = at.actions.iter().any(|a| a.kind == "check");
+        let sizes = if at.street == 2 && can_check && players == 2 {
+            let bet = (action == "bet").then_some(to);
+            let compared = two_left(&solver, &path).and_then(|(two, here, brings)| {
+                let me = (who == two[1]) as usize;
+                compare_from(here, brings, me, want, bet, check.stop)
+            });
+            match compared {
+                Ok(Some(sizes)) => sizes,
+                Ok(None) => return Err(JobErr::Stopped),
+                // the check does not hang on this
+                Err(why) => serde_json::json!({ "none": "failed", "why": why }),
+            }
+        } else {
+            serde_json::Value::Null
+        };
         decisions.push(serde_json::json!({
             "street": at.street,
             "board": at.board,
             "pot": at.pot,
-            // how many are still in, the user among them
-            "players": at.live.iter().filter(|&&l| l).count(),
+            "players": players,
             "actions": at.actions,
             "freqs": at.freqs,
             "mine": held.and_then(|h| h.strategy.clone()),
@@ -663,9 +749,9 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             "aside": aside,
             "why": null,
             "whys": whys,
-            // no bet sizes compared for three players (not ones that an old
-            // check lacks)
-            "sizes": null,
+            // (never null on a river of two with a bet to make: that is how
+            // the page knows a check from before it was kept)
+            "sizes": sizes,
             "eq": held.and_then(|h| h.eq),
             "folds": folds,
             "prices": prices(&solver, &path).map_err(JobErr::Failed)?,
@@ -693,6 +779,7 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::river_sizes;
 
     /// A small three-way pot: 12 in the middle, 14 behind.
     fn hand(steps: serde_json::Value, hero: usize, combo: &str) -> serde_json::Value {
@@ -727,6 +814,14 @@ mod tests {
 
     /// The hand solved with its narrow menu, and read.
     fn checked(job: &Job3) -> Result<serde_json::Value, JobErr> {
+        let goal = Goal {
+            rounds: 60,
+            target: 1.0,
+        };
+        checked_to(job, goal)
+    }
+
+    fn checked_to(job: &Job3, goal: Goal) -> Result<serde_json::Value, JobErr> {
         let mut job = job.clone();
         job.three.menus.remove(0);
         let (stop, share) = (AtomicBool::new(false), share::ShareState::default());
@@ -740,7 +835,21 @@ mod tests {
             seen: &|_, _| {},
             batch: None,
         };
-        let flop = solve(&check, set_up(&check, &job)?)?;
+        let flop = set_up(&check, &job)?;
+        let done = solve_to(
+            &check,
+            flop.needs,
+            flop.solver,
+            Ready::default(),
+            goal,
+            check.seen,
+        )?;
+        let flop = Flop3 {
+            solver: done.solver,
+            ready: Ready::default(),
+            solved: Some((done.rounds, done.pct, done.engine)),
+            ..flop
+        };
         read(&check, &job, flop)
     }
 
@@ -954,6 +1063,183 @@ mod tests {
             assert_eq!(cut["prices"]["actions"][1].is_array(), kept, "{cut}");
             assert_eq!(cut["prices"]["faced"].is_array(), kept, "{cut}");
         }
+    }
+
+    /// Ranges for a turn with KhQh in the third one.
+    const RANGES: [&str; 3] = [
+        "77,AKs,KJs,KTs,QJs,JTs,T8s,KTo,88",
+        "JJ,TT,QJs,KQo,AQs,QTs,T9s",
+        "AA,77,22,AKs,KQs-KTs,JTs,87s,QTs,AJo",
+    ];
+
+    /// `of` with these fields set.
+    fn with(mut of: serde_json::Value, fields: &serde_json::Value) -> serde_json::Value {
+        for (name, value) in fields.as_object().unwrap() {
+            of[name] = value.clone();
+        }
+        of
+    }
+
+    /// KhQh on a turn with 9 in the middle, and 26.5, 40 and 30 behind. A bet
+    /// is half the pot there and 75% on the river. `facts`: what else the spot
+    /// has.
+    fn on_the_turn(
+        hero: usize,
+        ranges: [&str; 3],
+        facts: &serde_json::Value,
+        steps: serde_json::Value,
+    ) -> Job3 {
+        let mut job = hand(steps, hero, "KhQh");
+        let spot = serde_json::json!({
+            "board": "Ks7d2c5h", "ranges": ranges,
+            "starting_pot": 9.0, "stacks": [26.5, 40.0, 30.0], "allin_threshold": 100.0,
+        });
+        job["three"]["spot"] = with(with(job["three"]["spot"].take(), &spot), facts);
+        let row = |bet: &str, raise: &str| serde_json::json!({"bet": bet, "raise": raise});
+        let streets = [row("50", ""), row("50", ""), row("75", "a")];
+        let menu = serde_json::json!({"sizes": vec![streets; 3], "max_raises": 2});
+        job["three"]["menus"] = serde_json::json!([menu, menu]);
+        serde_json::from_value(job).unwrap()
+    }
+
+    /// A river that one of three has folded before is a river of two: their
+    /// money is in the pot, and what they have left and the bounty on them are
+    /// outside the hand. Its sizes are those of the same river set up for two
+    /// players. (Nothing is solved on the turn here: the two bring the ranges
+    /// they had, and nobody else can have the cards that were folded.)
+    #[test]
+    fn a_river_of_two_has_the_sizes_of_one_by_itself() {
+        let rake = serde_json::json!({"rake_pct": 5.0, "rake_cap": 2.0});
+        let prizes_3 = serde_json::json!({"icm": {
+            "payouts": [50.0, 30.0, 20.0], "before_hand": [29.5, 43.0, 33.0], "others": [25.0],
+            "bounties": {"seats": [1.0, 3.0, 1.5], "elsewhere": 4.0, "paid": 0.5},
+        }});
+        let prizes_2 = serde_json::json!({"icm": {
+            "payouts": [50.0, 30.0, 20.0], "behind": [22.0, 25.5], "others": [25.0, 40.0],
+            "bounties": {"seats": [1.0, 1.5], "elsewhere": 7.0, "paid": 0.5},
+        }});
+        let side_3 = serde_json::json!({"side_gains": [
+            [6.0, -2.0, -3.0], [-1.0, 4.0, -2.0], [-3.0, -1.0, 5.0],
+        ]});
+        let side_2 = serde_json::json!({"side_gains": [[6.0, -2.0], [-1.0, 4.0]]});
+        let act = |index: &usize| PathStep::Action { index: *index };
+        // who folds and who the user is, the turn (0 a check or a fold, 1 a
+        // bet or a call), and the chips and facts of the two spots
+        for (gone, hero, turn, of_three, stack, of_two) in [
+            (0, 2, &[0, 1, 1, 0][..], &rake, 25.5, &rake),
+            (1, 2, &[0, 0, 1, 1, 0], &prizes_3, 22.0, &prizes_2),
+            (2, 0, &[1, 1, 0], &side_3, 22.0, &side_2),
+        ] {
+            let mut ranges = ["AKs,KJs,QQ,JJ,A7s"; 3];
+            (ranges[gone], ranges[hero]) = ("4d3d", "KK,77,KQs,QTs,JTs");
+            let job = on_the_turn(hero, ranges, of_three, serde_json::json!([]));
+            let config = job.three.menus[0].config(&job.three.spot).unwrap();
+            let solver = MwSolver::new(Arc::new(MwSpot::new(config).unwrap()), Storage::F32);
+            // first to act, or behind a check
+            let river: &[usize] = if hero == 2 { &[0] } else { &[] };
+            let card = PathStep::Card { card: "9s".into() };
+            let path = turn.iter().map(act).chain([card]);
+            let path: Vec<PathStep> = path.chain(river.iter().map(act)).collect();
+            let (two, here, brings) = two_left(&solver, &path).unwrap();
+            let me = (hero == two[1]) as usize;
+            assert!(two[me] == hero && !two.contains(&gone), "{two:?}");
+            let want = (46, 42); // KhQh
+            let (bet, stop) = (Some(13.5), AtomicBool::new(false));
+            let sizes = compare_from(here, brings, me, want, bet, &stop);
+
+            let row = serde_json::json!({"bet": "75", "raise": "a", "donk": ""});
+            let alone = serde_json::json!({
+                "board": "Ks7d2c5h9s", "range_oop": ranges[two[0]], "range_ip": ranges[two[1]],
+                "starting_pot": 18.0, "effective_stack": stack,
+                "oop": vec![&row; 3], "ip": vec![&row; 3],
+            });
+            let alone: SpotRequest = serde_json::from_value(with(alone, of_two)).unwrap();
+            let spot = Spot::new_with_limit(alone.to_spot_config().unwrap(), None).unwrap();
+            let solver = Solver::with_storage(Arc::new(spot), Storage::F32);
+            let view = solver.node_view(&river.iter().map(act).collect::<Vec<_>>());
+            let alone = river_sizes::compare(&alone, &view.unwrap(), me, want, bet, &stop);
+
+            let [sizes, alone] = [sizes, alone].map(|s| s.unwrap().unwrap());
+            assert_eq!(sizes["rows"].as_array().unwrap().len(), 5, "{sizes}");
+            assert_eq!(sizes, alone);
+        }
+    }
+
+    /// SIZES says of a check and of the bet that was made what the solve of three
+    /// says of them. The cards that were folded count: without them the check
+    /// would be 0.3 to 0.7 off here.
+    #[test]
+    fn sizes_go_with_the_solve_of_three() {
+        let steps = serde_json::json!([
+            step(0, "check", 0.0),
+            step(1, "check", 0.0),
+            step(2, "bet", 4.5),
+            step(0, "call", 4.5),
+            step(1, "fold", 0.0),
+            {"kind": "card", "card": "9s"},
+            step(0, "check", 0.0),
+            step(2, "bet", 13.5),
+        ]);
+        let chips = serde_json::json!({"rake_pct": 5.0, "rake_cap": 2.0, "side_gains": [
+            [6.0, -2.0, -3.0], [-1.0, 4.0, -2.0], [-3.0, -1.0, 5.0],
+        ]});
+        let prizes = serde_json::json!({"icm": {
+            "payouts": [50.0, 30.0, 20.0], "before_hand": [29.5, 43.0, 33.0], "others": [25.0],
+            "bounties": {"seats": [1.0, 3.0, 1.5], "elsewhere": 4.0, "paid": 0.5},
+        }});
+        for facts in [chips, prizes] {
+            let goal = Goal {
+                rounds: 300,
+                target: 0.2,
+            };
+            let out = checked_to(&on_the_turn(2, RANGES, &facts, steps.clone()), goal);
+            let out = out.ok().expect("a hand that is checked");
+            let [turn, river] = &out["decisions"].as_array().unwrap()[..] else {
+                panic!("two decisions: {out}");
+            };
+            let null = &serde_json::Value::Null;
+            assert_eq!((&turn["players"], &turn["sizes"]), (&3.into(), null));
+            assert_eq!(
+                (&river["players"], &river["aside"]),
+                (&2.into(), &false.into())
+            );
+            let sizes = &river["sizes"];
+            let own = sizes["you"].as_u64().unwrap() as usize - 1;
+            let alone = [&sizes["check"], &sizes["rows"][own]["ev"]];
+            for (i, most) in [(0, 0.1), (1, 0.5)] {
+                let [of_three, alone] = [&river["evs"][i], alone[i]].map(|v| v.as_f64().unwrap());
+                println!("{of_three:.3} bb in the solve of three, {alone:.3} in SIZES");
+                assert!((of_three - alone).abs() < most, "{river}");
+            }
+        }
+    }
+
+    /// A river with all three in has no sizes, and one with room for the all-in
+    /// only says so: the page tells it from a check that had no sizes yet.
+    #[test]
+    fn a_river_without_sizes_says_why() {
+        let facts = serde_json::json!({"stacks": [9.0, 9.0, 9.0]});
+        let check = |who| step(who, "check", 0.0);
+        let river = |turn: &[serde_json::Value], river: &[serde_json::Value]| {
+            let card = serde_json::json!({"kind": "card", "card": "9s"});
+            let steps = [turn, &[card], river].concat();
+            let out = done(&on_the_turn(2, RANGES, &facts, steps.into()));
+            let last = out["decisions"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(last["street"], 2, "{out}");
+            (last["players"].clone(), last["sizes"].clone())
+        };
+        let all_check = [0, 1, 2].map(check);
+        let (players, sizes) = river(&all_check, &all_check);
+        assert_eq!((players, sizes), (3.into(), serde_json::Value::Null));
+
+        let (bet, call) = (step(2, "bet", 4.5), step(0, "call", 4.5));
+        let one_folds = [check(0), check(1), bet.clone(), call, step(1, "fold", 0.0)];
+        let (players, sizes) = river(&one_folds, &[check(0), bet]);
+        assert_eq!(
+            (players, &sizes["none"]),
+            (2.into(), &"one".into()),
+            "{sizes}"
+        );
     }
 
     #[test]

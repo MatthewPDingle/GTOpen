@@ -37,7 +37,7 @@ import { lacksOdds, oddsLevel, bareOdds, lacksCutEq, moneyAt, CUT_EQ_LEVEL } fro
 import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { THREE_LEVEL, browseThree, spotOf, threeJob, threeOnFlop } from './hand_three.js';
-import { SIZES_LEVEL, lacksSizes } from './hand_sizes.js';
+import { lacksSizes, sizesLevel } from './hand_sizes.js';
 import { ANSWER_LEVEL, canAnswer } from './hand_answer.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import { NUMBERS, FEW, poolOf, median, modelOf } from './hand_pool.js';
@@ -1562,7 +1562,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     // against it was kept
     const cut = S.level >= CUT_EQ_LEVEL && !!r.flop?.ok && r.entries.some((e, k) => lacksCutEq(r.hand, k, e));
     // a river it checked before the check compared bet sizes
-    const sizes = S.level >= SIZES_LEVEL && post.some(e => lacksSizes(e.d));
+    const sizes = post.some(e => lacksSizes(e.d) && S.level >= sizesLevel(e.d));
     if (!r.job || !(why || odds || words || who || cut || sizes)) return '';
     const mine = S.run?.one === r.hand.id;
     const equity = spot?.seven_deuce ? 'your equity' : 'your equity and EQR';
@@ -1575,7 +1575,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     if (!why && !odds && !cut && !who) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. The river’s bet sizes can be compared when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-        `data-tip="This hand was checked before GTOpen compared bet sizes on the river. This solves its flop again, which takes as long as one flop of a check, and adds SIZES to your river decision: what every size would have earned with your cards, what the other player folds against it, and which of your hands like which size.">` +
+        `data-tip="This hand was checked before GTOpen compared bet sizes on the river${r.job.three ? ' of a flop that three players saw' : ''}. This solves its flop again, which takes as long as one flop of a check, and adds SIZES to your river decision: what every size would have earned with your cards, what the other player folds against it, and which of your hands like which size.">` +
         `${mine ? 'COMPARING THE SIZES…' : 'SIZES'}</button></span>`;
     }
     if (!why && !odds && !cut) {

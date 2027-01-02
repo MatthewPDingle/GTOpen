@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- My Hands: SIZES works on flops that three players saw, once one of them has folded. Wherever you could bet on the river against the one who is left, it shows what each bet size would have earned with your cards, which of their hands fold and call against it, and which of your hands like which size. The player who folded counts too: their chips are in the pot, and nobody else can have the cards they took along.
+- While all three are still in on the river there is no SIZES, as before.
+- Three-player hands you checked before: open one and press SIZES under it. That solves the flop again, which takes as long as it did the first time. If the button says WHY, it adds both.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

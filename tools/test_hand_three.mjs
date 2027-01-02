@@ -414,4 +414,16 @@ for (const d of [checked, raised]) assert.equal(lacksWhy(d) || oldRules(d) || !!
   assert.doesNotMatch(draw(before, THREE_WHY_LEVEL - 1).say, /WHY/);
 }
 
+// ----- SIZES on a river with two left: against the one who is still in -----
+{
+  const h = hand(), entries = timeline(h), k = entries.findIndex(e => e.street === 2 && e.a === 'check');
+  const f = replayFrames(h).find(x => x.mine === k);
+  const row = (to, allin, ev) => ({ to, allin, rare: false, ev, range: 50, does: [300, 700, 0] });
+  const sizes = { pot: 129, stack: 67, you: 0, check: 40, rows: [row(32, false, 43), row(67, true, 41)], kinds: [], cells: [], own: [] };
+  const d = flopCall({ street: 2, players: 2, pot: 129, actions: CB, freqs: [0.5, 0.5], mine: [0.5, 0.5], chosen: 0, evs: [40, 42], folds: [null, 0.3], why: null, whys: [], sizes });
+  const { under } = handPanel({ level: () => 99, fold: {} }).decision(h, f, { ...entries[k], d }, { what: 'x' });
+  assert.match(under, /SIZES<\/b><span class="ab">bet 25%: 3\.0 bb more than your check/);
+  assert.match(under, /WHAT BTN FOLDS/);
+}
+
 console.log('hand three: ok');
