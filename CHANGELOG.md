@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- EQR works with tournament payouts and side games now: in Browse and its COMPARE tab, in flop reports and their CSV files, and in turn and river reports. It was left out there, because winning a pot can be worth more or less than its chips. GTOpen now works out what winning the pot is worth to each player and measures EQR against that. So 100% means the same as in a cash game: the range gets exactly what its equity promises.
+- COMPARE draws the bars of EV there too, as a share of what winning the pot is worth.
+- Reports you made before still show "—" for it. Make them again to get it. With the 7-2 prize there is still no EQR: what that adds to a pot depends on the cards that win it. Cash games show what they did.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

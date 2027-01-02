@@ -25,6 +25,10 @@ pub struct MwNodeView {
     pub street: u8,
     pub board: Vec<String>,
     pub pot: f64,
+    /// What winning that pot is worth to each player, in the units of the
+    /// EVs, where that is not the pot itself (`pot_worth`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worth: Option<[f64; NP]>,
     pub put: [f64; NP],
     /// Players who have not folded.
     pub live: [bool; NP],
@@ -348,6 +352,16 @@ pub(super) fn display_ev<'a>(
     }
 }
 
+/// What winning the pot as it lies at a node is worth to each player over giving
+/// it up to those still `live`: EQR is a share of this. `None` where that is the
+/// pot itself.
+pub(super) fn pot_worth(s: &MwSolver, node: &MwNode, live: u8) -> Option<[f64; NP]> {
+    let pay = (s.spot.icm.as_ref()).filter(|_| !s.spot.tree.config.chip_ev())?;
+    Some(std::array::from_fn(|p| {
+        pay.pot_worth(node, live, p, f64::INFINITY)
+    }))
+}
+
 /// `Prices` at the decision at `path`, as `crate::Solver::prices` has them.
 /// Giving the pot up counts each of the others who can win it alike. The bet
 /// or raise faced is told where it was the last action.
@@ -360,9 +374,12 @@ pub fn prices(s: &MwSolver, path: &[PathStep]) -> Result<Option<Prices>, String>
     if node.kind != KIND_ACTION {
         return Ok(None);
     }
+    // from a player who put in more than p there is no more to win than p put
+    // in: the rest is not played for with p
+    let worth = |node: &MwNode, p: usize| pay.pot_worth(node, node.live, p, node.put[p] as f64);
     let price = |from: &MwNode, to: &MwNode, p: usize| {
         let cost = pay.given_up(from, from.live, p) - pay.given_up(to, to.live, p);
-        (to.put[p] > from.put[p]).then(|| [cost, pay.pot_worth(to, p)].map(|x| x as f32))
+        (to.put[p] > from.put[p]).then(|| [cost, worth(to, p)].map(|x| x as f32))
     };
     let faced = match path.split_last() {
         Some((PathStep::Action { .. }, before)) => {
@@ -379,7 +396,7 @@ pub fn prices(s: &MwSolver, path: &[PathStep]) -> Result<Option<Prices>, String>
         .map(|a| price(node, &tree.nodes[tree.child(node, a) as usize], p))
         .collect();
     Ok(Some(Prices {
-        pot: pay.pot_worth(node, p) as f32,
+        pot: worth(node, p) as f32,
         actions,
         faced,
     }))
@@ -544,6 +561,7 @@ pub(crate) fn view(s: &MwSolver, path: &[PathStep], values: Values) -> Result<Mw
         street: node.street,
         board,
         pot: put.iter().sum(),
+        worth: pot_worth(s, node, ev_live),
         put,
         live: std::array::from_fn(|k| node.live & (1 << k) != 0),
         player: actor.map(|k| k as u8),

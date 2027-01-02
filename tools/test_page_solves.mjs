@@ -22,11 +22,13 @@ const RAISE = { kind: 'raise', label: 'Raise 15', amount: 15 };
 const bet = (amount, pct = 50) => ({ kind: 'bet', label: `Bet ${amount} (${pct}%)`, amount });
 const act = index => ({ type: 'action', index });
 
+/** What the server says winning the pot is worth to each player (from level 99, where that is not the pot). */
+let worth = null;
 function decision(board, street, player, actions, freqs, pot = 10) {
   const dead = board.map(cardFromString);
   if (open !== SPOT) freqs = freqs.slice().reverse();   // the other solve plays it the other way round
   const hands = f => HELD.filter(h => !h.some(c => dead.includes(c))).map(([c1, c2]) => ({ c1, c2, combo: '', reach: 1, valid: 1, weight: 1, ev: 1, eq: 0.5, strategy: f }));
-  return { node_type: 'action', street, board, player, actions, pot, put: [pot / 2, pot / 2], players: [0, 1].map(p => ({ hands: hands(p === player ? freqs : null) })), history: [] };
+  return { node_type: 'action', street, board, player, actions, pot, ...(worth ? { worth } : {}), put: [pot / 2, pot / 2], players: [0, 1].map(p => ({ hands: hands(p === player ? freqs : null) })), history: [] };
 }
 /** Ways to the river: after bet, call the BB bets nine times in ten; after check, bet, call once in ten. */
 const RIVER = { '1,1': 0.9, '0,1,1': 0.1 };
@@ -129,13 +131,17 @@ async function report(line = [0, 0]) {
 }
 
 // The report remembers what the current pot is worth, even if a different
-// solve is opened while reading it. EQR needs chip EV on both the chart and table.
-for (const [pay, label] of [
+// solve is opened while reading it. Where the EVs are not chips EQR needs the
+// server to say what winning is worth, on both the chart and table.
+for (const [pay, label, says] of [
   [{ icm: { payouts: [1, 0] } }, 'EQR'],
   [{ icm: { payouts: [50, 50] } }, 'ICM EV'],
+  [{ icm: { payouts: [50, 50] } }, 'EQR', [20, 16]],
   [{ side_gains: [[3, -3], [-3, 3]] }, 'Side game EV'],
+  [{ side_gains: [[3, -3], [-3, 3]] }, 'EQR', [20, 16]],
   [{ seven_deuce: { gain: 15, pay: 5 } }, 'Side game EV'],
 ]) {
+  worth = says;
   open = { ...SPOT, ...pay };
   const page = await report();
   open = SPOT;
@@ -146,7 +152,13 @@ for (const [pay, label] of [
     const control = tab === 'chart' ? '#sr-show [data-k="eqr"]' : 'th[data-sort="eqr0"]';
     assert.equal(!!page.el.querySelector(control), label === 'EQR', body);
     if (tab === 'table' && label !== 'EQR') assert.match(body, /EQR is unavailable/);
+    if (tab === 'table' && says) {
+      // EV, equity and EQR of each player: of 20 for the one and 16 for the other
+      const nums = page.el.querySelector('.sr-table tr[data-card]').querySelectorAll('td').map(words).slice(-6);
+      for (const p of [0, 1]) assert.equal(nums[3 * p + 2], `${(100 * nums[3 * p] / (says[p] * parseFloat(nums[3 * p + 1]) / 100)).toFixed(0)}%`, `${nums}`);
+    }
   }
+  worth = null;
   page.view.close();
 }
 

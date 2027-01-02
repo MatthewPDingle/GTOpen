@@ -60,7 +60,10 @@ column. A folded player's column is empty. A bucket row is a filter row (`.cmp-r
 point to preview, click to keep), and the numbers stay the whole ranges'
 whatever filters are on. For [payouts or side games](postflop.md#browse-ev-with-payouts-or-a-side-game),
 `web/js/postflop_ev.js` reads the built spot, even if SETUP has changed.
-Pass `null` for the pot to keep EV and equity without a pot-share bar or EQR.
+EQR and the bars of EV go by what winning the pot is worth to each player
+(`eqrTerms`, `potWorth`): the pot in chips, else `worth` of the node's reply
+(server level 99). Where that is missing it is `null`: EV and equity stay, without
+a bar or EQR.
 
 ## Runouts tab
 

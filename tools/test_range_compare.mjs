@@ -123,6 +123,20 @@ for (const [eq, key] of [[1, 'eqa_90'], [0.9, 'eqa_90'], [0.8999, 'eqa_80'], [0.
   Browser.prototype.renderComparePanel.call(b, el);
   assert.match(el.innerHTML, /including the side game/);
   assert.doesNotMatch(el.innerHTML, /its share of the pot|NaN/);
+
+  // The server says what winning the pot is worth to each player: EQR and the
+  // bars of EV go by that, not by the 10 chips in it.
+  b.view.players[0].hands[0].ev = 6;
+  b.view.worth = [15, 12, 16];
+  Browser.prototype.renderComparePanel.call(b, el);
+  const line = name => el.innerHTML.split('class="cmp-row').find(r => r.includes(`<span class="cn">${name}<`));
+  assert.deepEqual([...line('EQR').matchAll(/(-?\d+%|—)<\/span>/g)].map(m => m[1]), ['89%', '0%', '125%']);
+  assert.match(line('EV'), /width:40\.0%/);
+  assert.match(line('EV'), /its share of what winning the pot is worth/);
+  assert.match(el.innerHTML, /what winning the pot is worth with the side game counted/);
+  Browser.prototype.renderEqStats.call(b);
+  assert.match(el.innerHTML, /<label>EQR<\/label><div>89%/);
+  assert.doesNotMatch(el.innerHTML, /EQR is unavailable/);
 }
 
 // ---- the share of a range in each bucket ----

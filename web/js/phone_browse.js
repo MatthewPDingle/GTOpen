@@ -117,11 +117,11 @@ export function initPhoneBrowse(browser, { onPhone }) {
 
   /** No hand tapped: both ranges in numbers. */
   function rangesHtml() {
-    const v = browser.view, { tip, pot } = browser.eqrTerms();
+    const v = browser.view, { tip, pots } = browser.eqrTerms();
     const dot = v.ev_skipped ? `<button type="button" class="info-dot" aria-label="Why some EVs are missing here" data-tip="${esc(browser.evSkippedTip())}">?</button>` : '';
     return `<table class="ph-ranges" data-tip="${esc(tip)}"><tr><th></th><th>EV${dot}</th><th>equity</th><th>EQR</th><th>combos</th></tr>` +
       browser.everyPlayer().map(p => {
-        const { ev, eq, eqr, combos } = rangeStats(v.players[p].hands, pot);
+        const { ev, eq, eqr, combos } = rangeStats(v.players[p].hands, pots[p]);
         return `<tr${browser.isLive(p) ? '' : ' class="out"'}><th>${esc(browser.posLabel(p))}</th><td>${ev != null ? fmt(ev) : '—'}</td>` +
           `<td>${eq != null ? `${(eq * 100).toFixed(1)}%` : '—'}</td><td>${eqr != null ? `${Math.round(eqr * 100)}%` : '—'}</td>` +
           `<td>${browser.isLive(p) ? combos.toFixed(1) : 'folded'}</td></tr>`;

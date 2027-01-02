@@ -1816,6 +1816,33 @@ fn subnormal_and_unit_reach_with_huge_pot_stays_finite() {
     assert!((cfv[0] / mass - 5.0 * k).abs() <= 1e-12 * k);
 }
 
+/// A hand that cannot lose and has the last check gets all that the pot is
+/// worth, which is the pot itself when there is one prize, or none.
+#[test]
+fn the_best_hand_gets_what_the_pot_is_worth() {
+    let ranges = ["AsAd", "QsQc", "QdQh", "KsKd"];
+    let view = |icm| {
+        let mut cfg = spot_config("2c3d7h8sKh", ranges, "", "");
+        cfg.tree.icm = serde_json::from_value(icm).unwrap();
+        let s = Mw4Solver::new(Arc::new(Mw4Spot::new(cfg).unwrap()), Storage::F32);
+        let check = PathStep::Action { index: 0 };
+        let view = s.node_view(&[check.clone(), check.clone(), check]).unwrap();
+        let kings = &view.players[3].hands[0];
+        assert_eq!(kings.eq, Some(1.0));
+        let gets = f64::from(kings.evs.as_ref().unwrap()[0].unwrap());
+        (gets, view.worth, view.pot)
+    };
+    let (gets, worth, pot) = view(serde_json::json!({ "payouts": [50.0, 30.0, 20.0] }));
+    assert!((gets - worth.unwrap()[3]).abs() < 1e-4 && (gets - pot).abs() > 0.1);
+    for icm in [
+        serde_json::json!(null),
+        serde_json::json!({ "payouts": [100.0] }),
+    ] {
+        let (gets, worth, pot) = view(icm);
+        assert!((gets - pot).abs() < 1e-4 && worth.is_none());
+    }
+}
+
 /// With prizes a fold is worth what the others do afterwards, which depends
 /// on the cards p holds. Browse measures every EV from there.
 #[test]

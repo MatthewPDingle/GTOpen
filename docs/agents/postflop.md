@@ -361,6 +361,10 @@ named: the SPOT line, the form of a report and the heading of one (`moneyText`).
 With three or four players use the actual fold value per hand when available.
 Otherwise average the outcomes of each live opponent taking the pot now.
 See the [payoff and EQR rules](../technical_reference.md#postflop-icm).
+`worth` in the reply of `/api/node`, `/api/mw/node` and `/api/mw4/node` is what
+winning the pot as it lies is worth to each player over giving it up, a bet that
+is not called yet included, as in `pot` (`pot_worth`). In chips it is left out. An
+EQR divides by it.
 What the chips of an action cost when they are lost, and what the pot they are
 in is worth: `Solver::prices` and `multiway::query::prices`. A call and a bluff
 break even at the one over the other ([ODDS](my-hands-replay.md#odds)).

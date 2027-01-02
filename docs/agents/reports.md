@@ -20,9 +20,12 @@ OOP / IP): never write OOP or IP into a Reports label.
 A report keeps equity at every flop decision, on the turn only for the
 first decision and the replies to it, on the river only for the first, and never
 where a card is still to come. The page shows "—" there, never a 0 (`hasEq`).
-EQR also needs chip EV. With prizes or a side game, suppress EQR and
-pot-share comparisons even for old reports that stored them. Winner-take-all
-without cash bounties counts as chip EV. A size sweep keeps its internal
+With prizes or a side game EQR goes by what winning the pot is worth (`worth` in
+a node's reply), not by its chips. The file says so (`eqr_worth`, server level
+99). One without it divided by the chips or has no EQR, so the page shows "—" for
+it, and with a prize for 7-2 (`eqrKept` in `postflop_ev.js`). Such EVs are never
+compared as shares of the chip pot. Winner-take-all without cash bounties counts
+as chip EV. A size sweep keeps its internal
 scale for convergence and restores bb for display. Rebuild old reports to
 refresh stored EVs. See [Browse EV](postflop.md#browse-ev-with-payouts-or-a-side-game).
 
@@ -40,8 +43,8 @@ lies over the free end of a line that was there: nothing below moves for it.
   point that is still on its way.
 - "Weight %" is what a flop counts for in that line: its weight in the report,
   times how often the hand gets to this point there.
-- An EV that is not in chips is named in its heading (`evMode`), and EQR is left
-  out then. The last columns say which report, which line and whose model.
+- An EV that is not in chips is named in its heading (`evMode`). EQR is left out
+  where the report has none (`eqrKept`). The last columns say which report, which line and whose model.
 - What a report does not have is an empty field, not a 0.
 - Two sizes less than a hundredth apart have the same label. `apart` numbers
   the larger one ("Bet 3.33 (33%) #2"), in all four files: never look an action
@@ -200,7 +203,7 @@ Browse's TURN REPORT / RIVER REPORT button at the card picker
 (`browser.onStreetReport`) hands its path to REPORTS, which reads ONE decision
 of the new street on every card over `/api/node` (four at a time, seconds) and
 keeps it as a "level" per line of the street (`''` the first to act, `'0'`
-after action 0, ...). It is PAGE ONLY: no endpoint, no file on the server; a
+after action 0, ...), with the node's `worth` for EQR. It is PAGE ONLY: no endpoint, no file on the server; a
 report lives in the browser's IndexedDB (`gtopen-street-reports`, a small row
 for the library and a big one with the numbers) and the library lists it
 before the server's reports. Everything read later (another level, WHY per
@@ -290,10 +293,9 @@ solver's own functions.
   cannot read the report by node, instead of showing two of the three players.
 - A player who folded is `out` in a line's `players` (no EV, no equity) and in
   the ribbon's `history`. A line nobody plays is kept at zero, so it opens.
-- EVs count from giving up, as in Browse (`multiway::query::display_ev`). With
-  `icm` or `side_gains` no line has an EQR (`evMode` in `postflop_ev.js` says the
-  same to the page). Else every seat with any equity has one, as in Browse (two
-  players: from 2% equity on), and the average leaves out flops without.
+- EVs count from giving up, as in Browse (`multiway::query::display_ev`). Every
+  seat with any equity has an EQR, as in Browse (two players: from 2% equity on),
+  and the average leaves out flops without.
 - The file is written after every flop (two players: every eighth), since one
   flop can take minutes, and the open report follows it.
 - Sizes per player (`seat_sizes`) work too. The settings line, Compare and the

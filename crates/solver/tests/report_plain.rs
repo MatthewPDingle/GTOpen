@@ -327,7 +327,9 @@ trait Board<const N: usize> {
     fn board(&self) -> &[Card];
     fn hands(&self) -> &[Vec<HandInfo>; N];
     fn weights(&self) -> &Reach<N>;
-    fn chip_ev(&self) -> bool;
+    /// What winning the pot after `path` is worth to each player, where that is
+    /// not the pot itself. `None`: nobody can say.
+    fn worth(&self, path: &[PathStep], pot: f64) -> Option<[f64; N]>;
     fn place(&self, at: u32) -> Place<N>;
     fn actions(&self, path: &[PathStep]) -> Vec<ActionView>;
     fn plays(&self, at: u32) -> Vec<f32>;
@@ -362,8 +364,11 @@ impl Board<2> for Solver {
     fn weights(&self) -> &Reach<2> {
         &self.spot.weights
     }
-    fn chip_ev(&self) -> bool {
-        self.spot.tree.config.chip_ev()
+    fn worth(&self, path: &[PathStep], pot: f64) -> Option<[f64; 2]> {
+        if self.spot.tree.config.chip_ev() {
+            return Some([pot; 2]);
+        }
+        self.node_view(path).unwrap().worth
     }
     fn place(&self, at: u32) -> Place<2> {
         let tree = &self.spot.tree;
@@ -469,8 +474,11 @@ impl Board<NP> for MwSolver {
     fn weights(&self) -> &Reach<NP> {
         &self.spot.weights
     }
-    fn chip_ev(&self) -> bool {
-        self.spot.tree.config.chip_ev()
+    fn worth(&self, path: &[PathStep], pot: f64) -> Option<[f64; NP]> {
+        if self.spot.tree.config.chip_ev() {
+            return Some([pot; NP]);
+        }
+        multiway::query::strategy_view(self, path).unwrap().worth
     }
     fn place(&self, at: u32) -> Place<NP> {
         let tree = &self.spot.tree;
@@ -741,12 +749,13 @@ impl<const N: usize> Line<N> {
         let place = b.place(self.at);
         let pot = place.put.iter().sum::<f64>();
         let decides = place.kind == KIND_ACTION;
+        let worth = b.worth(&self.path, pot);
         let player = |p: usize| {
             let (row, live) = (&self.rows[p][0], place.live[p]);
             let ev = mean(row, 1);
             let eq = (self.full && live && row[0] > 1e-12).then(|| mean(row, 2));
             let least = if N == 2 { 0.02 } else { 1e-9 };
-            let eqr = eq.filter(|&eq| b.chip_ev() && eq > least);
+            let eqr = eq.filter(|&eq| eq > least).zip(worth);
             let kinds = |from: usize, n: usize| -> Vec<CatStat> {
                 let rows = self.rows[p][1 + from..][..n].iter();
                 let kind = |row: &Row| CatStat {
@@ -761,7 +770,7 @@ impl<const N: usize> Line<N> {
                 w: r4(row[0]),
                 ev: r4(ev),
                 eq: eq.map(r4),
-                eqr: eqr.map(|eq| r4(ev / (pot * eq))),
+                eqr: eqr.map(|(eq, worth)| r4(ev / (worth[p] * eq))),
                 cats: (self.full && live).then(|| CatBreakdown {
                     made: kinds(0, MADE.len()),
                     draw: kinds(MADE.len(), DRAW.len()),

@@ -18,7 +18,7 @@ import { WAY_COLORS, amount, readSplit, splitStory, splitRows, splitCombos, spli
 import { AGAINST_LEVEL, whoChart, chartHtml } from './why_against.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
-import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { eqrTip, evMode, evTip, potWorth } from './postflop_ev.js';
 import { liveNote, neverSolved, rereadDue, shownPct } from './live_solve.js';
 import { actionKeys, nextCard, otherCard, pressed, walkByKeys } from './line_keys.js';
 import { RunoutMap, runoutMapShows } from './hand_runouts.js';
@@ -4813,24 +4813,24 @@ export class Browser {
     });
   }
 
-  /** The pot that EQR is a share of (null: no EQR with payouts or a side game)
-   *  and the tip of a range's numbers. */
+  /** What EQR is a share of, for each player (`potWorth`; nulls where nobody
+   *  can say), and the tip of a range's numbers. */
   eqrTerms() {
-    const ev = valueTip(this);
-    return ev ? { pot: null, tip: `${ev} ${NO_EQR}` } : { pot: this.view.pot,
-      tip: 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.' };
+    const spot = this.currentSpot?.();
+    const pots = this.view.players.map((_, p) => potWorth(this.view, spot, p));
+    return { pots, tip: [valueTip(this), eqrTip(spot, pots[0] != null)].filter(Boolean).join(' ') };
   }
 
   renderEqStats() {
     this.phone?.draw();
     const el = this.els.eqStats;
     if (!el) return;
-    const { pot, tip } = this.eqrTerms();
+    const { pots, tip } = this.eqrTerms();
     const np = this.np, before = this.compared();
     el.classList.toggle('multi', np > 2);
     el.innerHTML = this.everyPlayer().map(p => {
       // the COMPARE tab shows the same four numbers (range_compare.js)
-      const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pot);
+      const { combos: r, ev: avgEv, eq: avgEq, eqr } = rangeStats(this.view.players[p].hands, pots[p]);
       const was = before ? wasText(rangeStats(before.players[p].hands).ev, avgEv, fmt) : '';
       const evCell = `<span${was ? ` data-tip="${esc(this.posLabel(p))}'s average EV here: ${was} before your locks, ${fmt(avgEv)} with them."` : ''}>` +
         `<label>EV</label><div>${was ? `<small>${was} →</small> ` : ''}${avgEv != null ? fmt(avgEv) : '—'}</div></span>`;
@@ -4990,9 +4990,9 @@ export class Browser {
   renderComparePanel(content) {
     const np = this.np;
     const every = this.everyPlayer();
-    const ev = valueTip(this);
+    const ev = valueTip(this), { pots } = this.eqrTerms(), known = pots[0] != null;
     const { top, buckets } = compareRows(
-      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), ev ? null : this.view.pot);
+      every.map(p => (this.isLive(p) ? this.view.players[p].hands : null)), known ? pots : null);
     const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
     const text = {
       combos: v => v.toFixed(1), ev: v => fmt(v), eq: v => pct(v), eqr: v => `${Math.round(v * 100)}%`,
@@ -5000,9 +5000,10 @@ export class Browser {
     const names = { combos: 'Combos', ev: 'EV', eq: 'Equity', eqr: 'EQR' };
     const tips = {
       combos: 'How many combos each range holds here.',
-      ev: ev || 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
+      ev: ev ? ev + (known ? ' The bar is its share of what winning the pot is worth.' : '')
+        : 'What each range is worth here on average, in the same units as the pot. The bar is its share of the pot.',
       eq: 'How often each range wins at showdown if all betting stopped here.',
-      eqr: ev ? NO_EQR : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% a range under-realizes its equity.',
+      eqr: eqrTip(this.currentSpot?.(), known, 'a'),
     };
     const who = esc(this.posLabel(this.player)); // it goes into an attribute
     const bucketTip = `How much of each range has this much equity. Point at the row and the grid shows ${who}'s hands in it. Click to keep the filter on.`;

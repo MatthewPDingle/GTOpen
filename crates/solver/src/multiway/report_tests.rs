@@ -111,9 +111,10 @@ fn check(s: &MwSolver, key: &str, line: &LineSummary) {
         if let Some(eq) = there.eq {
             let (want, _) = mean(p, &|h| h.eq);
             assert!((eq as f64 - want).abs() < 1e-3, "{key}");
-            // how much of its share of the pot it gets, where EVs are chips
-            assert_eq!(there.eqr.is_some(), chips && want > 1e-9, "{key}");
-            let got = |eqr: f32| eqr as f64 * line.pot * want;
+            // how much of its share of the pot it gets, or of what that is worth
+            assert_eq!(there.eqr.is_some(), want > 1e-9, "{key}");
+            let worth = views[0].worth.map_or(line.pot, |worth| worth[p]);
+            let got = |eqr: f32| eqr as f64 * worth * want;
             assert!(there.eqr.is_none_or(|x| (got(x) - ev).abs() < 5e-3));
         }
         if let Some(cats) = &there.cats {
@@ -121,6 +122,7 @@ fn check(s: &MwSolver, key: &str, line: &LineSummary) {
             assert!((made - there.w).abs() < 1e-2 * there.w.max(1.0));
         }
     }
+    assert_eq!(views[0].worth.is_none(), chips);
     // chips without rake: the EVs share the pot
     assert!(!chips || (evs - line.pot).abs() < 0.05, "{key} {evs}");
 }
@@ -170,7 +172,7 @@ fn a_line_is_what_browse_shows_there() {
 }
 
 /// With prizes and with a side game too, where EVs count from giving up the
-/// pot and there is no EQR.
+/// pot and EQR goes by what winning it is worth over that.
 #[test]
 fn a_line_is_what_browse_shows_with_prizes_and_a_side_game() {
     let icm: crate::icm::postflop::PostflopIcm =
@@ -202,6 +204,42 @@ fn a_line_is_what_browse_shows_with_prizes_and_a_side_game() {
                 / mass;
             assert!((next.players[p].ev as f64 - ev).abs() < 5e-3);
         }
+    }
+}
+
+/// A hand that cannot lose and has the last check gets all that the pot is
+/// worth.
+#[test]
+fn the_best_hand_gets_what_the_pot_is_worth() {
+    let icm = serde_json::from_str(r#"{"payouts":[50,30],"others":[45.0]}"#).unwrap();
+    let gains = vec![
+        vec![8.0, -4.0, -4.0],
+        vec![-2.0, 3.0, -1.0],
+        vec![-3.0, -3.0, 6.0],
+    ];
+    for (icm, side_gains) in [(Some(icm), None), (None, Some(gains))] {
+        let side = side_gains.is_some();
+        let tree = MwTreeConfig {
+            icm,
+            side_gains,
+            ..MwTreeConfig::uniform(30.0, 60.0, &[], &[])
+        };
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "2c3d7h8sKh".into(),
+            ranges: ["QQ", "JJ", "KK"].map(String::from),
+            tree,
+            seats: None,
+        });
+        let s = MwSolver::new(Arc::new(spot.unwrap()), Storage::F32);
+        let view = node_view(&s, &[act(0), act(0)]).unwrap();
+        let worth = view.worth.unwrap();
+        let mut hands = view.players[2].hands.iter().filter(|h| h.eq.is_some());
+        let kings = hands.next().unwrap();
+        assert_eq!(kings.eq, Some(1.0));
+        assert!((kings.evs.as_ref().unwrap()[0].unwrap() as f64 - worth[2]).abs() < 1e-4);
+        // 30 chips and what winning gains, less what the others' wins cost
+        let sums = [30.0 + 8.0 + 2.5, 30.0 + 3.0 + 3.5, 30.0 + 6.0 + 2.5];
+        assert!(!side || worth == sums, "{worth:?}");
     }
 }
 
