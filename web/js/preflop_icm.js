@@ -4,7 +4,7 @@
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
 import { NET_3P_PRIZES_LEVEL } from './preflop_leafnet.js';
 import {
-  BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, usualBounty,
+  BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, paidPlaces, showBountyRate, usualBounty,
 } from './preflop_bounties.js';
 
 /**
@@ -63,7 +63,7 @@ export function icmConfig(state, tableStack, positions = [], seatBounties = {}, 
   if (stackOff !== null && !(stackOff >= 0)) throw new Error('Stack-off rate must be 0 or more.');
   const rate3 = state.stackOff3 !== undefined ? state.stackOff3
     : three ? +((stackOff ?? STACK_OFF) * STACK_OFF_3P / STACK_OFF).toFixed(4) : null;
-  const bounties = bountiesConfig(state, positions, seatBounties, count, payouts.length);
+  const bounties = bountiesConfig(state, positions, seatBounties, count, paidPlaces(payouts));
   return {
     payouts, ...(count > 0 ? { field_groups: [{ stack, count }] } : {}),
     ...(stackOff !== null ? { stack_off: stackOff } : {}),
@@ -83,6 +83,7 @@ export function icmScenario(state, rakePct, rakeCap) {
       fieldStack: state.fieldStack, stage: state.stage, stackOff: state.stackOff,
       edited: !!state.edited,
       ...(state.bounty ? { bounty: state.bounty, startBounty: state.startBounty, avgBounty: state.avgBounty } : {}),
+      ...(state.bounty === 'pko' && state.bountyPaid != null ? { bountyPaid: state.bountyPaid } : {}),
     },
     rakePct: +(rakePct || 0), rakeCap: +(rakeCap || 0),
   };
@@ -91,15 +92,14 @@ export function icmScenario(state, rakePct, rakeCap) {
 /** Panel fields from a saved config's `icm`. */
 export function icmFromConfig(cfg) {
   const icm = cfg.icm;
-  const { bounty, startBounty, avgBounty } = bountiesFromConfig(cfg);
-  const bounties = { bounty, startBounty, avgBounty };
+  const { rows, ...bounties } = bountiesFromConfig(cfg); // the seat table loads the rows separately
   if (!icm) return { on: false, payouts: '', fieldCount: '', fieldStack: '', stage: '', stackOff: '', edited: false, ...bounties };
   const groups = [...(icm.field_groups || []), ...(icm.field || []).map(stack => ({ stack, count: 1 }))];
   const count = groups.reduce((a, g) => a + g.count, 0);
   const avg = count ? groups.reduce((a, g) => a + g.stack * g.count, 0) / count : '';
   return {
     on: true, payouts: icm.payouts.join(', '), stage: '', edited: false,
-    fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toFixed(3)) : '',
+    fieldCount: count ? String(count) : '', fieldStack: count ? String(+avg.toPrecision(15)) : '',
     stackOff: icm.stack_off === undefined ? '' : String(icm.stack_off),
     // a game from before the learned flop values is built again as a new one, with the net and its rate
     stackOff3: icm.stack_off_3p ?? (cfg.realization === 'leafnet' ? null : undefined),
@@ -218,6 +218,7 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
   function render() {
     onBox.checked = state.on;
     stage.value = state.stage || '';
+    showBountyRate(bounty, state.bountyPaid);
     bounty.value = state.bounty || '';
     startBounty.value = state.startBounty ?? '';
     avgBounty.value = state.avgBounty ?? '';
@@ -305,7 +306,9 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
     applyStage(stage.value);
     showCustom();
   }));
-  bounty.addEventListener('change', edit(() => { state.bounty = bounty.value; fillBounties(); }));
+  bounty.addEventListener('change', edit(() => {
+    state.bounty = bounty.value; delete state.bountyPaid; fillBounties();
+  }));
   startBounty.addEventListener('input', () => { state.startBounty = startBounty.value; presetEdited(); changed(); });
   avgBounty.addEventListener('input', () => {
     state.avgBounty = avgBounty.value; presetEdited(); showSeatBounties(); changed();

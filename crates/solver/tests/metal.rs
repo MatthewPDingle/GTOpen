@@ -268,6 +268,7 @@ fn icm_matches_the_cpu() {
         cfg.tree.starting_pot = 6.0;
         cfg.tree.add_allin = true;
         cfg.tree.icm = Some(solver::icm::postflop::PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: Some(vec![20.0, 31.0]),
             others: vec![12.0, 25.0],

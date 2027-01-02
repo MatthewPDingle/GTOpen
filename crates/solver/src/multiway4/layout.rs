@@ -715,6 +715,7 @@ mod tests {
             Mw4TreeConfig::uniform(20., 10., &crate::parse_sizes("a").unwrap(), &[]),
         );
         cfg.tree.icm = Some(crate::icm::postflop::PostflopIcm {
+            before_hand: None,
             payouts: vec![3., 2., 1.],
             others: vec![],
             behind: None,

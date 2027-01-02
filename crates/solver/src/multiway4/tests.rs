@@ -33,6 +33,7 @@ const RANGES: [&str; 4] = [
 
 fn tournament() -> PostflopIcm {
     PostflopIcm {
+        before_hand: None,
         payouts: vec![90.0, 50.0, 32.0, 18.0, 12.0],
         behind: None,
         others: vec![20.0, 8.0],
@@ -426,6 +427,7 @@ fn pko_split_bounty_and_simultaneous_bust_order() {
     let mut cfg = spot_config("2c4d7h9sJc", ["AhAd", "AsAc", "QcQd", "TcTh"], "a", "");
     cfg.tree.stacks = [10.0; 4];
     cfg.tree.icm = Some(PostflopIcm {
+        before_hand: None,
         payouts: vec![100.0, 60.0, 30.0, 10.0],
         behind: None,
         others: vec![],

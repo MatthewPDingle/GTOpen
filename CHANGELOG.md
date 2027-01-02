@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.2 - 2027-01-02
+
+- Preflop Lab now counts blockers when two players contest the main pot and a folded player left extra chips in a side pot.
+- With three seats, Preflop Lab counts which hands both opponents can hold together. For example, when both can only have aces, the third player can still act with every hand without an ace.
+- Mystery bounties count only paid places. Loading a knockout game keeps each player's bounty and the share paid on the spot.
+- SEND TO POSTFLOP keeps the full pot and stacks for three players, down to the last chip. When two players go out together, new exports use their stacks before the blinds and antes to decide who finishes higher.
+- Restart GTOpen to pick up the new server.
+
 ## 1.135.1 - 2027-01-02
 
 - Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.

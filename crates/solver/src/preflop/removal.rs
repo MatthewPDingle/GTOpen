@@ -19,9 +19,9 @@
 //! `folded_cards` adds what those seats' cards do to each other, folded seats
 //! included: players who fold mostly hold low cards, so more high cards are
 //! left for the seats still to act. Each line gets one more factor for that,
-//! the same for every hero class ([`CardsOut`]). It changes how likely each
-//! outcome is. The share of a pot, and the board, still take no notice of
-//! folded cards.
+//! computed exactly for two opponents and estimated with [`CardsOut`] for
+//! more. This changes how likely each outcome is. Pot shares and the board
+//! still take no notice of folded cards.
 //!
 //! Games with tournament payouts use the same chances and the same share of
 //! each pot: icm.rs turns that share into prize money and scales every
@@ -91,6 +91,108 @@ fn conditioned_mass_and_ranks(reach: &[f32], out: &mut [f64; NUM_CLASSES]) -> (f
     (total, per_card)
 }
 
+/// Mass of a particular physical hand, indexed by its two ranks. Two
+/// cards of the same rank and suit are the same card, so that entry is 0.
+struct Deals {
+    same: [[f64; 13]; 13],
+    different: [[f64; 13]; 13],
+    card: [f64; 13],
+}
+
+impl Deals {
+    fn new(reach: &[f32], mass: &mut [f64; NUM_CLASSES]) -> Self {
+        let (_, card) = conditioned_mass_and_ranks(reach, mass);
+        let mut same = [[0.0; 13]; 13];
+        let mut different = [[0.0; 13]; 13];
+        for r in 0..13 {
+            different[r][r] = reach[14 * r] as f64 / 6.0;
+            for s in 0..r {
+                same[r][s] = reach[13 * r + s] as f64 / 4.0;
+                same[s][r] = same[r][s];
+                different[r][s] = reach[13 * s + r] as f64 / 12.0;
+                different[s][r] = different[r][s];
+            }
+        }
+        Self {
+            same,
+            different,
+            card,
+        }
+    }
+}
+
+// For one hero rank x, accumulate all second ranks y together, so the
+// inner loop can use vector instructions. A shared card can be in hero's
+// first suit, second suit, or one of the remaining suits. For a suited
+// hero only the first and last cases exist. Skip the hero cards themselves.
+fn shared_cards(a: &Deals, b: &Deals) -> [[f64; 13]; 13] {
+    let mut shared = [[0.0; 13]; 13];
+    for (x, row) in shared.iter_mut().enumerate() {
+        for r in 0..13 {
+            let ax = a.card[r] - a.different[r][x];
+            let bx = b.card[r] - b.different[r][x];
+            let sx = a.card[r] - a.same[r][x];
+            let tx = b.card[r] - b.same[r][x];
+            for (y, sum) in row.iter_mut().enumerate() {
+                let (ay, by) = (a.different[r][y], b.different[r][y]);
+                let (sy, ty) = (a.same[r][y], b.same[r][y]);
+                let other = (ax - ay) * (bx - by);
+                let first = if r == x { 0.0 } else { (sx - ay) * (tx - by) };
+                let second = if r == y { 0.0 } else { (ax - sy) * (bx - ty) };
+                let same = if r == x || r == y {
+                    0.0
+                } else {
+                    (sx - sy) * (tx - ty)
+                };
+                *sum += if x > y {
+                    same + 3.0 * other
+                } else {
+                    first + second + 2.0 * other
+                };
+            }
+        }
+    }
+    shared
+}
+
+/// Two opponents: from all pairs of hands avoiding hero, subtract those
+/// sharing a card. Identical hands were subtracted twice, so add them back
+/// once. The result is bilinear in the two reaches, including across splits
+/// of a locked range. The board and the pot are priced separately.
+fn joint_reach(a: &[f32], b: &[f32], chance: &mut [f64; NUM_CLASSES]) {
+    let mut ma = [0.0; NUM_CLASSES];
+    let mut mb = [0.0; NUM_CLASSES];
+    let left = Deals::new(a, &mut ma);
+    let right = Deals::new(b, &mut mb);
+    let overlaps = shared_cards(&left, &right);
+    let mut both = 0.0;
+    let mut card = [0.0; 13];
+    for h in 0..NUM_CLASSES {
+        let overlap = a[h] as f64 * b[h] as f64 / class_combos(h) as f64;
+        both += overlap;
+        card[h / 13] += 0.25 * overlap;
+        card[h % 13] += 0.25 * overlap;
+    }
+    for h in 0..NUM_CLASSES {
+        let (x, y) = (h / 13, h % 13);
+
+        let own = a[h] as f64 * b[h] as f64 / (class_combos(h) as f64).powi(2);
+        let identical = both - card[x] - card[y] + own;
+        let shared = overlaps[x][y];
+        // ma and mb already include the 50-card rescaling. The second
+        // opponent actually draws from the remaining 48 cards.
+        let product = ma[h] * mb[h] / (DECK_SCALE * DECK_SCALE);
+        // A fully blocked deal can leave a few ulps after subtraction.
+        // Bound roundoff relative to the terms, never to a fixed reach.
+        let joint = product - shared + identical;
+        chance[h] = if joint > 1e-14 * (product + shared + identical) {
+            joint * (DECK_SCALE * 1326.0 / 1128.0)
+        } else {
+            0.0
+        };
+    }
+}
+
 /// The cards the hero's opponents hold, added up seat by seat
 /// (`folded_cards`; the GPU does the same in `pf_removal_scale`).
 #[derive(Default)]
@@ -137,6 +239,17 @@ fn reach_chances(
     folded_cards: bool,
     chance: &mut [f64; NUM_CLASSES],
 ) -> f64 {
+    if folded_cards && reaches.len() == 3 {
+        let a = &reaches[(p + 1) % 3];
+        let b = &reaches[(p + 2) % 3];
+        let plain = reach_mass(a) as f64 * reach_mass(b) as f64;
+        if plain == 0.0 {
+            chance.fill(0.0);
+            return 0.0;
+        }
+        joint_reach(a, b, chance);
+        return plain;
+    }
     chance.fill(1.0);
     let mut mass = [0f64; NUM_CLASSES];
     let mut plain = 1f64;
@@ -228,9 +341,9 @@ impl PreflopSolver {
     /// `chip_terminal_value` with card removal: each hero class's value
     /// times its own chance that the other seats hold their reaching hands.
     /// Heads-up showdowns also condition the opponent's range on the hero's
-    /// cards (exact at the class level). Folds, a folded traverser, side pots
-    /// and pots of three or more keep the plain per-class value given the
-    /// opponents' ranges, reweighted per class.
+    /// cards, including a contested pot next to an uncontested one (handled
+    /// by side_pot_value). Folds, a folded traverser and showdowns with three
+    /// or more live players keep the plain value, reweighted per class.
     pub(super) fn removal_terminal_value(
         &self,
         node: usize,
@@ -493,6 +606,60 @@ mod tests {
         eprintln!("raises: dealt {real:.4}, today {today:.4}, with folded cards {counted:.4}");
         assert!(real - today > 0.01, "{real} {today}");
         assert!((counted - real).abs() < 0.3 * (real - today), "{counted}");
+    }
+
+    #[test]
+    fn three_seat_reaches_match_physical_deals_and_add_across_actions() {
+        let combos = all_combos();
+        let a = range(|j| matches!(j, 168 | 165 | 151 | 77));
+        let mut b = range(|j| matches!(j, 168 | 167 | 155 | 80));
+        b[154] = class_prob(154) * 1e-4;
+        let split = range(|j| j == 168);
+        let rest: Vec<_> = b.iter().zip(&split).map(|(x, y)| x - y).collect();
+        let mut full = [0.0; NUM_CLASSES];
+        let mut one = full;
+        let mut other = full;
+        joint_reach(&a, &b, &mut full);
+        joint_reach(&a, &split, &mut one);
+        joint_reach(&a, &rest, &mut other);
+        for (h, &actual) in full.iter().enumerate() {
+            let &(_, x, y) = combos.iter().find(|c| c.0 == h).unwrap();
+            let mut expected = 0.0;
+            for &(j, c, d) in &combos {
+                if a[j] == 0.0 || [x, y].contains(&c) || [x, y].contains(&d) {
+                    continue;
+                }
+                for &(k, e, f) in &combos {
+                    if b[k] == 0.0 || [x, y, c, d].contains(&e) || [x, y, c, d].contains(&f) {
+                        continue;
+                    }
+                    expected +=
+                        a[j] as f64 / class_combos(j) as f64 * b[k] as f64 / class_combos(k) as f64;
+                }
+            }
+            expected *= DECK_SCALE * 1326.0 / 1128.0;
+            assert!((actual - expected).abs() < 1e-14, "class {h}");
+            assert!((actual - one[h] - other[h]).abs() < 1e-14);
+        }
+    }
+
+    #[test]
+    fn two_pocket_pairs_exhaust_a_rank_only_for_heroes_holding_it() {
+        let any = range(|_| true);
+        for r in 0..13 {
+            let pair = range(|j| j == 14 * r);
+            let half: Vec<_> = pair.iter().map(|x| x * 0.5).collect();
+            let mut chance = [0.0; NUM_CLASSES];
+            reach_chances(1, &[half, any.clone(), pair], true, &mut chance);
+            for (h, &mass) in chance.iter().enumerate() {
+                if h / 13 == r || h % 13 == r {
+                    assert_eq!(mass, 0.0);
+                } else {
+                    // Six ordered deals, one action taken half the time.
+                    assert!((mass - 3.0 / (1225.0 * 1128.0)).abs() < 1e-12);
+                }
+            }
+        }
     }
 
     #[test]

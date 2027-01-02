@@ -4139,6 +4139,7 @@ mod tests {
         );
         t.stacks = stacks;
         t.icm = Some(crate::icm::postflop::PostflopIcm {
+            before_hand: None,
             payouts: payouts.to_vec(),
             behind: None,
             others: others.to_vec(),
@@ -5792,6 +5793,7 @@ mod tests {
         };
         icm_cfg.tree.stacks = [15.0, 40.0, 100.0];
         icm_cfg.tree.icm = Some(PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![50.0],

@@ -941,8 +941,9 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
         }
     }
     if g.side_pot_terminals > 0 {
-        words +=
-            (2 * g.side_pot_terminals + 1 + 2 * g.side_pots) as f64 + side_mw.max(1.0) + nc * nc;
+        words += (2 * g.side_pot_terminals + 1 + 2 * g.side_pots) as f64
+            + side_mw.max(1.0)
+            + SidePots::table_len(cfg.card_removal) as f64;
     }
     if let Some(crate::side_game::SideGame::SevenDeuce { suited, .. }) = &cfg.side_game {
         words += terms * (10.0 + np) + (if *suited { 2.0 } else { 1.0 }) * (1.0 + 2.0 * nc);
@@ -1852,6 +1853,7 @@ impl PreflopGpu {
                 let end = first + count as usize;
                 let nodes = self.d_sp_terms.slice(first..end);
                 let starts = self.d_sp_start.slice(first..end + 1);
+                let blockers = i32::from(self.removal.is_some());
                 self.stream
                     .launch_builder(&self.f_side_pot_terminal)
                     .arg(&nodes)
@@ -1863,6 +1865,7 @@ impl PreflopGpu {
                     .arg(&self.d_sp_amount)
                     .arg(&self.d_sp_mask)
                     .arg(&self.d_sp_bal)
+                    .arg(&blockers)
                     .arg(&self.d_eq)
                     .arg(&self.d_reach_src)
                     .arg(&self.d_reach)

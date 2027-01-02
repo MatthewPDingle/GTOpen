@@ -196,6 +196,88 @@ fn antes_and_heads_up_exports_use_effective_stacks() {
     assert_eq!(labels(&s, 0), ["Fold", "All-in 2"]);
 }
 
+#[test]
+fn three_way_export_keeps_before_hand_stacks_for_double_ko() {
+    use crate::multiway::{
+        icm::Priced, tree::KIND_TERM_SHOWDOWN, MwSpot, MwSpotConfig, MwTreeConfig,
+    };
+
+    // BTN opens to 2, both blinds call. The first two cases have the same
+    // 6.75 pot and chips behind but the second prize changes hands.
+    for (ante, bb_ante, bb_prize) in [
+        (0.25, 0.0, 20.0),
+        (0.0, 0.75, 60.0),
+        (0.0, 0.5, 40.0), // the blinds started level
+        (0.0, 1.0, 60.0),
+    ] {
+        let mut c = three([20.0, 10.5, 10.0], &[2.0]);
+        c.ante = ante;
+        c.bb_ante = bb_ante;
+        c.max_raises = 1;
+        c.icm = serde_json::from_value(serde_json::json!({
+            "payouts": [100, 60, 20],
+            "bounties": { "seats": [5, 5, 5], "paid": 0.5 }
+        }))
+        .unwrap();
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        s.iterate();
+        let mut node = 0;
+        let path = ["Raise 2", "Call", "Call"].map(|label| {
+            let a = s.nodes[node]
+                .actions
+                .iter()
+                .position(|a| a.label.starts_with(label))
+                .unwrap();
+            node = s.child(node, a);
+            a
+        });
+        let ex = s.export_spot_3way(&path).unwrap();
+        assert_eq!(ex.positions, ["SB", "BB", "BTN"]);
+        assert_eq!(ex.stacks_bb, [8.5, 8.0, 18.0]);
+        assert_eq!(ex.pot_bb, 6.0 + 3.0 * ante + bb_ante);
+        let wire = serde_json::to_value(&ex).unwrap();
+        let before = [10.5 + ante, 10.0 + ante + bb_ante, 20.0 + ante];
+        assert_eq!(wire["icm"]["before_hand"], serde_json::json!(before));
+
+        let all_in = crate::tree::parse_sizes("a").unwrap();
+        let mut tree = MwTreeConfig::uniform(ex.pot_bb, 8.0, &all_in, &all_in);
+        tree.stacks = ex.stacks_bb.try_into().unwrap();
+        tree.icm = serde_json::from_value(wire["icm"].clone()).unwrap();
+        let spot = MwSpot::new(MwSpotConfig {
+            board: "Kc9d4h7s2c".into(),
+            ranges: ["ThTs".into(), "QhQs".into(), "KhKd,JhJd".into()],
+            tree,
+            seats: None,
+        })
+        .unwrap();
+        let mw = spot.icm.as_ref().unwrap();
+        let bb = |live, strength| {
+            let put = [8.5, if live == 5 { 0.0 } else { 8.0 }, 8.5];
+            let end =
+                spot.tree
+                    .nodes
+                    .iter()
+                    .find(|n| {
+                        n.kind == KIND_TERM_SHOWDOWN
+                            && n.live == live
+                            && n.put.iter().zip(put).all(|(&x, bet)| {
+                                (f64::from(x) - ex.pot_bb / 3.0 - bet).abs() < 2e-6
+                            })
+                    })
+                    .unwrap();
+            let price = mw.values(end, strength, &mut Priced::new());
+            price[1] / mw.scale() + mw.start_equity()[1]
+        };
+        let lose = bb(7, [0, 1, 2]);
+        assert!((lose - bb_prize).abs() < 1e-9);
+        if bb_ante == 1.0 {
+            // QQ beats JJ but loses to KK. With equal weights this is a call.
+            let gain = (lose + bb(7, [0, 2, 1])) / 2.0 - bb(5, [0, 1, 2]);
+            assert!((gain - 9.488).abs() < 0.001, "BB call over fold: {gain}");
+        }
+    }
+}
+
 /// Point-mass range on one class.
 fn only(class: usize) -> Vec<f32> {
     let mut v = vec![0.0; NUM_CLASSES];

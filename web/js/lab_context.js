@@ -8,15 +8,16 @@
 
 const num = x => Math.round(+x * 1e6) / 1e6; // absorb float round-trips
 
-/** The pot and the stacks of three players as SETUP shows them, in cents. */
-export const cents = x => +(+x).toFixed(2);
-
 /** The exports for as many players whose pot and stacks are the spot's. */
 export function labCandidates(spots, req) {
   if (!req) return [];
   if (Array.isArray(req.ranges)) {
-    const same = sp => cents(sp.pot_bb) === cents(req.starting_pot) &&
-      sp.stacks_bb.every((stack, i) => cents(stack) === cents(req.stacks[i]));
+    // The same pot and chips behind can come from different antes, with
+    // different starting stacks for a simultaneous elimination.
+    const before = JSON.stringify(req.icm?.before_hand);
+    const same = sp => num(sp.pot_bb) === num(req.starting_pot) &&
+      JSON.stringify(sp.icm?.before_hand) === before &&
+      sp.stacks_bb.length === req.stacks.length && sp.stacks_bb.every((stack, i) => num(stack) === num(req.stacks[i]));
     return (spots || []).filter(sp => sp?.positions?.length === req.ranges.length &&
       sp.ranges?.length === req.ranges.length && Array.isArray(sp.stacks_bb) && Array.isArray(req.stacks) && same(sp));
   }

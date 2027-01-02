@@ -1106,7 +1106,7 @@ extern "C" __global__ void pf_side_pot_terminal(
     const u32* __restrict__ terms, int p, int np,
     const int* __restrict__ live, const float* __restrict__ invested,
     const u32* __restrict__ start, const float* __restrict__ amount,
-    const int* __restrict__ mask, const float* __restrict__ bal,
+    const int* __restrict__ mask, const float* __restrict__ bal, int blockers,
     const float* __restrict__ eqtab, const u32* __restrict__ reach_src,
     const float* __restrict__ reach, const float* __restrict__ reach_mass,
     int coupled, int table, const float* __restrict__ ew, const float* __restrict__ w,
@@ -1153,6 +1153,24 @@ extern "C" __global__ void pf_side_pot_terminal(
             continue;
         }
         if (others >= 2 && coupled) continue;
+        // An uncontested side pot leaves two live players. Condition their
+        // contested pot on the hero's cards, as in conditioned_showdown_shares.
+        if (blockers && others == 1 && lv == m) {
+            int q = __ffs(m & ~(1 << p)) - 1;
+            u32 block = reach_src[(size_t)nd * np + q];
+            const float* rq = reach + (size_t)block * NC;
+            for (int h = threadIdx.x; h < NC; h += blockDim.x) {
+                float mass = 0.f, won = 0.f;
+                for (int j = 0; j < NC; j++) {
+                    int i = j * NC + h;
+                    float d = rq[j] * bal[NC * NC + i];
+                    mass += d;
+                    won += d * bal[i];
+                }
+                if (mass > 0.f) s_won[h] += amount[k] * (won / mass);
+            }
+            continue;
+        }
         const float* table_ = others == 1 ? bal : eqtab;
         float amt = amount[k];
         for (int h = threadIdx.x; h < NC; h += blockDim.x) {
