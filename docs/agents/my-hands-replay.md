@@ -188,7 +188,10 @@ the last action), and in `pot` what the pot is worth with nothing to call. What
 a call or a bluff has to win is the first over the second, MDF is 1 less that of
 the bet faced, a call gets back (gain + cost) ÷ worth, and EQR with nothing to
 call is EV ÷ (equity × `pot`). In chips cost and worth are the call and the pot,
-so the rows close here as they do there, and EQR means the same. A bounty is in
+so the rows close here as they do there, and EQR means the same. Only a split pot
+differs: equity counts a tie as half, and half the pot is worth more than half of
+winning it (less where the winner takes a bounty), so with no betting left EQR
+can be off 100% and the row says why. A bounty is in
 the worth of a pot that busts somebody: it takes the price of a call down, not
 that of a bluff nobody calls. The row of the call reads "Call needs", and the
 line of each sum ends with what it is in chips and what the prizes make of it

@@ -142,6 +142,16 @@ const turn = (extra = {}) => ({
   const part = oddsOf(h, 2, turn({ prices: { actions: prices.actions, faced: null } }), spot).rows;
   assert.deepEqual(part.map(r => r.label), ['Call needs', 'Equity', 'EQR', 'call − fold', 'Chip MDF']);
   assert.equal(part.at(-1).mark, null);
+  // no betting left: split pots are all that moves EQR off 100%, and the row says so
+  const last = hand({ turn: [{ p: 5, a: 'bet', to: 5.1 }, { p: 2, a: 'call', to: 5.1 }], river: [{ p: 5, a: 'bet', to: 10 }, { p: 2, a: 'fold' }], board: [...h.board, '2c'] });
+  const river = (gain, spot) => oddsOf(last, 3, turn({ street: 2, board: last.board, pot: 27.5, actions: [FCR[0], { ...FCR[1], amount: 10 }], freqs: [0.5, 0.5], mine: [0, 1],
+    evs: [0, gain], eq: 0.5, folds: [null, null], prices: { pot: 20, actions: [null, [10.5, 30]], faced: [10, 25] } }), spot).rows.find(r => r.key === 'eqr');
+  assert.equal(river(6, spot).text, '50% equity × 110% = 55% of the pot’s worth, as a split is worth more than half');
+  assert.equal(river(3, pko).text, '50% equity × 90% = 45% of the pot’s worth, as a split is worth less than half');
+  assert.equal(river(4.5, spot).text, '50% equity × 100% = 50% of the pot’s worth is what the call gets you');
+  // (rake takes its part too: then it is not the split alone)
+  assert.match(river(3, { side_gains: [[3, -3], [-3, 3]], rake_pct: 5 }).text, /is what the call gets you$/);
+  assert.match(river(6, spot).tip, /unless you often split the pot/);
 }
 
 // ----- MDF beside what the solve continues -----
