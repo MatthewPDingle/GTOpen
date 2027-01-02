@@ -1601,18 +1601,18 @@ async fn start_solve(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SolveRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let (asked, _) = session_solver(&state)?;
     let mut without_locks = None;
     if !lock_unpoisoned(&state.status).busy() {
         // SAVE has the solver until its file is written. That is waited for
         // here and not with the session in hand, which every request needs.
-        let (solver, _) = session_solver(&state)?;
-        let app = state.clone();
+        let (app, solver) = (state.clone(), asked.clone());
         let kept = move || keep_play(&app, &mut lock_unpoisoned(&solver));
         without_locks = tokio::task::spawn_blocking(kept)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
     }
-    start_solve_launch(&state, req, without_locks)?;
+    start_solve_launch(&state, &asked, req, without_locks)?;
     let app = state.clone();
     let _ = tokio::task::spawn_blocking(move || share::make_way(&app)).await;
     Ok(Json(serde_json::json!({"ok": true})))
@@ -1631,15 +1631,19 @@ fn keep_play(app: &AppState, s: &mut Solver) -> Option<WithoutLocks> {
     without_locks::keep(s, pct, room, said)
 }
 
+/// `asked`: the solver of the spot that SOLVE was pressed for. Another one may
+/// have been opened while that waited for a SAVE.
 fn start_solve_launch(
     state: &Arc<AppState>,
+    asked: &Arc<Mutex<Solver>>,
     req: SolveRequest,
     without_locks: Option<WithoutLocks>,
 ) -> Result<(), ApiError> {
     let mut session_guard = lock_unpoisoned(&state.session);
     let session = session_guard
         .as_mut()
-        .ok_or_else(|| bad_request("no spot built yet"))?;
+        .filter(|s| Arc::ptr_eq(&s.solver, asked))
+        .ok_or_else(|| why::conflict(why::OTHER_SPOT))?;
 
     {
         let status = lock_unpoisoned(&state.status);
@@ -4355,8 +4359,8 @@ async fn profile_locks(
         })?;
         Ok::<_, String>((summary, s.lock_history()))
     })
-    .await?;
-    clear_trust_readout(&state);
+    .await?
+    .tell(&state, |st, _| clear_trust_readout(st))?;
     let mut out = serde_json::json!(summary);
     out["history"] = serde_json::json!(history);
     Ok(Json(out))
@@ -4371,8 +4375,8 @@ async fn profile_locks_clear(
         })?;
         Ok::<_, String>((n, s.lock_history()))
     })
-    .await?;
-    clear_trust_readout(&state);
+    .await?
+    .tell(&state, |st, _| clear_trust_readout(st))?;
     Ok(Json(serde_json::json!({"cleared": n, "history": history})))
 }
 
@@ -4402,27 +4406,28 @@ async fn set_trust(
         ));
     }
     let app = state.clone();
-    let (villain, without_locks, emptied) = subgame_api::edit(&state, move |s| {
+    let (villain, ..) = subgame_api::edit(&state, move |s| {
         // (a new level starts the averages again at once)
         let without_locks = keep_play(&app, s);
         s.set_trust(req.trust)?;
         Ok::<_, String>((s.read_villain(), without_locks, s.iteration == 0))
     })
-    .await?;
-    let mut st = lock_unpoisoned(&state.status);
-    if emptied && !st.busy() {
-        // until the next solve there is no play to show: not solved yet
-        st.iteration = 0;
-        st.exploit_chips = 0.0;
-        st.exploit_pct = 0.0;
-        st.history.clear();
-    }
-    st.trust = req.trust;
-    st.without_locks = without_locks;
-    // the readout describes the old level until the next solve ends, and so
-    // does the accuracy of what Browse reads until the next check
-    st.trust_readout = None;
-    st.shown_pct = None;
+    .await?
+    .tell(&state, |st, (_, without_locks, emptied)| {
+        if *emptied && !st.busy() {
+            // until the next solve there is no play to show: not solved yet
+            st.iteration = 0;
+            st.exploit_chips = 0.0;
+            st.exploit_pct = 0.0;
+            st.history.clear();
+        }
+        st.trust = req.trust;
+        st.without_locks.clone_from(without_locks);
+        // the readout describes the old level until the next solve ends, and so
+        // does the accuracy of what Browse reads until the next check
+        st.trust_readout = None;
+        st.shown_pct = None;
+    })?;
     Ok(Json(
         serde_json::json!({"trust": req.trust, "villain": villain}),
     ))
@@ -4432,8 +4437,7 @@ async fn set_trust(
 /// does the accuracy of what Browse reads, and the last sweep curve no longer
 /// describes the read. (A plain solve keeps the curve: pick a level on it,
 /// then RE-SOLVE.)
-fn clear_trust_readout(state: &AppState) {
-    let mut st = lock_unpoisoned(&state.status);
+fn clear_trust_readout(st: &mut StatusInfo) {
     st.trust_readout = None;
     st.shown_pct = None;
     if st.trust_sweep.as_ref().is_some_and(|w| !w.running) {
@@ -7358,8 +7362,8 @@ async fn lock_node(
         })?;
         Ok::<_, String>((frozen, s.lock_history()))
     })
-    .await?;
-    clear_trust_readout(&state);
+    .await?
+    .tell(&state, |st, _| clear_trust_readout(st))?;
     Ok(Json(
         serde_json::json!({"ok": true, "frozen": frozen, "history": history}),
     ))
@@ -7413,8 +7417,8 @@ async fn start_fit(
         })?;
         Ok::<_, String>((frozen, s.fits_view(), s.lock_history()))
     })
-    .await?;
-    lock_unpoisoned(&state.status).fits = fits.clone();
+    .await?
+    .tell(&state, |st, (_, fits, _)| st.fits.clone_from(fits))?;
     Ok(Json(
         serde_json::json!({"ok": true, "frozen": frozen, "fits": fits, "history": history}),
     ))
@@ -7439,8 +7443,8 @@ async fn cancel_fit(
         };
         Ok::<_, String>((removed, s.fits_view()))
     })
-    .await?;
-    lock_unpoisoned(&state.status).fits = fits.clone();
+    .await?
+    .tell(&state, |st, (_, fits)| st.fits.clone_from(fits))?;
     Ok(Json(
         serde_json::json!({"ok": true, "removed": removed, "fits": fits}),
     ))
@@ -7465,8 +7469,8 @@ async fn unlock_node(
         let removed = s.record_lock_edit(|s| Ok((s.unlock_node(&req.path)?, label)))?;
         Ok::<_, String>((removed, s.lock_history()))
     })
-    .await?;
-    clear_trust_readout(&state);
+    .await?
+    .tell(&state, |st, _| clear_trust_readout(st))?;
     Ok(Json(
         serde_json::json!({"ok": true, "removed": removed, "history": history}),
     ))
@@ -7497,10 +7501,12 @@ async fn lock_history_step(
         let changed = label.is_some();
         Ok(((label, s.lock_history()), changed))
     })
-    .await?;
-    if label.is_some() {
-        clear_trust_readout(&state);
-    }
+    .await?
+    .tell(&state, |st, (label, _)| {
+        if label.is_some() {
+            clear_trust_readout(st);
+        }
+    })?;
     Ok(Json(
         serde_json::json!({"ok": true, "label": label, "history": history}),
     ))
@@ -7534,14 +7540,16 @@ async fn list_locks_detail(
 async fn clear_locks(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let (removed, fits, history) = subgame_api::edit(&state, move |s| {
+    let (removed, _, history) = subgame_api::edit(&state, move |s| {
         let removed =
             s.record_lock_edit(|s| Ok((s.clear_all_locks(), "Clear all locks".to_string())))?;
         Ok::<_, String>((removed, s.fits_view(), s.lock_history()))
     })
-    .await?;
-    lock_unpoisoned(&state.status).fits = fits;
-    clear_trust_readout(&state);
+    .await?
+    .tell(&state, |st, (_, fits, _)| {
+        st.fits.clone_from(fits);
+        clear_trust_readout(st);
+    })?;
     Ok(Json(
         serde_json::json!({"ok": true, "removed": removed, "history": history}),
     ))

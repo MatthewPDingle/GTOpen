@@ -135,6 +135,81 @@ async fn replacing_the_session_marks_the_solve_as_discarded() {
     assert!(lock_unpoisoned(&state.session).is_none());
 }
 
+/// SOLVE or a lock can wait for the solver, which SAVE has until its file is
+/// written. If another spot is opened meanwhile, the request is refused and
+/// leaves the new spot alone.
+#[tokio::test]
+async fn what_was_asked_of_a_spot_is_not_done_to_the_next_one() {
+    type Reply = Result<Json<serde_json::Value>, ApiError>;
+    type Asked = std::pin::Pin<Box<dyn std::future::Future<Output = Reply> + Send>>;
+    fn json<T: serde::de::DeserializeOwned>(v: serde_json::Value) -> Json<T> {
+        Json(serde_json::from_value(v).unwrap())
+    }
+    type Ask = fn(State<Arc<AppState>>) -> Asked;
+    let asks: [(&str, Ask); 6] = [
+        ("solve", |app| {
+            Box::pin(start_solve(app, json(serde_json::json!({}))))
+        }),
+        ("lock", |app| {
+            let lock = serde_json::json!({"path": [], "mode": {"kind": "freeze"}});
+            Box::pin(lock_node(app, json(lock)))
+        }),
+        ("fit", |app| {
+            let fit = serde_json::json!({"path": [], "freqs": [0.5, 0.25, 0.25]});
+            Box::pin(start_fit(app, json(fit)))
+        }),
+        ("clear", |app| Box::pin(clear_locks(app))),
+        ("undo", |app| Box::pin(lock_undo(app))),
+        ("trust", |app| {
+            Box::pin(set_trust(app, json(serde_json::json!({"trust": 0.5}))))
+        }),
+    ];
+    for (what, ask) in asks {
+        let (state, solver) = session();
+        {
+            let mut s = lock_unpoisoned(&solver);
+            (0..3).for_each(|_| s.iterate());
+            s.record_lock_edit(|s| {
+                let freeze = solver::query::LockMode::Freeze;
+                s.lock_node(&[], freeze, "x".into())?;
+                Ok(((), "x".into()))
+            })
+            .unwrap();
+        }
+        let (written, saving) = std::sync::mpsc::channel::<()>();
+        let (has_it, had) = std::sync::mpsc::channel();
+        let its = solver.clone();
+        let save = std::thread::spawn(move || {
+            let _file = lock_unpoisoned(&its);
+            has_it.send(()).unwrap();
+            saving.recv().unwrap();
+        });
+        had.recv().unwrap();
+        let asked = tokio::spawn(ask(State(state.clone())));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!asked.is_finished(), "{what} waits for the solver");
+
+        let (other, _) = session();
+        let next = lock_unpoisoned(&other.session).take().unwrap();
+        let status = StatusInfo {
+            state: "ready".into(),
+            trust: Some(0.3),
+            ..Default::default()
+        };
+        install_session(&state, next, status);
+        written.send(()).unwrap();
+        save.join().unwrap();
+
+        let refused = asked.await.unwrap().map(|_| ()).unwrap_err();
+        assert_eq!(refused, why::conflict(why::OTHER_SPOT), "{what}");
+        let st = lock_unpoisoned(&state.status);
+        assert_eq!((&st.state[..], st.trust), ("ready", Some(0.3)), "{what}");
+        assert!(st.fits.is_empty() && st.without_locks.is_none(), "{what}");
+        let open = lock_unpoisoned(&state.session);
+        assert!(open.as_ref().unwrap().worker.is_none(), "{what}");
+    }
+}
+
 /// A solve that is at its last accuracy check until `end` is told, and its stop flag.
 fn last_check(
     state: &AppState,
