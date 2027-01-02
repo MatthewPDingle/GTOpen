@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.8 - 2027-01-02
+## 1.135.9 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
@@ -10,6 +10,13 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.135.8 - 2027-01-02
+
+- The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.
+- Left empty, that box no longer shows the number for an ordinary raise. Players fold more to a bigger one, and how much more goes by its size. The tip on VS RAISE said one range is used against every open size. That was no longer so.
+- "Derived" goes away under every box you type in, not only under some of them.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 702 this comes from.
 
 ## 1.135.7 - 2027-01-02
 
