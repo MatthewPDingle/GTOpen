@@ -68,10 +68,11 @@ fn add_products(weights: &[f32], cols: usize, x: &[f32], inputs: usize, out: &mu
         for (x, out) in x.chunks_exact(inputs).zip(out.chunks_exact_mut(cols)) {
             let (mut four, mut found) = ([nothing; 4], 0);
             for (x, row) in x[k * BLOCK..].iter().zip(block.chunks_exact(cols)) {
-                if *x != 0.0 {
-                    four[found] = (*x, row);
-                    found += 1;
-                }
+                // No branch here: the processor cannot guess which inputs are 0, and a
+                // wrong guess costs more than the work in a small layer. A 0 is
+                // overwritten by the next input, or adds nothing if it comes last.
+                four[found] = (*x, row);
+                found += usize::from(*x != 0.0);
                 if found == 4 {
                     add_four(four, out);
                     (four, found) = ([nothing; 4], 0);
