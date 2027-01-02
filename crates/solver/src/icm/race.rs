@@ -10,9 +10,14 @@
 //! going through the finishing orders takes a thousand times as many.
 use super::{icm_after_hand, Group};
 
-/// When the race stops: even a stack of 0.01 bb has hardly a chance to be in it
-/// for longer.
-const LONGEST: f64 = 1000.0;
+/// When the race stops for tables where nobody has less than [`TINY`]: by then
+/// all their clocks rang, but for a chance of e^-20.
+const USUAL: f64 = 1000.0;
+/// Someone with less than this, in big blinds, is waited for until [`LONGEST`].
+/// Such a stack is what is left of an all-in against one a few chips shorter.
+const TINY: f64 = 20.0 / USUAL;
+/// Long enough for any stack that counts as one.
+const LONGEST: f64 = 1e10;
 /// Tables that are gone through side by side.
 pub(crate) const ABREAST: usize = 8;
 pub(crate) type Abreast = [f64; ABREAST];
@@ -29,6 +34,8 @@ pub(crate) struct Race {
     /// What everyone gets for sure.
     floor: f64,
     moments: Vec<Moment>,
+    /// How many of them come before [`USUAL`].
+    usual: usize,
 }
 
 struct Moment {
@@ -49,6 +56,7 @@ impl Race {
         let most = payouts.iter().copied().fold(0.0, f64::max) - floor;
         let alike = Alike::of(groups, payouts.len());
         let mut moments = Vec::new();
+        let mut usual = None;
         let (mut from, mut to) = (0.0, 0.5 / chips);
         loop {
             // short enough for a place to come and go in more than one
@@ -80,12 +88,19 @@ impl Race {
                 }
             }
             let over = |m: &Moment| m.prize.iter().all(|x| x.abs() <= 1e-10 * most);
+            if to > USUAL {
+                usual.get_or_insert(moments.len());
+            }
             if moments[first..].iter().all(over) || to > LONGEST {
                 break;
             }
             (from, to) = (to, 2.0 * to);
         }
-        Self { floor, moments }
+        Self {
+            floor,
+            usual: usual.unwrap_or(moments.len()),
+            moments,
+        }
     }
 
     /// What [`icm_after_hand`] gives the players at the table, but for rounding,
@@ -135,7 +150,12 @@ impl Race {
         // the prize when so many of the first i players rang, whatever the rest do
         let mut ahead = vec![vec![NONE; n + 1]; n + 1];
         let mut rang = vec![NONE; n + 1];
-        for moment in &self.moments {
+        let tiny = stacks.iter().flatten().any(|&stack| stack < TINY);
+        let moments = match tiny {
+            true => &self.moments[..],
+            false => &self.moments[..self.usual],
+        };
+        for moment in moments {
             for (open, stack) in open.iter_mut().zip(stacks) {
                 *open = exp(std::array::from_fn(|l| -stack[l] * moment.time));
             }
@@ -249,10 +269,12 @@ fn prizes_at(time: f64, table: usize, groups: &[Alike], payouts: &[f64], floor: 
     // the chance that so many elsewhere rang, as far as there are prizes
     let mut rang = vec![1.0];
     for g in groups {
-        let odds = ring(g.stack, time).ln() + g.stack * time;
-        let none = -g.all * g.stack * time;
+        let rings = ring(g.stack, time).ln();
         let some: Vec<f64> = (g.ways.iter().enumerate())
-            .map(|(k, ways)| (ways + k as f64 * odds + none).exp())
+            .map(|(k, ways)| {
+                let k = k as f64;
+                (ways + k * rings - (g.all - k) * g.stack * time).exp()
+            })
             .collect();
         let most = (rang.len() + some.len() - 1).min(payouts.len());
         rang = (0..most)
@@ -303,6 +325,45 @@ mod tests {
                         got[7],
                         payouts.len()
                     );
+                }
+            }
+        }
+    }
+
+    /// Two all-in with nearly the same stack leave one of them next to nothing.
+    /// That still is a place in the money when somebody else went out.
+    #[test]
+    fn a_stack_of_next_to_nothing_gets_its_prize() {
+        let before = [10.0, 10.001, 8.0, 30.0, 25.0];
+        let payouts: Vec<f64> = (1..=147).map(|k| 100.0 / k as f64).collect();
+        for field in [
+            vec![Group {
+                stack: 25.0,
+                count: 143,
+            }],
+            vec![
+                Group {
+                    stack: 25.0,
+                    count: 142,
+                },
+                Group {
+                    stack: 0.002,
+                    count: 1,
+                },
+            ],
+        ] {
+            let race = Race::new(before.len(), before.iter().sum(), &field, &payouts);
+            for left in [1e-7, 1e-4, 1e-3, 5e-3, TINY, 0.03] {
+                for after in [
+                    [28.0, left, 0.0, 30.0, 25.0], // one out
+                    [28.0, left, 2.0 * left, 30.0, 25.0],
+                    [0.0, left, 0.0, 58.0, 25.0],
+                ] {
+                    let got = race.after_hand(&before, &after, 143, &payouts);
+                    let want = icm_after_hand(&before, &after, &field, &payouts).0;
+                    for (got, want) in got.iter().zip(&want) {
+                        assert!((got - want).abs() < 1e-7, "{after:?}: {got}, not {want}");
+                    }
                 }
             }
         }
