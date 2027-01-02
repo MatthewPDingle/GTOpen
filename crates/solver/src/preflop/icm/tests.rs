@@ -1713,6 +1713,38 @@ fn who_is_about_to_post_shoves_more() {
     assert_eq!(shoves(&loaded), b);
 }
 
+/// Three players, three hands ahead, folded to the small blind: how often it
+/// shoves, against the same with the next hands counted on real cards, blockers
+/// and all (a program of its own, issue 679). Adding the hands up, as for
+/// more players, gave 62.6 and 74.2.
+#[test]
+fn three_players_shove_as_with_the_next_hands_on_real_cards() {
+    for (stacks, ante, bb_ante, prizes, right) in [
+        ([5.875, 8.875, 3.875], 0.125, 0.0, [100.0, 70.0, 10.0], 70.2),
+        ([3.0, 5.0, 8.0], 0.0, 1.0, [100.0, 65.0, 20.0], 64.9),
+    ] {
+        let game = cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
+            "stack": stacks[0], "stacks": stacks, "ante": ante, "bb_ante": bb_ante,
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "card_removal": true, "realization": "raw"
+        }));
+        let mut c = with_icm(game, &prizes, &[]);
+        c.icm.as_mut().unwrap().hands_ahead = 3;
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        for _ in 0..600 {
+            s.iterate();
+        }
+        let view = s.node_view(&[0]).unwrap();
+        let all_in = view.actions.iter().find(|a| a.kind != "fold").unwrap();
+        let got = 100.0 * all_in.freq as f64;
+        assert!(
+            (got - right).abs() < 4.0,
+            "{stacks:?}: {got:.1}, not {right}"
+        );
+    }
+}
+
 /// Without the setting a game is written as it always was, and the games the
 /// hands ahead do not know are refused.
 #[test]

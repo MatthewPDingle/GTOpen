@@ -15,6 +15,11 @@
 //! player won more from others, each of those losses by itself. The hands that
 //! follow are priced with the same sums for the hands after them, so a further
 //! hand costs no more than the one before it.
+//!
+//! With three players a hand has nine endings and a game a few hundred, so there
+//! every hand to come is played from the stacks it really starts with
+//! ([`played_out`]). The sums are at their roughest there, where a big loss
+//! leaves two players.
 use rayon::prelude::*;
 
 /// Hand classes.
@@ -25,6 +30,10 @@ const NONE: Row = [0.0; H];
 /// Rounds of the first game of a kind, and of one that starts from its answer.
 const FIRST_ROUNDS: usize = 200;
 const ROUNDS: usize = 48;
+/// Up to this many hands are all played out with three players, and the rounds
+/// each of them gets: within 0.01 bb of 1,500 rounds.
+const PLAYED_OUT: usize = 3;
+const PLAYED_OUT_ROUNDS: usize = 60;
 /// How firmly a game holds on to the answer it starts from.
 const HOLD: f32 = 0.2;
 /// What a player who lost chips has left in the stacks that are played out, in
@@ -83,8 +92,26 @@ struct Move {
     all: Vec<f64>,
 }
 
+/// What the hands to come make of each of `stacks`, for every seat in big
+/// blinds, beyond the plain price and what they made of the stacks before this
+/// hand: `start`, the small and the big blind last.
+pub(crate) fn corrections(start: &[f64], stacks: &[Vec<f64>], coming: &Coming) -> Vec<f64> {
+    if start.len() == 3 && coming.hands <= PLAYED_OUT {
+        let value = |x: &[f64]| played_out(coming.hands, 0, x, coming, PLAYED_OUT_ROUNDS);
+        let before = value(start);
+        let change = |x: &Vec<f64>| -> Vec<f64> {
+            let now = value(x);
+            now.iter().zip(&before).map(|(x, y)| x - y).collect()
+        };
+        return stacks.par_iter().flat_map_iter(change).collect();
+    }
+    let ahead = Ahead::new(start, coming);
+    let change = |x: &Vec<f64>| ahead.change(x);
+    stacks.par_iter().flat_map_iter(change).collect()
+}
+
 /// The corrections of the stacks a hand can end in.
-pub(crate) struct Ahead {
+struct Ahead {
     hands: Vec<Hand>,
     /// The correction of the stacks before the hand, had it not been dealt.
     before: Vec<f64>,
@@ -93,7 +120,7 @@ pub(crate) struct Ahead {
 impl Ahead {
     /// `start` is every seat's chips before the hand, the small and the big
     /// blind last.
-    pub fn new(start: &[f64], coming: &Coming) -> Self {
+    fn new(start: &[f64], coming: &Coming) -> Self {
         let n = start.len();
         let mut all = Self {
             hands: Vec::new(),
@@ -125,7 +152,7 @@ impl Ahead {
 
     /// What the hands to come make of every seat's stack after this hand, in big
     /// blinds, beyond its plain price and what they made of it before the hand.
-    pub fn change(&self, stacks: &[f64]) -> Vec<f64> {
+    fn change(&self, stacks: &[f64]) -> Vec<f64> {
         let now = self.hands.last().expect("a hand to come").read(0, stacks);
         now.iter()
             .zip(&self.before)
@@ -245,7 +272,8 @@ impl Ahead {
         }
     }
 
-    /// Play the hand from `stacks`: every seat's correction, and how it is played.
+    /// Play the hand from `stacks`, with what follows it looked up: every
+    /// seat's correction, and how it is played.
     fn play(
         &self,
         left: usize,
@@ -254,44 +282,16 @@ impl Ahead {
         coming: &Coming,
         from: Option<&Plan>,
     ) -> (Vec<f64>, Plan) {
-        let n = stacks.len();
-        let seats: Vec<usize> = {
-            let mut round: Vec<usize> = (0..n).map(|k| (big + k) % n).collect();
-            round.retain(|&q| stacks[q] > CHIP);
-            round.rotate_left(1); // the big blind acts last
-            round
-        };
-        let m = seats.len();
-        if m < 2 {
-            return (vec![0.0; n], Plan::new(n));
-        }
-        let chips: Vec<f64> = seats.iter().map(|&q| stacks[q]).collect();
-        let posted = Posted::new(&chips, coming);
-        let ends = posted.endings(&chips);
-        let mut worth = (coming.price)(&chips, &ends);
-        worth.iter_mut().for_each(|x| *x *= coming.scale);
-        if left > 1 {
-            let next = (seats[m - 1] + 1) % n;
-            let later = self.table(left - 1, next);
-            let mut after = vec![0.0; n];
-            for (end, worth) in ends.iter().zip(worth.chunks_mut(m)) {
-                after.fill(0.0);
-                for (&q, x) in seats.iter().zip(end) {
-                    after[q] = *x;
-                }
-                let more = later.read(next, &after);
-                for (&q, x) in seats.iter().zip(worth) {
-                    *x += more[q];
-                }
-            }
-        }
-        let now = (coming.price)(&chips, std::slice::from_ref(&chips));
-        let (values, plan) = posted.solve(&seats, n, &worth, coming, from);
-        let mut out = vec![0.0; n];
-        for (k, &q) in seats.iter().enumerate() {
-            out[q] = values[k] - now[k] * coming.scale;
-        }
-        (out, plan)
+        let later = |big: usize, after: &[f64]| self.table(left - 1, big).read(big, after);
+        let rounds = if from.is_some() { ROUNDS } else { FIRST_ROUNDS };
+        play(
+            big,
+            stacks,
+            coming,
+            rounds,
+            from,
+            (left > 1).then_some(&later),
+        )
     }
 
     fn table(&self, left: usize, big: usize) -> &Hand {
@@ -303,6 +303,71 @@ impl Ahead {
             .or_else(|| self.hands.iter().rfind(same))
             .expect("the hand after it is worked out first")
     }
+}
+
+/// Play one hand from `stacks`: every seat's correction, and how it is played.
+/// When more hands follow, `later` gives the corrections of the stacks it ends
+/// in, for the next big blind.
+fn play(
+    big: usize,
+    stacks: &[f64],
+    coming: &Coming,
+    rounds: usize,
+    from: Option<&Plan>,
+    later: Option<&dyn Fn(usize, &[f64]) -> Vec<f64>>,
+) -> (Vec<f64>, Plan) {
+    let n = stacks.len();
+    let seats: Vec<usize> = {
+        let mut round: Vec<usize> = (0..n).map(|k| (big + k) % n).collect();
+        round.retain(|&q| stacks[q] > CHIP);
+        round.rotate_left(1); // the big blind acts last
+        round
+    };
+    let m = seats.len();
+    if m < 2 {
+        return (vec![0.0; n], Plan::new(n));
+    }
+    let chips: Vec<f64> = seats.iter().map(|&q| stacks[q]).collect();
+    let posted = Posted::new(&chips, coming);
+    let ends = posted.endings(&chips);
+    let mut worth = (coming.price)(&chips, &ends);
+    worth.iter_mut().for_each(|x| *x *= coming.scale);
+    if let Some(later) = later {
+        let next = (seats[m - 1] + 1) % n;
+        let mut after = vec![0.0; n];
+        for (end, worth) in ends.iter().zip(worth.chunks_mut(m)) {
+            after.fill(0.0);
+            for (&q, x) in seats.iter().zip(end) {
+                after[q] = *x;
+            }
+            let more = later(next, &after);
+            for (&q, x) in seats.iter().zip(worth) {
+                *x += more[q];
+            }
+        }
+    }
+    let now = (coming.price)(&chips, std::slice::from_ref(&chips));
+    let (values, plan) = posted.solve(&seats, n, &worth, coming, rounds, from);
+    let mut out = vec![0.0; n];
+    for (k, &q) in seats.iter().enumerate() {
+        out[q] = values[k] - now[k] * coming.scale;
+    }
+    (out, plan)
+}
+
+/// The correction of `stacks` with every hand to come played from the very
+/// stacks it starts with.
+fn played_out(left: usize, big: usize, stacks: &[f64], coming: &Coming, rounds: usize) -> Vec<f64> {
+    let later = |big: usize, after: &[f64]| played_out(left - 1, big, after, coming, rounds);
+    play(
+        big,
+        stacks,
+        coming,
+        rounds,
+        None,
+        (left > 1).then_some(&later),
+    )
+    .0
 }
 
 impl Hand {
@@ -480,12 +545,12 @@ impl Posted {
         n: usize,
         worth: &[f64],
         coming: &Coming,
+        rounds: usize,
         from: Option<&Plan>,
     ) -> (Vec<f64>, Plan) {
         let m = seats.len();
         let at = |end: usize| &worth[end * m..][..m];
         let start = from.cloned().unwrap_or_else(|| Plan::new(n));
-        let rounds = if from.is_some() { ROUNDS } else { FIRST_ROUNDS };
         let weight = if from.is_some() { HOLD } else { 0.0 };
         let mut shove: Vec<Choice> = seats
             .iter()
@@ -707,36 +772,6 @@ mod tests {
         }
     }
 
-    /// The correction of `stacks` with every hand to come really played.
-    fn played_out(left: usize, big: usize, stacks: &[f64], rules: &Coming) -> Vec<f64> {
-        let n = stacks.len();
-        let mut seats: Vec<usize> = (0..n).map(|k| (big + k) % n).collect();
-        seats.retain(|&q| stacks[q] > CHIP);
-        seats.rotate_left(1);
-        let m = seats.len();
-        if m < 2 {
-            return vec![0.0; n];
-        }
-        let chips: Vec<f64> = seats.iter().map(|&q| stacks[q]).collect();
-        let posted = Posted::new(&chips, rules);
-        let ends = posted.endings(&chips);
-        let mut worth: Vec<f64> = (rules.price)(&chips, &ends);
-        worth.iter_mut().for_each(|x| *x *= rules.scale);
-        for (end, worth) in ends.iter().zip(worth.chunks_mut(m)).filter(|_| left > 1) {
-            let mut after = vec![0.0; n];
-            seats.iter().zip(end).for_each(|(&q, x)| after[q] = *x);
-            let more = played_out(left - 1, (seats[m - 1] + 1) % n, &after, rules);
-            seats.iter().zip(worth).for_each(|(&q, x)| *x += more[q]);
-        }
-        let now = (rules.price)(&chips, std::slice::from_ref(&chips));
-        let values = posted.solve(&seats, n, &worth, rules, None).0;
-        let mut out = vec![0.0; n];
-        for (k, &q) in seats.iter().enumerate() {
-            out[q] = values[k] - now[k] * rules.scale;
-        }
-        out
-    }
-
     /// No chips appear or vanish, however short the stacks that have to post,
     /// and a blind the others cannot match goes back.
     #[test]
@@ -784,10 +819,10 @@ mod tests {
         let start = [5.0, 9.0, 7.0, 12.0];
         let rules = rules(2, &deck, 33.0 / 100.0, &price);
         let ahead = Ahead::new(&start, &rules);
-        let before = played_out(2, 0, &start, &rules);
+        let before = played_out(2, 0, &start, &rules, FIRST_ROUNDS);
         let (mut moved, mut off) = (0.0f64, 0.0f64);
         for end in Posted::new(&start, &rules).endings(&start) {
-            let want = played_out(2, 0, &end, &rules);
+            let want = played_out(2, 0, &end, &rules, FIRST_ROUNDS);
             let got = ahead.change(&end);
             assert!(
                 got.iter().sum::<f64>().abs() < 0.05,
@@ -844,7 +879,7 @@ mod tests {
                 [0.0, 3.0, 0.0, 17.0, 0.0],
                 [0.0, 10.0, 10.0, 0.0, 0.0],
             ] {
-                let want = played_out(hands, 0, &end, &rules);
+                let want = played_out(hands, 0, &end, &rules, FIRST_ROUNDS);
                 let got = ahead.change(&end);
                 for q in 0..5 {
                     let error = got[q] + ahead.before[q] - want[q];
@@ -869,7 +904,7 @@ mod tests {
             let ahead = Ahead::new(&[4.0; 5], &rules);
             let end = [0.0, 19.9, 0.0, 0.1, 0.0];
             for big in [0, 2, 4] {
-                let want = played_out(1, big, &end, &rules);
+                let want = played_out(1, big, &end, &rules, FIRST_ROUNDS);
                 let got = ahead.table(1, big).read(big, &end);
                 for q in 0..5 {
                     assert!(
@@ -879,6 +914,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With three players every hand to come is played out, close to what many
+    /// more rounds give, and the prizes still add up. More hands than that are
+    /// added up as at other tables.
+    #[test]
+    fn three_players_have_their_hands_played_out() {
+        let deck = deck();
+        let price = prizes(&[100.0, 70.0, 10.0]);
+        let start = [6.0, 9.0, 4.0];
+        let rules = |hands| rules(hands, &deck, 19.0 / 180.0, &price);
+        let coming = rules(2);
+        let ends = Posted::new(&start, &coming).endings(&start);
+        let got = corrections(&start, &ends, &coming);
+        let value = |x: &[f64]| played_out(2, 0, x, &coming, 1000);
+        let before = value(&start);
+        for (end, got) in ends.iter().zip(got.chunks(3)) {
+            assert!(got.iter().sum::<f64>().abs() < 1e-6, "{end:?}: {got:?}");
+            for ((got, now), before) in got.iter().zip(value(end)).zip(&before) {
+                let off = got - (now - before);
+                assert!(off.abs() < 0.02, "{end:?}: {off} off");
+            }
+        }
+        let coming = rules(PLAYED_OUT + 1);
+        let sums = Ahead::new(&start, &coming).change(&ends[0]);
+        assert_eq!(corrections(&start, &ends[..1], &coming), sums);
     }
 
     /// Who posts next has the least of an equal stack, and who has just posted
