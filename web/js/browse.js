@@ -1212,6 +1212,8 @@ export class Browser {
     const live = this.live, pct = shownPct(st);
     const running = st.state === 'running';
     if (running && live.st?.state !== 'running') this.switchLocks(false); // what is new shows there
+    // what was put aside is of the solve as it stood before this one
+    if (running || (live.st && solvesEnded(st) !== solvesEnded(live.st))) this.clearNodeCache();
     Object.assign(live, { st, target });
     if (!st.without_locks?.kept) { // a solve without locks: it is gone
       this.switchLocks(false);
@@ -1520,60 +1522,53 @@ export class Browser {
     else this.renderPlay();
     // matrix opacity is owned by renderMatrix(): it clears the loading dim on a
     // normal paint and keeps the .45 dim while EXPLOIT data for this node loads
-    this.els.pot.textContent =
-      `pot ${fmt(this.view.pot)} · ` + every.map(p => `${this.posLabel(p)} in ${fmt(this.view.put[p])}`).join(' / ');
-    // a three-player spot too big to price every hand while browsing says so
-    if (this.view.ev_skipped && !fullP) {
-      const dot = document.createElement('button');
-      dot.type = 'button';
-      dot.className = 'info-dot';
-      dot.textContent = '?';
-      dot.style.marginLeft = '8px';
-      dot.setAttribute('aria-label', 'Why some EVs are missing here');
-      dot.setAttribute('data-tip-click', '');
-      dot.dataset.tip = this.evSkippedTip();
-      this.els.pot.appendChild(dot);
-    }
+    this.renderPot(!fullP);
     this.renderEmptyState();
     this.renderLiveNote();
     kept?.();
     this.clearPendingAfterSolve();
     this.walk?.ready();
     if (fullP) {
-      fullP.then(full => {
-        if (live.st?.state !== 'running') this.storeNodeCache(fetchPath, null, full);
+      const show = full => {
         if (late()) return;
+        if (this.handsFull()) { setTimeout(() => show(full), 700); return; }
         const place = this.keepPlace();
         this.before = full.without_locks || null;
         if (!this.before) this.setLocksOff(false);
         this.view = this.solved = full;
         this.indexHands();
         this.renderActions();
-        if (!sizes) this.subgame?.node(full, fetchPath, this.serverLevel, this.currentSpot?.());
+        this.subgame?.node(full, fetchPath, this.serverLevel, this.currentSpot?.());
         if (this.locksOff) this.showPlay();
         else this.renderPlay();
-        if (full.ev_skipped) {
-          this.els.pot.textContent =
-            `pot ${fmt(full.pot)} · ` + this.everyPlayer().map(p => `${this.posLabel(p)} in ${fmt(full.put[p])}`).join(' / ');
-          const dot = document.createElement('button');
-          dot.type = 'button';
-          dot.className = 'info-dot';
-          dot.textContent = '?';
-          dot.style.marginLeft = '8px';
-          dot.setAttribute('aria-label', 'Why some EVs are missing here');
-          dot.setAttribute('data-tip-click', '');
-          dot.dataset.tip = (full.ev_skipped === 'all'
-            ? 'No EVs at this point: '
-            : 'EVs for the player to act only at this point: ') +
-            'this spot is too big to work the rest out while you browse. They are all there from the next street on.';
-          this.els.pot.appendChild(dot);
-        }
+        this.renderPot();
         place?.();
-        if (live.st?.state !== 'running') this.schedulePrefetch();
-      }).catch(() => {});
+        this.schedulePrefetch();
+      };
+      fullP.then(full => {
+        if (live.st?.state !== 'running') this.storeNodeCache(fetchPath, null, full);
+        show(full);
+      }).catch(e => { if (!late()) this.fail(e, () => this.refresh()); });
     } else if (!still && !sizes && live.st?.state !== 'running') {
-      this.schedulePrefetch();
+      this.schedulePrefetch(useHit ? view : null);
     }
+  }
+
+  /** The pot and what each player has in it. A three-player spot too big to
+   *  price every hand while browsing says so, unless the EVs are on their way. */
+  renderPot(settled = true) {
+    this.els.pot.textContent =
+      `pot ${fmt(this.view.pot)} · ` + this.everyPlayer().map(p => `${this.posLabel(p)} in ${fmt(this.view.put[p])}`).join(' / ');
+    if (!settled || !this.view.ev_skipped) return;
+    const dot = document.createElement('button');
+    dot.type = 'button';
+    dot.className = 'info-dot';
+    dot.textContent = '?';
+    dot.style.marginLeft = '8px';
+    dot.setAttribute('aria-label', 'Why some EVs are missing here');
+    dot.setAttribute('data-tip-click', '');
+    dot.dataset.tip = this.evSkippedTip();
+    this.els.pot.appendChild(dot);
   }
 
   /** Why a three-player spot has no EVs here. */
@@ -1681,19 +1676,31 @@ export class Browser {
     return paths;
   }
 
-  schedulePrefetch() {
+  /** Read the likely next decisions ahead. `kept`: what is on screen was put
+   *  aside earlier. Another window (a phone beside the PC) may have locked or
+   *  solved since, so that is asked first, once the clicks have stopped. */
+  schedulePrefetch(kept = null) {
     this.cancelPrefetch();
     if (!this.view || this.loadingNode || this.sizes || this.np === 4 || this.live.st?.state === 'running') return;
     if (this.solved?.solve == null || this.solved?.state == null) return;
     const gen = this._prefetchGen;
     this._prefetchTimer = setTimeout(() => {
       this._prefetchTimer = null;
-      this.runPrefetch(gen);
-    }, 0);
+      this.runPrefetch(gen, kept);
+    }, kept ? 400 : 0);
   }
 
-  async runPrefetch(gen) {
+  async runPrefetch(gen, kept) {
     if (this.np === 4) return;
+    if (kept) {
+      const now = await api.node(this.viewPath, { light: true }).catch(() => null);
+      if (!now || gen !== this._prefetchGen) return;
+      if (now.solve !== kept.solve || now.state !== kept.state) {
+        this.clearNodeCache();
+        this.refresh();
+        return;
+      }
+    }
     const queue = this.prefetchPaths();
     if (!queue.length) return;
     const before = !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
@@ -2005,6 +2012,7 @@ export class Browser {
         });
       } else if (h.kind === 'card') {
         const s = seg(null, `hist-deal${isCursor ? ' current' : ''}`);
+        s.dataset.histIdx = String(i);
         s.dataset.tip = `Click to pick ${h.card ? 'another' : 'a'} ${STREETS[h.street].toLowerCase()} card.` +
           (h.card ? ' What was played after it stays.' : '') +
           (i === keyCard ? ' The keys + and − put the next higher or lower card here.' : '');

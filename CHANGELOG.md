@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.143.0 - 2027-01-02
+
+- Browse: stepping through a line is much faster on big flops and with three players. GTOpen keeps the decisions you have seen and works out the likely next ones while you look at the one on screen. On a big flop in our test a step took 0.2 to 0.6 seconds and now mostly takes about 0.04.
+- With three players, a decision that is not ready yet shows how the hands play first. The EVs follow when they are worked out.
+- A lock, a new solve or "Solve further" drops what was kept. When it was done in another window, this one sees it as soon as you stop clicking.
+- Refresh the page to get this. Thanks to Thomas-MMJ, whose pull request 722 this comes from.
+
 ## 1.142.0 - 2027-01-02
 
 - ODDS in My Hands and Practice, for tournament hands: how often a call has to win, how often a bluff has to work and how much of your range has to go on count the prizes now, bounties too. The line beside each number has the sum in chips and what the prizes add: "29% in chips, +7% for the prizes" means the call has to win 36% of the time. Until now ODDS had the sum in chips alone.
