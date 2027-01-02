@@ -565,6 +565,9 @@ assert.match(against(types, 'Loose-passive fish').join(' '), /gives up 5 bb\/100
   assert.equal(asked, 2, 'the Preflop Lab and Practice load the list once');
 
   // a look at another tab: the same stranger is still there, and a key pressed meanwhile was no answer
+  // (the same three on every run: now and then any three would be just who they are said to be below)
+  const random = Math.random;
+  Math.random = seeded(7);
   await button('start').click();
   const stranger = sheet();
   assert.match(words(el), /Player 1 of 10/);
@@ -577,6 +580,7 @@ assert.match(against(types, 'Loose-passive fish').join(' '), /gives up 5 bb\/100
   // three players with the keys, and what the round leaves in LATELY
   for (const k of ['1', '7', '4']) { await key(k); assert.ok(el.querySelector('.rd-say')); await key(' '); }
   await button('stop').click();
+  Math.random = random;
   const cost = /Cost per player (\S+) bb\/100/.exec(words(el))[1];
   assert.notEqual(cost, '0', 'a nit, a maniac and a fish cannot all be right here');
   await button('leave').click();
