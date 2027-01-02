@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.9 - 2027-01-02
+
+- Other bet sizes in Browse, three players, on a graphics card: where one of the three folded before the decision on screen, a round now takes two walks through the tree instead of three. The third was for the player who had folded and decides nothing any more. The answers are the same.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.135.8 - 2027-01-02
 
 - The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.
