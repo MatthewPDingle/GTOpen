@@ -2,13 +2,35 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.9 - 2027-01-02
+
+- Tournaments, three players on the flop: when two go out in the same hand, the one who had more chips before the blinds and antes finishes higher. GTOpen went by the chips left after them, which was wrong with a big blind ante. All-ins change by 1 to 2 points. Send the flop from the Preflop Lab again to get it.
+- SEND TO POSTFLOP with three players keeps the pot and the stacks exact. They were rounded to cents, so a player with one chip left could count as out.
+- A knockout game with a different bounty for every seat stays a knockout game when you refresh the page or load it. It came back as a mystery bounty game with other bounties.
+- Mystery bounties: a 0 at the end of the payouts is not a paid place. It was counted as one, so bounties were on before the money.
+- Preflop Lab: blockers count when two players are left and a folded player put in more than the shorter stack. It only comes up with stacks of a few big blinds at the table.
+- Restart GTOpen to get this (it rebuilds itself). Thanks to iseeulie, whose pull request 694 this comes from.
+
+## 1.135.8 - 2027-01-02
+
+- The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.
+- Left empty, that box no longer shows the number for an ordinary raise. Players fold more to a bigger one, and how much more goes by its size. The tip on VS RAISE said one range is used against every open size. That was no longer so.
+- "Derived" goes away under every box you type in, not only under some of them.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 702 this comes from.
+
+## 1.135.7 - 2027-01-02
+
+- Picking a board with the keyboard in Setup goes on from the card you just picked. Before, you lost your place after every card and had to press Tab all the way back to the next one.
+- Escape closes the "display" menu in Browse. Before, the menu stayed open and Browse let go of the hand you had picked.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 703 this is.
+
 ## 1.135.6 - 2027-01-02
 
-- Preflop Lab now counts blockers when two players contest the main pot and a folded player left extra chips in a side pot.
-- With three seats, Preflop Lab counts which hands both opponents can hold together. For example, when both can only have aces, the third player can still act with every hand without an ace.
-- Mystery bounties count only paid places. Loading a knockout game keeps each player's bounty and the share paid on the spot.
-- SEND TO POSTFLOP keeps the full pot and stacks for three players, down to the last chip. When two players go out together, new exports use their stacks before the blinds and antes to decide who finishes higher.
-- Restart GTOpen to pick up the new server.
+- My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
+- Flops with three players are still solved without the prize. The opened hand now says so.
+- For a session you checked against such a game, press CHECK AGAIN.
+- Preflop Lab, "trust the read" below 100% in a seven-deuce game: what the prize costs a player at a flop now goes by the hands that player really plays. Until now it went by the player model's hands, also where the player adapts. The EVs were off by about 0.01 bb; the play hardly changes. Only solves on the processor had this, and it needs a restart of GTOpen (it rebuilds itself).
+- Thanks to gag0712, whose pull requests 691 and 692 these come from.
 
 ## 1.135.5 - 2027-01-02
 

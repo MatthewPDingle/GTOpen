@@ -224,7 +224,7 @@ In Preflop Lab hero mode every other seat is frozen, and a seat with a profile p
 - **Engine (CPU).**
   - Each free type has its own arenas, seeded from its seat's table regrets.
   - The traversal carries one extra reach per free type.
-  - Terminals see each ruled seat at t · read + (1 − t) · free.
+  - Terminals see each ruled seat at t · read + (1 − t) · free, and the one that traverses at the range of its own type (only a seven-deuce prize looks at it).
   - Each iteration runs the hero's pass, then one pass per free type, then discounts both arena sets.
   - The mix is exact wherever the terminal value is multilinear in the opponents' ranges: fold wins, heads-up pots, the coupled-deck and legacy multiway models, and side pots in chip EV. `tests/preflop_rnr.rs` checks it against the expectation over the four type pairs of two seats.
   - The 3-way table and ICM normalize the ranges they combine, so there the mixture is priced as one range. This is an approximation, and it matters only where two ruled seats meet in one pot.
@@ -390,7 +390,7 @@ The prize depends on the winner's cards, so there is no `gains` table and the IC
   - *Accuracy.* The two values no longer add up to the pot, so the gap is each player's own best response against what it gets now, as with rake.
   - *GPU.* `seven_deuce_terminals` (`gpu/seven_deuce.cu`) runs after the kernels that price folds and showdowns. It is compiled only for a spot where a range holds 7-2. It adds up in a fixed order, so a solve repeats to the last digit.
   - *Limits.* Not with `icm`. A 7-2 spot is not shared with the pool, and a re-solve does not start from a solve with another prize.
-- **After the flop, three players.** The three-player solver does not have the prize: such a flop is solved without it. The export says so (`side_note`) and the Setup/Solve Postflop page shows it. My Hands solves its flops without the prize too.
+- **After the flop, three players.** The three-player solver does not have the prize: such a flop is solved without it. The export says so (`side_note`) and the Setup/Solve Postflop page shows it. My Hands solves its flops of three players without it too, and says so under the opened hand.
 - **Saves.** `GTOPREFLOPF`, as the other side games. A program from before server level 42 refuses the format, one from level 42 to 44 does not know the kind and refuses the file; the page asks for level 45 before it builds such a game. After the flop a spot with the prize saves as `GTOSOLVE6`, which programs from before level 46 refuse, or [small](#small-saves) as `GTOSOLVEX`.
 
 Tests: `crates/solver/tests/seven_deuce.rs`, `gpu_seven_deuce_matches_cpu`, `preflop::side_game_tests::seven_deuce_*`, `preflop::seven_deuce::tests`, the seven-deuce cases of the GPU suites (`icm_tests`, `removal_tests`, `leaf_tests`, `leaf3_tests`) and `node tools/test_preflop_side_game.mjs`.
