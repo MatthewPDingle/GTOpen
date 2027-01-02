@@ -22,7 +22,10 @@
 //! `stack_off`, the one it was trained with.
 use std::{path::Path, sync::Arc};
 
-use super::equity::{class_combos, class_parts, NUM_CLASSES};
+use super::{
+    equity::{class_combos, class_parts, NUM_CLASSES},
+    layer::{relu, Layer},
+};
 use crate::icm::postflop::PostflopIcm;
 
 const MAGIC: &[u8; 8] = b"GTOLEAF1";
@@ -60,35 +63,12 @@ pub fn shipped_icm(name: &str) -> Result<&'static ShippedNetIcm, String> {
         .ok_or_else(|| format!("payout net \"{name}\" is not a shipped net"))
 }
 
-pub(crate) struct Dense {
-    pub cols: usize,
-    /// Input-major: `w[i * cols + j]` links input i to output j.
-    pub w: Vec<f32>,
-    pub b: Vec<f32>,
-}
-
-impl Dense {
-    /// Add the layer's product with `x`, which holds inputs `from..`.
-    #[inline]
-    fn add(&self, from: usize, x: &[f32], out: &mut [f32]) {
-        for (i, &v) in x.iter().enumerate() {
-            if v == 0.0 {
-                continue;
-            }
-            let row = &self.w[(from + i) * self.cols..(from + i + 1) * self.cols];
-            for (o, w) in out.iter_mut().zip(row) {
-                *o += v * w;
-            }
-        }
-    }
-}
-
 /// One net: a hand becomes `pool` numbers (two layers), a range is their
 /// average over its hands, and a hand with both ranges and the flop's
 /// numbers becomes [`OUT`] outputs (three layers). ReLU in between.
 pub(crate) struct Member {
-    pub hand: [Dense; 2],
-    pub head: [Dense; 3],
+    pub hand: [Layer; 2],
+    pub head: [Layer; 3],
 }
 
 /// A loaded payout net (the mean of its members).
@@ -183,12 +163,8 @@ impl PayoutNet {
             }
             Ok(v)
         };
-        let mut dense = |rows: usize, cols: usize| -> Result<Dense, String> {
-            Ok(Dense {
-                cols,
-                w: take(rows * cols)?,
-                b: take(cols)?,
-            })
+        let mut dense = |rows: usize, cols: usize| -> Result<Layer, String> {
+            Ok(Layer::new(rows, cols, take(rows * cols)?, take(cols)?))
         };
         let mut members = Vec::new();
         for Shape { hand: a, head: b } in &shapes {
@@ -336,62 +312,48 @@ impl PayoutFlop {
 impl Member {
     /// Add this net's output, in pots of what the pot is worth.
     fn add(&self, flop: &PayoutFlop, range: [&[f32]; 2], share: &[f32], sum: &mut [f32]) {
-        let relu = |v: &mut [f32]| v.iter_mut().for_each(|x| *x = x.max(0.0));
         let [first, second] = &self.hand;
         let pool = second.cols;
-        let hand = |side: usize, h: usize| -> [f32; HAND] {
-            let c = card_inputs(h);
-            let s = share[side * NUM_CLASSES + h] - 0.5;
-            [range[side][h], s, c[0], c[1], c[2], c[3], c[4], c[5]]
-        };
-        // each range's average
-        let mut both = vec![0f32; 2 * pool];
-        let (mut a, mut e) = (vec![0f32; first.cols], vec![0f32; pool]);
-        for side in 0..2 {
-            let mut mass = 0f32;
-            for (h, r) in range[side].iter().enumerate().take(NUM_CLASSES) {
-                let w = r * pool_weight(h);
-                if w <= 0.0 {
-                    continue;
-                }
+        // every hand's own inputs
+        let hands = [0, 1].map(|side| -> Vec<f32> {
+            let of = |h: usize| {
+                let c = card_inputs(h);
+                let s = share[side * NUM_CLASSES + h] - 0.5;
+                [range[side][h], s, c[0], c[1], c[2], c[3], c[4], c[5]]
+            };
+            (0..NUM_CLASSES).flat_map(of).collect()
+        });
+        // each range's average over the hands it holds
+        let mean = [0, 1].map(|side| {
+            let weight = |h: usize| range[side][h] * pool_weight(h);
+            let held: Vec<usize> = (0..NUM_CLASSES).filter(|&h| weight(h) > 0.0).collect();
+            let inputs = |&h: &usize| &hands[side][h * HAND..(h + 1) * HAND];
+            let inputs: Vec<f32> = held.iter().flat_map(inputs).copied().collect();
+            let mut units = first.run(held.len(), &inputs);
+            relu(&mut units);
+            let numbers = second.run(held.len(), &units);
+            let (mut sum, mut mass) = (vec![0f32; pool], 0f32);
+            for (&h, numbers) in held.iter().zip(numbers.chunks_exact(pool)) {
+                let w = weight(h);
                 mass += w;
-                a.copy_from_slice(&first.b);
-                first.add(0, &hand(side, h), &mut a);
-                relu(&mut a);
-                e.copy_from_slice(&second.b);
-                second.add(0, &a, &mut e);
-                for (p, x) in both[side * pool..].iter_mut().zip(&e) {
-                    *p += w * x;
-                }
+                sum.iter_mut().zip(numbers).for_each(|(s, x)| *s += w * x);
             }
             let inv = 1.0 / mass.max(1e-6);
-            both[side * pool..(side + 1) * pool]
-                .iter_mut()
-                .for_each(|p| *p *= inv);
-        }
+            sum.iter_mut().for_each(|s| *s *= inv);
+            sum
+        });
         let [l0, l1, l2] = &self.head;
-        let (mut b, mut out) = (vec![0f32; l1.cols], [0f32; OUT]);
-        let mut a = vec![0f32; l0.cols];
         let logit = (flop.all_in / (1.0 - flop.all_in)).ln();
         for side in 0..2 {
             // the part of the first layer that every hand of this player shares
-            let mut shared = l0.b.clone();
-            l0.add(HAND, &both[side * pool..(side + 1) * pool], &mut shared);
-            l0.add(
-                HAND + pool,
-                &both[(1 - side) * pool..(2 - side) * pool],
-                &mut shared,
-            );
-            l0.add(HAND + 2 * pool, &flop.table[side], &mut shared);
-            for h in 0..NUM_CLASSES {
-                a.copy_from_slice(&shared);
-                l0.add(0, &hand(side, h), &mut a);
-                relu(&mut a);
-                b.copy_from_slice(&l1.b);
-                l1.add(0, &a, &mut b);
-                relu(&mut b);
-                out.copy_from_slice(&l2.b);
-                l2.add(0, &b, &mut out);
+            let common = [&mean[side][..], &mean[1 - side], &flop.table[side]].concat();
+            let common = l0.add(&l0.b, HAND..l0.rows, 1, &common);
+            let mut units = l0.add(&common, 0..HAND, NUM_CLASSES, &hands[side]);
+            relu(&mut units);
+            let mut units = l1.run(NUM_CLASSES, &units);
+            relu(&mut units);
+            let outputs = l2.run(NUM_CLASSES, &units);
+            for (h, out) in outputs.as_chunks::<OUT>().0.iter().enumerate() {
                 let at = side * NUM_CLASSES + h;
                 let gap = flop.gap[side][0] + flop.gap[side][1] * share[at];
                 let added: f32 = out.iter().zip(&flop.adds[side]).map(|(o, x)| o * x).sum();
