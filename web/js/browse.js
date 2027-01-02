@@ -310,7 +310,7 @@ export class Browser {
         this.els.history.scrollBy({ left: -step(), behavior: 'smooth' }));
       this.els.histRight.addEventListener('click', () =>
         this.els.history.scrollBy({ left: step(), behavior: 'smooth' }));
-      this.els.history.addEventListener('scroll', () => this.updateHistNav());
+      this.els.history.addEventListener('scroll', () => { this.closeDeck(); this.updateHistNav(); });
       this.els.history.addEventListener('wheel', e => {
         // let a vertical wheel scroll the ribbon horizontally
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -337,7 +337,9 @@ export class Browser {
       press: key => this.pressKey(key),
       hold: (key, down) => this.holdKey(key, down),
     });
-    // Ctrl+Z = undo a lock, Escape = unpin
+    // the deck under a box of the line closes on a click anywhere else
+    document.addEventListener('click', e => { if (!e.target.closest?.('#hist-deck, .hist-deal')) this.closeDeck(); }, true);
+    // Ctrl+Z = undo a lock, Escape = close the deck, else unpin
     document.addEventListener('keydown', e => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
       if (!this.onScreen() || typing || !this.view) return;
@@ -346,6 +348,8 @@ export class Browser {
       if (mod && (key === 'Z' || key === 'Y')) {
         e.preventDefault();
         this.stepLockHistory(key === 'Y' || e.shiftKey ? 'redo' : 'undo');
+      } else if (e.key === 'Escape' && this.deckPop) {
+        this.closeDeck();
       } else if (e.key === 'Escape' && (this.selectedCell || this.lockSel.size)) {
         this.selectedCell = null;
         this.lockSel.clear();
@@ -1222,10 +1226,10 @@ export class Browser {
   }
 
   /** In the middle of something a repaint would break: a button held down, a
-   *  decision on its way, or a box being typed in or a control the keyboard is
-   *  on in one of the parts that are drawn anew. */
+   *  decision on its way, an open deck, or a box being typed in or a control the
+   *  keyboard is on in one of the parts that are drawn anew. */
   handsFull() {
-    if (this.loadingNode || this._pickerBusy || this.dragPick || this._pressed) return true;
+    if (this.loadingNode || this._pickerBusy || this.deckPop || this.dragPick || this._pressed) return true;
     const at = document.activeElement;
     return [this.els.actionList, this.els.cardPicker, this.els.handsContent, this.els.history]
       .some(el => el?.contains?.(at)) && at.matches(':focus-visible');
@@ -1632,7 +1636,7 @@ export class Browser {
     // other bet sizes were solved on the cards before them: the solve again
     const left = this.sizes && at < this.sizes.path.length;
     if (left) this.leaveSizes();
-    if (this.line.length <= at) return this.navigate([...this.path.slice(0, at), { type: 'card', card }]);
+    if (this.line.length <= at) return this.navigate([...this.line.slice(0, at), { type: 'card', card }]);
     ({ line: this.line, history: this.lineHistory } = otherCard(this.line, this.lineHistory, at, card));
     const same = !left && this.path.length > at; // (they had other actions)
     this.path = this.line.slice(0, Math.max(this.path.length, at + 1));
@@ -1671,6 +1675,7 @@ export class Browser {
   renderHistory() {
     const el = this.els.history;
     if (!el) return;
+    this.closeDeck();
     el.innerHTML = '';
     // Leading PREFLOP segments from the study setup (read-only — they describe
     // the line that produced this spot, not nodes in the solved postflop tree).
@@ -1772,11 +1777,11 @@ export class Browser {
           s.appendChild(chip);
         });
       } else if (h.kind === 'card') {
-        const s = seg(i, isCursor ? 'current' : '');
-        s.dataset.tip = isCursor
-          ? `Pick a card in the panel, or press + or − for the next higher or lower one.${h.card ? ' What was played after it stays.' : ''}`
-          : 'Click to view this point, and pick another card in the panel: what was played after it stays.' +
-            (i === keyCard ? ' The keys + and − put the next higher or lower card here and stay at the decision on screen.' : '');
+        const s = seg(null, `hist-deal${isCursor ? ' current' : ''}`);
+        s.dataset.tip = `Click to pick ${h.card ? 'another' : 'a'} ${STREETS[h.street].toLowerCase()} card.` +
+          (h.card ? ' What was played after it stays.' : '') +
+          (i === keyCard ? ' The keys + and − put the next higher or lower card here.' : '');
+        s.addEventListener('click', () => this.toggleDeck(s, i, h.street));
         head(s, STREETS[h.street], fmt(h.pot), 'pot');
         const row = document.createElement('div');
         row.className = 'hist-cards';
@@ -1814,6 +1819,104 @@ export class Browser {
     // keep the viewed node's segment in view, then refresh the scroll arrows
     revealHistoryStep(el);
     this.updateHistNav();
+  }
+
+  /** A card for each of the deck, to deal at step `at` of the line: a row for
+   *  each suit, from the ace down. The ones that cannot come are greyed. */
+  fillDeck(el, at, canCome) {
+    el.innerHTML = '';
+    for (const s of [3, 2, 1, 0]) {
+      for (let r = 12; r >= 0; r--) {
+        const card = RANKS[r] + SUITS[s];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pick';
+        b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${SUIT_GLYPH[SUITS[s]]}</span>`;
+        if (!canCome(card)) { b.classList.add('used'); b.disabled = true; }
+        else if (this.line[at]?.card === card) b.classList.add('on', `cbg-${SUITS[s]}`);
+        b.addEventListener('click', () => {
+          // one pick per fetch: a second card step on the same path is
+          // rejected by the server, and refresh()'s recovery would drop the
+          // whole navigated line
+          if (this._pickerBusy || !this.view) return;
+          this._pickerBusy = true;
+          el.querySelectorAll('button').forEach(x => { x.disabled = true; });
+          this.path = (this.viewPath || this.path).slice(); // (a step clicked just before may still be on its way)
+          Promise.resolve(this.dealCard(at, card)).finally(() => { this._pickerBusy = false; });
+        });
+        el.appendChild(b);
+      }
+    }
+  }
+
+  /** The deck right under a TURN or RIVER box of the line (the owner's choice,
+   *  2027-01-02), so a card is changed from any decision. Another click on the
+   *  box closes it. What only the deal itself has is a button away. */
+  toggleDeck(box, at, street) {
+    const close = this.deckPop?.at === at;
+    this.closeDeck();
+    if (close) return;
+    this.hideHandPop();
+    const name = ['flop', 'turn', 'river'][street];
+    const pop = document.createElement('div'), deck = document.createElement('div');
+    pop.id = 'hist-deck';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', `Pick a ${name} card`);
+    deck.className = 'deck-picker';
+    const before = this.line.slice(0, at);
+    const out = [...this.rootBoard().match(/../g), ...(this.view.dead || []), ...before.map(step => step.card)];
+    this.fillDeck(deck, at, card => !out.includes(card));
+    deck.addEventListener('click', () => this.closeDeck());
+    pop.append(deck);
+    if (at !== this.path.length) { // (there the panel has both)
+      const foot = document.createElement('div'), go = document.createElement('button');
+      foot.className = 'hist-deck-foot';
+      go.type = 'button';
+      go.className = 'btn ghost xs';
+      go.textContent = `BEFORE THE ${name.toUpperCase()}`;
+      go.dataset.tip = `Goes to the point just before the ${name} card and shows the hands that get there.`;
+      go.addEventListener('click', () => this.viewDepth(at));
+      if (!this.sizes) foot.append(this.streetReportButton(before, street, 'btn xs'));
+      foot.append(go);
+      pop.append(foot);
+    }
+    const wrap = this.els.history.parentElement;
+    pop.style.setProperty('--at', `${box.getBoundingClientRect().left - wrap.getBoundingClientRect().left}px`);
+    wrap.append(pop);
+    box.classList.add('open');
+    this.deckPop = { at, pop, box, tip: box.dataset.tip };
+    box.dataset.tip = ''; // (it would lie over the deck)
+  }
+
+  closeDeck() {
+    if (!this.deckPop) return;
+    const { pop, box, tip } = this.deckPop;
+    this.deckPop = null;
+    pop.remove();
+    box.classList.remove('open');
+    box.dataset.tip = tip;
+  }
+
+  /** Opens the turn or river report (`street` 1 or 2) of the cards that come
+   *  after `path`. It reads the loaded solve. */
+  streetReportButton(path, street, cls) {
+    const name = street === 1 ? 'turn' : 'river', at = path.slice(); // (the decision on screen, also while the next one is read)
+    const rep = document.createElement('button');
+    rep.type = 'button';
+    rep.className = cls;
+    rep.textContent = `${name.toUpperCase()} REPORT`;
+    rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${name} card: which hands bet which cards and with what size, hand grids per kind of card${this.threeWay ? ' and who keeps barreling. Read from this solve; a big one takes a little while' : ', who keeps barreling, and why. Read from this solve in a few seconds'}.`;
+    rep.addEventListener('click', () => this.onStreetReport?.(at));
+    if (this.np === 4 || this.solveInfo?.().running) {
+      rep.disabled = true;
+      // (a report of a solve that goes on meanwhile is thrown away at its end)
+      rep.dataset.tip = this.np === 4 ? `The ${name} report is for two and three players only for now.`
+        : `A solve is running. The ${name} report is read from a finished one, so it waits until the solve stops or finishes.`;
+    } else if (this.threeWay && (this.serverLevel ?? 0) < THREE_STREET_LEVEL) {
+      rep.disabled = true;
+      rep.dataset.tip = `Restart GTOpen to get the ${name} report for three players: the GTOpen that is running is older than this page.`;
+    }
+    return rep;
   }
 
   /** Show the ribbon scroll arrows only when (and on the side) it overflows. */
@@ -1861,49 +1964,10 @@ export class Browser {
       picker.classList.remove('hidden');
       picker.innerHTML = '';
       const avail = new Set(this.view.available_cards);
-      // one row per suit (s/h/d/c), one column per rank (A..2)
-      for (const s of [3, 2, 1, 0]) {
-        for (let r = 12; r >= 0; r--) {
-          const cs = RANKS[r] + SUITS[s];
-          const b = document.createElement('button');
-          b.className = 'pick';
-          const glyph = SUIT_GLYPH[SUITS[s]];
-          b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${glyph}</span>`;
-          if (!avail.has(cs)) {
-            b.classList.add('used');
-            if (this.np === 4) b.disabled = true;
-          }
-          b.addEventListener('click', () => {
-            // one pick per fetch: a second card step on the same path is
-            // rejected by the server, and refresh()'s recovery would drop the
-            // whole navigated line
-            if (this._pickerBusy || !this.view) return;
-            this._pickerBusy = true;
-            picker.querySelectorAll('button').forEach(x => { x.disabled = true; });
-            this.path = (this.viewPath || this.path).slice(); // (a step clicked just before may still be on its way)
-            Promise.resolve(this.dealCard(this.path.length, cs)).finally(() => { this._pickerBusy = false; });
-          });
-          picker.appendChild(b);
-        }
-      }
+      this.fillDeck(picker, (this.viewPath || this.path).length, card => avail.has(card));
       // the turn or river report: this decision on every card, in REPORTS
-      const street = this.view.street === 1 ? 'turn' : 'river';
-      const rep = document.createElement('button');
-      rep.className = 'btn primary';
+      const rep = this.streetReportButton(this.viewPath || this.path, this.view.street, 'btn primary');
       rep.style.marginTop = '12px';
-      rep.textContent = `${street.toUpperCase()} REPORT`;
-      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card${this.threeWay ? ' and who keeps barreling. Read from this solve; a big one takes a little while' : ', who keeps barreling, and why. Read from this solve in a few seconds'}.`;
-      const path = (this.viewPath || this.path).slice(); // the decision on screen, also while the next one is read
-      rep.addEventListener('click', () => this.onStreetReport?.(path));
-      if (this.np === 4 || this.solveInfo?.().running) {
-        rep.disabled = true;
-        // (a report of a solve that goes on meanwhile is thrown away at its end)
-        rep.dataset.tip = this.np === 4 ? `The ${street} report is for two and three players only for now.`
-          : `A solve is running. The ${street} report is read from a finished one, so it waits until the solve stops or finishes.`;
-      } else if (this.threeWay && (this.serverLevel ?? 0) < THREE_STREET_LEVEL) {
-        rep.disabled = true;
-        rep.dataset.tip = `Restart GTOpen to get the ${street} report for three players: the GTOpen that is running is older than this page.`;
-      }
       if (!this.sizes) el.appendChild(rep); // it reads the loaded solve
     } else {
       this.els.actionsTitle.textContent = 'Terminal';

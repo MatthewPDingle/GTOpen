@@ -362,6 +362,65 @@ for (const players of [2, 3, 4]) {
   assert.equal(at(), '0 0 9h 0 0 7h 0 0');
 }
 {
+  // a click on a TURN or RIVER box opens the deck under it, and a card picked there keeps the line and the decision on screen
+  const errors0 = errors.length, went = [];
+  const box = i => els.history.querySelectorAll('.hist-deal')[i], deck = () => document.querySelector('#hist-deck');
+  const pick = text => deck().querySelectorAll('.pick').find(x => x.textContent === text);
+  const settle = async what => { await what; await wait(20); };
+  b.onStreetReport = path => went.push(text(path));
+  await begin(4, { dead: ['3s'] });
+  await b.navigate(steps('0 0 0 0 9h 0 0 0 0 8h 0 1'));
+  await b.viewDepth(11);
+  const tip = box(0).dataset.tip;
+  box(0).click();
+  assert.deepEqual([at(), deck().querySelectorAll('.pick.on').map(x => x.textContent)], ['0 0 0 0 9h 0 0 0 0 8h 0', ['9♥']], 'it goes nowhere by itself');
+  assert.equal(box(0).dataset.tip, '', 'no tip over the deck');
+  const greyed = () => deck().querySelectorAll('.pick').filter(x => x.disabled).map(x => x.textContent).sort();
+  assert.deepEqual(greyed(), ['2♣', '3♠', '5♦', '7♠'], 'the flop and the dead card');
+  assert.ok(b.handsFull(), 'the numbers of a solve that goes on wait for it');
+  box(0).click();
+  assert.deepEqual([deck(), box(0).dataset.tip], [null, tip], 'a second click closes it');
+  box(0).click();
+  box(1).click();
+  assert.deepEqual([document.querySelectorAll('#hist-deck').length, greyed()], [1, ['2♣', '3♠', '5♦', '7♠', '9♥']], 'the river has the turn card too');
+  await settle(pick('Q♥').click());
+  assert.deepEqual([at(), line(), deck()], ['0 0 0 0 9h 0 0 0 0 Qh 0', '0 0 0 0 9h 0 0 0 0 Qh 0 1', null]);
+  whole();
+  // Escape and a click elsewhere close it and do nothing else
+  b.selectedCell = [0, 1];
+  box(0).click();
+  await key('Escape');
+  assert.deepEqual([deck(), b.selectedCell], [null, [0, 1]]);
+  box(0).click();
+  els.matrix.click();
+  assert.equal(deck(), null);
+  // a step clicked just before is still on its way: the card goes into the line on screen
+  const there = slowly();
+  b.navigate(steps('1'));
+  box(1).click();
+  pick('K♥').click();
+  await there();
+  assert.equal(at(), '0 0 0 0 9h 0 0 0 0 Kh 0');
+  whole();
+  // what only the deal has: the report (none for four players) and the way there, where the panel has both
+  const foot = () => deck().querySelectorAll('.hist-deck-foot button');
+  box(1).click();
+  assert.deepEqual(foot().map(x => [x.textContent, x.disabled]), [['RIVER REPORT', true], ['BEFORE THE RIVER', false]]);
+  await settle(foot()[1].click());
+  assert.deepEqual([at(), deck()], ['0 0 0 0 9h 0 0 0 0', null]);
+  box(1).click();
+  assert.equal(foot().length, 0);
+  await settle(pick('J♥').click());
+  assert.equal(at(), '0 0 0 0 9h 0 0 0 0 Jh');
+  await begin(2);
+  await b.navigate(steps('0 0 9h 0'));
+  box(0).click();
+  foot()[0].click();
+  assert.deepEqual(went, ['0 0']);
+  b.closeDeck();
+  assert.equal(errors.length, errors0);
+}
+{
   // the same decision on another card: whose hands are shown and which action's stay as they are, not at another decision
   await begin(2);
   await b.navigate(steps('0 0 9h 0'));

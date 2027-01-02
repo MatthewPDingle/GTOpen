@@ -173,6 +173,12 @@ not on the others: they may have changed since, and nobody would see it.
   the board and the dead cards of four players are passed over: the server
   refuses them, and after a refused step Browse is back at the first decision
   without its line. A suit twin is a card like any other.
+- A click on a TURN or RIVER box of the line opens the deck right under it
+  (`toggleDeck`, the owner's choice, 2027-01-02), over the grid and scrolling with
+  the page, and goes nowhere by itself. The deck in the panel at the deal is the
+  same one (`fillDeck`). Under it stand what only the deal has: the TURN or RIVER
+  REPORT and the way there. While it is open the keys are off and the numbers of
+  a solve that goes on wait (`handsFull`); any drawing of the line closes it.
 - While the next decision is read, `path` is that one's already and `viewPath`
   is still the one on screen. What a button beside the grid does goes by
   `viewPath`, or a second click takes the wrong step.

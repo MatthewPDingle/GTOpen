@@ -615,7 +615,7 @@ textarea {
 .browse-top.has-locks { position: sticky; top: 77px; background: var(--bg); }
 
 /* action history bar */
-#history-wrap { display: flex; align-items: stretch; gap: 3px; padding: 2px 0 2px; }
+#history-wrap { position: relative; display: flex; align-items: stretch; gap: 3px; padding: 2px 0 2px; }
 #history-bar {
   flex: 1; min-width: 0;
   display: flex; gap: 4px; align-items: stretch;
@@ -661,6 +661,17 @@ textarea {
 .hist-chip:hover { background: var(--panel2); color: var(--ink); }
 .hist-chip.taken { background: #3c3c3c; color: #fff; }
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
+/* a TURN or RIVER box opens the deck right under it, over the grid; it scrolls with the page */
+.hist-seg.hist-deal, .hist-seg.hist-deal .bcard { cursor: pointer; }
+.hist-seg.hist-deal:not(.current):is(:hover, .open) { border-color: var(--ink-dim); }
+#hist-deck {
+  position: absolute; top: calc(100% + 2px); z-index: 44; width: min(440px, 100%);
+  left: clamp(0px, var(--at), 100% - min(440px, 100%));
+  padding: 7px; background: #2a2a2a; border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 10px 26px rgba(0,0,0,.55);
+}
+#hist-deck .deck-picker { margin: 0; }
+#hist-deck .pick { min-height: 29px; }
+.hist-deck-foot { display: flex; gap: 6px; margin-top: 7px; }
 
 /* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
 .browse-modes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
