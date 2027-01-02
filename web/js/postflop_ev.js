@@ -3,8 +3,9 @@ import { sideLabel } from './postflop_side_game.js';
 
 // The open solve or saved report owns these units, even if Setup has changed.
 // Keep the winner-take-all exception in step with TreeConfig::chip_ev.
-const ICM = { label: 'ICM EV', units: 'ICM bb equivalents', what: 'ICM EV in big blind equivalents.' };
-const SIDE = { label: 'Side game EV', units: 'bb including the side game', what: 'EV in bb including the side game.' };
+// (`adds`: what makes a pot worth more or less than its chips)
+const ICM = { label: 'ICM EV', units: 'ICM bb equivalents', what: 'ICM EV in big blind equivalents.', adds: 'the prizes' };
+const SIDE = { label: 'Side game EV', units: 'bb including the side game', what: 'EV in bb including the side game.', adds: 'the side game' };
 
 /** Null for chip EV, where a share of the chip pot and EQR have meaning. */
 export function evMode(spot) {

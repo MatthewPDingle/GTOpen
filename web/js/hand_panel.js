@@ -13,7 +13,7 @@ import { endWords } from './hand_replay.js';
 import { cardsHtml as cards } from './hand_table.js';
 import { RARE_STEP } from './preflop_reach.js';
 import { decisionWhys, lacksWhy, whyNote, oldNote } from './hand_why.js';
-import { oddsOf, oddsNote } from './hand_odds.js';
+import { oddsOf, oddsNote, oddsLevel } from './hand_odds.js';
 import { WHO_LEVEL, whoAbout, sharePct, oftenPct, bbSigned, replyVerb } from './hand_who.js';
 import { sizesOf } from './hand_sizes.js';
 import { answerOf } from './hand_answer.js';
@@ -35,10 +35,6 @@ export const verdictOf = e => (!e?.d || !Number.isFinite(e.d.loss) ? '' : lossCl
  *  the user's action against every other choice (26 kept the bet against the
  *  check only, and nothing for a fold). */
 export const WHY_LEVEL = 27;
-/** The server level whose check keeps, with each decision after the flop,
- *  the user's equity and how often the other player folds to each bet: what
- *  ODDS in the opened hand shows beside the pot odds. */
-export const ODDS_LEVEL = 28;
 /** The server level whose WHY names every gain and cost by how it comes
  *  about (`RULES` in hand_why.js). */
 export const RULES_LEVEL = 37;
@@ -194,7 +190,7 @@ export function handPanel({ level, fold }) {
         moneyLine(h, e) +
         `<div class="acts" ${decisionTip(h, e)}><b>THE SOLVE WITH ${cards(h.cards)}${d.players ? ` <button type="button" class="info-dot" aria-label="About a solve of three players" data-tip="${esc(THREE_TIP)}">?</button>` : ''}</b><b></b><b></b><b>GIVES UP</b>${rows}</div>` +
         decisionNotes(d).map(note).join('') + (odds ? oddsBlock(odds, h) : '') +
-        note(oddsNote(d, odds, { canAdd: can(ODDS_LEVEL), whyToo: lacksWhy(d) && can(WHY_LEVEL), spot })) + note(whyNote(d, can(WHY_LEVEL))) +
+        note(oddsNote(d, odds, { canAdd: can(oddsLevel(d)), whyToo: lacksWhy(d) && can(WHY_LEVEL), spot })) + note(whyNote(d, can(WHY_LEVEL))) +
         note(oldNote(d, h.cards, can(RULES_LEVEL))),
       // SIZES is as tall as two or three WHY blocks: they share a column
       under: whys || sizes ? `<div class="mh-whys">${whys && sizes ? `<div class="col">${whys}</div>` : whys}${sizes}</div>` : '',

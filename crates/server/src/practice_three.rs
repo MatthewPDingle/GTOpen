@@ -18,7 +18,7 @@ use solver::{
     evaluator::category_name,
     multiway::{
         deal::{ActionEvs, MwDealt, MwDecision, MwSettled, MwStand, HELD},
-        query::walk,
+        query::{prices, walk},
         MwSolver, NP,
     },
     reasons::PLAYED,
@@ -192,6 +192,7 @@ impl<'a> Mine<'a> {
             "unpriced": d.evs.is_none(),
             "eq": (!d.eq[i].is_nan()).then_some(d.eq[i]),
             "folds": folds,
+            "prices": prices(s, path)?,
             "ends": d.ends,
             "path": path,
         }))

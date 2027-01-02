@@ -13,6 +13,7 @@ use crate::{
     cards::*,
     query::{
         ActionView, ExploitHandView, ExploitView, HandView, HistoryStep, PathStep, PlayerView,
+        Prices,
     },
     tree::{Action, SENTINEL},
 };
@@ -345,6 +346,43 @@ pub(super) fn display_ev<'a>(
             None => (cfv as f64 / m - loss) as f32,
         })
     }
+}
+
+/// `Prices` at the decision at `path`, as `crate::Solver::prices` has them.
+/// Giving the pot up counts each of the others who can win it alike. The bet
+/// or raise faced is told where it was the last action.
+pub fn prices(s: &MwSolver, path: &[PathStep]) -> Result<Option<Prices>, String> {
+    let tree = &s.spot.tree;
+    let node = &tree.nodes[walk(s, path)?.0 as usize];
+    let Some(pay) = (s.spot.icm.as_ref()).filter(|_| !tree.config.chip_ev()) else {
+        return Ok(None);
+    };
+    if node.kind != KIND_ACTION {
+        return Ok(None);
+    }
+    let price = |from: &MwNode, to: &MwNode, p: usize| {
+        let cost = pay.given_up(from, from.live, p) - pay.given_up(to, to.live, p);
+        (to.put[p] > from.put[p]).then(|| [cost, pay.pot_worth(to, p)].map(|x| x as f32))
+    };
+    let faced = match path.split_last() {
+        Some((PathStep::Action { .. }, before)) => {
+            let from = &tree.nodes[walk(s, before)?.0 as usize];
+            let p = from.player as usize;
+            // (a check or a call puts in no more than somebody has)
+            let bets = from.put.iter().all(|&x| node.put[p] > x);
+            bets.then(|| price(from, node, p)).flatten()
+        }
+        _ => None,
+    };
+    let p = node.player as usize;
+    let actions = (0..node.num_children as usize)
+        .map(|a| price(node, &tree.nodes[tree.child(node, a) as usize], p))
+        .collect();
+    Ok(Some(Prices {
+        pot: pay.pot_worth(node, p) as f32,
+        actions,
+        faced,
+    }))
 }
 
 /// Summarize the node reached by `path` for the Browse page: every

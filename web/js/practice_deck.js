@@ -15,7 +15,8 @@
 
 import { inTheMix, lossOf, counted, NOISE_BB } from './hand_check.js';
 import { factsOf, contexts, leakKey } from './hand_leaks.js';
-import { mdfOf, moneyAt } from './hand_odds.js';
+import { inChips, mdfOf, moneyAt, needs } from './hand_odds.js';
+import { evMode } from './postflop_ev.js';
 import { replayFrames, rankWords } from './hand_replay.js';
 import { told, num, timeline } from './hand_words.js';
 import { placeOf } from './hand_sizes.js';
@@ -240,26 +241,34 @@ export function storyOf(lead) {
 }
 
 /** The pot odds before the answer, without a hint of what the solve does:
- *  sentences, or [] where there is nothing to work out. */
-export function plainOdds(lead, d) {
+ *  sentences, or [] where there is nothing to work out. `spot`: what the
+ *  decision was solved as. With payouts or a side game what a call or a bluff
+ *  needs is counted with them (`d.prices`, hand_odds.js); where that was not
+ *  kept the sums say that they are in chips. */
+export function plainOdds(lead, d, spot) {
   const f = replayFrames(lead).at(-1), me = lead.hero;
   const top = Math.max(...f.put), cap = f.put[me] + f.stacks[me];
   const call = Math.min(top, cap) - f.put[me];
   const pot = f.pot + f.put.reduce((a, b) => a + Math.min(b, cap), 0);
   const pct = x => `${Math.round(x * 100)}%`;
   const asked = answered(lead, d, 0), m = moneyAt(asked, timeline(asked).length - 1);
+  const mode = evMode(spot), inChipsOnly = mode && !d.prices ? ' in chips' : '';
+  const needed = i => (mode ? needs(d.prices?.actions?.[i]) : null);
   if (call > 0.005) {
-    const out = [`Pot odds ${pct(call / (pot + call))}: ${num(call)} to call ÷ ${num(pot + call)}, the pot after your call.`];
+    const sum = `${num(call)} to call ÷ ${num(pot + call)}, the pot after your call`, chips = call / (pot + call);
+    const need = needed(d.actions.findIndex(a => a.kind === 'call'));
+    const out = [need == null ? `Pot odds ${pct(chips)}${inChipsOnly}: ${sum}.` : `A call has to win ${pct(need)}: ${sum}, is ${inChips(chips, need, mode)}.`];
     // as ODDS has it after the answer: a raise counts whole, and a bet into two players has none
     const range = mdfOf(d, m);
-    if (range) out.push(`MDF ${pct(range.mdf)}: how much of your range has to go on.`);
+    if (range) out.push(`MDF ${pct(range.mdf)}${mode && !range.paid ? ' in chips' : ''}: how much of your range has to go on${range.paid ? ` (${inChips(range.chips, range.mdf, mode)})` : ''}.`);
     return out;
   }
   if (d.street === 'pre' || m.stuck) return [];
   const folds = m.players > 2 ? 'needs both players to fold' : 'has to get a fold';
   return buttonsOf(lead, d).filter(b => b.kind === 'raise' || b.kind === 'jam').map(b => {
-    const risk = Math.min(b.kind === 'jam' ? cap : d.actions[b.i].amount, cap);
-    return `${b.kind === 'jam' ? 'All-in' : 'Bet'} ${num(risk)}: a bluff ${folds} ${pct(risk / (risk + pot))} of the time.`;
+    const risk = Math.min(b.kind === 'jam' ? cap : d.actions[b.i].amount, cap), chips = risk / (risk + pot), need = needed(b.i);
+    const times = need == null ? `of the time${inChipsOnly && `,${inChipsOnly}`}` : `of the time (${inChips(chips, need, mode)})`;
+    return `${b.kind === 'jam' ? 'All-in' : 'Bet'} ${num(risk)}: a bluff ${folds} ${pct(need ?? chips)} ${times}.`;
   });
 }
 

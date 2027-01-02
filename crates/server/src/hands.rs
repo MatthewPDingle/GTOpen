@@ -1041,10 +1041,13 @@ fn walk_hand(
                     .iter()
                     .find(|h| same_combo((h.c1, h.c2), want))
                     .and_then(|h| h.eq);
+                let bet = PathStep::Action { index: chosen };
                 out.cut = serde_json::json!({
                     "street": view.street, "who": "other",
                     "action": view.actions[chosen].label, "freq": freqs[chosen],
                     "eq": eq,
+                    // what the user's chips are worth there
+                    "prices": solver.prices(&[&path[..], &[bet]].concat())?,
                 });
                 if job.answer {
                     let next = job.steps.get(n + 1);
@@ -1144,6 +1147,8 @@ fn walk_hand(
             "eq": eq,
             // per action: how often the other player folds to that bet
             "folds": folds,
+            // with prizes or a side game: what chips are worth here
+            "prices": solver.prices(&path)?,
             // on the river: what every size of bet would have earned
             "sizes": sizes,
             // where Browse opens: the steps before this decision
@@ -2557,6 +2562,82 @@ mod tests {
         // alone: one card of 43 on the turn or the river
         let eq = cut["eq"].as_f64().unwrap();
         assert!((0.03..0.06).contains(&eq), "{eq}: {out}");
+    }
+
+    /// A tournament hand keeps what its chips are worth: a call of an all-in
+    /// brings the cards' equity of what the pot is worth, less what the call
+    /// costs (ODDS in the page adds up with these). So does a bet that the
+    /// solve hardly makes, where the check ends. In a cash hand chips are all
+    /// there is.
+    #[test]
+    fn a_tournament_hand_keeps_what_its_chips_are_worth() {
+        let run = |job: &HandJob| {
+            let (stop, share) = (AtomicBool::new(false), share::ShareState::default());
+            run_job(&stop, job, 120, 1.0, 4000.0, false, &share)
+                .unwrap_or_else(|_| panic!("the hand was not solved"))
+        };
+        let played = |hero: &str, ranges: [&str; 2], steps, payouts| {
+            let mut job = job(steps, 0, hero);
+            let spot = &mut job.spot;
+            [spot.range_oop, spot.range_ip] = ranges.map(String::from);
+            for side in [&mut spot.oop, &mut spot.ip] {
+                side[0].bet = "a".into();
+            }
+            (spot.effective_stack, spot.icm) = (9.0, payouts);
+            job
+        };
+        let icm = || {
+            serde_json::from_value(serde_json::json!({
+                "payouts": [50.0, 30.0, 20.0], "others": [4.0, 30.0], "behind": [9.0, 25.0],
+            }))
+            .unwrap()
+        };
+        let num = |v: &serde_json::Value| v.as_f64().unwrap_or_else(|| panic!("{v}"));
+        // queens call an all-in of 9 into 6
+        let steps = serde_json::json!([
+            {"kind": "action", "who": 0, "action": "check"},
+            {"kind": "action", "who": 1, "action": "bet", "to": 9.0},
+            {"kind": "action", "who": 0, "action": "call"},
+        ]);
+        let wide = [
+            "AA,QQ,JJ,TT,99,AKs,A5s",
+            "AA,QQ,JJ,88,AKs,KQs,QJs,JTs,T9s,65s",
+        ];
+        let out = run(&played("QhQd", wide, steps.clone(), icm()));
+        let d = &out["decisions"][1];
+        assert_eq!(d["actions"][1]["kind"], "call", "{out}");
+        let prices = &d["prices"];
+        assert!(prices["actions"][0].is_null(), "a fold costs nothing: {d}");
+        let [cost, worth] = [0, 1].map(|i| num(&prices["actions"][1][i]));
+        // 9 to call into 15: more than 37.5% with these payouts
+        assert!(cost / worth > 0.39, "{cost} of {worth}: {d}");
+        let gain = num(&d["evs"][1]) - num(&d["evs"][0]);
+        let (got, eq) = ((gain + cost) / worth, num(&d["eq"]));
+        assert!((got - eq).abs() < 0.02, "{got} vs {eq}: {d}");
+        // the all-in as the player who made it sees it: 9 to win 6
+        let [cost, worth] = [0, 1].map(|i| num(&prices["faced"][i]));
+        assert!(cost / worth > 0.6, "{cost} of {worth}: {d}");
+        // nothing was bet when the user checked
+        let first = &out["decisions"][0]["prices"];
+        assert!(
+            first["actions"][0].is_null() && first["faced"].is_null(),
+            "{first}"
+        );
+        assert!(first["actions"][1].is_array(), "{first}");
+
+        let cash = run(&played("QhQd", wide, steps.clone(), None));
+        assert!(!cash["decisions"].as_array().unwrap().is_empty());
+        for d in cash["decisions"].as_array().unwrap() {
+            assert_eq!(d.get("prices"), Some(&serde_json::Value::Null), "{d}");
+        }
+
+        // four-three suited never bets against sets of kings
+        let out = run(&played("KhKd", ["KK", "4h3h"], steps, icm()));
+        assert_eq!(out["decisions"].as_array().unwrap().len(), 1, "{out}");
+        let cut = &out["cut"];
+        assert_eq!(cut["who"], "other", "{out}");
+        assert!(cut["prices"]["actions"][1].is_array(), "{cut}");
+        assert!(cut["prices"]["faced"].is_array(), "{cut}");
     }
 
     /// The user's own bet is explained whatever the solve thinks of it: a

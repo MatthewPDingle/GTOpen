@@ -193,7 +193,7 @@ fn decision(
     evs: Vec<Option<f32>>,
     who: usize,
     want: Cards,
-) -> serde_json::Value {
+) -> Result<serde_json::Value, String> {
     let freqs = hands::range_freqs(view);
     let held = view.players[who]
         .hands
@@ -210,7 +210,7 @@ fn decision(
             over
         })
         .collect();
-    serde_json::json!({
+    Ok(serde_json::json!({
         "street": view.street,
         "board": view.board,
         "pot": view.pot,
@@ -221,9 +221,10 @@ fn decision(
         "evs": evs,
         "eq": held.and_then(|h| h.eq),
         "folds": folds,
+        "prices": s.prices(path)?,
         "ends": ends,
         "path": path,
-    })
+    }))
 }
 
 #[derive(Deserialize)]
@@ -309,7 +310,7 @@ pub(crate) async fn deal(
             "start": s.spot.config.tree.starting_pot,
             "path": d.path,
             "history": view.history,
-            "decision": decision(s, &d.path, view, evs, d.hero, d.cards[d.hero]),
+            "decision": decision(s, &d.path, view, evs, d.hero, d.cards[d.hero])?,
         }))
     })
     .await?;
@@ -373,7 +374,7 @@ pub(crate) async fn act(
             return Ok(serde_json::json!({
                 "path": d.path,
                 "history": view.history,
-                "decision": decision(s, &d.path, view, evs, d.hero, cards[d.hero]),
+                "decision": decision(s, &d.path, view, evs, d.hero, cards[d.hero])?,
             }));
         }
         let walk = s.walk_path(&path)?;
@@ -660,6 +661,53 @@ mod tests {
 
     /// A solve used to be named by its place in memory. The next one often
     /// stood there, and the hand went on in a spot it was not dealt from.
+    /// With tournament payouts a dealt decision says what its chips are worth,
+    /// for the pot odds the page shows before the answer.
+    #[tokio::test]
+    async fn a_deal_with_payouts_says_what_chips_are_worth() {
+        for payouts in [Some([60.0, 40.0]), None] {
+            let tree = serde_json::json!({
+                "starting_pot": 20.0, "effective_stack": 20.0,
+                "ip": [{}, {}, {"bet": [{"PotPct": 100.0}]}],
+                "oop": [{}, {}, {"bet": [{"PotPct": 100.0}]}],
+                "icm": payouts.map(|p| serde_json::json!({"payouts": p, "others": [30.0]})),
+            });
+            let config: SpotConfig = serde_json::from_value(serde_json::json!({
+                "board": "Ks8s4d2c9h", "range_oop": "AA,JJ", "range_ip": "QQ,TT", "tree": tree,
+            }))
+            .unwrap();
+            let mut s = Solver::new(Arc::new(Spot::new(config).unwrap()));
+            for _ in 0..5 {
+                s.iterate();
+            }
+            let state = Arc::new(AppState::default());
+            let session = Session {
+                solver: Arc::new(Mutex::new(s)),
+                stop: Arc::new(AtomicBool::new(false)),
+                worker: None,
+                lock_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            };
+            let done = StatusInfo {
+                state: "done".into(),
+                ..Default::default()
+            };
+            install_session(&state, session, done);
+            // the second player faces the bet
+            let at = serde_json::json!({"path": [{"type": "action", "index": 1}]});
+            let at = serde_json::from_value(at).unwrap();
+            let Json(dealt) = deal(State(state), Json(at)).await.unwrap();
+            let d = &dealt["decision"];
+            assert_eq!(d["actions"][1]["kind"], "call", "{d}");
+            if payouts.is_none() {
+                assert!(d["prices"].is_null(), "{d}");
+                continue;
+            }
+            let share = |v: &serde_json::Value| v[0].as_f64().unwrap() / v[1].as_f64().unwrap();
+            assert!(share(&d["prices"]["actions"][1]) > 0.35, "{d}");
+            assert!(share(&d["prices"]["faced"]) > 0.52, "{d}");
+        }
+    }
+
     #[tokio::test]
     async fn a_hand_ends_when_another_spot_is_opened() {
         let state = Arc::new(AppState::default());

@@ -33,7 +33,7 @@ import { tableHtml, cardHtml as card, cardsHtml as cards } from './hand_table.js
 import { leaksOf, sortLeaks, statsOf, GROUPS, CHART_SPOTS, chartSpots, chartOf, chartWords } from './hand_leaks.js';
 import { textOn } from './cell_text.js';
 import { lacksWhy, oldRules } from './hand_why.js';
-import { lacksOdds, bareOdds, lacksCutEq, moneyAt, CUT_EQ_LEVEL } from './hand_odds.js';
+import { lacksOdds, oddsLevel, bareOdds, lacksCutEq, moneyAt, CUT_EQ_LEVEL } from './hand_odds.js';
 import { evMode } from './postflop_ev.js';
 import { WHO_LEVEL, lacksWho } from './hand_who.js';
 import { THREE_LEVEL, browseThree, spotOf, threeJob, threeOnFlop } from './hand_three.js';
@@ -42,7 +42,7 @@ import { ANSWER_LEVEL, canAnswer } from './hand_answer.js';
 import { SPANS, TREND_HANDS, periodsOf, trendsOf, niceTop, shortDay } from './hand_trend.js';
 import { NUMBERS, FEW, poolOf, median, modelOf } from './hand_pool.js';
 import {
-  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, RULES_LEVEL,
+  handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, RULES_LEVEL,
 } from './hand_panel.js';
 import { initLivePage, PHONE } from './live_page.js';
 import { sideGameName, usesSevenDeuce } from './preflop_side_game.js';
@@ -1509,10 +1509,14 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   // A hand checked before the check kept WHY for every choice: a button that
   // solves its flop again, this hand alone, so its decisions get their WHY.
   // The same button brings a hand checked before the check kept the equity
-  // and the other player's folds its ODDS (it reads ODDS when only they lack).
+  // and the other player's folds, or what chips are worth in a tournament or a
+  // side game, its ODDS (it reads ODDS when only they lack).
   function whyButton(r, post) {
     const why = S.level >= WHY_LEVEL && post.some(e => lacksWhy(e.d));
-    const odds = S.level >= ODDS_LEVEL && post.some(e => lacksOdds(e.d));
+    const spot = spotOf(r.job), lacking = post.filter(e => lacksOdds(e.d, spot) && S.level >= oddsLevel(e.d));
+    const odds = lacking.length > 0;
+    // all that is missing is what the prizes or the side game make of the sums
+    const prices = odds && lacking.every(e => 'eq' in e.d);
     // its WHY was split by older rules: checking it again puts its lines right
     const words = !why && S.level >= RULES_LEVEL && post.some(e => oldRules(e.d));
     const who = S.level >= WHO_LEVEL && post.some(e => lacksWho(e.d));
@@ -1523,7 +1527,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     const sizes = S.level >= SIZES_LEVEL && post.some(e => lacksSizes(e.d));
     if (!r.job || !(why || odds || words || who || cut || sizes)) return '';
     const mine = S.run?.one === r.hand.id;
-    const equity = evMode(spotOf(r.job)) ? 'your equity' : 'your equity and EQR';
+    const equity = spot?.seven_deuce ? 'your equity' : 'your equity and EQR';
     if (words) {
       const tip = 'WHY has better rules since this hand was checked: each line now says how the money comes about, and only names hands it is true of. This solves the hand’s flop again, which takes as long as one flop of a check, and works WHY out again.';
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out again when that ends."' : ''}>` +
@@ -1545,13 +1549,14 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     if (!why) {
       return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. This hand’s odds can be worked out when that ends."' : ''}>` +
         `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-        `data-tip="${odds ? 'This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds ' + equity + ' beside the pot odds, and how often the other player folds to a bluff.'
+        `data-tip="${prices ? `This hand was checked before ODDS counted ${evMode(spot).adds}. This solves its flop again, which takes as long as one flop of a check, and adds how often a call and a bluff have to win with ${evMode(spot).adds}, and your EQR.`
+          : odds ? 'This hand was checked before GTOpen kept your equity at each decision. This solves its flop again, which takes as long as one flop of a check, and adds ' + equity + ' beside the pot odds, and how often the other player folds to a bluff.'
           : 'This hand was checked before GTOpen kept your equity against a bet the solve hardly makes. This solves its flop again, which takes as long as one flop of a check, and adds your equity beside the pot odds of that bet.'}">` +
         `${mine ? 'WORKING OUT THE ODDS…' : 'ODDS'}</button></span>`;
     }
     return `<span ${S.run && !mine ? 'data-tip="Hands are being checked. WHY for this hand can be worked out when that ends."' : ''}>` +
       `<button type="button" class="btn sm" data-act="why" data-id="${esc(r.hand.id)}" ${S.run ? 'disabled' : ''} ` +
-      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips. It also adds ${equity} to ODDS.">` +
+      `data-tip="This hand was checked before GTOpen kept WHY for every choice. This solves its flop again, which takes as long as one flop of a check, and adds WHY to your decisions after the flop: your action compared with each other choice, folds too, and why the solve’s best action beats yours where you lost chips.${prices ? ` It also counts ${evMode(spot).adds} in ODDS.` : ` It also adds ${equity} to ODDS.`}">` +
       `${mine ? 'WORKING OUT WHY…' : 'WHY'}</button></span>`;
   }
 

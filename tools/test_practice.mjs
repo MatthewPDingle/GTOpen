@@ -55,6 +55,24 @@ assert.match(plainOdds(lead, TURN)[1], /^MDF 60%/);
   assert.equal(plainOdds(at([{ p: 1, a: 'check' }, { p: 2, a: 'check' }, { p: 0, a: 'bet', to: 5 }, { p: 1, a: 'fold' }]), asked).length, 1);
 }
 
+// with payouts or a side game what a call or a bluff needs is counted with them, and
+// where that was not kept the sums say that they are in chips
+{
+  const spot = { icm: { payouts: [60, 40] } };
+  const paid = { ...TURN, prices: { pot: 50, actions: [null, [24, 60], [60, 100]], faced: [22, 50] } };
+  assert.deepEqual(plainOdds(lead, TURN, spot).map(x => x.split(':')[0]), ['Pot odds 28% in chips', 'MDF 60% in chips']);
+  assert.deepEqual(plainOdds(lead, paid, spot), [
+    'A call has to win 40%: 20.3 to call ÷ 71.3, the pot after your call, is 28% in chips, +12% for the prizes.',
+    'MDF 56%: how much of your range has to go on (60% in chips, −4% for the prizes).']);
+  const first = { ...lead, turn: [{ p: BB, a: 'check' }] };
+  const bets = { street: 1, actions: [{ kind: 'check' }, { kind: 'bet', amount: 15.35 }], evs: [0, 1], freqs: [0.5, 0.5] };
+  const prices = { pot: 30, actions: [null, [18, 48]], faced: null };
+  assert.deepEqual(plainOdds(first, bets), ['Bet 15.4: a bluff has to get a fold 33% of the time.']);
+  assert.deepEqual(plainOdds(first, bets, spot), ['Bet 15.4: a bluff has to get a fold 33% of the time, in chips.']);
+  assert.deepEqual(plainOdds(first, { ...bets, prices }, spot), ['Bet 15.4: a bluff has to get a fold 38% of the time (33% in chips, +5% for the prizes).']);
+  assert.deepEqual(plainOdds(first, { ...bets, prices }, { side_gains: [[3, -3], [-3, 3]] }), ['Bet 15.4: a bluff has to get a fold 38% of the time (33% in chips, +5% for the side game).']);
+}
+
 // the answer is the hand's last step, so the replay's table draws it
 let hand = answered(lead, TURN, 1);
 assert.deepEqual(hand.turn.at(-1), { p: CO, a: 'call', to: 20.3 });

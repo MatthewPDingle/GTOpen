@@ -13,7 +13,7 @@
 //! **What is kept.** The same decisions, without WHY (it is worked out for
 //! two players only), and nothing for SHARE SOLVES.
 
-use solver::multiway::{MwSize, MwSolver, MwSpot, MwSpotConfig, NP};
+use solver::multiway::{query::prices, MwSize, MwSolver, MwSpot, MwSpotConfig, NP};
 
 use super::*;
 use crate::multiway_api::{shared_sizes, spot_config, MwSpotRequest, SizeRow};
@@ -543,10 +543,18 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             if unsolved {
                 // as with two players: no range makes this play, so the user's
                 // answer to it has no check, only their equity before it
+                // what the user's chips are worth there, when they are next
+                path.push(PathStep::Action { index: chosen });
+                let next = solver.decision(&path, job.hero, want);
+                let prices = match next.is_ok_and(|d| d.player == Some(job.hero)) {
+                    true => prices(&solver, &path).map_err(JobErr::Failed)?,
+                    false => None,
+                };
                 cut = serde_json::json!({
                     "street": at.street, "who": "other", "seat": who,
                     "action": at.actions[chosen].label, "freq": at.freqs[chosen],
                     "eq": held.and_then(|h| h.eq),
+                    "prices": prices,
                 });
                 break;
             }
@@ -600,6 +608,7 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
             "sizes": null,
             "eq": held.and_then(|h| h.eq),
             "folds": folds,
+            "prices": prices(&solver, &path).map_err(JobErr::Failed)?,
             "path": path,
         }));
         if kind == "fold" {
@@ -778,6 +787,62 @@ mod tests {
             (&"other".into(), &0.into())
         );
         assert!(out["cut"]["eq"].as_f64().unwrap() > 0.05, "{}", out["cut"]);
+    }
+
+    /// With payouts a decision keeps what its chips are worth: here a call of
+    /// the river's all-in, worth the cards' equity of what the pot is worth
+    /// less what the call costs. The bet that ends a check keeps it where the
+    /// user is next, and nobody else's.
+    #[test]
+    fn a_tournament_hand_of_three_keeps_what_its_chips_are_worth() {
+        let paid = |ranges: [&str; 3], steps: &[serde_json::Value], icm: bool| {
+            let mut spot = hand(serde_json::json!(steps), 2, "KhQh");
+            let at = &mut spot["three"]["spot"];
+            (at["board"], at["ranges"]) = ("Ks7d2c5h9s".into(), serde_json::json!(ranges));
+            if icm {
+                at["icm"] = serde_json::json!({
+                    "payouts": [50.0, 30.0, 20.0], "others": [25.0],
+                });
+            }
+            // all-in or nothing
+            let row = serde_json::json!({"bet": "a", "raise": ""});
+            let menu = serde_json::json!({"sizes": vec![vec![row; 3]; 3], "max_raises": 1});
+            spot["three"]["menus"] = serde_json::json!([menu, menu]);
+            done(&serde_json::from_value(spot).unwrap())
+        };
+        let num = |v: &serde_json::Value| v.as_f64().unwrap_or_else(|| panic!("{v}"));
+        let steps = [
+            step(0, "bet", 14.0),
+            step(1, "fold", 0.0),
+            step(2, "call", 14.0),
+        ];
+        let wide = ["AA,77,JTs,T8s", "QQ,JJ", "KQs,AKs,AQs"];
+        let out = paid(wide, &steps, true);
+        let d = &out["decisions"][0];
+        let prices = &d["prices"];
+        assert!(prices["actions"][0].is_null(), "{d}");
+        let [cost, worth] = [0, 1].map(|i| num(&prices["actions"][1][i]));
+        assert!(cost / worth > 14.0 / 40.0 + 0.01, "{cost} of {worth}: {d}");
+        let (is, by) = (num(&d["evs"][1]), num(&d["eq"]) * worth - cost);
+        assert!((is - by).abs() < 2e-3, "{is} vs {by}: {d}");
+        // the last action was the other player's fold, not the bet
+        assert!(prices["faced"].is_null(), "{d}");
+        let cash = paid(wide, &steps, false);
+        assert!(cash["decisions"][0]["prices"].is_null(), "{cash}");
+
+        // four-three never bets into sets. The user is next after the second
+        // player, not after the first
+        for (who, kept) in [(1, true), (0, false)] {
+            let mut ranges = ["KK,77", "KK,77", "KQs,AA"];
+            ranges[who] = "4c3c";
+            let before = (0..who).map(|p| step(p, "check", 0.0));
+            let steps: Vec<_> = before.chain([step(who, "bet", 14.0)]).collect();
+            let out = paid(ranges, &steps, true);
+            let cut = &out["cut"];
+            assert_eq!((&cut["who"], &cut["seat"]), (&"other".into(), &who.into()));
+            assert_eq!(cut["prices"]["actions"][1].is_array(), kept, "{cut}");
+            assert_eq!(cut["prices"]["faced"].is_array(), kept, "{cut}");
+        }
     }
 
     #[test]
