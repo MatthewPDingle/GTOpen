@@ -3024,7 +3024,8 @@ impl PreflopSolver {
         self.plain_terminal_value(node, p, reaches, out);
     }
 
-    /// The independent-class terminal value (no card removal).
+    /// Terminal value before the per-hand reach adjustment. Side pots
+    /// account for blockers in the showdown share when two players remain.
     fn plain_terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
         let nd = &self.nodes[node];
         let mut prob = 1f64;
@@ -3183,7 +3184,11 @@ impl PreflopSolver {
                     reaches[q].iter().map(|&x| x / s).collect()
                 })
                 .collect();
-            let shares = self.showdown_shares(&opponents);
+            let shares = if self.cfg.card_removal && nd.live.count_ones() == 2 && mask == nd.live {
+                self.conditioned_showdown_shares(&opponents[0])
+            } else {
+                self.showdown_shares(&opponents)
+            };
             for h in 0..NUM_CLASSES {
                 won[h] += amount * scale * shares[h];
             }
@@ -3191,6 +3196,17 @@ impl PreflopSolver {
         for h in 0..NUM_CLASSES {
             out[h] = (prob * (won[h] - nd.invested[p])) as f32;
         }
+    }
+
+    /// Two players remain, but a folded seat put in more than the short stack.
+    /// The uncontested side pot does not change either player's blockers.
+    fn conditioned_showdown_shares(&self, opponent: &[f32]) -> [f64; NUM_CLASSES] {
+        let (mass, won) = pairwise::conditioned_share(
+            opponent,
+            removal::weights_by_opponent(),
+            &self.balanced_tables().raw_t,
+        );
+        std::array::from_fn(|h| if mass[h] > 0.0 { won[h] / mass[h] } else { 0.0 })
     }
 
     /// Each hero class's expected share of one pot against normalized
@@ -3928,6 +3944,13 @@ impl PreflopSolver {
             ..b.clone()
         });
         Some(crate::icm::postflop::PostflopIcm {
+            // Antes are posted on top of stack_of. Only multiway pots can
+            // eliminate two players at once, possibly in reverse stack order.
+            before_hand: (flop.len() > 2).then(|| {
+                flop.iter()
+                    .map(|&i| self.cfg.stack_of(i) + self.cfg.ante_of(i))
+                    .collect()
+            }),
             payouts: icm.payouts.clone(),
             behind: with_behind.then(|| {
                 flop.iter()

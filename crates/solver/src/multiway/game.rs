@@ -416,13 +416,8 @@ impl MwSpot {
                             .into(),
                     );
                 }
-                let min = config
-                    .tree
-                    .stacks
-                    .iter()
-                    .copied()
-                    .fold(f64::INFINITY, f64::min);
-                icm.validate(NP, min, config.tree.rake_pct)?;
+                let t = &config.tree;
+                icm.validate_multiway(&t.stacks, t.starting_pot, t.rake_pct)?;
                 Some(super::icm::MwIcm::build(&tree, icm))
             }
             (None, None) => None,

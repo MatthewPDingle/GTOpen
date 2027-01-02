@@ -1166,6 +1166,8 @@ struct Ranges {
     /// Every class's share of a pot against this seat alone.
     alone: [[f64; NUM_CLASSES]; 9],
     alone_known: u16,
+    /// Which cached rows used hero's blockers (two live players).
+    alone_conditioned: u16,
     /// What `dists` add up to in the deck (`CoupledDeck::add_up`), 250 KB for a seat
     /// that has met two others in a pot.
     sums: [Vec<f32>; 9],
@@ -1184,6 +1186,7 @@ impl Ranges {
             pairs_known: 0,
             alone: [[0.0; NUM_CLASSES]; 9],
             alone_known: 0,
+            alone_conditioned: 0,
             sums: [const { Vec::new() }; 9],
             sums_known: 0,
         }
@@ -1548,17 +1551,31 @@ impl PreflopSolver {
                     }
                 }
                 let opp_seats = &opp_seats[..n_opp];
-                let several;
+                let computed;
                 let b = match opp_seats {
                     &[q] => {
-                        if ranges.last.alone_known & (1 << q) == 0 {
-                            ranges.last.alone[q] = self.showdown_shares(&[&ranges.last.dists[q]]);
-                            ranges.last.alone_known |= 1 << q;
+                        // The same opponent can also be the only rival in
+                        // a layer of a multiway showdown. That uses the
+                        // unconditioned share, so key the row by both.
+                        let bit = 1 << q;
+                        let blocked = self.cfg.card_removal && nd.live.count_ones() == 2;
+                        let last = &mut ranges.last;
+                        if last.alone_known & bit == 0
+                            || (last.alone_conditioned & bit != 0) != blocked
+                        {
+                            last.alone[q] = if blocked {
+                                last.alone_conditioned |= bit;
+                                self.conditioned_showdown_shares(&last.dists[q])
+                            } else {
+                                last.alone_conditioned &= !bit;
+                                self.showdown_shares(&[&last.dists[q]])
+                            };
+                            last.alone_known |= bit;
                         }
-                        &ranges.last.alone[q]
+                        &last.alone[q]
                     }
                     _ => {
-                        several = match kept_deck(self, n_opp) {
+                        computed = match kept_deck(self, n_opp) {
                             Some(deck) => ranges.deck_shares(deck, opp_seats),
                             None => {
                                 let mut opponents: [&[f32]; 9] = [&[]; 9];
@@ -1568,7 +1585,7 @@ impl PreflopSolver {
                                 self.showdown_shares(&opponents[..n_opp])
                             }
                         };
-                        &several
+                        &computed
                     }
                 };
                 let c = v_t[t] - v_t[t + 1];
@@ -1797,6 +1814,20 @@ fn icm_v(
     }
 }
 
+/// Dot product in eight independent lanes, so it vectorizes.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0f32; 8];
+    let (ca, ra) = a.as_chunks::<8>();
+    let (cb, rb) = b.as_chunks::<8>();
+    let tail: f32 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
+    for (x, y) in ca.iter().zip(cb) {
+        for i in 0..8 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    acc.iter().sum::<f32>() + tail
+}
+
 /// Average equity or split rate of two nonempty, normalized ranges. With
 /// blockers the two hands must fit together. Divide once for the whole pair,
 /// not once per class: holding AA leaves one AA but all six KK. This is the
@@ -1821,20 +1852,6 @@ fn pair_average(inner: &[f32], outer: &[f32], table: &[f32], deals: Option<&[f32
         }
     }
     total as f64
-}
-
-/// Dot product in eight independent lanes, so it vectorizes.
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let mut acc = [0f32; 8];
-    let (ca, ra) = a.as_chunks::<8>();
-    let (cb, rb) = b.as_chunks::<8>();
-    let tail: f32 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
-    for (x, y) in ca.iter().zip(cb) {
-        for i in 0..8 {
-            acc[i] += x[i] * y[i];
-        }
-    }
-    acc.iter().sum::<f32>() + tail
 }
 
 #[cfg(test)]

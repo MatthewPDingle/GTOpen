@@ -800,6 +800,78 @@ fn exact_table() -> Arc<EquityTable> {
     .clone()
 }
 
+/// BTN opens AA and KK. SB raises, BB calls all-in with KK, BTN jams and SB
+/// folds. A raise above 5 creates a side pot only BTN can win. BB still sees
+/// six combinations of AA and one of KK in the 15 bb main pot.
+#[test]
+fn heads_up_blockers_survive_an_uncontested_side_pot() {
+    let (aa, kk) = (
+        equity::class_index(12, 12, false),
+        equity::class_index(11, 11, false),
+    );
+    let mut reaches = vec![(0..NUM_CLASSES).map(class_prob).collect::<Vec<_>>(); 3];
+    reaches[0].fill(0.0);
+    reaches[0][aa] = class_prob(aa);
+    reaches[0][kk] = class_prob(kk);
+    let payouts = [100.0, 60.0, 30.0];
+    for bet in [5.0, 5.001, 6.0] {
+        let chip = cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
+            "stack": 20.0, "stacks": [20.0, 20.0, 5.0], "open_raises": [2.5],
+            "raise_mults": [bet / 2.5], "max_raises": 3, "add_allin": true,
+            "limp": false, "realization": "raw"
+        }));
+        let bounty = with_bounties(with_icm(chip.clone(), &payouts, &[]), &[5.0; 3], 0.0, 0.5);
+        for (mut c, blockers) in [(chip.clone(), false), (chip, true), (bounty, true)] {
+            (c.card_removal, c.folded_cards) = (blockers, blockers);
+            let s = PreflopSolver::new(c, exact_table()).unwrap();
+            let mut chance = [0.0; NUM_CLASSES];
+            s.others_reach(2, &reaches, &mut chance);
+            let value = |live, bb| {
+                let i = s
+                    .nodes
+                    .iter()
+                    .position(|nd| {
+                        nd.kind != KIND_ACTION
+                            && nd.live == live
+                            && nd.invested[2] == bb
+                            && (nd.invested[1] - bet).abs() < 1e-8
+                    })
+                    .unwrap();
+                if bb == 5.0 {
+                    assert_eq!(s.nodes[i].side_pots.is_empty(), bet == 5.0);
+                }
+                let mut out = [0.0; NUM_CLASSES];
+                s.terminal_value(i, 2, &reaches, &mut out);
+                out[kk] as f64 / chance[kk]
+            };
+            let delta = value(0b101, 5.0) - value(0b001, 1.0);
+            let mix = |a: f32, k: f32| {
+                let n = if blockers { 6.0 } else { 1.0 };
+                (n * a as f64 + k as f64) / (n + 1.0)
+            };
+            let eq = mix(s.eq.eq(kk, aa), s.eq.eq(kk, kk));
+            let expected = if let Some(summary) = s.icm_summary() {
+                let ties = &equity::TieTable::standard().t[kk * NUM_CLASSES..];
+                let tie = mix(ties[aa], ties[kk]);
+                // BB cannot bust either opponent and shares the remaining pool by chips.
+                let worth =
+                    |bb| brute_icm(&[25.0 + bet - bb, 20.0 - bet, bb], &payouts)[2] + bb / 3.0;
+                let win = eq - tie / 2.0;
+                let call = win * worth(15.0) + tie * worth(7.5) + (1.0 - win - tie) * worth(0.0);
+                (call - worth(4.0)) * summary.bb_per_prize
+            } else {
+                15.0 * eq - 4.0
+            };
+            assert!(
+                (delta - expected).abs() < 1e-5,
+                "bet {bet}: {delta} vs {expected}"
+            );
+            assert_eq!(delta < 0.0, blockers);
+        }
+    }
+}
+
 /// Heads-up all-ins with bounties, against prizes worked out by hand: a win
 /// pays the other player's bounty (half of it now, half on the winner's own
 /// head), a loss leaves nothing, and a split pot pays nobody. With and

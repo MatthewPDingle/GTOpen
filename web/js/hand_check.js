@@ -631,7 +631,12 @@ export function handIcm(icm, hand, flop, seats, offset, game) {
     behind: seats.map(i => round(flop.behind[i])),
     others: [...absent, ...folded, ...(game?.icm?.field || [])].filter(x => x > 1e-9),
   };
-  if (seats.length > 2) delete out.behind;
+  if (seats.length > 2) {
+    delete out.behind;
+    // The hand history gives stacks before posts. A Lab game that fits the
+    // hand can still have the two short stacks in the opposite order.
+    if (icm.before_hand) out.before_hand = seats.map(i => hand.seats[i].stack);
+  }
   if (icm.bounties && game?.icm?.bounties) {
     const heads = headsOf(hand, game, offset), theirs = seats.map(i => i + offset);
     out.bounties = {

@@ -186,6 +186,7 @@ fn what_the_card_cannot_do_is_said() {
     // layout stays under 64 KB so an AMD block now fits it without falling back.
     let mut tree = MwTreeConfig::uniform(POT, 100.0, &parse_sizes("75").unwrap(), &[]);
     tree.icm = Some(PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: None,
         others: vec![],

@@ -21,6 +21,7 @@ fn sizing(bet: &[f64], raise: &[f64]) -> [StreetSizing; 3] {
 
 fn satellite(other: f64) -> PostflopIcm {
     PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 50.0],
         behind: None,
         others: vec![other],
@@ -33,6 +34,28 @@ fn satellite(other: f64) -> PostflopIcm {
 /// second behind either rival. Work in bb equivalents from the outset.
 fn ticket(ip: f64, oop: f64, other: f64) -> f64 {
     0.5 * (ip + oop * ip / (ip + other) + other * ip / (ip + oop))
+}
+
+#[test]
+fn before_hand_stacks_must_fit_the_multiway_spot() {
+    let old = serde_json::json!({ "payouts": [100.0, 60.0, 20.0] });
+    let mut icm: PostflopIcm = serde_json::from_value(old.clone()).unwrap();
+    let stacks = [8.5, 8.0, 18.0];
+    assert!(icm.validate_multiway(&stacks, 7.0, 0.0).is_ok());
+    assert_eq!(serde_json::to_value(&icm).unwrap(), old);
+    for invalid in [
+        vec![10.5, 11.0],
+        vec![10.5, f64::NAN, 20.0],
+        vec![10.5, 0.0, 20.0],
+        vec![8.0, 11.0, 20.0],
+        vec![10.5, 11.0, 20.001],
+    ] {
+        icm.before_hand = Some(invalid);
+        assert!(icm.validate_multiway(&stacks, 7.0, 0.0).is_err());
+    }
+    icm.before_hand = Some(vec![10.5, 11.0, 20.0]);
+    // The pot can include chips from players who folded preflop.
+    assert!(icm.validate_multiway(&stacks, 7.5, 0.0).is_ok());
 }
 
 #[test]
@@ -482,6 +505,7 @@ fn winner_take_all_pays_chips() {
         add_allin: true,
         max_raises: 2,
         icm: Some(PostflopIcm {
+            before_hand: None,
             payouts: vec![100.0],
             behind: Some(vec![30.0, 47.5]),
             others: vec![20.0, 15.0],
@@ -535,6 +559,7 @@ fn winner_take_all_pays_chips() {
 #[test]
 fn bad_icm_configs_are_rejected() {
     let base = PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: None,
         others: vec![10.0],
@@ -686,6 +711,7 @@ fn bubble_calls_tighter_than_chips() {
     // Three left, two paid, the third player covers neither: losing the
     // all-in busts on the bubble.
     let bubble = PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 50.0],
         behind: None,
         others: vec![30.0],
@@ -713,6 +739,7 @@ fn icm_saves_round_trip_under_their_own_magic() {
         ip: sizing(&[], &[]),
         add_allin: true,
         icm: Some(PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 50.0],
             behind: Some(vec![20.0, 26.0]),
             others: vec![30.0],
@@ -762,6 +789,7 @@ fn a_bounty_goes_to_whoever_wins_the_stack() {
             ip: sizing(&[], &[]),
             add_allin: true,
             icm: Some(PostflopIcm {
+                before_hand: None,
                 payouts: payouts.clone(),
                 behind: Some(vec![short, deep]),
                 others: vec![field],
@@ -844,6 +872,7 @@ fn a_bounty_goes_to_whoever_wins_the_stack() {
 #[test]
 fn a_bounty_lowers_the_price_of_calling_a_jam() {
     let icm = |bounties: Option<Bounties>| PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: Some(vec![20.0, 32.0]),
         others: vec![28.0],
@@ -874,6 +903,7 @@ fn a_bounty_lowers_the_price_of_calling_a_jam() {
 #[test]
 fn flop_prices_are_chips_for_one_prize_and_show_the_bounty() {
     let mut icm = PostflopIcm {
+        before_hand: None,
         payouts: vec![100.0],
         behind: Some(vec![17.5, 24.0]),
         others: vec![20.0, 38.5],
@@ -930,6 +960,7 @@ fn hu_pko_fold_never_pays_bounty_for_micro_stack() {
             ip: sizing(&[], &[]),
             add_allin: true,
             icm: Some(PostflopIcm {
+                before_hand: None,
                 payouts: payouts.clone(),
                 behind: Some(vec![short, deep]),
                 others: vec![field],
@@ -1001,6 +1032,7 @@ fn hu_pko_fold_never_pays_bounty_for_micro_stack() {
 fn flop_prices_shallow_pko_behind_preserves_bounty_jump() {
     let (pot, deep_behind, short_behind, field) = (20.0, 60.0, 0.05, 40.0);
     let icm = PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: Some(vec![deep_behind, short_behind]),
         others: vec![field],
@@ -1056,6 +1088,7 @@ fn repeating_decimal_stack_busts_and_pays_bounty() {
             ip: sizing(&[], &[]),
             add_allin: true,
             icm: Some(PostflopIcm {
+                before_hand: None,
                 payouts: payouts.clone(),
                 behind: Some(vec![short, deep]),
                 others: vec![field],
@@ -1110,6 +1143,7 @@ fn lenient_load_accepts_pre_fix_mismatched_behind_while_strict_rejects() {
             ip: sizing(&[], &[]),
             add_allin: true,
             icm: Some(PostflopIcm {
+                before_hand: None,
                 payouts: vec![50.0, 30.0, 20.0],
                 behind: Some(vec![25.0, 40.0]),
                 others: vec![15.0],
@@ -1139,6 +1173,7 @@ fn a_stack_rounded_to_six_places_still_pays_the_bounty() {
                 ip: sizing(&[], &[]),
                 add_allin: true,
                 icm: Some(PostflopIcm {
+                    before_hand: None,
                     payouts: vec![50.0, 30.0, 20.0],
                     behind: Some(vec![behind, 30.0]),
                     others: vec![20.0],

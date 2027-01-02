@@ -1362,6 +1362,7 @@ fn a_save_brings_along_what_no_command_sets() {
             (
                 TreeConfig {
                     icm: Some(PostflopIcm {
+                        before_hand: None,
                         payouts: vec![50.0, 30.0, 20.0],
                         behind: Some(vec![60.0, 90.0]),
                         others: vec![45.0],

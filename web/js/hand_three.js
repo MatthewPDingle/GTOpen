@@ -110,6 +110,9 @@ export function threeJob(hand, exp, { held = [], offset = 0, game = null } = {})
   const { hero, steps, lastMine, menus, allin } = played(hand, at);
   if (lastMine < 0) return null;
   const { flop, seats } = at;
+  // The worker checks contributions from before_hand against this pot.
+  // Keep the same precision on both sides of that check.
+  const chips = exp.icm?.before_hand ? x => x : round;
   const mine = hand.cards.join('');
   const ranges = [...exp.ranges];
   const added = !((held[hand.hero + offset] || 0) >= ADDED_WEIGHT);
@@ -124,8 +127,8 @@ export function threeJob(hand, exp, { held = [], offset = 0, game = null } = {})
       spot: {
         board: hand.board.slice(0, 3).join(''),
         ranges,
-        starting_pot: round(flop.pot),
-        stacks: seats.map(i => round(flop.behind[i])),
+        starting_pot: chips(flop.pot),
+        stacks: seats.map(i => chips(flop.behind[i])),
         sizes: [],
         rake_pct: exp.rake_pct || 0,
         rake_cap: exp.rake_cap || 0,

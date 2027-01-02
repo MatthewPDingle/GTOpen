@@ -219,6 +219,7 @@ fn raked_pots_and_prizes() {
         agrees("rake", c, 20, |_| {});
         let mut c = config("Ks7h2dQh", oop, ip, "60", "100");
         c.tree.icm = Some(PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![600.0, 900.0],
