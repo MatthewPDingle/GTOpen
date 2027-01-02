@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.9 - 2027-01-02
+
+- Browse, two players: locking a whole range with **Least exploitable** where that player has only one play (they can only check) no longer moves the whole solve from the graphics card to the processor. There is nothing to work out at such a decision, so the card goes on. It did this since 1.119.1, and the answers were right, only slow.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.135.8 - 2027-01-02
 
 - The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.

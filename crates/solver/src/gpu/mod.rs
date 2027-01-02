@@ -2404,7 +2404,9 @@ impl GpuSolver {
     /// average `Solver::prepare_fits` just restarted). Call after
     /// `update_locks` whenever fits change; captured graphs are rebuilt.
     pub fn update_fits(&mut self, solver: &Solver, fresh: &[u32]) -> Result<(), String> {
-        let entries = solver.fit_entries();
+        // (with one action there is nothing to fit, and no place on the card)
+        let mut entries = solver.fit_entries();
+        entries.retain(|(node, _)| solver.spot.tree.nodes[*node as usize].has_data());
         if !self.groups.is_empty() && !entries.is_empty() {
             return Err(
                 "this tree only fits the GPU a part at a time, which cannot take least-exploitable fits"
@@ -4952,6 +4954,43 @@ mod tests {
                 println!("{label}: {:.4}% pot", e / pot * 100.0);
                 assert!((e - cpu).abs() <= 3e-4 * pot, "{label}: gpu {e} cpu {cpu}");
             }
+        }
+    }
+
+    /// Who can only check does that whatever is asked of them: a fit there has
+    /// nothing to do, and the card solves on.
+    #[test]
+    fn a_fit_where_there_is_one_action_changes_nothing() {
+        let mut config = scratch_solver("KsQs2d9h3c", 0.0).spot.config.clone();
+        config.tree.oop[2].bet.clear();
+        let spot = Arc::new(Spot::new(config).unwrap());
+        assert!(!spot.tree.nodes[0].has_data());
+        for storage in [
+            crate::store::Storage::F32,
+            crate::store::Storage::Compressed,
+        ] {
+            let run = |fit: bool| {
+                let mut s = Solver::with_storage(spot.clone(), storage);
+                s.iterate();
+                if fit {
+                    s.add_fit(&[], &[1.0], "check".into()).unwrap();
+                }
+                let fresh = s.prepare_fits();
+                let mut g = GpuSolver::new(&s).expect("test requires CUDA");
+                for _ in 0..50 {
+                    g.iterate().unwrap();
+                }
+                g.update_fits(&s, &fresh).unwrap();
+                for _ in 0..50 {
+                    g.iterate().unwrap();
+                }
+                let e = g.exploitability(&s).unwrap();
+                g.sync_to_cpu(&mut s).unwrap();
+                g.download_fits(&mut s).unwrap();
+                assert_eq!(s.has_fits(), fit);
+                e
+            };
+            assert_eq!(run(true).to_bits(), run(false).to_bits(), "{storage:?}");
         }
     }
 
