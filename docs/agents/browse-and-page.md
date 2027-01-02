@@ -183,6 +183,27 @@ not on the others: they may have changed since, and nobody would see it.
   is still the one on screen. What a button beside the grid does goes by
   `viewPath`, or a second click takes the wrong step.
 
+## Decisions kept and read ahead
+
+Browse keeps the last 64 decisions it read and, when the clicks rest, reads up to
+8 likely next ones ahead: the actions on screen, then the other actions of the
+line (`readNode`, `schedulePrefetch` in `browse.js`,
+`node tools/test_kept_decisions.mjs`). With three players an unread decision
+shows how the hands play first and the EVs when they are worked out.
+
+- A kept decision is only as good as the solve it is from. Whatever changes the
+  numbers calls `clearNodeCache`: a lock, an applied or undone "solve further",
+  another spot. `followSolve` does it when a solve runs or has ended, also one
+  that ended while another tab was open.
+- Another window (a phone beside the PC) can lock and solve without this page
+  hearing of it. So after a step to a kept decision the page asks once the clicks
+  have stopped for 400 ms whether `solve` and `state` are still the same. Asking
+  at every step made fast clicks wait behind each other.
+- Nothing is kept or read ahead while a solve runs, and nothing read ahead with
+  four players (one read can take minutes) or for other bet sizes.
+- The EVs that come later are drawn when nobody is in the middle of something
+  (`handsFull`).
+
 ## Hover tips on the hand grids
 
 Hover tips on the hand grids (the Browse combo popup `#hand-pop` and the
