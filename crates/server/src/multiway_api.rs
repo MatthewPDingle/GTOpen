@@ -39,7 +39,9 @@ use solver::{
 
 use crate::practice_three::solve_name;
 use crate::{
-    bad_request, lock_unpoisoned, panic_msg, share, time_left,
+    bad_request, lock_unpoisoned, panic_msg,
+    saves::Save,
+    share, time_left,
     without_locks::{self, both, Also, WithoutLocks},
     ApiError, AppState,
 };
@@ -2130,7 +2132,7 @@ async fn profile_locks_clear(
 /// what the page goes by when it asks before a save is written over. Until
 /// 1.83.0 a letter outside a to z became a dash: a file from then is found by
 /// the name it has in the list.
-fn save_path(name: &str) -> Result<std::path::PathBuf, String> {
+pub(crate) fn save_path(name: &str) -> Result<std::path::PathBuf, String> {
     let clean = crate::clean_save_name(name);
     if clean.chars().all(|c| matches!(c, '.' | ' ')) {
         return Err("save name is empty".into());
@@ -2153,8 +2155,10 @@ async fn save(Json(req): Json<NameRequest>) -> Result<Json<serde_json::Value>, A
     }
     let (solver, sess_gen) = session_solver_with_gen()?;
     let path = save_path(&req.name).map_err(bad_request)?;
+    let writing = crate::saves::writing(&path);
     let out = path.clone();
     tokio::task::spawn_blocking(move || -> Result<(), ApiError> {
+        let _writing = writing;
         std::fs::create_dir_all(SAVE_DIR).map_err(|e| bad_request(e.to_string()))?;
         let s = handler_lock(&solver);
         let exploit = {
@@ -2199,6 +2203,7 @@ async fn load(
     Json(req): Json<NameRequest>,
 ) -> Result<Json<MwStatus>, ApiError> {
     let path = save_path(&req.name).map_err(bad_request)?;
+    let reading = crate::saves::reading(&path);
     crate::still_there(&path, &req.name)?;
     // Vet the file (header, algo, tree node limit, RAM cap, exact payload length)
     // BEFORE dropping the loaded spot so a bad/truncated/oversized save cannot
@@ -2231,6 +2236,7 @@ async fn load(
     .map_err(|e| bad_request(e.to_string()))?
     .map_err(bad_request)?;
     crate::replace_postflop(app, move |_, old| {
+        let _reading = reading;
         drop(old);
         let t0 = Instant::now();
         let f = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -2246,14 +2252,16 @@ async fn load(
 
 #[derive(Serialize)]
 struct SaveEntry {
-    name: String,
+    #[serde(flatten)]
+    save: Save,
     board: String,
     iteration: u32,
     exploit_pct: Option<f64>,
 }
 
-pub(crate) fn saved_names() -> Vec<String> {
-    saved_entries().into_iter().map(|s| s.name).collect()
+/// The saves whose header can be read.
+pub(crate) fn saved_files() -> Vec<Save> {
+    saved_entries().into_iter().map(|s| s.save).collect()
 }
 
 async fn list_saves() -> Json<Vec<SaveEntry>> {
@@ -2262,30 +2270,20 @@ async fn list_saves() -> Json<Vec<SaveEntry>> {
 
 fn saved_entries() -> Vec<SaveEntry> {
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(SAVE_DIR) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) != Some("gtomw") {
-                continue;
-            }
-            let Ok(f) = std::fs::File::open(&p) else {
-                continue;
-            };
-            if let Ok(h) = solver::multiway::save::peek_summary(f) {
-                out.push(SaveEntry {
-                    name: p
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    board: h.board().to_string(),
-                    iteration: h.iteration,
-                    exploit_pct: h.effective_exploit_pct(),
-                });
-            }
+    for save in crate::saves::files(SAVE_DIR, "gtomw") {
+        let path = std::path::Path::new(SAVE_DIR).join(format!("{}.gtomw", save.name));
+        let Ok(f) = std::fs::File::open(path) else {
+            continue;
+        };
+        if let Ok(h) = solver::multiway::save::peek_summary(f) {
+            out.push(SaveEntry {
+                save,
+                board: h.board().to_string(),
+                iteration: h.iteration,
+                exploit_pct: h.effective_exploit_pct(),
+            });
         }
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 

@@ -114,7 +114,7 @@ async function page() {
     shown: () => own.visibilitychange(), // back to its tab
     says: async (what, more = '') => until(`"${what}", not "${words(chip)}"`, () => words(chip) === what && words(status).includes(more)),
     pick: async which => { els.preset.value = els.preset.options.find(o => o.textContent === which).value; await els.preset.fire('change'); },
-    load: async which => { els.savedSel.value = which; await els.savedSel.fire('change'); },
+    load: async which => { els.savedSel.value = which; await els.savedSel.fire('change'); await els.loadGame.click(); },
     keep: async as => { await until('SAVE', () => !els.saveGame.disabled); name = as; await els.saveGame.click(); },
     solve: async rounds => { await els.solve.click(); await until('a solve', () => open.state === 'running'); solved(rounds); },
   };

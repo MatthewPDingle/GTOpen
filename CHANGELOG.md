@@ -2,9 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.137.3 - 2027-01-02
+## 1.138.1 - 2027-01-02
 
 - With blockers on, the Preflop Lab now counts which hands two opponents can hold together when pricing their wins and splits. For example, if one has aces and the other calls with aces or kings, there is only one pair of aces left but all six pairs of kings. Counting them equally made a split too likely and could undervalue folding in a tournament.
+
+## 1.138.0 - 2027-01-02
+
+- The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
+- DELETE beside each list removes the save you picked for good, after a question. What you have open stays open. Until now you had to look for the files in the "saves" folder.
+- In the Preflop Lab you now pick a saved game and press LOAD, as for saved solves. Picking one opened it at once before, so there was no way to pick one for DELETE.
+- It also works with GTOpen open in two windows: a save that is being written or read is not deleted, the question is about the save as it is at that moment, and a window that still has a deleted solve open asks before it lets go of it.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 708 this comes from.
 
 ## 1.137.2 - 2027-01-02
 
