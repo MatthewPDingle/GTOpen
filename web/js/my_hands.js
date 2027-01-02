@@ -45,7 +45,7 @@ import {
   handPanel, verdictOf, lossClass, youHtml, solveWords, barHtml, decisionTip, WHY_LEVEL, ODDS_LEVEL, RULES_LEVEL,
 } from './hand_panel.js';
 import { initLivePage, PHONE } from './live_page.js';
-import { sideGameName } from './preflop_side_game.js';
+import { sideGameName, usesSevenDeuce } from './preflop_side_game.js';
 import { EV_SERVER_LEVEL } from './preflop_ev_grid.js';
 import {
   emptyFilter, keeps, anyOn, isOn, KINDS, kindText, toggle, toggleShape, SHAPES, gridClass, pickCounts, seatsOf, daysOf, dayBefore,
@@ -425,7 +425,7 @@ function gameInfo(game) {
   const ante = (+cfg.ante || 0) + (+cfg.bb_ante || 0);
   const models = (game.seats || []).some(s => s.profile || s.frozen);
   return {
-    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, locks: !!game.locks_mark, payouts: !!cfg.icm, rules: rulesOf(game), gap: gameGap(game),
+    seats, positions: cfg.positions || [], stack: cfg.stack, ante: +cfg.ante || 0, bb_ante: +cfg.bb_ante || 0, iteration: game.iteration, models, locks: !!game.locks_mark, payouts: !!cfg.icm, sevenDeuce: usesSevenDeuce(cfg), rules: rulesOf(game), gap: gameGap(game),
     text: `${seats} seats, ${num(cfg.stack)} bb${ante ? `, ante ${num(ante)}` : ''}${cfg.icm ? `, tournament payouts${cfg.icm.bounties ? ' and bounties' : ''}` : ''}${sideGameName(cfg) ? `, ${sideGameName(cfg)}` : ''}`,
   };
 }
@@ -1482,7 +1482,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     const post = r.flop?.ok ? r.entries.filter(e => e.d && e.street !== 'pre') : [];
     const at = post.length ? (r.worst && r.worst.street !== 'pre' ? r.worst : post[post.length - 1]) : null;
     // how far the table is from the game matters only to a hand that was checked
-    const table = r.score?.tag === 'not checked' ? [] : gameNotes(h, S.doc.game).map(n => (n.startsWith('played') ? `this hand was ${n}` : n));
+    const table = r.score?.tag === 'not checked' ? [] : gameNotes(h, S.doc.game, r.of3 && !!r.flop?.ok).map(n => (n.startsWith('played') ? `this hand was ${n}` : n));
     // not while it is being tried again
     const failed = S.run?.one === h.id ? null : refreshNote(r.flop);
     const notes = [r.why, ...table].filter(Boolean).map(n => `${n[0].toUpperCase()}${n.slice(1)}${/[.!?]$/.test(n) ? '' : '.'}`);
