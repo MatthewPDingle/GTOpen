@@ -304,7 +304,8 @@ __device__ __forceinline__ float icm_reached(u32 nd, int p, int np,
 #define STEP_WON 3u // the pot falls to a seat: one more factor for this way
 #define STEP_SURE 4u // no pot to weigh
 #define STEP_KEEP(s) (((s) >> 10) & 31u) // where a product is kept, a pot's sum next; the sum
-#define STEP_LATER (1u << 15) // with STEP_VALUE: the average for the next side pot's losers
+#define STEP_LATER(s) (((s) >> 15) & 7u) // it wins nothing and this side pot of its own falls
+#define STEP_LAST 64u // with STEP_WAY: and its last one goes to the only other seat in it
 #define STEP_DEPTH(s) (((s) >> 18) & 7u) // how many pots fell before this one
 #define STEP_WAY (1u << 21) // all pots have fallen: the prize this way
 #define STEP_VALUE (1u << 22) // that was the last way: the average prize
@@ -312,6 +313,7 @@ __device__ __forceinline__ float icm_reached(u32 nd, int p, int np,
 #define STEP_WEIGHED 0x80000000u // of a program: it looks at pairs
 #define ICM_KEPT 28
 #define ICM_PAIRS 36
+#define ICM_LATER 7
 
 // Traverser p's money at every ICM terminal, one thread each.
 // kinds: 0 = fold win, 1 = one pot, 2 = side pots (sp_base[t] is where its
@@ -340,6 +342,8 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
     // a column for each thread: whatever its lanes ask for, a warp never asks
     // one bank of the memory twice
     __shared__ float pair[ICM_PAIRS][128], kept[ICM_KEPT][128], chance[8][128];
+    // V[j]'s two sums again, only over the ways in which side pot 1, 2, ... falls
+    __shared__ float later_num[ICM_LATER][128], later_den[ICM_LATER][128];
     if (count <= 0) return;
     size_t place = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (place >= (size_t)count) return;
@@ -369,13 +373,17 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
             for (int m = 0; m < 6; m++) pair[k + m][own] = number[m] == ICM_NONE ? 0.f : odds[number[m]];
         }
     }
-    // The averages as they come: V[0] .. V[j] with side pots and those for the
-    // losers of pots 1 .. j - 1; else V[0] (it wins)
+    if (sides) {
+        #pragma unroll
+        for (int k = 0; k < ICM_LATER; k++) later_num[k][own] = later_den[k][own] = 0.f;
+    }
+    // The averages as they come: V[0] .. V[j] with side pots; else V[0] (it wins)
     // and V[1] (it loses) or, for a folded seat, V[0] alone, and the same again
     // for the all-in that a flop pot may end in. (They are told apart by hand below:
     // counting through them would put them out of the registers.)
     float v[4] = {0.f, 0.f, 0.f, 0.f}, before = 0.f;
-    int done = 0, among = 0, later = 0;
+    int done = 0, among = 0;
+    u32 fell = 0; // the side pots that fell so far this way, three bits for each depth
     float product = 1.f, total = 0.f, num = 0.f, den = 0.f, q = 1.f;
     for (; i < end; i++) {
         u32 s = steps[i], kind = STEP_KIND(s);
@@ -402,22 +410,27 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
             u32 depth = STEP_DEPTH(s);
             if (depth) q = PF_MUL(chance[depth - 1][own], q);
             chance[depth][own] = q;
+            fell = (fell & ((1u << 3 * depth) - 1)) | STEP_LATER(s) << 3 * depth;
         } else {
             q = 1.f;
+            fell = 0;
         }
         if ((s & STEP_WAY) && q > 0.f) {
-            num = PF_FMA(q, prize[(size_t)STEP_PRIZE(s) * np], num);
+            float worth = prize[(size_t)STEP_PRIZE(s) * np];
+            num = PF_FMA(q, worth, num);
             den = PF_ADD(den, q);
+            // (V[j] comes last: then `done` is j)
+            u32 also = s & STEP_LAST ? fell << 3 | (u32)(done - 1) : fell;
+            for (; also; also >>= 3) {
+                u32 k = also & 7u;
+                if (!k) continue;
+                later_num[k - 1][own] = PF_FMA(q, worth, later_num[k - 1][own]);
+                later_den[k - 1][own] = PF_ADD(later_den[k - 1][own], q);
+            }
         }
         if (s & STEP_VALUE) {
             float average = den > 0.f ? num / den : 0.f;
-            if (s & STEP_LATER) {
-                // (after all the others: `before` is V[j])
-                float more = den > 0.f ? average - before : 0.f;
-                float* amount = sp_amount + sp_base[t] + later++;
-                amount[0] += more;
-                amount[1] -= more;
-            } else if (sides) {
+            if (sides) {
                 if (done) sp_amount[sp_base[t] + done - 1] = before - average;
                 before = average;
             } else {
@@ -431,6 +444,14 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
         }
     }
     if (sides) {
+        float* amount = sp_amount + sp_base[t];
+        for (int k = 1; k < done - 1; k++) {
+            float among_them = later_den[k - 1][own];
+            if (among_them <= 0.f) continue;
+            float more = later_num[k - 1][own] / among_them - before;
+            amount[k - 1] += more;
+            amount[k] -= more;
+        }
         invested[ip] = -before;
         return;
     }

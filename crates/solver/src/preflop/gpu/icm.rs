@@ -297,7 +297,7 @@ impl Steps {
     const POT: u32 = 2 << 7;
     const WON: u32 = 3 << 7;
     const SURE: u32 = 4 << 7;
-    const LATER: u32 = 1 << 15;
+    const LAST: u32 = 1 << 6;
     const WAY: u32 = 1 << 21;
     const VALUE: u32 = 1 << 22;
     /// Of a program: it looks at pairs.
@@ -325,24 +325,18 @@ impl Steps {
         let mut way = 0;
         for (masks, ways) in parts {
             let j = masks.iter().take_while(|&mask| mask & me != 0).count();
-            // the averages it takes: the pot the traverser first wins, and of the
-            // ways to win nothing those where pot `later` goes to a new winner
-            let mut averages: Vec<(usize, Option<usize>)> = match j {
+            let first_wins = match j {
                 _ if masks.is_empty() => vec![],
-                _ if sides => (0..=j).map(|t| (t, None)).collect(),
-                0 => vec![(0, None)],
-                _ => vec![(0, None), (j, None)],
+                _ if sides => (0..=j).collect(),
+                0 => vec![0],
+                _ => vec![0, j],
             };
-            if sides && weigh && !masks.is_empty() {
-                averages.extend((1..j).map(|later| (j, Some(later))));
-            }
-            for (t, later) in averages {
+            for t in first_wins {
+                // When it wins nothing: which of its side pots go to a new winner.
+                let later = sides && weigh && t == j;
                 let mut last = Vec::new();
                 let mut fits = false;
                 for (w, &won) in ways.iter().enumerate() {
-                    if later.is_some_and(|k| masks[k] & (1 << (won >> (4 * (k - 1)) & 15)) != 0) {
-                        continue;
-                    }
                     let Some(mut fallen) = fallen(masks, won, me, t, j) else {
                         continue;
                     };
@@ -350,7 +344,7 @@ impl Steps {
                         fallen.clear();
                     }
                     let same = fallen.iter().zip(&last).take_while(|(a, b)| a == b);
-                    for (depth, &(who, winner)) in fallen.iter().enumerate().skip(same.count()) {
+                    for (depth, &(k, who, winner)) in fallen.iter().enumerate().skip(same.count()) {
                         let ready = at_hand.iter().find(|hand| hand.0 == who).copied();
                         let (_, kept) = ready.unwrap_or_else(|| {
                             let room = |who: u32| who.count_ones() as usize + 1;
@@ -365,13 +359,18 @@ impl Steps {
                         });
                         let sum = kept as u32 + who.count_ones();
                         let kept = kept as u32 + places(who, winner).trailing_zeros();
+                        let pot = if later && k < j { k as u32 } else { 0 };
                         self.all
-                            .push(Self::WON | kept | sum << 10 | (depth as u32) << 18);
+                            .push(Self::WON | kept | sum << 10 | pot << 15 | (depth as u32) << 18);
                     }
                     if fallen.is_empty() {
                         self.all.push(Self::SURE);
                     }
-                    *self.all.last_mut().unwrap() |= Self::WAY | (way + w as u32) << 23;
+                    // (with one other seat in it, nothing was weighed for the last one)
+                    let alone = later && j > 1 && (masks[j - 1] & !me).count_ones() == 1;
+                    let falls = alone && masks[j - 1] & (1 << (won >> (4 * (j - 2)) & 15)) == 0;
+                    *self.all.last_mut().unwrap() |=
+                        Self::WAY | (way + w as u32) << 23 | if falls { Self::LAST } else { 0 };
                     last = fallen;
                     fits = true;
                     if !weigh {
@@ -381,8 +380,7 @@ impl Steps {
                 if !fits {
                     self.all.push(Self::SURE);
                 }
-                let of = if later.is_some() { Self::LATER } else { 0 };
-                *self.all.last_mut().unwrap() |= Self::VALUE | of;
+                *self.all.last_mut().unwrap() |= Self::VALUE;
             }
             way += ways.len() as u32;
         }
@@ -407,10 +405,10 @@ impl Steps {
     }
 }
 
-/// Who could have won each pot that more than one seat could, and who did, when
+/// Each pot that more than one seat could have won, who could, and who did, when
 /// the pots fall to `won` and the traverser first wins pot `t` of the `j` it is in
 /// (t = j: none of them). `None` when that does not go together (`icm_v`).
-fn fallen(masks: &[u32], won: u32, me: u32, t: usize, j: usize) -> Option<Vec<(u32, u32)>> {
+fn fallen(masks: &[u32], won: u32, me: u32, t: usize, j: usize) -> Option<Vec<(usize, u32, u32)>> {
     let mut out = Vec::new();
     let mut before = 0;
     for (k, &mask) in masks.iter().enumerate() {
@@ -438,7 +436,7 @@ fn fallen(masks: &[u32], won: u32, me: u32, t: usize, j: usize) -> Option<Vec<(u
             return None;
         }
         if who.count_ones() > 1 {
-            out.push((who, winner));
+            out.push((k, who, winner));
         }
     }
     Some(out)
