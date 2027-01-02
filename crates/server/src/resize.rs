@@ -44,7 +44,7 @@ use crate::{
     practice::named_solve,
     share,
     sweep::{warm_enabled, WARM_REACH},
-    why::{conflict, never_solved},
+    why::{conflict, never_solved, OTHER_SPOT},
     ApiError, AppState,
 };
 
@@ -518,7 +518,7 @@ pub(crate) async fn start(
     let Some(stands) = stands.filter(|state| {
         state.starts_with(&format!("{name}/")) && req.solve.as_ref().is_none_or(|s| *s == name)
     }) else {
-        return Err(conflict("Another spot was opened since then."));
+        return Err(conflict(OTHER_SPOT));
     };
     let menus = menus_of(&req.menus).map_err(bad_request)?;
     if req.by_itself && share::busy(&state) {

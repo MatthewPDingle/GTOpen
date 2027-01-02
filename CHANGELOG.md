@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.3 - 2027-01-02
+
+- Two windows, or a computer and a phone: if you open another two-player spot while SOLVE or a lock still waits for a big SAVE to be written, it is no longer done to the new spot. SOLVE could start there, and a "Least exploitable" lock or a "trust the read" level set on the old spot could show on the new one. Now the page says that another spot was opened.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

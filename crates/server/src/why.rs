@@ -135,6 +135,7 @@ pub(crate) fn conflict(msg: &str) -> ApiError {
 pub(crate) const SOLVING: &str = "a solve is running: stop it or let it finish first";
 pub(crate) const MOVED: &str = "the strategies changed while this was being worked out";
 pub(crate) const SUPERSEDED: &str = "a newer request replaced this one";
+pub(crate) const OTHER_SPOT: &str = "Another spot was opened since then.";
 
 pub(crate) async fn why_view(
     state: State<Arc<AppState>>,

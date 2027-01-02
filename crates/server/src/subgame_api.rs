@@ -4,7 +4,7 @@
 
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
@@ -25,7 +25,8 @@ use solver::{
 
 use crate::{
     bad_request, browse_lock, keep_play, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual,
-    panic_msg, resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
+    panic_msg, resize, session_solver, share, why, ApiError, AppState, HistoryPoint, StatusInfo,
+    TrustSweep,
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -144,13 +145,38 @@ fn busy() -> ApiError {
     )
 }
 
+/// A change of the locks that is done, and the spot it was done to.
+#[must_use]
+pub(super) struct Edited<T> {
+    value: T,
+    spot: Arc<AtomicU64>,
+}
+
+impl<T> Edited<T> {
+    /// Put it into the status. The change may have waited for the solver, which
+    /// SAVE has until its file is written. If another spot was opened meanwhile,
+    /// the status is that one's: then it stays as it is, and the page is told.
+    pub(super) fn tell(
+        self,
+        state: &AppState,
+        show: impl FnOnce(&mut StatusInfo, &T),
+    ) -> Result<T, ApiError> {
+        let open = lock_unpoisoned(&state.session);
+        open.as_ref()
+            .filter(|s| Arc::ptr_eq(&s.lock_gen, &self.spot))
+            .ok_or_else(|| why::conflict(why::OTHER_SPOT))?;
+        show(&mut lock_unpoisoned(&state.status), &self.value);
+        Ok(self.value)
+    }
+}
+
 /// Serialize every lock, profile, fit and trust edit with extraction and
 /// publication. Check after taking the solver, even for an HTTP request that
 /// arrived before the worker started. Do not hold a session lock in an edit.
 pub(super) async fn edit<T: Send + 'static>(
     state: &Arc<AppState>,
     change: impl FnOnce(&mut Solver) -> Result<T, String> + Send + 'static,
-) -> Result<T, ApiError> {
+) -> Result<Edited<T>, ApiError> {
     edit_if_changed(state, move |s| change(s).map(|value| (value, true))).await
 }
 
@@ -159,8 +185,8 @@ pub(super) async fn edit<T: Send + 'static>(
 pub(super) async fn edit_if_changed<T: Send + 'static>(
     state: &Arc<AppState>,
     change: impl FnOnce(&mut Solver) -> Result<(T, bool), String> + Send + 'static,
-) -> Result<T, ApiError> {
-    let (solver, generation) = session_solver(state)?;
+) -> Result<Edited<T>, ApiError> {
+    let (solver, spot) = session_solver(state)?;
     let app = state.clone();
     tokio::task::spawn_blocking(move || {
         let mut s = browse_lock(&solver);
@@ -169,7 +195,7 @@ pub(super) async fn edit_if_changed<T: Send + 'static>(
         }
         let (value, changed) = change(&mut s).map_err(bad_request)?;
         if !changed {
-            return Ok(value);
+            return Ok(Edited { value, spot });
         }
         let mut st = lock_unpoisoned(&app.status);
         let job = &mut st.subgame;
@@ -180,8 +206,8 @@ pub(super) async fn edit_if_changed<T: Send + 'static>(
         // Release `solver` before `note_lock_edit` locks `app.session` to keep
         // the server's canonical `session -> solver -> status -> resize` order.
         drop(s);
-        crate::note_lock_edit(&app, &generation);
-        Ok(value)
+        crate::note_lock_edit(&app, &spot);
+        Ok(Edited { value, spot })
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
