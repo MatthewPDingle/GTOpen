@@ -289,7 +289,9 @@ hands by hand.
   `game.rs`), so they play the same to the last bit, and so do cards that mirror
   each other. A lock has to mirror too, which `locks.rs` sees to.
 - A player who folded is priced at the fold (`folded_cfv`), without walking what
-  the others still do. Not with ICM, where it matters who wins the chips.
+  the others still do. Not with ICM, where it matters who wins the chips. On a
+  card a solve that begins after a fold (Other bet sizes) makes the walks of a
+  round for the two who are left only (`learners` in `multiway/gpu.rs`).
 - The accuracy check prices the best response and the average strategy in one
   walk per player (`EvalMode::Both`).
 - Threads share out big action branches near the top of a walk (bounded so
