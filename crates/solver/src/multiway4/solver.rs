@@ -582,8 +582,11 @@ impl Mw4Solver {
         }
         match node.kind {
             Kind::Fold | Kind::Showdown => {}
-            // After an all-in only cards are left, no decision.
-            Kind::Chance(child) if self.spot.tree.nodes[child].actions.is_empty() => {}
+            // After an all-in only cards are left, no decision. The one before it may
+            // have no other card behind it, and must not be learned after a stop.
+            Kind::Chance(child) if self.spot.tree.nodes[child].actions.is_empty() => {
+                exit.now();
+            }
             Kind::Chance(child) => {
                 let (deals, _) = self.spot.deals(board, false);
                 deals.par_iter().enumerate().for_each(|(i, d)| {

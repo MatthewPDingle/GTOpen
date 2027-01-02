@@ -309,7 +309,9 @@ seats; a table where all non-hero seats are ruled makes a plain solve = hero
 max-exploit; 409 while running), `hero`, `lock`/`unlock`, `save`/`load`/`saves`
 (named baselines — save solved baselines, reloading beats re-solving; a save
 keeps the last accuracy check when it was taken at the game's last round,
-`Measured` in `preflop/save.rs`, an optional field that an older GTOpen skips),
+`Measured` in `preflop/save.rs`, an optional field that an older GTOpen skips;
+`saves` lists `{name, bytes, saved, rev}`, the newest first, and `saves/delete`
+`{"name":"...","rev":"..."}` deletes one, see [Saves](postflop.md#saves)),
 `export` (send a HU flop node to the postflop solver).
 
 `HudStats` for `generate`: `vpip, pfr, threebet, fold_to_3bet, fold_to_4bet?, squeeze,

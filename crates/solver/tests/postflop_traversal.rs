@@ -111,6 +111,7 @@ fn three_way_showdowns_reset_pair_sums_when_ranges_shrink_and_grow() {
     // chip EV (`load`/`add`) and tournament ICM (`weigh`/`pair_up`/`only`, both
     // 3-way showdown and 2-live-1-folded `all_in_order`), on mixed and split pots.
     let icm = PostflopIcm {
+        before_hand: None,
         payouts: vec![50., 30., 20.],
         behind: None,
         others: vec![50.],

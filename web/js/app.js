@@ -9,7 +9,7 @@ import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.j
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
 import { exportPublicationLabel } from './preflop_preview.js';
-import { cents, findLabExport, labBrowseContext } from './lab_context.js';
+import { chips, findLabExport, labBrowseContext } from './lab_context.js';
 import { initReports } from './reports.js';
 import { initMyHands } from './my_hands.js';
 import { initPractice } from './practice.js';
@@ -22,7 +22,8 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js';
 import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
-import { writtenOver } from './file_name.js';
+import { fileKey, writtenOver } from './file_name.js';
+import { DELETE_SAVES_LEVEL, deleteQuestion, deletedText, saveLine } from './saves_list.js';
 import { initUpdate, initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions, THREE_SEATS as SEAT_DEFAULTS } from './positions.js';
@@ -124,6 +125,7 @@ const state = {
   built: false,
   solved: false,
   saved: false,         // current solve persisted via save/load (gates discard confirms)
+  savedAs: null,        // { name, players } of the save it is in, while `saved`
   running: false,       // last /api/status was "running" (gates discard confirms)
   stopping: false,      // STOP clicked and the solve has not ended yet
   building: false,      // a BUILD request is in flight
@@ -147,7 +149,10 @@ const STRIP_TABS = new Set(['setup', 'browse', 'reports']);
 // ---------------------------------------------------------------------------
 
 // Tournament payouts (ICM) for the spot, under Pot & stack.
-const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), { seats: 2, seatNames: () => seatNames(), onChange: () => postflopSide.refresh() });
+const postflopIcm = createPostflopIcm(document.querySelector('#panel-money .field-grid'), {
+  seats: 2, seatNames: () => seatNames(), onChange: () => postflopSide.refresh(),
+  stackKey: () => JSON.stringify([+$('cfg-pot').value, ...stacks()]),
+});
 // The side game of a flop from the Preflop Lab, under the payouts.
 const postflopSide = createPostflopSideGame(document.querySelector('#panel-money .postflop-icm'), {
   names: () => (setupPlayers > 2 ? seatNames() : positionNames() || ['OOP', 'IP']),
@@ -488,10 +493,11 @@ function showExportNote(ex) {
 async function applyExportedThreeWay(ex) {
   treeWindow.hideNotes();
   setSetupPlayers(3);
-  $('cfg-pot').value = cents(ex.pot_bb);
+  // Keep the chips as dealt. A fraction of a blind can decide a knockout.
+  $('cfg-pot').value = chips(ex.pot_bb);
   ex.positions.forEach((pos, i) => {
     $(`cfg-seat-${i}`).value = cleanName(pos) || SEAT_DEFAULTS[i];
-    $(`cfg-stack-${i}`).value = cents(ex.stacks_bb[i]);
+    $(`cfg-stack-${i}`).value = chips(ex.stacks_bb[i]);
   });
   if (ex.rake_pct != null) $('cfg-rake').value = ex.rake_pct;
   if (ex.rake_cap != null) $('cfg-rakecap').value = ex.rake_cap;
@@ -1341,6 +1347,7 @@ async function buildTree({ quiet = false, sure = false, solving = false } = {}) 
   // a new tree throws the node locks away (a save made after them keeps a
   // copy), so every discard question names them. Editing a field never
   // raises a modal on its own (the run line carries it).
+  if (!sure && state.saved) await refreshSaves(); // is it still there?
   const locks = state.built && !sure ? await api.locks().catch(() => null) : [];
   const lockNote = locks === null
     ? ' Node locks could not be checked and will be discarded if any exist.'
@@ -1856,7 +1863,9 @@ $('run-target').addEventListener('input', () => drawChart(chartHistory));
 // Save / load
 // ---------------------------------------------------------------------------
 
-let savedSolves = []; // [{ name, players }], for the list and the overwrite confirm
+let savedSolves = []; // [{ name, players, bytes, saved }], for the list and the overwrite confirm
+/** The solve that is open is in this very save. */
+const isOpenSave = sv => state.saved && state.savedAs?.players === sv.players && fileKey(state.savedAs.name) === fileKey(sv.name);
 async function refreshSaves() {
   try {
     const now = await api.saves();
@@ -1866,12 +1875,17 @@ async function refreshSaves() {
     savedSolves.forEach((sv, i) => {
       const o = document.createElement('option');
       o.value = String(i);
-      o.textContent = sv.players > 2 ? `${sv.name} · ${sv.players} players` : sv.name;
+      o.textContent = saveLine(sv);
       o.selected = !!picked && sv.name === picked.name && sv.players === picked.players;
       sel.appendChild(o);
     });
+    if (state.saved && !savedSolves.some(isOpenSave)) state.saved = false; // deleted, maybe in another window
+    syncDelete();
   } catch {}
 }
+/** DELETE is there for a save that is picked. */
+function syncDelete() { $('btn-delete').disabled = $('load-select').value === ''; }
+$('load-select').addEventListener('change', syncDelete);
 refreshSaves();
 
 // The server strips filename-hostile characters before writing (main.rs
@@ -1898,14 +1912,15 @@ async function saveSolve() {
   if (!name) return reportError(new Error('enter a save name (letters, digits, - _ . space)'));
   // Saves are separate by player count, so only a save of the
   // loaded spot's kind can be overwritten
-  const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
+  const players = spotPlayers();
+  const there = writtenOver(savedSolves.filter(sv => sv.players === players).map(sv => sv.name), name);
   if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
   const spot = state.builtFingerprint;
   try {
     await whileBusy($('btn-save'), 'saving…', () => api.save(name));
     clearError();
     // (another spot can be built and solved before a big one is written)
-    if (state.builtFingerprint === spot) state.saved = true;
+    if (state.builtFingerprint === spot) { state.saved = true; state.savedAs = { name, players }; }
     toast('saved');
     refreshSaves();
   } catch (e) { reportError(e, saveSolve); }
@@ -1929,6 +1944,7 @@ async function loadPicked() {
   if (!await mayGo('loading a save')) return;
   try {
     await api.load(name, pick.players);
+    state.savedAs = pick;
     await showOpened(pick.players, { saved: true, from: 'the loaded solve' }); // it IS the on-disk copy
     toast('loaded — go to BROWSE');
   } catch (e) {
@@ -1938,6 +1954,7 @@ async function loadPicked() {
 }
 /** Ask before the open solve goes. `what` would drop it: "loading a save". */
 async function mayGo(what) {
+  if (state.saved) await refreshSaves(); // is it still there?
   // a running solve is stopped and dropped by the session swap — confirm it
   // (state.solved is false mid-run, so the unsaved check below can't fire).
   // Node locks go with it, also those set before the first iteration;
@@ -1984,6 +2001,29 @@ async function showOpened(players, { saved, from }) {
   if ($('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-load').addEventListener('click', loadSolve);
+
+/** Deletes the picked save. The solve that is open stays: it is in memory. */
+async function deleteSave() {
+  const was = savedSolves[+$('load-select').value];
+  if ($('load-select').value === '' || !was) return reportError(new Error('pick a save'));
+  $('btn-delete').disabled = true; // (a double click asks once)
+  await refreshSaves(); // another window may have written over it: the question is about what is there now
+  syncDelete();
+  const pick = savedSolves.find(sv => sv.name === was.name && sv.players === was.players);
+  if (!pick) return reportError(new Error(`"${was.name}" is not there any more`));
+  if (!confirm(deleteQuestion(pick, 'solve', isOpenSave(pick)))) return;
+  $('load-select').disabled = true; // until it is read again
+  try {
+    const { freed } = await whileBusy($('btn-delete'), 'deleting…', () =>
+      api.deleteSave(pick).finally(refreshSaves)); // (also when another window was first; what is open is unsaved then)
+    clearError();
+    toast(deletedText(pick.name, freed));
+  } catch (e) { reportError(e, deleteSave); }
+  $('load-select').disabled = false;
+  syncDelete();
+}
+$('btn-delete').addEventListener('click', deleteSave);
+serverLevel.then(lv => $('btn-delete').classList.toggle('hidden', lv < DELETE_SAVES_LEVEL));
 
 // ---------------------------------------------------------------------------
 // Browser
@@ -2054,6 +2094,7 @@ const trustDial = initTrust($('trust-panel'), {
   startSweep: async () => {
     // A sweep is a solve: it discards a running or unsaved solve, so it takes
     // the same discard confirms as LOAD and BUILD rather than silently losing work.
+    if (state.saved) await refreshSaves(); // is it still there?
     if (state.running && !confirm('A solve is RUNNING — starting the sweep discards it. Continue?')) return;
     if (state.solved && !state.saved &&
         !confirm('The current solve has not been saved — starting the sweep discards it. Continue?')) return;
@@ -2203,13 +2244,13 @@ const preflopLab = initPreflopLab({
     fillSeg: $('pfl-fillseg'), copyRange: $('pfl-copy-range'), estimate: $('pfl-estimate'),
     modelBox: $('pfl-model'), editor: $('pfl-editor'),
     hero: $('pfl-hero'), applyBtn: $('pfl-apply'), trust: $('pfl-trust'),
-    savedSel: $('pfl-savedsel'), saveGame: $('pfl-savegame'),
+    savedSel: $('pfl-savedsel'), loadGame: $('pfl-loadgame'), deleteGame: $('pfl-deletegame'), saveGame: $('pfl-savegame'),
   },
   toast,
   gotoSetup: () => showTab('setup'),
   // a three-player flop: the same page, with Players on 3
   onExport3: async (ex, lineText) => {
-    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${+(+ex.pot_bb).toFixed(2)}bb pot \u00b7 ${lineText}`;
+    ex.name = `${ex.positions.join(' vs ')} \u00b7 ${chips(ex.pot_bb)}bb pot \u00b7 ${lineText}`;
     const spots = pflSpots().filter(sp => sp.name !== ex.name);
     spots.unshift(ex);
     try { localStorage.setItem('gtopen-pfl-spots', JSON.stringify(spots.slice(0, 20))); } catch { /* storage full: SETUP gets it all the same */ }

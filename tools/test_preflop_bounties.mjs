@@ -3,6 +3,7 @@ import {
   usualBounty, bountiesConfig, bountiesFromConfig, knockoutText,
 } from '../web/js/preflop_bounties.js';
 import { ICM_STAGES, icmConfig, icmFromConfig, icmScenario, standardPayouts } from '../web/js/preflop_icm.js';
+import { spotBounties, spotBountyFields } from '../web/js/postflop_icm.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 const seats = ['UTG', 'UTG1', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
@@ -65,6 +66,41 @@ for (const [kind, left] of [['ko', 100], ['pko', 100], ['pko', 8], ['mystery', 1
 }
 assert.deepEqual(bountiesFromConfig({ positions: seats, icm: { payouts: [1] } }).rows, {});
 assert.equal(icmFromConfig({}).bounty, '');
+
+// A zero on the last line pays nobody, in the Lab or in SETUP.
+const table = ['BTN', 'SB', 'BB'];
+const custom = { on: true, bounty: 'mystery', startBounty: '10', avgBounty: '5' };
+for (const [payouts, paid] of [[[100, 50], 0], [[100, 50, 0], 0], [[100, 50, 1], 1]]) {
+  const icm = icmConfig({ ...custom, payouts: payouts.join(', ') }, 10, table);
+  assert.equal(icm.bounties.paid, paid);
+  assert.deepEqual(spotBounties(custom, table, { payouts }), icm.bounties);
+}
+
+// In a saved game "paid in full" can mean either a KO or a mystery.
+// Restoring the latter would erase the three different heads at the table.
+for (const [bounty, rows] of [['ko', { BTN: 2, SB: 3, BB: 4 }], ['ko', {}],
+  ['pko', { BTN: 0.0000001234, SB: 1.23456789012, BB: 1.23456789013 }]]) {
+  const icm = icmConfig({ ...custom, bounty, avgBounty: '1', payouts: '100, 50' }, 10, table, rows);
+  const cfg = { positions: table, icm };
+  const state = icmFromConfig(cfg);
+  assert.equal(state.bounty, bounty);
+  if (bounty === 'ko' && rows.BTN) {
+    assert.deepEqual(bountiesFromConfig(cfg).rows, { BTN: '2', SB: '3', BB: '4' });
+  }
+  assert.deepEqual(icmConfig(state, 10, table, bountiesFromConfig(cfg).rows), icm);
+  assert.deepEqual(spotBounties(spotBountyFields(icm, table), table, icm), icm.bounties);
+}
+
+// The engine accepts imported progressive games with a different cash share.
+for (const paid of [0, 0.41275, 0.5, 1]) {
+  const bounties = { start: 5, seats: [0, 10.00123, 10.00124], paid, elsewhere: 20.01234 };
+  const icm = { payouts: [100, 50], field_groups: [{ stack: 2.123456, count: 2 }], bounties };
+  const cfg = { positions: table, icm };
+  const state = icmFromConfig(cfg);
+  const scenario = icmScenario(state, 0, 0).icm;
+  assert.deepEqual(icmConfig(scenario, 10, table, bountiesFromConfig(cfg).rows), icm);
+  assert.deepEqual(spotBounties(spotBountyFields(icm, table), table, icm), bounties);
+}
 
 // ----- scenarios keep the kind and the amounts, and stay as they were without bounties -----
 const state = { ...form('pko', 100), stage: 'pct10', edited: false };

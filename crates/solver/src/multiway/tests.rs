@@ -1123,6 +1123,7 @@ fn a_hand_nobody_fits_beside_has_no_numbers() {
 
 fn icm_cfg(payouts: &[f64], others: &[f64]) -> crate::icm::postflop::PostflopIcm {
     crate::icm::postflop::PostflopIcm {
+        before_hand: None,
         payouts: payouts.to_vec(),
         behind: None,
         others: others.to_vec(),
@@ -2539,6 +2540,7 @@ fn mw_two_locked_players_chipev_and_icm() {
         );
         if with_icm {
             c.tree.icm = Some(PostflopIcm {
+                before_hand: None,
                 payouts: vec![50.0, 30.0, 20.0],
                 behind: None,
                 others: vec![50.0],
