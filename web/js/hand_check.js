@@ -222,7 +222,7 @@ export function gameFit(hand, game) {
 }
 
 /** Notes on how far the hand's table is from the game it is checked in. */
-export function gameNotes(hand, game) {
+export function gameNotes(hand, game, three = false) {
   const notes = [];
   if (!game) return notes;
   if (Math.abs(anteFor(game, hand.n) - hand.ante) > 0.02) {
@@ -237,6 +237,7 @@ export function gameNotes(hand, game) {
   }
   if (hand.ko && !hand.heads) notes.push('the file does not say what each player’s bounty was: the game’s bounties were used');
   if (hand.tour != null && game.payouts === false) notes.push('this tournament hand was checked for chips: the game has no tournament payouts');
+  if (three && game.sevenDeuce) notes.push('with three players on the flop the solve leaves out the seven-deuce prize');
   return notes;
 }
 
@@ -607,6 +608,7 @@ export function flopJob(hand, exp, { held = [], offset = 0, menu = DEFAULT_MENU,
       ip: sizes[1],
       ...(exp.icm ? { icm: handIcm(exp.icm, hand, flop, [first, last], offset, game) } : {}),
       ...(exp.side_gains ? { side_gains: exp.side_gains } : {}),
+      ...(exp.seven_deuce ? { seven_deuce: exp.seven_deuce } : {}),
       positions: [hand.seats[first].pos, hand.seats[last].pos],
     },
   };
