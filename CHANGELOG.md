@@ -2,13 +2,21 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.1 - 2027-01-02
+## 1.135.2 - 2027-01-02
 
 - The Preflop Lab solves games with learned flop values (every new game has them) in about half the rounds, to the same accuracy. To 0.005 bb a six-handed 100 bb game with limps takes 750 rounds instead of 1,650.
 - How: what a flop is worth depends on the hands that get there, and those change while the game solves. GTOpen now works the flops out again every 5 rounds and not every 50, so the solve runs after old values for less time.
 - With "trust the read" below 100% on a graphics card the processor works out the flops, which takes longer. There it happens every 25 rounds.
 - Solving a game again gives slightly other numbers than before, just as close to the answer.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.135.1 - 2027-01-02
+
+- Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
+- Bounty tournaments no longer get stuck short of their target: a solve that stands still reads more deals at once.
+- The time left of these solves follows the steps.
+- Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
 
 ## 1.135.0 - 2027-01-02
 

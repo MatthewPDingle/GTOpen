@@ -135,9 +135,7 @@ Preflop Lab, where Leafnet has just refreshed). From the last checks it works ou
 the gap will reach the target (a straight line in log round / log gap), goes 85%
 of the way there, and never further than half the rounds done or four grid
 steps. So a solve ends at the round where a check at every grid point would end
-it. Preflop has a second mark, `SWITCH_GAP` (0.01 bb), where the card goes from
-rotating samples to all 1,024: missing that round would change the digits.
-Rounds and gaps are all it looks at, never the clock, so a solve ends at the
+it. Rounds and gaps are all it looks at, never the clock, so a solve ends at the
 same round on every machine; keep it that way. `check_every` in `/api/solve`,
 `/api/preflop/solve` and `/api/mw/solve` is a test switch: a number brings back
 fixed spacing. Reports, My Hands and size comparisons still check every 20
@@ -189,23 +187,55 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   level of a trust sweep, which do not end at the target. After a lock that is set
   while the solve runs it begins again, because the checks do.
 - ON A CARD. If the card gives up, only checks on the processor count
-  (`Run::new_pace`). In the Preflop Lab, with pots of three players and more, a
-  game learns on a share of the samples until its gap is under `SWITCH_GAP`, and
-  on all of them from there (`Run::learns_on`). Then a round takes about five
-  times as long as the ones before it, checks included (`SLOWER`), and the gap
-  falls to about the power 1.6 (`ALL_SAMPLES`). Both differ a lot: on ten games
-  on an RX 9070 XT (31 December 2026) the rounds took 3.3 to 7.5 times as long,
-  and the power was 1.1 to 2.1. So a game says a time from its third check on,
-  but a rougher one than on the processor. On the seven of them that took more
-  than five seconds it was off by 1.33 on average (1.36 on the three that did
-  not help to choose the two numbers), at worst 2.2 times too long, and once 3.3
-  times too short, when the gap had risen again for 300 rounds.
+  (`Run::new_pace`). In the Preflop Lab a game with pots of three players and more
+  learns on a share of the sample deals, and on more of them as it gets closer (see
+  the next section; `Run::learns_on`). A round takes about as long as 128 deals more
+  than it reads (`BESIDES`), and under 0.015 bb, after round 500, the gap falls to
+  about the power 1.25 (`HELD_UP`). On ten games on a T4 the time was off by a
+  factor of 1.4 on average. At worst it was 3.4 times too long or a quarter of the
+  truth, both in a bounty game that stood still before it read more deals.
   An accuracy check goes through all samples too, but it does not say how long
   such a round will take: a round skips the lines nobody plays, so it took 0.13
   to 0.7 of a check.
 
 To judge a change: solve with `check_every` 10 (50 in the Lab), which records the
 gap at every grid point, and play the rule on what came out.
+
+## How many sample deals a round on a card reads
+
+In the Preflop Lab, pots of three players and more are priced on 1,024 fixed sample
+deals. Accuracy checks read all of them, so the gap on screen is exact. A learning
+round on a card reads a share, a different one every round
+(`preflop/gpu/sample_rotation.rs`), and each seat goes through all deals before it
+reads one again. `SampleSteps` (`preflop/sample_steps.rs`) says how many:
+
+- BY THE GAP. 32 from 0.015 bb on, then 64, 128 (from under 0.006), 256, 512, and all
+  under 0.0008. A game for prizes never reads fewer than 64.
+- WHEN IT STANDS STILL. Noise makes a gap fall to about the power 0.3 to 0.9 of the round
+  count, where a healthy game shows 1.4 to 2.5. So a game under the power 1.2 since its
+  last step reads twice as many from there on. Mystery bounties need it: two of three
+  on a T4 never got to 0.005 bb before (0.011 and 0.031 after all 6,000 rounds). A
+  solve that goes on after STOP keeps what it learned; one opened from a save does not.
+
+Seconds to 0.005 bb on a T4, with 64 deals and then all (before) and with the steps:
+
+| Game | Before | Steps |
+|---|---|---|
+| Cash, six seats, 100 bb | 90 | 24 |
+| Progressive knockout, six seats | 48 | 14 |
+| Final table, six seats | 14 to 17 | 5 |
+| Mystery bounty, six seats, 12 / 20 / 30 bb | never / never / 28 | 7 / 28 / 8 |
+| Final table, eight seats | not in 205 (0.0056) | 106 |
+| Cash, eight seats, 150 bb, few raises | 32 | 11 |
+| Mystery bounty, eight seats | not in 424 (0.046) | not in 435 (0.025) |
+
+Starting bounty games at 128 was up to twice as fast for two of them and up to 70% slower
+for a third. Starting them at 32 was worse in both tried (20 and 76 seconds instead of
+13 and 31): the first rounds lead them astray.
+
+Like the checks it goes by rounds and gaps, never by the clock. To judge a change:
+`large_game_bench` with `BENCH_SAMPLE_STEPS=1`, or `check_trace`, which records how
+many deals each round read; try a mystery bounty as well as a cash game.
 
 ## How often a running solve is copied off the card
 
