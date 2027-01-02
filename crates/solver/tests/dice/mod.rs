@@ -1,8 +1,8 @@
 //! Random games for the tests that hold the graphics card to the processor
-//! (random_preflop.rs, random_postflop.rs, random_three.rs).
+//! (random_postflop.rs, random_three.rs).
 //!
 //! Every game has a number, and the number says all of it. SOLVER_RANDOM is
-//! how many are played (20 without it), SOLVER_RANDOM_FROM the first one.
+//! how many are played (300 without it), SOLVER_RANDOM_FROM the first one.
 //! Some of those without prizes have a side game; with
 //! SOLVER_RANDOM_SIDE_GAMES=1 every one of them has. The same goes for a prize
 //! for 7-2 after the flop, and SOLVER_RANDOM_PRIZES=1.
@@ -60,7 +60,7 @@ pub fn setting(name: &str) -> Option<u64> {
 /// `play` gives a line about a game that went well.
 pub fn play_all<E: Display>(play: impl Fn(u64) -> Result<String, E>) {
     let first = setting("SOLVER_RANDOM_FROM").unwrap_or(1);
-    let games = setting("SOLVER_RANDOM").unwrap_or(20);
+    let games = setting("SOLVER_RANDOM").unwrap_or(300);
     let mut wrong = Vec::new();
     for number in first..first + games {
         match play(number) {

@@ -2,7 +2,7 @@
 //! games: from the same strategies one round must do the same sums on both, and
 //! both must measure the same accuracy.
 //!
-//!     SOLVER_RANDOM=300 cargo test --release -p solver --features rocm --test random_postflop -- --ignored --nocapture
+//!     cargo test --release -p solver --features rocm --test random_postflop -- --ignored --nocapture
 //!
 //! `gpu` for NVIDIA, `metal` for a Mac. A game that goes wrong is printed with
 //! its number; SOLVER_RANDOM_FROM=number SOLVER_RANDOM=1 plays it alone.

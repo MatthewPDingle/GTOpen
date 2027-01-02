@@ -532,12 +532,17 @@ dial, solving on from a spot, prizes, side games, side pots, rake, suits alike,
 both storages and every way a card has to save memory.
 
 ```sh
-SOLVER_RANDOM=1000 cargo test --release -p solver --features gpu --test random_three -- --ignored --nocapture
+cargo test --release -p solver --features gpu --test random_three -- --ignored --nocapture
 ```
 
-- `rocm` for AMD cards, `metal` for a Mac (two players). Run some hundred games
-  of the engine you changed: a kernel, a plan, a table the host sends to the card.
+- `rocm` for AMD cards, `metal` for a Mac (two players). Run them by hand after a
+  change to that engine: a kernel, a plan, a table the host sends to the card. The
+  300 games take two to five minutes, `SOLVER_RANDOM=1000` plays more. Fewer find
+  little: a rare mistake shows in one game of 300.
   A new option of a spot belongs into their `spot`, or nobody throws it.
+- They come on top of the other GPU tests and replace none. Not covered: a lock, an
+  edit or a restart while the card solves, the quick first pass, four players and
+  the Preflop Lab.
 - A game that goes wrong is printed with its number and its settings, and
   `SOLVER_RANDOM_FROM=number SOLVER_RANDOM=1` plays it alone.
 - Side games and the prize for 7-2 are thrown with dice of their own, so a number
