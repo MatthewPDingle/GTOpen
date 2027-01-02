@@ -8,6 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - So a short stack shoves more hands right before its blinds. An example with nine players left: first to act with 6 bb, when everyone else has 12, it shoves 21% of hands now and 14% before.
 - It switches on by itself. The tag "next 3 hands counted" under 4 · MODEL says when a game has it, and its tooltip says what it does. Games with bounties or a straddle do not have it yet, and saved games keep what they were solved with.
 - BUILD GAME takes a few seconds longer for such a game, the solve does not.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
 
 ## 1.135.0 - 2027-01-02
 

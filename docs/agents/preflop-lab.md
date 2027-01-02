@@ -232,7 +232,7 @@ game). Config shape (see `PreflopConfig` in
 - Hands ahead: `icm.hands_ahead` (3) plays the next hands, shove or fold,
   before the prizes are shared out. `web/js/preflop_ahead.js` decides which new
   games get it (somebody with 12 bb or less, no bounties, no straddle, server
-  level 88) and `IcmConfig::validate_ahead` refuses the rest. All of it is in
+  level 89) and `IcmConfig::validate_ahead` refuses the rest. All of it is in
   the values `IcmTables::build` makes, so no kernel knows of it. `icm/ahead.rs`
   adds a stack's correction up from a few hundred played hands: after a change
   compare `Ahead::change` with hands played out, as its tests do. Endings where
