@@ -3,7 +3,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use solver::preflop::{archetypes, equity::EquityTable, PreflopConfig, PreflopSolver};
+use solver::{
+    preflop::{archetypes, equity::EquityTable, PreflopConfig, PreflopSolver},
+    side_game::SideGame,
+};
 
 fn table() -> Arc<EquityTable> {
     static T: OnceLock<Arc<EquityTable>> = OnceLock::new();
@@ -251,6 +254,39 @@ fn side_pot_and_icm_games_still_solve_with_the_dial() {
         );
         println!("{label}: {r:?}");
     }
+}
+
+/// What the prize for 7-2 costs a hand at a flop depends on the seat's own
+/// range: that of the one who plays, the learner's and not its model's. Between
+/// two players of whom one is always the learner (trust 0) the money then adds
+/// up to nothing.
+#[test]
+fn seven_deuce_goes_by_the_range_of_the_one_who_plays() {
+    let cfg = PreflopConfig {
+        positions: vec!["SB".into(), "BB".into()],
+        posts: vec![0.5, 1.0],
+        stack: 40.0,
+        limp: true,
+        add_allin: false,
+        side_game: Some(SideGame::SevenDeuce {
+            amount: 20.0,
+            suited: true,
+            everyone: true,
+        }),
+        ..config()
+    };
+    let mut s = PreflopSolver::new(cfg, table()).unwrap();
+    solve(&mut s, 50);
+    let (name, stats) = archetypes().remove(1);
+    assert_eq!(name, "Nit / OMC");
+    let nit = s.generate_profile(1, &stats, name).unwrap().0;
+    s.set_table(vec![false; 2], vec![None, Some(nit)]).unwrap();
+    s.set_hero(Some(0)).unwrap();
+    s.set_trust(Some(0.0)).unwrap();
+    solve(&mut s, 50);
+    let (_, evs) = s.gaps_and_evs();
+    println!("{evs:?}");
+    assert!((evs[0] + evs[1]).abs() < 1e-4, "{evs:?}");
 }
 
 /// A save keeps the trust level and the players that adapt: the loaded game

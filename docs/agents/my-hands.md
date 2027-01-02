@@ -153,6 +153,8 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   such field. The accuracy asked for is 0.3% of the pot, but a solve of three has
   no guarantee that it is an equilibrium: the "?" beside THE SOLVE WITH
   (`THREE_TIP`) says to trust the big mistakes and not the small ones.
+- The seven-deuce prize is left out with three players (the solver has none):
+  `gameNotes` says so under the opened hand. With two it goes along (`flopJob`).
 - NOT BUILT: WHY (it splits a bet against one opponent), which hands a line
   means, SHARE SOLVES, and four players or more.
 - OPEN IN BROWSE fills the three-player Setup (`browseThree`): one list of
@@ -180,13 +182,16 @@ changed hand gets a NEW id in the old one's place, so nothing kept for the
 old hand is read for it. `check('new')` checks only the hands without a
 `pre` and keeps the others' results, unless the Lab has another game open
 now: then it checks everything. `rules` in the session's `game` tells the
-games apart, a number made from the config and the player models: as many seats
-and chips has a game with other raise sizes or another rake too. `gameFit`
-compares straddles: a hand with one needs a game with the same one, and the
-other way round. It takes the game's own config, never `gameInfo`'s summary:
-that one has no `posts` and no straddle, and up to 1.64.1 CHECK THIS HAND
-refused every straddle hand and every game with a big blind ante. A hand has
-ONE ante, from each player;
+games apart, a number made from the config, the player models and the locks: as
+many seats and chips has a game with other raise sizes or another rake too. The
+locks are in it as `locks_mark` of `/api/preflop/session`, which goes by the
+locked decisions and each hand's mix there. `locks` itself would not do: its
+frequencies move while the same game solves on. The line that names the game has
+the tag "locked decisions" then (`locks` in the session's `game`). `gameFit` compares straddles: a
+hand with one needs a game with the same one, and the other way round. It takes
+the game's own config, never `gameInfo`'s summary: that one has no `posts` and no
+straddle, and up to 1.64.1 CHECK THIS HAND refused every straddle hand and every
+game with a big blind ante. A hand has ONE ante, from each player;
 a game's `bb_ante` is compared as each player's share of it.
 
 ## Tournament hands
@@ -276,7 +281,12 @@ session again before a check or a hand's WHY starts: CHECK THE REST on a page th
 a newer check solved the older one's flops, with that game's ranges. The same
 before a typed hand is added, changed or deleted (`sessionNow`) and before the
 endings a dropped file brings are filled in: never write a session back from
-`S.doc`, another page may have added hands since. Dropped files are read one drop
+`S.doc`, another page may have added hands since. What goes wrong in a check is
+said of its own session (`told`), which may not be the one on screen by then: a
+message names it, and `select` says it once more when that session is opened. A
+session that was deleted on another page is a 404, like an endpoint an older
+program lacks: `isGone` tells them apart, the page takes it off the list, and a
+hand typed in for it goes into a new one with the next SAVE. Dropped files are read one drop
 at a time (`addFiles`), because the next one has to know the hands and the
 session names the one before it took (`node tools/test_hand_run.mjs`).
 Reports and solves are NOT told of each other across programs. The server's

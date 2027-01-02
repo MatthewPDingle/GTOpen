@@ -109,8 +109,9 @@ assert.deepEqual(changes.slice(-2), [false, false]);
 panel.node(action, turn, 66, spot);
 assert.equal(panel.summary.textContent, 'stopped, nothing changed');
 status = { ...done, iteration: 500, subtree_exploit_pct: 0.1 };
-await panel.request('read');
+await panel.request('read'); // (solved further in another window)
 assert.match(panel.summary.textContent, /0\.10% now$/);
+assert.equal(changes.length, 6);
 status = { ...done, iteration: 0, applied: false, before_pct: 0.049 };
 await panel.request('read');
 assert.match(panel.summary.textContent, /^already this accurate/);
@@ -133,7 +134,7 @@ release(reply(200, done));
 await old;
 await wait(5);
 assert(!visible(host) && !visible(panel.undo));
-assert.equal(changes.length, 5);
+assert.equal(changes.length, 6);
 // a line found accurate as it is needs no OLD SOLVE either; UNDO of a change takes that back too
 {
   const last = new Subgame(host, () => {});
@@ -211,6 +212,19 @@ assert.equal(changes.length, 5);
   await wait(20);
   assert.equal(row.summary.textContent, '');
   row.reset();
+}
+{
+  // a page that was opened after a line was solved further: the server knows the last one, UNDO takes it back
+  answer = null;
+  status = done;
+  const told = [], fresh = new Subgame(host, changed => told.push(changed));
+  fresh.node(action, line, 66, spot);
+  await until('it reads how things stand', () => fresh.covers(turn));
+  assert(!fresh.covers(line));
+  assert.deepEqual(told, [false]);
+  fresh.undo.click();
+  await until('undone', () => !fresh.covers(turn));
+  fresh.reset();
 }
 assert(!calls.some(([name, method]) => method !== (name === 'status' ? 'GET' : 'POST')));
 console.log('subgame: gating, form, how far off, progress, cursor changes, escaping, undo, stop, errors and stale replies passed');

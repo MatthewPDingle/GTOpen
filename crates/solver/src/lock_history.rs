@@ -84,6 +84,10 @@ pub struct LockHistoryView {
     pub profile_players: Vec<usize>,
     /// Locked nodes in total (manual and profile).
     pub locked_nodes: usize,
+    /// With two players, whether a lock has changed since the last round: what
+    /// the solve shows is from before that. (With more the status says so.)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locks_moved: Option<bool>,
 }
 
 /// One locked decision, for the UI's list of locks.
@@ -311,6 +315,7 @@ impl Solver {
             redo: h.redo.iter().rev().map(|e| e.label.clone()).collect(),
             profile_players: (0..2).filter(|&p| profile[p]).collect(),
             locked_nodes: self.locks.len(),
+            locks_moved: Some(self.locks_moved),
         }
     }
 

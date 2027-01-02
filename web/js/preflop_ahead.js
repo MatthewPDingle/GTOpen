@@ -6,7 +6,7 @@
 // keeps what it was solved with.
 
 /** The first server level that plays the next hands. */
-export const AHEAD_LEVEL = 89;
+export const AHEAD_LEVEL = 91;
 /** The blinds to come matter when somebody has this many bb or fewer. */
 export const SHORT_STACK = 12;
 const HANDS = 3;
