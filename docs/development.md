@@ -56,6 +56,17 @@ cargo test --release --features gpu -p solver --lib multiway -- --ignored --test
 node tools/test_version.mjs
 ```
 
+### Using the app at random
+
+`node tools/random_use.mjs api` asks a server of its own for two minutes: spots, locks,
+solves, saves, walks through the trees, in any order and sometimes several at once. It
+checks what has to be true of every answer: a hand's shares add up to 1, the players'
+EVs to the pot, a save gives back the same play. `node tools/random_use.mjs page` clicks
+and writes on the page in Chrome and looks for errors. `--seed` and `--seconds` say which
+way and how long. What goes wrong is told with the last things done before it. Try a few
+seeds after a change of the server's sessions or of a whole tab: what several features do
+to each other is seldom in a test of one of them.
+
 ## Versions
 
 The newest entry of [CHANGELOG.md](../CHANGELOG.md) is the app's version. Every change a user of the app can see adds an entry on top. The rules are in [AGENTS.md](../AGENTS.md#versions-and-the-change-log).
