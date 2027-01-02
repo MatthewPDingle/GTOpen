@@ -188,13 +188,15 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   level of a trust sweep, which do not end at the target. After a lock that is set
   while the solve runs it begins again, because the checks do.
 - ON A CARD. If the card gives up, only checks on the processor count
-  (`Run::new_pace`). In the Preflop Lab a game with pots of three players and more
+  (`Run::new_pace`). In the Preflop Lab a game with pots of four players and more
+  (of three, too, in a game from before January 2027)
   learns on a share of the sample deals, and on more of them as it gets closer (see
   the next section; `Run::learns_on`). A round takes about as long as 128 deals more
   than it reads (`BESIDES`), and under 0.015 bb, after round 500, the gap falls to
   about the power 1.25 (`HELD_UP`). On ten games on a T4 the time was off by a
   factor of 1.4 on average. At worst it was 3.4 times too long or a quarter of the
-  truth, both in a bounty game that stood still before it read more deals.
+  truth, both in a bounty game that stood still before it read more deals. (All
+  measured while pots of three were on sample deals too.)
   An accuracy check goes through all samples too, but it does not say how long
   such a round will take: a round skips the lines nobody plays, so it took 0.13
   to 0.7 of a check.
@@ -204,8 +206,9 @@ gap at every grid point, and play the rule on what came out.
 
 ## How many sample deals a round on a card reads
 
-In the Preflop Lab, pots of three players and more are priced on 1,024 fixed sample
-deals. Accuracy checks read all of them, so the gap on screen is exact. A learning
+In the Preflop Lab, pots of four players and more are priced on 1,024 fixed sample
+deals. (Pots of three, too, in a game from before January 2027, and in the table
+below.) Accuracy checks read all of them, so the gap on screen is exact. A learning
 round on a card reads a share, a different one every round
 (`preflop/gpu/sample_rotation.rs`), and each seat goes through all deals before it
 reads one again. `SampleSteps` (`preflop/sample_steps.rs`) says how many:

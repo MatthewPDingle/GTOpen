@@ -94,6 +94,7 @@ mod side_pot_tests;
 mod terminal_locality;
 #[cfg(all(test, feature = "preflop-research"))]
 mod terminal_tiles;
+mod three_way;
 #[cfg(test)]
 mod three_way_tests;
 
@@ -123,6 +124,10 @@ pub(crate) fn kernel_texts() -> Result<Vec<(&'static str, String)>, String> {
         ("preflop, one check for all seats", narrow(&cohorts)?),
         ("preflop, packed tables", static_cdf::integrated_source()?),
         ("preflop, blockers", include_str!("gpu/removal.cu").into()),
+        (
+            "preflop, pots of three",
+            include_str!("gpu/three_way.cu").into(),
+        ),
         (
             "preflop, two-player net",
             include_str!("gpu/leafnet.cu").into(),
@@ -207,7 +212,6 @@ pub struct PreflopGpu {
     f_side_pot_terminal: CudaFunction,
     f_leaf_terminal: CudaFunction,
     f_side_pot_multiway: Option<CudaFunction>,
-    f_three_way_terminal: CudaFunction,
     f_up: CudaFunction,
     f_discount: CudaFunction,
     // tree (immutable)
@@ -324,13 +328,8 @@ pub struct PreflopGpu {
     leaf_nterms: u32,
     leaf_version: u32,
     leaf_gpu: Option<leafnet::LeafNetGpu>,
-    // 3-way table (three_way_table_v1): single-pot 3-live terminals and the
-    // 169^3 share x compatibility / compatibility arrays.
-    d_tw_terms: CudaSlice<u32>,
-    d_tw_ew: CudaSlice<f32>,
-    d_tw_w: CudaSlice<f32>,
-    tw_nterms: u32,
-    use_tw: i32,
+    /// The exact 3-way table and the pots it prices (three_way.rs).
+    three_way: Option<three_way::ThreeWayGpu>,
     d_cprob: CudaSlice<f32>,
     d_act_nodes: CudaSlice<u32>,
     d_terms: CudaSlice<u32>,
@@ -594,10 +593,25 @@ impl SidePots {
 /// Pot-share terminals priced by the coupled-deck CDF kernels: 3+ live seats,
 /// except exactly three under the 3-way table.
 fn coupled_terminal(s: &PreflopSolver, nd: &super::PNode) -> bool {
-    let live = nd.live.count_ones();
     s.multiway.is_some()
         && nd.kind == KIND_POT_SHARE
-        && (live >= 4 || (live == 3 && s.three_way.is_none()))
+        && nd.live.count_ones() >= 3
+        && !exact_terminal(s, nd)
+}
+
+/// Pot-share terminals of three seats under the exact 3-way table (three_way.rs).
+fn exact_terminal(s: &PreflopSolver, nd: &super::PNode) -> bool {
+    s.three_way.is_some() && nd.kind == KIND_POT_SHARE && nd.live.count_ones() == 3
+}
+
+/// Whether the plan for the sample deals (`multiway`), or the one for the
+/// heads-up equity cache, holds the ranges that meet at this terminal.
+fn planned(s: &PreflopSolver, nd: &super::PNode, multiway: bool) -> bool {
+    let coupled = coupled_terminal(s, nd);
+    match multiway {
+        true => coupled,
+        false => nd.kind == KIND_POT_SHARE && !coupled && !exact_terminal(s, nd),
+    }
 }
 
 impl EquityCachePlan {
@@ -611,11 +625,7 @@ impl EquityCachePlan {
         let nblocks = s.nodes.len() + s.n - 1;
         let mut needed = vec![vec![false; nblocks]; s.n];
         for (i, node) in s.nodes.iter().enumerate() {
-            if node.kind != KIND_POT_SHARE {
-                continue;
-            }
-            let coupled = coupled_terminal(s, node);
-            if coupled != multiway {
+            if !planned(s, node, multiway) {
                 continue;
             }
             for p in 0..s.n {
@@ -1260,18 +1270,7 @@ pub fn tree_need_mb(s: &PreflopSolver) -> f64 {
     if sp.count > 0 {
         bytes += sp.bytes();
     }
-    if let Some(t) = s.three_way.as_ref() {
-        let tw_terms = s
-            .nodes
-            .iter()
-            .filter(|nd| {
-                nd.kind == KIND_POT_SHARE && nd.live.count_ones() == 3 && nd.side_pots.is_empty()
-            })
-            .count();
-        if tw_terms > 0 || sp.count > 0 {
-            bytes += 2 * t.arrays().0.len() * 4 + tw_terms * 4;
-        }
-    }
+    bytes += three_way::bytes(s, &sp);
     if mw_terms > 0 {
         // Multiway pots: the fixed tables plus one sample of the range
         // tables, in whichever of the two layouts is smaller.
@@ -1294,9 +1293,9 @@ pub fn tree_need_mb(s: &PreflopSolver) -> f64 {
 
 /// `minimum_need_mb` for a game that is not built yet, from the counts of
 /// the size walk (`estimate_tree`): a fresh game, with no locked strategies
-/// or trust dial. It leaves out the ICM tables and the opt-in 3-way table,
-/// which the walk does not count, and the three-player net's corrections
-/// when only the research switch LEAF_NET_3P turns them on.
+/// or trust dial, whose pots of three go by the exact table. It leaves out the
+/// ICM tables, which the walk does not count, and the three-player net's
+/// corrections when only the research switch LEAF_NET_3P turns them on.
 pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) -> f64 {
     let (nc, np) = (NUM_CLASSES as f64, cfg.positions.len() as f64);
     let (n, arena, g) = (est.nodes as f64, est.arena_len as f64, &est.gpu);
@@ -1332,13 +1331,15 @@ pub fn minimum_need_of(cfg: &super::PreflopConfig, est: &super::TreeEstimate) ->
     if g.side_pot_terminals > 0 {
         // SidePots::bytes: terminals, their starts, amounts and masks, the
         // equity and optional deal tables, and the multiway list
-        bytes += (2 * g.side_pot_terminals + 1 + 2 * g.side_pots + g.side_pot_multiway.max(1))
+        bytes += (2 * g.side_pot_terminals + 1 + 2 * g.side_pots + g.side_pot_of_four.max(1))
             as f64
             * 4.0
             + SidePots::table_len(cfg.card_removal) as f64 * 4.0;
     }
-    if g.multiway_terminals > 0 {
-        let (terms, union) = (g.multiway_terminals as f64, g.multiway_tables as f64);
+    bytes += three_way::bytes_of(g.three_way_pots as usize) as f64;
+    let coupled = g.multiway_terminals - g.three_way_terminals;
+    if coupled > 0 {
+        let (terms, union) = (coupled as f64, g.multiway_tables as f64);
         let metadata = (reach_blocks + 2.0 * union + g.multiway_seat_tables as f64) * 4.0;
         let samples = (3 * super::multiway::SAMPLES * NUM_CLASSES * 4) as f64;
         let one = (nc + 1.0) * 4.0;
@@ -1738,11 +1739,9 @@ impl PreflopGpu {
         if s.pays_beyond_chips() && (cohorts || unrolled || _narrow) {
             return Err("ICM games and side games use the normal GPU plan".into());
         }
-        // Cohorts do not have the side-pot and 3-way readers.
-        if (cohorts || _narrow)
-            && (s.three_way.is_some() || s.nodes.iter().any(|nd| !nd.side_pots.is_empty()))
-        {
-            return Err("side pots and the 3-way table use the normal GPU plan".into());
+        // Cohorts do not have the side-pot readers.
+        if (cohorts || _narrow) && s.nodes.iter().any(|nd| !nd.side_pots.is_empty()) {
+            return Err("side pots use the normal GPU plan".into());
         }
         // The trust dial swaps seat modes per pass, which only the normal
         // plan's kernels read.
@@ -1977,24 +1976,6 @@ impl PreflopGpu {
             ),
             None => (&[][..], vec![0i32; 2], vec![0f32; 1]),
         };
-        let tw_terms: Vec<u32> = if s.three_way.is_some() {
-            s.nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, nd)| {
-                    nd.kind == KIND_POT_SHARE
-                        && nd.live.count_ones() == 3
-                        && nd.side_pots.is_empty()
-                })
-                .map(|(i, _)| i as u32)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let tw_table = s
-            .three_way
-            .as_ref()
-            .filter(|_| !tw_terms.is_empty() || sp.count > 0);
         // Preserve the module and allocation order of the normal engine.
         // Only a side-pot candidate needs to wait for the batch and net fit.
         let parts = large.as_ref().map(|l| l.plan.term_ranges());
@@ -2010,8 +1991,8 @@ impl PreflopGpu {
         } else {
             Some((load_module(large_sides)?, load_icm(0)?))
         };
-        if let Some(t) = tw_table {
-            need += (2 * t.arrays().0.len() * 4 + tw_terms.len() * 4) as f64 / 1e6;
+        if large.is_none() {
+            need += three_way::bytes(s, &sp) as f64 / 1e6;
         }
         if sp.count > 0 && large.is_none() {
             need += sp.bytes() as f64 / 1e6;
@@ -2197,30 +2178,7 @@ impl PreflopGpu {
                 }
             }
         }
-        let (tw_ew, tw_w) = match tw_table {
-            Some(t) => {
-                // Transpose (h*169 + a)*169 + b -> (a*169 + b)*169 + h so
-                // consecutive warp threads evaluating hero classes read
-                // coalesced memory, matching d_eq above.
-                let transpose_tw = |src: &[f32]| -> Vec<f32> {
-                    let n = NUM_CLASSES;
-                    let mut dst = vec![0f32; n * n * n];
-                    for a in 0..n {
-                        let dst_a = a * n * n;
-                        for h in 0..n {
-                            let src_row = &src[(h * n + a) * n..(h * n + a + 1) * n];
-                            for (b, &v) in src_row.iter().enumerate() {
-                                dst[dst_a + b * n + h] = v;
-                            }
-                        }
-                    }
-                    dst
-                };
-                let (ew, w) = t.arrays();
-                (transpose_tw(ew), transpose_tw(w))
-            }
-            None => (vec![0f32], vec![0f32]),
-        };
+        let three_way = three_way::ThreeWayGpu::new(&ctx, &stream, s, &sp, arch)?;
         let removal_gpu = removal::RemovalGpu::new(&ctx, &stream, s, arch, reach_blocks, &eq)?;
         let mut leaf3_gpu = leaf3::Leaf3Gpu::new(&ctx, &stream, s, arch)?;
         let seven_deuce_gpu = seven_deuce::SevenDeuceGpu::new(&ctx, &stream, s, arch)?;
@@ -2433,7 +2391,6 @@ impl PreflopGpu {
             && compact.enabled
             && use_mw_normalized
             && use_mw_prepared
-            && tw_table.is_none()
             && rnr_gpu.is_none()
             && sample_rotation::whole_batches(mw_batch);
         let (module, icm_gpu) = if let Some(pair) = ordinary {
@@ -2496,7 +2453,6 @@ impl PreflopGpu {
             f_side_pot_terminal: func("pf_side_pot_terminal")?,
             f_leaf_terminal: func("pf_leaf_terminal")?,
             f_side_pot_multiway: plain_reader("pf_side_pot_multiway")?,
-            f_three_way_terminal: func("pf_three_way_terminal")?,
             f_up: func("pf_up")?,
             f_discount: func("pf_discount_nodes")?,
             d_kind: stream.clone_htod(&kind).map_err(e)?,
@@ -2642,17 +2598,7 @@ impl PreflopGpu {
             leaf_nterms: leaf_terms.len() as u32,
             leaf_version: s.leaf_version(),
             leaf_gpu,
-            d_tw_terms: stream
-                .clone_htod(if tw_terms.is_empty() {
-                    &[0u32][..]
-                } else {
-                    tw_terms.as_slice()
-                })
-                .map_err(e)?,
-            d_tw_ew: stream.clone_htod(&tw_ew).map_err(e)?,
-            d_tw_w: stream.clone_htod(&tw_w).map_err(e)?,
-            tw_nterms: tw_terms.len() as u32,
-            use_tw: tw_table.is_some() as i32,
+            three_way,
             use_multiway: use_multiway as i32,
             d_cprob: stream.clone_htod(&cprob).map_err(e)?,
             n_act: act_nodes.len() as u32,
@@ -3082,6 +3028,7 @@ impl PreflopGpu {
         #[cfg(feature = "preflop-research")]
         self.interface_terminals(p)?;
         self.multiway_terminals(p, gate)?;
+        self.three_way_terminals(p)?;
         self.leaf3_terminals(p)?;
         self.seven_deuce_terminals(p)?;
         self.removal_scale(p)
@@ -3091,9 +3038,10 @@ impl PreflopGpu {
         #[cfg(test)]
         self.phase_mark("ordinary_terminals", p)?;
         let tcount = self.nterms as i32;
+        let exact = self.three_way.is_some() as i32;
         let term_flags = self.use_multiway
             | if self.removal.is_some() { 2 } else { 0 }
-            | if self.use_tw != 0 { 4 } else { 0 };
+            | if exact != 0 { 4 } else { 0 };
         unsafe {
             self.stream
                 .launch_builder(&self.f_terminal)
@@ -3146,9 +3094,7 @@ impl PreflopGpu {
                     .arg(&self.d_reach)
                     .arg(&self.d_reach_mass)
                     .arg(&self.use_multiway)
-                    .arg(&self.use_tw)
-                    .arg(&self.d_tw_ew)
-                    .arg(&self.d_tw_w)
+                    .arg(&exact)
                     .arg(&self.d_val_slot)
                     .arg(&mut self.d_val)
                     .launch(LaunchConfig {
@@ -3179,29 +3125,6 @@ impl PreflopGpu {
                     })
                     .map_err(e)?;
             }
-            if self.tw_nterms > 0 {
-                self.stream
-                    .launch_builder(&self.f_three_way_terminal)
-                    .arg(&self.d_tw_terms)
-                    .arg(&p)
-                    .arg(&self.np)
-                    .arg(&self.d_live)
-                    .arg(&self.d_pots)
-                    .arg(&self.d_inv)
-                    .arg(&self.d_tw_ew)
-                    .arg(&self.d_tw_w)
-                    .arg(&self.d_reach_src)
-                    .arg(&self.d_reach)
-                    .arg(&self.d_reach_mass)
-                    .arg(&self.d_val_slot)
-                    .arg(&mut self.d_val)
-                    .launch(LaunchConfig {
-                        grid_dim: (self.tw_nterms, 1, 1),
-                        block_dim: (192, 1, 1),
-                        shared_mem_bytes: 0,
-                    })
-                    .map_err(e)?;
-            }
         }
         Ok(())
     }
@@ -3219,6 +3142,7 @@ impl PreflopGpu {
                 // Force gate=0 so direct CDF never reads the null active pointer.
                 let gate = if self.use_mw_prepared { gate } else { 0 };
                 let slot_count = self.d_mw_active.len() as u32;
+                let exact = self.three_way.is_some() as i32;
                 unsafe {
                     // Fixed grid bounds and device-only state keep graph replay valid.
                     if self.use_mw_prepared {
@@ -3435,7 +3359,7 @@ impl PreflopGpu {
                                 .arg(&sample_count)
                                 .arg(&self.mw_batch)
                                 .arg(&samples)
-                                .arg(&self.use_tw)
+                                .arg(&exact)
                                 .arg(&self.d_val_slot)
                                 .arg(&mut self.d_val)
                                 .launch(LaunchConfig {

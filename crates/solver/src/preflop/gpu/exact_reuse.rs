@@ -77,7 +77,6 @@ impl PreflopGpu {
             && self.use_mw_normalized
             && self.use_mw_prepared
             && self.use_mw_compact != 0
-            && self.use_tw == 0
     }
     #[cfg(feature = "preflop-research")]
     pub fn enable_research_exact_cdf_reuse(&mut self) -> Result<(), String> {

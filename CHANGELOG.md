@@ -2,12 +2,22 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.139.0 - 2027-01-02
+## 1.140.0 - 2027-01-02
 
 - Browse: click TURN or RIVER in the line at the top and the cards open right there. Pick another one and you stay at the same decision, on the new card. Before, the click took you back to the deal and the cards were in the panel on the right.
 - Under the cards are two buttons: TURN REPORT or RIVER REPORT, and one that goes to the point just before the card, as the click did until now.
 - Esc, a second click or a click anywhere else closes it. The deck in the panel now marks the card of your line too.
 - Refresh the page to get this. Thanks to Thomas-MMJ, whose pull request 719 the idea comes from.
+
+## 1.139.0 - 2027-01-02
+
+- Preflop Lab: pots that three players can win are worked out almost exactly, to about a thousandth of the pot. All three hands and the board are dealt from one deck. Until now these pots went by an estimate that was off by 1 to 3% of the pot on average, and by far more where three strong ranges meet.
+- It matters most when you face an all-in and a call. When the button shoves 10 bb, the small blind calls and you have 4 bb in the big blind, you now call with 70% of hands instead of 60%.
+- This is on for every new game: cash, tournaments, antes, side games, different stacks, on the processor and on graphics cards. The box "exact 3-way equity" is gone. It did the same, but the first game with it took minutes to build and rounds took several times as long.
+- Without a graphics card, games with three or more players solve faster than before. With one they take about as long.
+- Pots with four or more players still go by the estimate, and flops that three players see keep their learned values.
+- Games you saved keep the estimate they were solved with, and RE-SOLVE goes on with it. Build the game again to get the new numbers. Only a game built with the old box goes on with the new numbers, which are practically the same as its own. The small tags under "4 · MODEL" say which a game has.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 705 this comes from.
 
 ## 1.138.2 - 2027-01-02
 

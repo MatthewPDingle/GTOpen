@@ -10,6 +10,7 @@ use crate::preflop::{
     equity::EquityTable,
     leaf3::{constant_net3, OUTPUTS3},
     leafnet::constant_net,
+    three_way::MODEL,
     PreflopConfig,
 };
 
@@ -43,6 +44,12 @@ fn game(
             .unwrap();
         s.set_leaf_schedule(u32::MAX, Some(0.3));
     }
+    s
+}
+
+/// The same with pots of three by the exact table, as a new game has them.
+fn exact(mut s: PreflopSolver) -> PreflopSolver {
+    s.set_multiway_equity_model(MODEL).unwrap();
     s
 }
 
@@ -252,6 +259,11 @@ impl<'a> Steps for Model<'a> {
         }) {
             return Err("three-player learned list is not this part's".into());
         }
+        if !kind_ok(slice(&self.lists.three, chunk.three), &|i| {
+            exact_terminal(s, &s.nodes[i])
+        }) {
+            return Err("the exact table's list is not this part's".into());
+        }
         if chunk.mw.union > plan.mw_union_max
             || chunk.mw.capacity > plan.mw_capacity_max
             || chunk.mw_terms.1 as usize > plan.mw_terms_max
@@ -265,7 +277,8 @@ impl<'a> Steps for Model<'a> {
             for q in 0..np {
                 self.range_ok(nd, q, "terminal")?;
             }
-            if node.kind == KIND_POT_SHARE && (node.live >> pu) & 1 != 0 {
+            let showdown = node.kind == KIND_POT_SHARE && !exact_terminal(s, node);
+            if showdown && (node.live >> pu) & 1 != 0 {
                 let multiway = coupled_terminal(s, node);
                 let (t, slots, blocks, work) = if multiway {
                     (&chunk.mw, &plan.mw_slots, &plan.mw_blocks, &plan.mw_work)
@@ -410,10 +423,17 @@ impl<'a> Steps for Model<'a> {
 fn fixtures() -> Vec<(&'static str, PreflopSolver)> {
     vec![
         ("heads-up", game(2, "static", &[2.5], 3, false)),
-        ("3 seats", game(3, "static", &[2.5], 3, true)),
-        ("3 seats learned", game(3, "leafnet", &[2.5], 3, true)),
-        ("4 seats two opens", game(4, "static", &[2.5, 4.0], 3, true)),
-        ("6 seats", game(6, "static", &[2.5], 2, false)),
+        ("3 seats", exact(game(3, "static", &[2.5], 3, true))),
+        (
+            "3 seats learned, sample deals",
+            game(3, "leafnet", &[2.5], 3, true),
+        ),
+        (
+            "4 seats two opens",
+            exact(game(4, "static", &[2.5, 4.0], 3, true)),
+        ),
+        ("6 seats", exact(game(6, "static", &[2.5], 2, false))),
+        ("6 seats, sample deals", game(6, "static", &[2.5], 2, false)),
     ]
 }
 
@@ -433,10 +453,10 @@ fn net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
     vec![
         (
             "3 seats three-player net",
-            with_net(game(3, "leafnet", &[2.5], 3, true)),
+            with_net(exact(game(3, "leafnet", &[2.5], 3, true))),
         ),
         (
-            "4 seats three-player net",
+            "4 seats three-player net, sample deals",
             with_net(game(4, "leafnet", &[2.5, 4.0], 3, false)),
         ),
     ]
@@ -476,9 +496,9 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                 .map(|x| x.1 as usize)
                 .sum();
             assert_eq!(spans, actions, "{at}");
-            let mut next = [0u32; 5];
+            let mut next = [0u32; 6];
             for c in &plan.chunks {
-                for (k, range) in [c.terms, c.hu, c.leaf, c.mw_terms, c.leaf3]
+                for (k, range) in [c.terms, c.hu, c.leaf, c.mw_terms, c.leaf3, c.three]
                     .into_iter()
                     .enumerate()
                 {
@@ -497,7 +517,8 @@ fn every_read_finds_what_the_normal_plan_holds_there() {
                     lists.hu.len(),
                     lists.leaf.len(),
                     lists.mw.len(),
-                    lists.leaf3.len()
+                    lists.leaf3.len(),
+                    lists.three.len()
                 ],
                 "{at}"
             );
@@ -641,18 +662,20 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
         let least = plan.fixed_bytes(&s, &lists).unwrap() + one;
         let nets = leafnet::LeafNetGpu::bytes(&s) + leaf3::Leaf3Gpu::net_bytes(&s);
         assert!(nets > 0, "{name}");
+        // (three players: the exact table prices their pots, without batches)
+        let batches = |samples: usize| if lists.mw.is_empty() { 0 } else { samples };
         let tight = plan.fit(&s, &lists, least, None).unwrap().unwrap();
         assert_eq!((tight.nets, tight.need_bytes), (false, least), "{name}");
         let next = plan.fit(&s, &lists, least + nets, None).unwrap().unwrap();
         assert_eq!(
             (next.nets, next.batch, next.eq_cache, next.need_bytes),
-            (true, 1, false, least + nets),
+            (true, batches(1), false, least + nets),
             "{name}"
         );
         let (_, full) = choose(&s, &lists, 100_000).unwrap();
         assert_eq!(
             (full.nets, full.batch, full.eq_cache),
-            (true, 32, true),
+            (true, batches(32), true),
             "{name}"
         );
     }
@@ -691,7 +714,7 @@ fn named_net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
     let named = |n: usize, opens: &[f64]| {
         let mut cfg = game(n, "leafnet", opens, 3, true).cfg;
         cfg.leaf_net_3p = Some("v1".into());
-        let s = PreflopSolver::new(cfg, table()).unwrap();
+        let s = exact(PreflopSolver::new(cfg, table()).unwrap());
         assert!(s.leaf3_terminals().unwrap() > 0);
         s
     };
@@ -704,6 +727,8 @@ fn named_net3_fixtures() -> Vec<(&'static str, PreflopSolver)> {
 #[test]
 fn the_size_walk_estimate_is_close_and_never_under() {
     for (name, s) in fixtures().into_iter().chain(named_net3_fixtures()) {
+        // (it takes every game for a new one)
+        let s = exact(s);
         let est = crate::preflop::estimate_tree(&s.cfg).unwrap();
         let (before, built) = (large_need_of(&s.cfg, &est), large_need_mb(&s));
         assert!(
@@ -949,7 +974,8 @@ mod on_the_card {
     #[test]
     fn large_game_mode_matches_on_a_rotating_share_of_the_samples() {
         for (name, s) in fixtures().into_iter().chain(net3_fixtures()) {
-            if s.n > 2 {
+            // (the exact table's pots read no samples)
+            if s.nodes.iter().any(|nd| coupled_terminal(&s, nd)) {
                 steps_match(name, s, true, |_| {});
             }
         }
