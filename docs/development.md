@@ -56,6 +56,26 @@ cargo test --release --features gpu -p solver --lib multiway -- --ignored --test
 node tools/test_version.mjs
 ```
 
+### Using the app at random
+
+`node tools/random_use.mjs api` asks a server of its own for two minutes: spots, locks,
+solves, saves, walks through the trees, in any order and sometimes several at once. It
+checks what has to be true of every answer: a hand's shares add up to 1, the players'
+EVs to the pot, a save gives back the same play. `node tools/random_use.mjs page` clicks
+and writes on the page in Chrome and looks for errors. `--seed` and `--seconds` say which
+way and how long. What goes wrong is told with the last things done before it. Try a few
+seeds after a change of the server's sessions or of a whole tab: what several features do
+to each other is seldom in a test of one of them.
+
+### Using the app on a graphics card
+
+`node tools/app_check.mjs` goes through the app in one order, as a person would, on the
+card of this computer: a wide flop looked at in Browse while it is solved, STOP, a save, a
+lock, a report, three players on a flop too big for the card, the Preflop Lab. It takes
+about 20 minutes (`quick`: small spots, a few minutes), prints how long everything took,
+and counts what did not end on the card or looks wrong. The tests above show that a card
+computes the right numbers, this one that the app gets along with it.
+
 ## Versions
 
 The newest entry of [CHANGELOG.md](../CHANGELOG.md) is the app's version. Every change a user of the app can see adds an entry on top. The rules are in [AGENTS.md](../AGENTS.md#versions-and-the-change-log).
