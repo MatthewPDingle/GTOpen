@@ -12,7 +12,7 @@ use rayon::prelude::*;
 use super::{
     eval::{compatible_mass, showdown_equity, terminal_cfv},
     game::MwSpot,
-    query::{action_views, display_ev},
+    query::{action_views, display_ev, pot_worth},
     solver::{Dealt, MwSolver},
     tree::{MwNode, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, NP},
 };
@@ -53,14 +53,18 @@ impl MwSolver {
     /// `ensure_symmetric()` first so every card branch carries its strategy.
     pub fn report_lines(&self) -> BTreeMap<String, LineSummary> {
         let spot = &*self.spot;
+        let chips = spot.tree.config.chip_ev();
         let look = |i: u32| {
             let node = &spot.tree.nodes[i as usize];
             let children = &spot.tree.children[node.children_start as usize..];
+            let pot = node.put.iter().map(|&x| x as f64).sum();
+            let worth = || pot_worth(self, node, node.live);
             Look {
                 kind: node.kind,
                 player: node.player,
                 street: node.street,
-                pot: node.put.iter().map(|&x| x as f64).sum(),
+                pot,
+                worth: chips.then_some([pot; NP]).or_else(worth),
                 actions: action_views(self, i),
                 out: std::array::from_fn(|p| node.live & (1 << p) == 0),
                 next: after(node.kind, node.num_children, children),
@@ -81,7 +85,7 @@ impl MwSolver {
             acted: None,
         };
         walk.below(at, &mut sums);
-        walk.lines.finish(&sums, spot.tree.config.chip_ev())
+        walk.lines.finish(&sums)
     }
 }
 

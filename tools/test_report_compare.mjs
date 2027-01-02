@@ -29,6 +29,9 @@ const spots = {
   own: { ...three, sizes: undefined, seat_sizes: [[size, size, size], [{ bet: '50', raise: '' }, size, size], menu] },
   low: { ...three, starting_pot: 12 }, P: { ...three, icm: { payouts: [2, 1] } }, S: { ...three, side_gains: [[2, -1, -1], [-1, 2, -1], [-1, -1, 2]] },
 };
+// reports of a server that knows what winning the pot is worth; of a prize for 7-2 it knows that not
+Object.assign(spots, { C99: spots.C, D99: spots.D, P99: spots.P, S99: spots.S, seven99: { ...spot, starting_pot: 10, seven_deuce: { gain: 15, pay: 5 } } });
+const by = name => (name.endsWith('99') ? { eqr_worth: true } : {});
 const players = name => (spots[name].ranges ? 3 : 2);
 const kind = name => (players(name) === 3 ? { kind: 'three' } : {});
 const bets = { kind: 'action', actor: 0, street: 0, pot: 6, actions: ['Check', 'Bet 2 (33%)'], kinds: ['check', 'bet'] };
@@ -39,7 +42,7 @@ const thin = [{ eq: 0 }, { eq: 0.01, eqr: 3 }];
 const routes = {
   '/api/version': () => ({ version: '1', server_level: 99 }),
   '/api/reports': () => Object.keys(spots).map(name => ({ name, created: 1766000000, lines: true, complete: true, n_flops: 4, ...kind(name), summary: { title: `report ${name}` } })),
-  '/api/reports/get': b => ({ name: b.name, spot: spots[b.name], created: 1766000000, lines: true, complete: true, target_pct: 0.35, ...kind(b.name), flops: BOARDS.map(board => ({ board, weight: 12, exploit_pct: 0.3 })) }),
+  '/api/reports/get': b => ({ name: b.name, spot: spots[b.name], created: 1766000000, lines: true, complete: true, target_pct: 0.35, ...kind(b.name), ...by(b.name), flops: BOARDS.map(board => ({ board, weight: 12, exploit_pct: 0.3 })) }),
   '/api/reports/lines': b => ({
     history: Array(b.line ? 2 : 1).fill({ ...bets, freqs: [0.6, 0.4], ev: Array(players(b.name)).fill(2), n_flops: 4 }),
     rows: BOARDS.map((board, i) => ({ board, weight: 12, exploit_pct: 0.3, s: { ...bets, freqs: [0.6 - i / 10, 0.4 + i / 10], players: Array.from({ length: players(b.name) }, () => ({ w: 1, ev: 2, ...equity(b.line) })).map((x, p) => (b.name === 'low' && !p ? { ...x, eqr: undefined, ...(thin[i] || { eqr: 1 }) } : x)) } })),
@@ -107,6 +110,22 @@ for (const [name, cash] of [['C', 'B'], ['D', 'B'], ['P', 'U'], ['S', 'U']]) {
 }
 await open('W');
 assert.match((await all('B')).both, /EQR 100%/, 'winner-take-all restores chip EQR');
+await compare('');
+// A report that divided by what winning is worth has its EQR, beside the one of a cash report too. Beside an older one
+// of the same kind there is none to compare.
+for (const [name, cash, old] of [['C99', 'B', 'C'], ['D99', 'B', 'D'], ['P99', 'U', 'P'], ['S99', 'U', 'S']]) {
+  await open(name);
+  const there = await all(cash);
+  assert.match(there.overall, /EQR 100%/, name);
+  assert.match(there.table, /EQR: BB 100%/, name);
+  assert.match(there.both, /EQR 100% 100%/, name);
+  assert.doesNotMatch(there.both, /EV % pot|BB EV \d|NaN/, name);
+  await compare(old);
+  assert.doesNotMatch(words(els.compare), /EQR \d+%/, `${name} beside ${old}`);
+  await compare('');
+}
+await open('seven99');
+assert.match((await all('B')).overall, /BB equity 40\.0% BB EQR —/);
 
 // ----- three players: no equity has no EQR, a little has one, and the pool leaves the first out -----
 await open('low');

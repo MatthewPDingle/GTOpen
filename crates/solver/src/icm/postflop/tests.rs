@@ -280,7 +280,14 @@ fn browse_icm_pko_uses_the_fold_without_a_knockout() {
     let lines = s.report_lines();
     assert!((lines["a1"].players[1].ev as f64 - 0.5 * call).abs() < 1e-4);
     assert_eq!(lines[""].players[1].eq, Some(1.0));
-    assert!(lines[""].players[1].eqr.is_none());
+    // The pot of ten as it lies takes the kings to 37 chips and knocks nobody
+    // out. EQR is a share of what that is worth over giving it up.
+    let pot = (ticket(37.0, 20.0, 30.0) - ticket(27.0, 30.0, 30.0)) * 100.0;
+    let pot = (pot + 40.0 * 37.0 - 40.0 * 27.0) / 140.0;
+    let root = s.node_view(&[]).unwrap();
+    assert!((root.worth.unwrap()[1] - pot).abs() < 1e-5);
+    let line = &lines[""].players[1];
+    assert!((line.eqr.unwrap() as f64 - line.ev as f64 / pot).abs() < 1e-3);
 }
 
 /// A call that wins a share `w` of the time, and a bluff that gets a fold as
@@ -320,7 +327,7 @@ fn prices_say_what_a_call_and_a_bluff_have_to_win() {
         s
     };
     // what a call and a bluff need in chips: 10 of 30, and 10 of 20
-    let (mut needed, mut pots) = (Vec::new(), Vec::new());
+    let (mut needed, mut pots, mut whole) = (Vec::new(), Vec::new(), Vec::new());
     for tree in [
         tree(Some(satellite(30.0)), None),
         tree(Some(covered), None),
@@ -329,6 +336,11 @@ fn prices_say_what_a_call_and_a_bluff_have_to_win() {
         let s = solved(tree);
         let root = s.prices(&[]).unwrap().unwrap();
         assert_eq!((root.actions.len(), root.faced), (2, None));
+        // with nothing to call the pot is what EQR is a share of, and a bet
+        // that is not called yet adds to that
+        let worth = |path: &[PathStep]| s.node_view(path).unwrap().worth.unwrap();
+        assert!((worth(&[])[0] - root.pot as f64).abs() < 1e-5);
+        whole.push(worth(&[act(1)])[1]);
         assert_eq!(root.actions[0], None, "a check puts nothing in");
         let bet = root.actions[1].unwrap();
         let faced = s.prices(&[act(1)]).unwrap().unwrap();
@@ -355,6 +367,7 @@ fn prices_say_what_a_call_and_a_bluff_have_to_win() {
         // the last one to act after a check has the pot for its equity
         let check = s.prices(&[act(0)]).unwrap().unwrap();
         assert_eq!(check.faced, None, "a check is no bet");
+        assert!((worth(&[act(0)])[1] - check.pot as f64).abs() < 1e-5);
         for h in &s.node_view(&[act(0)]).unwrap().players[1].hands {
             let (is, eq) = (h.evs.as_ref().unwrap()[0].unwrap(), h.eq.unwrap());
             assert!((is - eq * check.pot).abs() < 1e-4, "{}: {is}", h.combo);
@@ -377,6 +390,12 @@ fn prices_say_what_a_call_and_a_bluff_have_to_win() {
         assert!((got - want).abs() < 1e-6, "{side:?}");
     }
     assert_eq!(pots[2], 13.0, "the bet is not called yet");
+    // two tickets: the pot with the bet in it takes the one who faces it from
+    // 10 chips to 30 and the other one out. In the side game it is 20 chips, 1
+    // won and 2 not paid
+    let prizes = ticket(30.0, 0.0, 30.0) - ticket(10.0, 20.0, 30.0);
+    assert!((whole[0] - prizes).abs() < 1e-5, "{whole:?} {prizes}");
+    assert_eq!(whole[2], 23.0);
 
     let one = PostflopIcm {
         payouts: vec![100.0, 0.0],
@@ -385,6 +404,11 @@ fn prices_say_what_a_call_and_a_bluff_have_to_win() {
     for icm in [None, Some(one)] {
         let s = solved(tree(icm, None));
         assert_eq!(s.prices(&[act(1)]).unwrap(), None);
+        assert_eq!(
+            s.node_view(&[act(1)]).unwrap().worth,
+            None,
+            "the pot itself"
+        );
     }
 }
 
@@ -423,8 +447,14 @@ fn browse_icm_check_only_runouts_reports_and_trust_use_the_same_loss() {
         assert_eq!(chance.players[p].hands[0].ev, Some(ev));
         for key in ["", "a0,a0"] {
             assert!((lines[key].players[p].ev - ev).abs() < 1e-4);
-            assert!(lines[key].players[p].eqr.is_none());
         }
+        // the pot of ten takes the winner from 20 to 30 and the other to 20
+        let worth = ticket(30.0, 20.0, 30.0) - ticket(20.0, 30.0, 30.0);
+        assert!((root.worth.unwrap()[p] - worth).abs() < 1e-5);
+        let line = &lines[""].players[p];
+        let share = ev as f64 / (worth * line.eq.unwrap() as f64);
+        assert!((line.eqr.unwrap() as f64 - share).abs() < 1e-3);
+        assert!(lines["a0,a0"].players[p].eqr.is_none(), "no equity there");
     }
 
     assert!(s.realization_observations().is_err());
@@ -518,7 +548,12 @@ fn browse_side_game_fold_is_zero_and_only_the_chips_are_raked() {
             assert_eq!(ex.hands[0].evs.as_ref().unwrap(), &want);
             let lines = s.report_lines();
             assert_eq!(lines[""].players[1].eq, Some(1.0));
-            assert_eq!(lines[""].players[1].eqr.is_none(), side);
+            // (the rake comes off the EV, not off what it is a share of)
+            let worth = 10.0 + 2.0 * prize;
+            let root = s.node_view(&[]).unwrap();
+            assert_eq!(root.worth, side.then_some([worth as f64; 2]));
+            let line = &lines[""].players[1];
+            assert!((line.eqr.unwrap() - line.ev / worth).abs() < 1e-4);
             assert_eq!(s.realization_observations().is_err(), side);
             assert_eq!(lines["a1"].players[1].ev, want[1].unwrap() * 0.5);
             let why = s.bet_reasons(&path, Some(0), Some(1), &[0]).unwrap();

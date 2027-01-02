@@ -263,4 +263,13 @@ impl Payoffs {
             .collect();
         lost.iter().sum::<f64>() / lost.len() as f64
     }
+
+    /// What winning the pot as it lies at a node is worth to p over giving it
+    /// up, as with three players. `None` without prizes.
+    pub fn pot_worth(&self, node: &Node, live: u8, p: usize) -> Option<f64> {
+        let (pricer, reference) = self.icm.as_ref()?;
+        let mut after: [f64; NP] = std::array::from_fn(|i| reference[i] - node.put[i]);
+        after[p] += node.put.iter().sum::<f64>();
+        Some(pricer.value(&after, |_| 1 << p)[p] - self.given_up(node, live, p))
+    }
 }

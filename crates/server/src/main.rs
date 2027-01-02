@@ -4801,13 +4801,19 @@ fn delete_variants(path: &std::path::Path) {
 /// used everywhere else — per-hand EVs are normalized by the card-removal-
 /// adjusted opponent mass, so only the pair mass aggregates them back to a
 /// true range EV) + reach-weighted action
-/// frequencies at a node.
+/// frequencies at a node. EQR goes by what winning the pot is worth, and there
+/// is none where nobody can say (`NodeView::worth`).
 fn report_node_stats(
     view: &solver::query::NodeView,
     chip_ev: bool,
 ) -> (Vec<serde_json::Value>, Option<serde_json::Value>) {
+    let worth = if chip_ev {
+        Some([view.pot; 2])
+    } else {
+        view.worth
+    };
     let mut players = Vec::new();
-    for player in &view.players {
+    for (p, player) in view.players.iter().enumerate() {
         let (mut wev, mut weq, mut wt) = (0f64, 0f64, 0f64);
         for h in &player.hands {
             if let (Some(eq), Some(ev)) = (h.eq, h.ev) {
@@ -4822,7 +4828,8 @@ fn report_node_stats(
         } else {
             (0.0, 0.0)
         };
-        let eqr = chip_ev.then(|| if eq > 0.02 { ev / (view.pot * eq) } else { 0.0 });
+        let worth = worth.map(|worth| worth[p]).filter(|&worth| worth > 1e-9);
+        let eqr = worth.map(|worth| if eq > 0.02 { ev / (worth * eq) } else { 0.0 });
         players.push(serde_json::json!({"ev": ev, "eq": eq, "eqr": eqr}));
     }
     let strat = view.player.map(|actor| {
@@ -6358,6 +6365,9 @@ fn write_report(
         "target_pct": req.target,
         "complete": complete,
         "lines": true,
+        // EQR goes by what winning the pot is worth. An older report divided
+        // by the chips, which says nothing with payouts or a side game
+        "eqr_worth": true,
         "why": req.why,
         "sweep_parent": req.sweep_parent,
         "flops": rows,
@@ -8480,7 +8490,7 @@ mod report_summary_tests {
     use serde_json::json;
 
     #[test]
-    fn report_root_uses_equity_realization_only_for_chip_ev() {
+    fn report_root_realizes_equity_of_what_the_pot_is_worth() {
         let read = |icm, side_gains, seven_deuce| {
             let menus = vec![json!({"bet": "", "raise": "", "donk": ""}); 3];
             let req: SpotRequest = serde_json::from_value(json!({
@@ -8505,6 +8515,7 @@ mod report_summary_tests {
             json!(null),
         );
         assert_eq!(chips, wta);
+        // aces that check down win the pot: all of what it is worth
         for p in [
             read(
                 json!({"payouts": [50, 50], "others": [30]}),
@@ -8512,11 +8523,14 @@ mod report_summary_tests {
                 json!(null),
             ),
             read(json!(null), json!([[3, -3], [-3, 3]]), json!(null)),
-            read(json!(null), json!(null), json!({"gain": 15, "pay": 5})),
         ] {
-            assert!(p["ev"].as_f64().unwrap() > 0.0);
-            assert!(p["eqr"].is_null());
+            assert!((p["ev"].as_f64().unwrap() - 10.0).abs() > 0.5);
+            assert!((p["eqr"].as_f64().unwrap() - 1.0).abs() < 1e-5);
         }
+        // what a prize for 7-2 adds hangs on the cards that win
+        let seven = read(json!(null), json!(null), json!({"gain": 15, "pay": 5}));
+        assert!(seven["ev"].as_f64().unwrap() > 0.0);
+        assert!(seven["eqr"].is_null());
     }
 
     #[test]

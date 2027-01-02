@@ -24,6 +24,10 @@ pub struct Mw4NodeView {
     pub street: u8,
     pub board: Vec<String>,
     pub pot: f64,
+    /// What winning that pot is worth to each player, in the units of the
+    /// EVs, where that is not the pot itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worth: Option<[f64; NP]>,
     pub put: [f64; NP],
     pub live: [bool; NP],
     pub player: Option<u8>,
@@ -213,6 +217,20 @@ impl Mw4Solver {
         valid.iter().map(|v| lost * v).collect()
     }
 
+    /// What winning the pot as it lies on a line is worth to each player over
+    /// giving it up. `None` where that is the pot itself.
+    fn pot_worth(&self, l: &Line) -> Option<[f64; NP]> {
+        let spot = &self.spot;
+        let icm = spot.config.tree.icm.as_ref();
+        icm.filter(|icm| !icm.winner_take_all())?;
+        let node = &spot.tree.nodes[l.idx];
+        let mut worth = [0.0; NP];
+        for (p, worth) in worth.iter_mut().enumerate() {
+            *worth = spot.payoffs.pot_worth(node, l.rivals, p)?;
+        }
+        Some(worth)
+    }
+
     /// Not to be used once `exit` was taken.
     fn prices(&self, l: &Line, p: usize, exit: &Exit<'_>) -> Prices {
         let spot = &self.spot;
@@ -371,6 +389,7 @@ impl Mw4Solver {
             players: players.try_into().unwrap(),
             street: node.street,
             pot: node.put.iter().sum(),
+            worth: self.pot_worth(&l),
             put: node.put,
             board: spot
                 .board

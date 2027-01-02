@@ -268,6 +268,10 @@ pub struct NodeView {
     pub street: u8,
     pub board: Vec<String>,
     pub pot: f64,
+    /// What winning that pot is worth to each player, in the units of the
+    /// EVs, where that is not the pot itself (`Solver::pot_worth`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worth: Option<[f64; 2]>,
     pub put: [f64; 2],
     pub player: Option<u8>,
     pub actions: Vec<ActionView>,
@@ -381,6 +385,26 @@ impl Solver {
             Some(pay) => pay.lose[p][i] as f64, // includes side games
             None => -self.spot.tree.nodes[i].put[p],
         }
+    }
+
+    /// What winning the pot as it lies at a node is worth to each player over
+    /// giving it up, in the units of the EVs: EQR is a share of this. `None`
+    /// where that is the pot (`TreeConfig::chip_ev`), and with a prize for
+    /// 7-2, which hangs on the cards that win.
+    pub(crate) fn pot_worth(&self, idx: u32) -> Option<[f64; 2]> {
+        let cfg = &self.spot.tree.config;
+        if cfg.chip_ev() || cfg.seven_deuce.is_some() {
+            return None;
+        }
+        let pay = self.spot.icm.as_ref()?;
+        let put = self.spot.tree.nodes[idx as usize].put;
+        Some([0, 1].map(|p| {
+            let won = match &cfg.side_gains {
+                Some(gains) => put[1 - p] + gains[p][p],
+                None => pay.win[p][idx as usize] as f64,
+            };
+            won - self.given_up(idx, p)
+        }))
     }
 
     /// Convert a CFV to EV over giving up. Match `fold_cfv`'s f32 rounding
@@ -729,6 +753,7 @@ impl Solver {
             street: node.street,
             board,
             pot,
+            worth: self.pot_worth(walk.node_idx),
             put: node.put,
             player: if node.kind == KIND_ACTION {
                 Some(node.player)

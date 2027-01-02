@@ -15,7 +15,7 @@
 // is never color-alone).
 
 import { api, isThreeWay } from './api.js';
-import { evMode, evTip, moneyText, NO_EQR } from './postflop_ev.js';
+import { eqrKept, eqrTip, evMode, evTip, moneyText, noEqr } from './postflop_ev.js';
 import { icmFingerprint } from './postflop_icm.js';
 import { fmtNum, modelLabel, reportCardFacts, reportTimestamp } from './report_labels.js';
 import { MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER, EQA_LABELS } from './classify.js';
@@ -160,9 +160,9 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   const activeSort = () => S.display === 'textures' ? S.textureSort : S.display === 'hands' ? S.handSort
     : S.display === 'compare' ? S.cmpSort : S.sort;
   function unavailableSort(key) {
-    const a = evMode(S.report?.spot);
-    const b = S.display === 'compare' && S.cmp?.report ? evMode(S.cmp.report.spot) : a;
-    if (/^d?eqr/.test(key) && (a || b)) return NO_EQR;
+    const open = S.display === 'compare' && S.cmp?.report ? [S.report, S.cmp.report] : [S.report];
+    const [a, b = a] = open.map(r => evMode(r?.spot)), without = open.find(r => !eqrKept(r));
+    if (/^d?eqr/.test(key) && without) return noEqr(without.spot);
     if (key.startsWith('dev') && a !== b) return 'These reports measure EV differently, so the EV difference is unavailable.';
     return '';
   }
@@ -249,7 +249,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
   function allRows() {
     if (!S.report) return [];
     if (S.mode === 'lines') return S.rows;
-    if (!evMode(S.report.spot)) return S.report.flops;
+    if (eqrKept(S.report)) return S.report.flops;
     // Legacy reports may have recorded the old chip ratio.
     return S.report.flops.map(r => ({ ...r, players: r.players.map(p => ({ ...p, eqr: null })) }));
   }
@@ -597,18 +597,18 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     if (seq !== S.lineSeq) return; // superseded by a later click
     S.line = key;
     S.lineData = data;
-    S.rows = normalizeRows(data, S.report.spot);
+    S.rows = normalizeRows(data, S.report);
     if (S.selected && !S.rows.some(r => r.board === S.selected)) S.selected = null;
   }
 
-  /** Per-flop rows of a lines payload in the shape every view renders. */
-  function normalizeRows(data, spot) {
-    const mode = evMode(spot);
+  /** Per-flop rows of a lines payload of `rep` in the shape every view renders. */
+  function normalizeRows(data, rep) {
+    const kept = eqrKept(rep);
     return data.rows.map(r => {
       const s = r.s;
       const players = (s.players?.length ? s.players : seats()).map((_, p) => {
         const ps = (s.players || [])[p] || { w: 0, ev: 0 };
-        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: mode ? null : ps.eqr ?? (three() ? null : 0), w: ps.w,
+        return { ev: ps.ev, eq: ps.eq ?? 0, eqr: kept ? ps.eqr ?? (three() ? null : 0) : null, w: ps.w,
           out: !!ps.out, cats: ps.cats || null, hasEq: ps.eq != null, hasEqr: ps.eqr != null };
       });
       const strat = s.kind === 'action' ? {
@@ -725,7 +725,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       const key = out.join(',');
       const data = error ? null : await cmpFetch(key);
       if (seq !== S.cmpSeq || c !== S.cmp) return;
-      Object.assign(c, { key: error ? null : key, matched, error, rows: data ? normalizeRows(data, c.report.spot) : [], lineData: data });
+      Object.assign(c, { key: error ? null : key, matched, error, rows: data ? normalizeRows(data, c.report) : [], lineData: data });
     } catch (e) {
       if (seq !== S.cmpSeq || c !== S.cmp) return;
       Object.assign(c, { key: null, matched, error: e.message, rows: [], lineData: null });
@@ -1321,7 +1321,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       share: 1, pot });
 
     const names = !three() && posName(0) === posName(1) ? SIDES : seats().map(posName), line = lineWords(names), title = runLabel(rep.name);
-    const what = { names, ev: mode ? `${mode.label} (${mode.units})` : 'EV', eqr: !mode,
+    const what = { names, ev: mode ? `${mode.label} (${mode.units})` : 'EV', eqr: eqrKept(rep),
       // an old report keeps both players' numbers for its first decision only
       when: !lines && S.node !== 'root' ? ' at the first decision' : '',
       about: [['Report', rep.name], ['Line', line || 'start of the flop'],
@@ -1542,7 +1542,7 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
     });
     if (S.mode === 'lines') {
       const mode = evMode(S.report.spot);
-      const units = mode ? `${evTip(mode, seats().length)} ${NO_EQR}`
+      const units = mode ? `${evTip(mode, seats().length)} ${eqrKept(S.report) ? eqrTip(S.report.spot, true, 'a') : noEqr(S.report.spot)}`
         : `EV is in chips. Without rake the ${three() ? 'three' : 'two'} players' EVs add up to the pot.`;
       els.legend.innerHTML += `<button type="button" class="info-dot" aria-label="How the numbers are pooled" data-tip-click data-tip="${esc(posName(st.actor))} is the player acting. Each flop counts by how often it comes, and each hand by how often it gets to this point. ${units}">?</button>`;
     }
@@ -1990,8 +1990,8 @@ export function initReports({ els, toast, onError, currentSpot, villains, openIn
       ['Bet / raise', aggrOf(aggA), aggrOf(aggB), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)],
       ...(three() ? seats().filter(p => !aggA.players[p].out).flatMap(p => [
         [`${posName(p)} ${evUnit}`, sameUnits ? aggA.players[p].ev : null, aggB.players[p].ev, fmtEv, d => signed(d, pctEv ? 1 : 2)],
-        // prizes leave no EQR: the equity stands in its place
-        modeA || modeB ? [`${posName(p)} equity`, eq(aggA, p, 'eq'), eq(aggB, p, 'eq'), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)]
+        // where a report has no EQR the equity stands in its place
+        !eqrKept(S.report) || !eqrKept(c.report) ? [`${posName(p)} equity`, eq(aggA, p, 'eq'), eq(aggB, p, 'eq'), x => `${(100 * x).toFixed(1)}%`, d => signed(100 * d, 1)]
           : [`${posName(p)} EQR`, eq(aggA, p, 'eqr'), eq(aggB, p, 'eqr'), x => `${(100 * x).toFixed(0)}%`, d => signed(100 * d, 0)],
       ]) : [
       [`${posName(0)} ${evUnit}`, sameUnits ? aggA.players[0].ev : null, aggB.players[0].ev, fmtEv, d => signed(d, pctEv ? 1 : 2)],

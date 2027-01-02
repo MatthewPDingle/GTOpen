@@ -190,7 +190,7 @@ const spot = { board: 'AhKd2c', starting_pot: 6, effective_stack: 97, rake_pct: 
 const villain = { player: 1, name: 'Data \u00b7 Nit \u00b7 trust 50%', trust: 0.5 };
 const reports = {
   before: { spot }, olderServer: { spot },
-  srp: { spot }, icm: { spot: { ...spot, icm: { payouts: [1, 1] } } }, prize: { spot: { ...spot, seven_deuce: { gain: 2, pay: 1 } } }, winner: { spot: { ...spot, icm: { payouts: [1] } } },
+  srp: { spot }, icm: { spot: { ...spot, icm: { payouts: [1, 1] } } }, icm99: { spot: { ...spot, icm: { payouts: [1, 1] } }, eqr_worth: true }, prize: { spot: { ...spot, seven_deuce: { gain: 2, pay: 1 } } }, winner: { spot: { ...spot, icm: { payouts: [1] } } },
   model: { spot, villain }, running: { spot, complete: false }, fresh: { spot, complete: false, flops: [] }, twins: { spot: { ...spot, positions: ['BTN', 'BTN'] } },
   three: { kind: 'three', spot: { board: 'AhKd2c', starting_pot: 6, stacks: [97, 97, 97], ranges: ['AA', 'KK', 'QQ'], seats: ['BB', 'CO', 'BTN'], rake_pct: 0, rake_cap: 0, max_raises: 3, sizes: menu } }, 'old one': { spot, lines: false },
 };
@@ -420,12 +420,12 @@ for (const [name, start, said] of [['icm', () => act('Check'), ['srp', 'BB Check
   await els.ribbon.querySelectorAll('.hist-head')[0].click(); await wait(40);
 }
 
-// prizes: the EV is not in chips, and there is no EQR
-for (const [name, ev, eqr] of [['icm', 'BB ICM EV (ICM bb equivalents)', false], ['prize', 'BB Side game EV (bb including the side game)', false], ['winner', 'BB EV', true]]) {
+// prizes: the EV is not in chips, and an EQR needs a server that knows what winning is worth
+for (const [name, ev, eqr] of [['icm', 'BB ICM EV (ICM bb equivalents)', false], ['icm99', 'BB ICM EV (ICM bb equivalents)', true], ['prize', 'BB Side game EV (bb including the side game)', false], ['winner', 'BB EV', true]]) {
   await open(name);
   csv = await save();
   assert.deepEqual([csv.head.includes(ev), csv.head.some(h => /EQR/.test(h)), csv.head.filter(h => /EV/.test(h)).length], [true, eqr, 2], name);
-  assert.equal(!aggregate.disabled, eqr);
+  assert.equal(!aggregate.disabled, name === 'winner', 'that table is for EV in chips');
   const detail = await extra(combos);
   assert.ok(detail.head.includes(ev.slice(3)) && detail.head.includes('Check ' + ev.slice(3)));
   await view('hands');

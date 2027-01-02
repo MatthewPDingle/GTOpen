@@ -430,6 +430,9 @@ pub(crate) struct Look<const N: usize> {
     pub(crate) player: u8,
     pub(crate) street: u8,
     pub(crate) pot: f64,
+    /// What winning the pot is worth to each player, in the units of the EVs:
+    /// the pot, where those are chips. `None`: there is no EQR.
+    pub(crate) worth: Option<[f64; N]>,
     pub(crate) actions: Vec<ActionView>,
     /// Who has folded (three players only).
     pub(crate) out: [bool; N],
@@ -593,9 +596,9 @@ impl<const N: usize> Lines<N> {
     }
 
     /// The report: the lines with their `sums`.
-    pub(crate) fn finish(self, sums: &[f64], chip_ev: bool) -> BTreeMap<String, LineSummary> {
+    pub(crate) fn finish(self, sums: &[f64]) -> BTreeMap<String, LineSummary> {
         let line = |line: Line<N>| {
-            let summary = line.finish(&sums[line.at..][..line.len()], chip_ev);
+            let summary = line.finish(&sums[line.at..][..line.len()]);
             (line.key, summary)
         };
         self.lines.into_iter().map(line).collect()
@@ -765,7 +768,7 @@ impl<const N: usize> Line<N> {
         }
     }
 
-    fn finish(&self, sums: &[f64], chip_ev: bool) -> LineSummary {
+    fn finish(&self, sums: &[f64]) -> LineSummary {
         // The least equity that gets an EQR. Three players' lines read as Browse
         // does (`rangeStats` in web/js/range_compare.js), two keep their own.
         let least_eq = if N == 2 { 0.02 } else { 1e-9 };
@@ -779,9 +782,11 @@ impl<const N: usize> Line<N> {
             let row = self.of(sums, p);
             let (ev, full) = (mean(row, 1), self.full && !out[p]);
             let eq = (full && row[0] > 1e-12).then(|| mean(row, 2));
+            let worth = self.look.worth.map(|worth| worth[p]);
             let eqr = eq
-                .filter(|&e| chip_ev && e > least_eq)
-                .map(|e| ev / (pot * e));
+                .filter(|&e| e > least_eq)
+                .zip(worth.filter(|&worth| worth > 1e-9))
+                .map(|(e, worth)| ev / (worth * e));
             let cats = full.then(|| {
                 let mut kinds = sums[self.kinds(p)..].chunks_exact(self.row(p));
                 let mut next = |n: usize| -> Vec<CatStat> {
@@ -1107,14 +1112,17 @@ struct Walk<'a> {
 impl<'a> Walk<'a> {
     fn new(solver: &'a Solver) -> Self {
         let spot = &*solver.spot;
+        let chips = spot.tree.config.chip_ev();
         let look = |i: u32| {
             let node = &spot.tree.nodes[i as usize];
             let children = &spot.tree.children[node.children_start as usize..];
+            let pot = node.put[0] + node.put[1];
             Look {
                 kind: node.kind,
                 player: node.player,
                 street: node.street,
-                pot: node.put[0] + node.put[1],
+                pot,
+                worth: chips.then_some([pot; 2]).or_else(|| solver.pot_worth(i)),
                 actions: solver.action_views(i),
                 out: [false; 2],
                 next: after(node.kind, node.num_children, children),
@@ -1709,7 +1717,7 @@ impl Solver {
         let mut work = Work::new();
         work[0].reach = self.spot.weights.clone();
         walk.play(0, 0, Dealt::default(), &mut sums, &mut work);
-        walk.lines.finish(&sums, self.spot.tree.config.chip_ev())
+        walk.lines.finish(&sums)
     }
 }
 

@@ -390,6 +390,8 @@ impl IcmPricer {
 /// `lose` is p's value when p folded and `win` when the opponent did.
 /// The otherwise unused `lose` slots hold the same give-up value at every
 /// other node, so Browse, WHY and the report sweep have a constant-time lookup.
+/// With prizes the unused `win` slots hold what p ends with when the other
+/// one gives up there (`Solver::pot_worth`).
 pub struct HuIcmPayoffs {
     pub win: [Vec<f32>; 2],
     pub lose: [Vec<f32>; 2],
@@ -455,7 +457,9 @@ impl HuIcmPayoffs {
                 let mut after = [reference[0], reference[1]];
                 after[p] -= put[p];
                 after[1 - p] += put[p];
-                lose[p][ni] = price(after, true)[p];
+                let v = price(after, true);
+                lose[p][ni] = v[p];
+                win[1 - p][ni] = v[1 - p];
             }
         }
         HuIcmPayoffs {

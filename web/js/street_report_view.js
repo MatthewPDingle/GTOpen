@@ -10,7 +10,7 @@
 // line, WHY, the rivers) need the same solve to be open still.
 
 import { api } from './api.js';
-import { evMode, evTip, NO_EQR } from './postflop_ev.js';
+import { eqrTip, evMode, evTip, noEqr, potWorth } from './postflop_ev.js';
 import { RANKS, SUIT_GLYPH, cardFromString, cardToString, cardHtml, cardsHtml } from './cards.js';
 import { positionLabel, spotSeats } from './positions.js';
 import { classify } from './classify.js';
@@ -262,7 +262,7 @@ export function initStreetReports(el, ctx) {
     await inParallel(r.cards, async card => {
       const v = await readNode(pathOf(card, line));
       if (v.node_type !== 'action') throw new Error('The hand has no decision there.');
-      meta = meta || { actor: v.player, actions: v.actions, pot: v.pot, ...(r.positions?.length === 3 ? { next: v.next, able: SR.ableOf(v, r.spot) } : {}) };
+      meta = meta || { actor: v.player, actions: v.actions, pot: v.pot, ...(v.worth ? { worth: v.worth } : {}), ...(r.positions?.length === 3 ? { next: v.next, able: SR.ableOf(v, r.spot) } : {}) };
       out[card] = SR.packNode(v);
       done += 1;
       if (seq === S.seq) setBusy(`${what} ${done} of ${r.cards.length}`, done / r.cards.length);   // else the user went on
@@ -572,13 +572,17 @@ export function initStreetReports(el, ctx) {
   }
   /** The attributes of a formatted tooltip that opens at the pointer. */
   const tipAttrs = tip => `data-tip="${esc(tip.text)}" data-tip-html="${esc(tip.html)}" data-tip-follow-pointer`;
+  /** The EQR of player `p`, `x` its numbers, at a decision of the report. A
+   *  report from before server level 99 does not know what the pot is worth
+   *  with payouts or a side game: then it has none (`hasEqr`). */
+  const eqr = (x, lvl, p) => SR.eqr(x.ev, x.eq, potWorth(lvl, S.rep.spot, p));
+  const hasEqr = lvl => potWorth(lvl, S.rep.spot, 0) != null;
   /** EV, equity and EQR of every seat as rows of a tooltip's table. */
-  const eqr = (p, pot) => evMode(S.rep.spot) ? null : SR.eqr(p.ev, p.eq, pot);
-  const seatRows = (pp, pot) => {
+  const seatRows = (pp, lvl) => {
     const mode = evMode(S.rep.spot);
     const rows = [[mode ? mode.label + ' (bb)' : 'EV', ...pp.map(p => p.out ? 'folded' : p.ev.toFixed(2))],
       ['Equity', ...pp.map(p => p.out ? '—' : pc(p.eq))]];
-    if (!mode) rows.push(['EQR', ...pp.map(p => { const x = eqr(p, pot); return x == null ? '—' : pc(x); })]);
+    if (hasEqr(lvl)) rows.push(['EQR', ...pp.map((n, p) => { const x = eqr(n, lvl, p); return x == null ? '—' : pc(x); })]);
     return rows;
   };
   const groupOptions = () => [
@@ -704,15 +708,15 @@ export function initStreetReports(el, ctx) {
   function renderChart(body, lvl) {
     const r = S.rep, colors = colorsOf(lvl), lead = SR.leadOf(lvl.actions), a = lvl.actor;
     const mode = evMode(r.spot);
-    if (mode && S.show === 'eqr') S.show = 'ev';
+    if (!hasEqr(lvl) && S.show === 'eqr') S.show = 'ev';
     const scale = values => {
       if (mode && S.show === 'ev') return SR.evScale(values);
       const max = Math.max(1e-9, ...values);
-      return v => v / max;
+      return v => Math.max(0, v / max);
     };
     const value = card => {
       const p = lvl.cards[card].p[a];
-      return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : eqr(p, lvl.pot) ?? 0;
+      return S.show === 'ev' ? p.ev : S.show === 'eq' ? p.eq : eqr(p, lvl, a) ?? 0;
     };
     const height = S.show === 'strategy' ? null : scale(r.cards.map(value));
     // EV, EQUITY and EQR bars are shaded as in Browse's EV view: red at the
@@ -732,7 +736,7 @@ export function initStreetReports(el, ctx) {
     const ctl = `<div class="sr-ctl"><span>Group by</span>` + seg('sr-by', BY_OPTIONS, S.by) +
       seg('sr-cols', [['card', 'EVERY CARD', 'One column per card, side by side in its group.'], ['group', 'TOTALS', 'One bar per group: all its cards added up.']], S.chartCols) + `<span>Show</span>` +
       seg('sr-show', [['strategy', 'STRATEGY'], ['ev', mode ? mode.label + ' (bb)' : 'EV', evTip(mode, everyone().length)], ['eq', 'EQUITY'],
-        ...(mode ? [] : [['eqr', 'EQR', 'Equity realization: EV over (pot × equity).']])], S.show);
+        ...(hasEqr(lvl) ? [['eqr', 'EQR', eqrTip(r.spot)]] : [])], S.show);
     const bindCtl = () => {
       bind('sr-by', k => { S.by = k; render(); });
       bind('sr-cols', k => { S.chartCols = k; render(); });
@@ -740,13 +744,13 @@ export function initStreetReports(el, ctx) {
     };
     const actRows = f => lvl.actions.map((x, k) => [x.label, pc(f[k]), colors[k]]);
     const groupTip = (g, all, note = '') => richTip({ title: g.label, sub: `${g.sub ? subText(g) + ' · ' : ''}${g.cards.length} ${r.street} card${g.cards.length === 1 ? '' : 's'} added up`,
-      rows: actRows(all.f), seats: seatRows(SR.poolPlayers(lvl, g.cards), lvl.pot), note });
+      rows: actRows(all.f), seats: seatRows(SR.poolPlayers(lvl, g.cards), lvl), note });
     const kinds = S.by === 'kind' ? groups : groupsBy('kind');
     if (S.chartCols === 'group') {
       // totals: one bar per group, its cards added up
       const rows = groups.map(g => {
         const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
-        const v = S.show === 'strategy' ? SR.leadShare(all.f, lead) : S.show === 'ev' ? pp.ev : S.show === 'eq' ? pp.eq : eqr(pp, lvl.pot) ?? 0;
+        const v = S.show === 'strategy' ? SR.leadShare(all.f, lead) : S.show === 'ev' ? pp.ev : S.show === 'eq' ? pp.eq : eqr(pp, lvl, a) ?? 0;
         return { g, all, pp, v };
       });
       const groupHeight = scale(rows.map(x => x.v));
@@ -775,14 +779,14 @@ export function initStreetReports(el, ctx) {
       tracks.push(`repeat(${g.cards.length}, minmax(14px, 34px))`);
       const all = SR.pool(lvl, g.cards), pp = SR.poolPlayers(lvl, g.cards)[a];
       const number = S.show === 'strategy' ? pc(SR.leadShare(all.f, lead)) : S.show === 'ev' ? bb(pp.ev)
-        : S.show === 'eq' ? pc(pp.eq) : pc(eqr(pp, lvl.pot) ?? 0);
+        : S.show === 'eq' ? pc(pp.eq) : pc(eqr(pp, lvl, a) ?? 0);
       const label = S.by === 'rank' ? g.label : g.label.toUpperCase();
       heads += `<div class="sr-gl" style="grid-column:${at} / span ${g.cards.length}" ${tipAttrs(groupTip(g, all))}><span>${esc(label)}</span>` +
         `<small>${tight ? '' : esc(what) + ' '}${number}</small></div>`;
       for (const card of g.cards) {
         const f = SR.pool(lvl, [card]).f, p = lvl.cards[card].p;
         const ctip = richTip({ title: card[0] + SUIT_GLYPH[card[1]], titleHtml: cardHtml(card), sub: kinds.find(k => k.cards.includes(card))?.label || '',
-          rows: actRows(f), seats: seatRows(p, lvl.pot), note: 'Click to open this card in Browse.' });
+          rows: actRows(f), seats: seatRows(p, lvl), note: 'Click to open this card in Browse.' });
         const stack = S.show === 'strategy'
           ? f.map((x, k) => `<i style="height:${(100 * x).toFixed(1)}%;background:${colors[k]}"></i>`).join('')
           : `<i style="height:${(100 * (1 - height(value(card)))).toFixed(1)}%;background:none"></i><i style="height:${(100 * height(value(card))).toFixed(1)}%;background:${heat(value(card))}"></i>`;
@@ -1326,11 +1330,11 @@ export function initStreetReports(el, ctx) {
   // ---- Table: every card, every player ----
   function renderTable(body, lvl) {
     const r = S.rep, a = lvl.actor;
-    const mode = evMode(r.spot);
-    if (mode && S.sort.key.startsWith('eqr')) S.sort = { key: 'card', dir: 1 };
+    const mode = evMode(r.spot), realized = hasEqr(lvl);
+    if (!realized && S.sort.key.startsWith('eqr')) S.sort = { key: 'card', dir: 1 };
     const rows = r.cards.map(card => {
       const f = SR.pool(lvl, [card]).f, p = lvl.cards[card].p;
-      return { card, kind: SR.cardKind(r.board, card), f, p, eqr: p.map(x => eqr(x, lvl.pot)) };
+      return { card, kind: SR.cardKind(r.board, card), f, p, eqr: p.map((x, i) => eqr(x, lvl, i)) };
     });
     const keyFn = {
       card: x => -(RANKS.indexOf(x.card[0]) * 4 + 'cdhs'.indexOf(x.card[1])), kind: x => SR.CARD_KINDS.findIndex(k => k[0] === x.kind),
@@ -1345,13 +1349,13 @@ export function initStreetReports(el, ctx) {
     body.innerHTML = `<div class="sr-tablewrap"><table class="sr-table"><tr>${th('card', 'CARD', '', 'l')}${th('kind', 'KIND', '', 'l')}<th class="l">${esc(pos(a))}'S PLAY</th>` +
       lvl.actions.map((x, k) => th('a' + k, x.label.toUpperCase())).join('') +
       everyone().map(i => th('ev' + i, `${pos(i)} ${mode?.label || 'EV'}`, evTip(mode, everyone().length)) + th('eq' + i, 'EQUITY') +
-        (mode ? '' : th('eqr' + i, 'EQR', 'Equity realization: EV over (pot × equity).'))).join('') + `</tr>` +
+        (realized ? th('eqr' + i, 'EQR', eqrTip(r.spot)) : '')).join('') + `</tr>` +
       rows.map(x => `<tr data-card="${x.card}"><td class="card">${cardHtml(x.card)}</td><td class="l dim">${esc(SR.kindTitle(x.kind))}</td><td class="bar">${barHtml(x.f, colors, { h: 10 })}</td>` +
         x.f.map(v => `<td>${pc(v)}</td>`).join('') +
-        everyone().map(i => x.p[i].out ? `<td class="dim" colspan="${mode ? 2 : 3}" style="text-align:center">folded</td>`
+        everyone().map(i => x.p[i].out ? `<td class="dim" colspan="${realized ? 3 : 2}" style="text-align:center">folded</td>`
           : `<td class="${i === a ? '' : 'dim'}">${x.p[i].ev.toFixed(2)}</td><td class="${i === a ? '' : 'dim'}">${pc(x.p[i].eq)}</td>` +
-          (mode ? '' : `<td class="${i === a ? '' : 'dim'}">${x.eqr[i] == null ? '—' : pc(x.eqr[i])}</td>`)).join('') + `</tr>`).join('') +
-      `</table></div><div class="sr-key"><span>Click a column to sort, a row to open that card in Browse.${mode ? ' ' + NO_EQR : ''}</span></div>`;
+          (realized ? `<td class="${i === a ? '' : 'dim'}">${x.eqr[i] == null ? '—' : pc(x.eqr[i])}</td>` : '')).join('') + `</tr>`).join('') +
+      `</table></div><div class="sr-key"><span>Click a column to sort, a row to open that card in Browse.${realized ? '' : ' ' + noEqr(r.spot)}</span></div>`;
     body.querySelectorAll('th[data-sort]').forEach(h => h.addEventListener('click', () => {
       S.sort = { key: h.dataset.sort, dir: S.sort.key === h.dataset.sort ? -S.sort.dir : (h.dataset.sort === 'card' || h.dataset.sort === 'kind' ? 1 : -1) };
       render();
