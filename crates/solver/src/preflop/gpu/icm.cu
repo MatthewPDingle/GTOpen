@@ -342,7 +342,9 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
     // a column for each thread: whatever its lanes ask for, a warp never asks
     // one bank of the memory twice
     __shared__ float pair[ICM_PAIRS][128], kept[ICM_KEPT][128], chance[8][128];
-    // V[j]'s two sums again, only over the ways in which side pot 1, 2, ... falls
+    // what the pots are worth; V[j]'s two sums again, only over the ways in which
+    // side pot 1, 2, ... falls
+    __shared__ float amount[ICM_LATER + 1][128];
     __shared__ float later_num[ICM_LATER][128], later_den[ICM_LATER][128];
     if (count <= 0) return;
     size_t place = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -431,7 +433,7 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
         if (s & STEP_VALUE) {
             float average = den > 0.f ? num / den : 0.f;
             if (sides) {
-                if (done) sp_amount[sp_base[t] + done - 1] = before - average;
+                if (done) amount[done - 1][own] = before - average;
                 before = average;
             } else {
                 if (done == 0) v[0] = average;
@@ -444,14 +446,15 @@ extern "C" __global__ void __launch_bounds__(128) pf_icm_prepare(
         }
     }
     if (sides) {
-        float* amount = sp_amount + sp_base[t];
-        for (int k = 1; k < done - 1; k++) {
+        int own_pots = done - 1;
+        for (int k = 1; k < own_pots; k++) {
             float among_them = later_den[k - 1][own];
             if (among_them <= 0.f) continue;
             float more = later_num[k - 1][own] / among_them - before;
-            amount[k - 1] += more;
-            amount[k] -= more;
+            amount[k - 1][own] += more;
+            amount[k][own] -= more;
         }
+        for (int k = 0; k < own_pots; k++) sp_amount[sp_base[t] + k] = amount[k][own];
         invested[ip] = -before;
         return;
     }
