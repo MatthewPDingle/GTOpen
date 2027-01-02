@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.145.0 - 2027-01-02
+
+- My Hands: while a flop is solved that takes a while, the line beside STOP says about how long it still takes, "about 3 min left". Hold the mouse on it to see how close the solve is and where it ends. With one hand to check, or on the last flop of many, nothing said that before. Flops of three players take minutes each.
+- It is a guess from how the solve has gone so far, like the one beside a solve on Setup, and it shows from the second accuracy check on. A flop that takes seconds says nothing.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 725 this comes from.
+
 ## 1.144.0 - 2027-01-02
 
 - My Hands: WHY works on flops that three players saw. At each of your decisions after the flop, under the table, your play is compared with the others the solve has: a bet with a check, a raise with a call or a fold, a call with a fold. It goes by what the other two do after it: both fold, one of them stays in, or both do. For each you see how often it happens, what the two plays make then in big blinds, how often you are ahead and what the others mostly have. Where your play lost chips, the best one comes first.

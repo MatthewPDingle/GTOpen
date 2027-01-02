@@ -269,6 +269,8 @@ impl Ask {
             let asked = Check {
                 max_iterations: ROUNDS,
                 target: TARGET[0],
+                // (the check's clock is for the flop of the next hand by now)
+                seen: &|_, _| {},
                 ..*check
             };
             // another hand's flop may be on the card: this one takes its turn
@@ -468,6 +470,7 @@ mod tests {
             cap_mb: 4000.0,
             gpu_only: false,
             share,
+            seen: &|_, _| {},
             batch: None,
         }
     }
