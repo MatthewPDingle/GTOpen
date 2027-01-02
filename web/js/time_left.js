@@ -3,6 +3,7 @@
 /** About how long is left, in words. */
 export function timeLeft(seconds) {
   if (!(seconds > 0)) return '';
+  if (seconds < 50) return 'under a minute left';
   if (seconds < 90) return 'about a minute left';
   if (seconds < 3600 * 1.5) return `about ${Math.round(seconds / 60)} min left`;
   return `about ${(seconds / 3600).toFixed(1)} hours left`;
@@ -19,7 +20,7 @@ export const LEFT_TIP = 'About how long until the solve ends by itself: a guess 
  *  steps of five minutes, and from an hour on in half hours. */
 export function solveLeft(st, stopping = false) {
   if (st?.state !== 'running' || stopping || !Number.isFinite(st.left_secs)) return '';
-  if (st.left_secs < 50) return 'under a minute left';
+  if (st.left_secs < 50) return timeLeft(1);
   const min = st.left_secs / 60;
   const step = min < 10 ? 1 : min < 57.5 ? 5 : 30;
   return timeLeft(60 * Math.max(step * Math.round(min / step), 1));
