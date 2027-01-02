@@ -2,13 +2,30 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.137.2 - 2027-01-02
+## 1.138.1 - 2027-01-02
 
 - The Preflop Lab solves games with learned flop values (every new game has them) in about half the rounds, to the same accuracy. To 0.005 bb a six-handed 100 bb game with limps takes 750 rounds instead of 1,650.
 - How: what a flop is worth depends on the hands that get there, and those change while the game solves. GTOpen now works the flops out again every 5 rounds and not every 50, so the solve runs after old values for less time.
 - With "trust the read" below 100% on a graphics card the processor works out the flops, which takes longer. There it happens every 25 rounds.
 - Solving a game again gives slightly other numbers than before, just as close to the answer.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 693 this comes from.
+
+## 1.138.0 - 2027-01-02
+
+- The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
+- DELETE beside each list removes the save you picked for good, after a question. What you have open stays open. Until now you had to look for the files in the "saves" folder.
+- In the Preflop Lab you now pick a saved game and press LOAD, as for saved solves. Picking one opened it at once before, so there was no way to pick one for DELETE.
+- It also works with GTOpen open in two windows: a save that is being written or read is not deleted, the question is about the save as it is at that moment, and a window that still has a deleted solve open asks before it lets go of it.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 708 this comes from.
+
+## 1.137.2 - 2027-01-02
+
+- Tournaments, three players on the flop: when two go out in the same hand, the one who had more chips before the blinds and antes finishes higher. GTOpen went by the chips left after them, which was wrong with a big blind ante. All-ins change by 1 to 2 points. Send the flop from the Preflop Lab again to get it.
+- SEND TO POSTFLOP with three players keeps the pot and the stacks exact. They were rounded to cents, so a player with one chip left could count as out.
+- A knockout game with a different bounty for every seat stays a knockout game when you refresh the page or load it. It came back as a mystery bounty game with other bounties.
+- Mystery bounties: a 0 at the end of the payouts is not a paid place. It was counted as one, so bounties were on before the money.
+- Preflop Lab: blockers count when two players are left and a folded player put in more than the shorter stack. It only comes up with stacks of a few big blinds at the table.
+- Restart GTOpen to get this (it rebuilds itself). Thanks to iseeulie, whose pull request 694 this comes from.
 
 ## 1.137.1 - 2027-01-02
 

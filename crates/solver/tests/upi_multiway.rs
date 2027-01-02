@@ -522,6 +522,7 @@ fn three_way_dump_load_full_small_icm_and_two_way_switching() {
     };
     icm_cfg.tree.stacks = [20.0, 40.0, 60.0];
     icm_cfg.tree.icm = Some(PostflopIcm {
+        before_hand: None,
         payouts: vec![100.0, 60.0, 40.0],
         others: vec![],
         behind: None,

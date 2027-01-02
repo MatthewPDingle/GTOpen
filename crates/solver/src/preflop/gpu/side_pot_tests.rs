@@ -1,7 +1,10 @@
 //! Side-pot terminals (unequal stacks) on the GPU must price exactly as
 //! side_pot_value() on the CPU, under both multiway equity models.
 use super::*;
-use crate::preflop::{equity::EquityTable, PreflopConfig};
+use crate::preflop::{
+    equity::{class_index, EquityTable},
+    PreflopConfig,
+};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -30,8 +33,15 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
 
 #[test]
 fn side_pot_terminals_match_cpu() {
-    for cfg in configs() {
+    let mut blocked = configs().remove(0);
+    blocked.card_removal = true;
+    let mut folded = blocked.clone();
+    folded.folded_cards = true;
+    for cfg in configs().into_iter().chain([blocked, folded]) {
         for model in ["coupled_deck_v1", "legacy_product"] {
+            if cfg.card_removal && model == "legacy_product" {
+                continue; // the legacy GPU model has no blockers
+            }
             let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
             s.set_multiway_equity_model(model).unwrap();
             let side: Vec<usize> = (0..s.nodes.len())
@@ -47,6 +57,7 @@ fn side_pot_terminals_match_cpu() {
                 .any(|&(_, m)| m.count_ones() == 2)));
             if s.n == 3 {
                 // Dead money above the short stack that only one live seat can win.
+                assert!(side.iter().any(|&i| s.nodes[i].live.count_ones() == 2));
                 assert!(side.iter().any(|&i| s.nodes[i]
                     .side_pots
                     .iter()
@@ -61,6 +72,13 @@ fn side_pot_terminals_match_cpu() {
             // Unit masses keep an absolute tolerance meaningful.
             let mut reaches = gpu.stream.clone_dtoh(&gpu.d_reach).unwrap();
             for (block, r) in reaches.chunks_exact_mut(NUM_CLASSES).enumerate() {
+                if cfg.card_removal {
+                    // AA and KK weigh equally here, but 6:1 against a hero holding KK.
+                    r.fill(0.0);
+                    r[class_index(12, 12, false)] = 0.5;
+                    r[class_index(11, 11, false)] = 0.5;
+                    continue;
+                }
                 // Uneven ranges, so equities differ by class and seat.
                 for (h, x) in r.iter_mut().enumerate() {
                     *x *= 1.0 + ((h * 7 + block) % 5) as f32;
@@ -84,6 +102,7 @@ fn side_pot_terminals_match_cpu() {
                     })
                     .unwrap();
             }
+            gpu.removal_rank_mass().unwrap();
             let batches: &[u32] = if gpu.use_multiway != 0 {
                 &[32, 7]
             } else {

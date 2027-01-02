@@ -6,8 +6,8 @@ Only one postflop spot can be open. The build and load routes under `/api/`,
 `/api/mw/` and `/api/mw4/` validate first, then use `replace_postflop` to stop
 the previous worker and install the new session. Keep the replacement under
 the same gate even across player counts. GET `/api/saves` lists all formats
-as `{name, players}`. Two files with the same name can have different counts.
-The page also reads older servers' separate lists.
+as `{name, players, bytes, saved, rev}`, the newest first. Two files with the same
+name can have different counts. The page also reads older servers' separate lists.
 
 ## Two players
 
@@ -407,6 +407,18 @@ holds the whole solve.
   would be dropped.
 - Saving a loaded solve again must give the same bytes, or a solve would wear
   out by being opened and saved.
+- The lists and DELETE are in `crates/server/src/saves.rs`, for solves and for
+  Preflop Lab games: POST `/api/saves/delete {name, players, rev}` and
+  `/api/preflop/saves/delete {name, rev}`. `rev` in a list is another one once the
+  file is written again, and a delete that names an old one is refused (409). Code that writes or reads a save holds its
+  file (`saves::writing`, `saves::reading`, before `still_there`), and a delete is
+  refused (409) as long as somebody does: a load reads the file twice, and the open
+  solve is gone by the second time. What a save that was cut off left behind goes
+  with the save: `leftovers` knows the temporary names, so a new kind of save needs
+  its own there. The page reads the list again before it asks, and before it lets
+  go of a solve that counts as saved: another window may have written over the save
+  or deleted it. Tests: `cargo test --release -p server --bin gto-server saves`,
+  `--test delete_saves` and `node tools/test_delete_saves.mjs`.
 - `pack.rs` works out many hands at once and takes shortcuts by tables. Whatever
   is made faster there, the bytes stay: `pack_parity` compares files, and the
   solves that open from them, with what 1.121.1 made.

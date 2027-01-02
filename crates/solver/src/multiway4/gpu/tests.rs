@@ -27,6 +27,7 @@ fn config(board: &str, ranges: [&str; 4], bets: &str) -> Mw4SpotConfig {
 
 pub(super) fn prizes(pko: bool) -> PostflopIcm {
     PostflopIcm {
+        before_hand: None,
         payouts: vec![90., 50., 32., 18., 12.],
         others: vec![20., 8.],
         behind: None,

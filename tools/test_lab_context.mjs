@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reply, until } from './mini_dom.mjs';
-import { labCandidates, findLabExport, labBrowseContext, labSegments } from '../web/js/lab_context.js';
+import { chips, labCandidates, findLabExport, labBrowseContext, labSegments } from '../web/js/lab_context.js';
 
 // SETUP rewrites a range's text; here: upper case, no spaces
 const setupText = async t => { if (t === 'bad') throw new Error('parse'); return t.replace(/\s+/g, '').toUpperCase(); };
@@ -14,7 +14,7 @@ const newer = { ...older, name: 'BB vs CO · new', villains: { oop: null, ip: { 
 const other = { ...older, name: 'other', range_ip: 'jj' };
 const three = { name: '3 players', positions: ['SB', 'BB', 'CO'], ranges: ['aa', 'kk', 'qq'], pot_bb: 8.004, stacks_bb: [97.5, 97.5, 40.126],
   villains: [null, { name: 'Nit', stats: {} }, null], aggressor: 2, pot_type: 'single_raised' };
-const req3 = { ranges: ['AA', 'KK', 'QQ'], starting_pot: 8, stacks: [97.5, 97.5, 40.13] };
+const req3 = { ranges: ['AA', 'KK', 'QQ'], starting_pot: 8.004, stacks: [97.5, 97.5, 40.126] };
 const bad = { ...older, name: 'bad', range_oop: 'bad' };
 const req = { range_oop: 'AA,KK', range_ip: 'QQ', starting_pot: 5.5000000001, effective_stack: 97.5 };
 
@@ -24,6 +24,15 @@ assert.deepEqual(labCandidates([older], { ...req, starting_pot: 6 }), []);
 assert.deepEqual(labCandidates([older], { ...req, effective_stack: 100 }), []);
 assert.deepEqual(labCandidates([older], { ranges: ['AA', 'KK', 'QQ'], starting_pot: 5.5 }), []);
 assert.deepEqual(labCandidates([older, three], req3), [three]);
+// solves from before 1.137.2 hold the cents SETUP showed then
+assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8, stacks: [97.5, 97.5, 40.13] }), [three]);
+assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8.005 }), []);
+// SETUP shows chips without the noise of adding them up
+assert.equal(chips(7.6000000000000005), 7.6);
+assert.equal(chips(8.001), 8.001);
+const bba = { ...three, pot_bb: 6.75, stacks_bb: [8.5, 8, 18], icm: { before_hand: [10.5, 10.75, 20] } };
+const ante = { ...bba, icm: { before_hand: [10.75, 10.25, 20.25] } };
+assert.deepEqual(labCandidates([bba, ante], { ...req3, starting_pot: 6.75, stacks: bba.stacks_bb, icm: ante.icm }), [ante]);
 assert.deepEqual(labCandidates([three], { ...req3, stacks: [97.5, 97.5, 40] }), []);
 assert.deepEqual(labCandidates([three], { ...req3, ranges: ['AA', 'KK', 'QQ', 'JJ'], stacks: [97.5, 97.5, 40.13, 40] }), []);
 assert.deepEqual(labCandidates(null, req), []);
@@ -114,10 +123,36 @@ const lines = [];
   assert.deepEqual(errors, []);
 }
 
+// ----- SEND TO POSTFLOP to SETUP and back out to BUILD: one chip can decide a knockout -----
+{
+  const ex = { ...three, pot_bb: 6.003, stacks_bb: [8.001, 8, 18] };
+  const page = {
+    chips,
+    $: id => document.getElementById(id), state: { board: ['Ks', '9d', '4c'] },
+    treeWindow: { hideNotes() {} }, setSetupPlayers() {}, setupPlayers: 3, SEAT_DEFAULTS: ex.positions,
+    cleanName: x => x, postflopIcm: { set() {}, request() {} }, postflopSide: { set() {}, request() {} },
+    putRanges() {}, THREE_SLOT: 2, syncSeatNames() {}, selectRangeTab() {}, showExportNote() {},
+    preflopKey() {}, showTab() {}, refreshSession() {}, labContextOfOpenSpot() {},
+    rangeFor: i => ex.ranges[i], multiwaySizes() {},
+  };
+  const { send, request } = new Function('page', `with (page) {
+    ${part('const seatDefaults =', '\n\n')}
+    ${part('async function applyExportedThreeWay(')}
+    ${part('function currentSpotRequest(')}
+    return { send: applyExportedThreeWay, request: currentSpotRequest };
+  }`)(page);
+  await send(ex);
+  const spot = request();
+  assert.deepEqual(spot.stacks, ex.stacks_bb);
+  assert.equal(spot.starting_pot, ex.pot_bb);
+  assert.deepEqual(labCandidates([{ ...ex, stacks_bb: [8, 8, 18] }, ex], spot), [ex]);
+}
+
 // ----- "from Preflop Lab…" in SETUP: a spot of three players is named by its line, so one line is one entry -----
 {
   let kept = [];
   const page = {
+    chips,
     pflSpots: () => kept, localStorage: { setItem: (key, text) => { assert.equal(key, 'gtopen-pfl-spots'); kept = JSON.parse(text); } },
     refreshPresetDropdown() {}, applyExportedThreeWay: async () => {}, toast() {},
   };
@@ -130,6 +165,8 @@ const lines = [];
   // the same line again, after more solving, takes its place
   await onExport3({ ...flop(22.5), ranges: ['AA'] }, 'BTN Raise 2.5 bb \u00b7 SB 3-bet 7.5 bb \u00b7 BB Call 6.5 bb \u00b7 BTN Call 5 bb');
   assert.deepEqual(kept.map(sp => sp.ranges), [['AA'], undefined]);
+  await onExport3(flop(22.501), 'BTN Raise 2.5 bb \u00b7 SB 3-bet 7.5 bb \u00b7 BB Call 6.5 bb \u00b7 BTN Call 5 bb');
+  assert.deepEqual(kept.map(sp => sp.pot_bb), [22.501, 22.5, 22.5], 'a different pot keeps its own entry');
 }
 
 // ----- an export of the very spot that is open: Browse gets its hand at once, no tree is built for it -----

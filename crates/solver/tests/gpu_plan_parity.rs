@@ -197,6 +197,7 @@ fn fixture(board: &str) -> Spot {
     match board {
         "KsKd7h2c" => {
             config.tree.icm = Some(PostflopIcm {
+                before_hand: None,
                 payouts: vec![50., 30., 20.],
                 behind: Some(vec![16., 30.]),
                 others: vec![8., 25.],

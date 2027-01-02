@@ -4,7 +4,7 @@
 // are counted in starting bounties here too (preflop_bounties.js).
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
-import { BOUNTY_KINDS, bountiesConfig, bountiesFromConfig } from './preflop_bounties.js';
+import { BOUNTY_KINDS, bountiesConfig, bountiesFromConfig, paidPlaces, showBountyRate } from './preflop_bounties.js';
 
 const parseNums = text => String(text || '').split(/[\s,]+/).filter(Boolean);
 
@@ -20,15 +20,16 @@ export const payoutsText = icm =>
  *  the solve button rebuilt the tree and threw the node locks away. */
 export function icmFingerprint(icm) {
   if (!icm) return null;
-  const num = x => Math.round(+x * 1e3) / 1e3; // the form holds three decimals
-  const fine = x => Math.round(+x * 1e6) / 1e6; // a bounty can be a tenth of a unit
+  const num = x => Math.round(+x * 1e6) / 1e6; // as for the pot and stacks in spotFingerprint
   const b = icm.bounties;
   return JSON.stringify([
     (icm.payouts || []).map(num),
     icm.behind ? icm.behind.map(num) : null,
     (icm.others || []).map(num),
     (icm.field_groups || []).map(g => [+g.count, num(g.stack)]),
-    ...(b ? [[b.seats.map(fine), fine(b.elsewhere || 0), fine(b.paid)]] : []),
+    // Even a small difference can reverse the order of two eliminations.
+    ...(icm.before_hand ? [icm.before_hand] : []),
+    ...(b ? [[b.seats.map(num), num(b.elsewhere || 0), num(b.paid)]] : []),
   ]);
 }
 
@@ -39,7 +40,7 @@ const playersElsewhere = icm =>
 /** The request's `bounties` from the form's fields: `names` are the players
  *  in the hand in the order they act, `icm` the rest of the request. */
 export const spotBounties = (state, names, icm) =>
-  bountiesConfig(state, names, state.rows, playersElsewhere(icm), icm.payouts.length);
+  bountiesConfig(state, names, state.rows, playersElsewhere(icm), paidPlaces(icm.payouts));
 
 /** The form's fields for a request's or export's `icm`. */
 export const spotBountyFields = (icm, names) =>
@@ -50,14 +51,14 @@ export function parseStacks(text) {
   const others = [];
   const field_groups = [];
   for (const tok of parseNums(text)) {
-    const m = tok.match(/^(\d+)\s*[x×]\s*([\d.]+)$/i);
+    const m = tok.match(/^(\d+)\s*[x×]\s*([\d.]+(?:e[+-]?\d+)?)$/i);
     if (m) {
       const count = Number(m[1]), stack = Number(m[2]);
-      if (!(count >= 1) || !(stack > 0)) throw new Error(`ICM: bad stack group "${tok}"`);
+      if (!(count >= 1) || !(stack > 0) || !Number.isFinite(stack)) throw new Error(`ICM: bad stack group "${tok}"`);
       field_groups.push({ count, stack });
     } else {
       const x = Number(tok);
-      if (!(x > 0)) throw new Error(`ICM: other players' stacks must be positive numbers ("${tok}")`);
+      if (!(x > 0) || !Number.isFinite(x)) throw new Error(`ICM: other players' stacks must be positive numbers ("${tok}")`);
       others.push(x);
     }
   }
@@ -65,8 +66,8 @@ export function parseStacks(text) {
 }
 
 export function formatStacks(icm) {
-  const parts = (icm.others || []).map(x => String(+x.toFixed(3)));
-  for (const g of icm.field_groups || []) parts.push(`${g.count}x${+g.stack.toFixed(3)}`);
+  const parts = (icm.others || []).map(String);
+  for (const g of icm.field_groups || []) parts.push(`${g.count}x${g.stack}`);
   return parts.join(', ');
 }
 
@@ -76,7 +77,12 @@ export function formatStacks(icm) {
  * from the player rows. `setSeats` changes the seat count. `seatNames`
  * gives the players' names in acting order. `onChange` runs after every edit.
  */
-export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st', '2nd', '3rd'], onChange = () => {} } = {}) {
+export function createPostflopIcm(anchor, {
+  seats = 2, seatNames = () => ['1st', '2nd', '3rd'], onChange = () => {}, stackKey = () => '',
+} = {}) {
+  // Starting stacks belong to one pot and set of stacks behind. A board,
+  // range or payout edit keeps the hand, a new chip setup does not.
+  let beforeHand = null;
   // The on/off box always shows, so whether a spot uses tournament payouts
   // reads without opening anything; its fields appear when it is on.
   const details = document.createElement('div');
@@ -138,6 +144,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
   // everyone else and what a bounty was at the start. `held` keeps the exact
   // bounties of a spot that filled the form until one of these is edited.
   let held = null;
+  let bountyPaid;
   const kind = document.createElement('select');
   kind.innerHTML = BOUNTY_KINDS.map(k => `<option value="${k.id}">${k.label}</option>`).join('');
   const kindLabel = document.createElement('label');
@@ -211,6 +218,8 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
   });
   for (const el of [payouts, others, ...behind]) el.addEventListener('input', changed);
   kind.addEventListener('change', () => {
+    bountyPaid = undefined;
+    showBountyRate(kind, bountyPaid);
     if (kind.value && !average.input.value.trim()) average.input.value = '1';
   });
   // the payouts and the other players decide too: they say how many bounties
@@ -229,6 +238,9 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
         throw new Error('ICM payouts must be a list of non-negative prizes, first place first.');
       }
       const icm = { payouts: pay, ...parseStacks(others.value) };
+      if (beforeHand?.stacks.length === seats && beforeHand.key === stackKey()) {
+        icm.before_hand = beforeHand.stacks.slice();
+      }
       if (seats === 2 && behind.some(b => b.value.trim() !== '')) {
         if (behind.some(b => b.value.trim() === '')) throw new Error('ICM: give both players’ chips behind, or neither.');
         icm.behind = behind.map(b => Number(b.value));
@@ -236,7 +248,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
       // A label can be edited or shared by two seats. Key bounties by seat.
       const names = players().map((_, i) => String(i));
       const bounties = held?.seats.length === names.length ? held : spotBounties({
-        bounty: kind.value, startBounty: start.input.value, avgBounty: average.input.value,
+        bounty: kind.value, bountyPaid, startBounty: start.input.value, avgBounty: average.input.value,
         rows: Object.fromEntries(names.map((n, i) => [n, own[i].input.value])),
       }, names, icm);
       if (bounties) icm.bounties = bounties;
@@ -248,6 +260,7 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
       // drop the previous spot's held numbers without putting them back.
       releaseRake(false);
       onBox.checked = !!icm;
+      beforeHand = icm?.before_hand ? { stacks: icm.before_hand.slice(), key: stackKey() } : null;
       if (icm) {
         payouts.value = (icm.payouts || []).join(', ');
         others.value = formatStacks(icm);
@@ -258,6 +271,8 @@ export function createPostflopIcm(anchor, { seats = 2, seatNames = () => ['1st',
       held = icm?.bounties || null;
       const names = held ? own.slice(0, held.seats.length).map((_, i) => String(i)) : [];
       const fields = spotBountyFields(icm, names);
+      bountyPaid = fields.bountyPaid;
+      showBountyRate(kind, bountyPaid);
       kind.value = fields.bounty;
       start.input.value = fields.startBounty;
       average.input.value = fields.avgBounty;

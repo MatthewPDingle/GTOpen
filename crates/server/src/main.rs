@@ -58,6 +58,7 @@ mod report_combos;
 mod report_queue;
 mod resize;
 mod river_sizes;
+mod saves;
 mod share;
 mod subgame_api;
 mod sweep;
@@ -184,8 +185,19 @@ fn still_there(path: &std::path::Path, name: &str) -> Result<(), ApiError> {
 /// Deletes one of the user's files. One that is gone already is no fault.
 fn delete_file(path: &std::path::Path) -> Result<(), ApiError> {
     match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(bad_request(e.to_string())),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(bad_request(not_deleted(&e))),
         _ => Ok(()),
+    }
+}
+
+/// Why a file is still there. Windows keeps one that another program has open,
+/// and its words for that ("os error 32") say nothing to a player.
+fn not_deleted(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(32) => "another program has this file open, a virus scanner or a backup for example: \
+                     try again in a moment"
+            .into(),
+        _ => e.to_string(),
     }
 }
 
@@ -4481,7 +4493,9 @@ async fn pf_save_game(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let write = PfWrite::begin(&state, req.expected.as_deref())?;
     let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
+    let writing = saves::writing(&path);
     let (iteration, saved) = tokio::task::spawn_blocking(move || {
+        let _writing = writing;
         let s = write.solver()?;
         std::fs::create_dir_all(state.pf_games_dir()).map_err(|e| bad_request(e.to_string()))?;
         let measured = lock_unpoisoned(&write.status).measured();
@@ -4503,11 +4517,13 @@ async fn pf_load_game(
     // Validate the name and file existence before stopping a running solve so
     // a typo or missing save never kills active work.
     let path = pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
+    let reading = saves::reading(&path);
     still_there(&path, &req.name)?;
     std::fs::File::open(&path).map_err(|e| bad_request(format!("{}: {e}", path.display())))?;
     // stop AND join a running preflop solve before replacing the session
     pf_stop_and_join(&state, req.expected.as_deref()).await?;
     let loaded = tokio::task::spawn_blocking(move || {
+        let _reading = reading;
         // before the file is read: one put in its place meanwhile is another
         // game (which starts at revision 0)
         let save = PfSave::at(&path, 0);
@@ -4624,29 +4640,6 @@ async fn pf_session_info(
     .await
     .map_err(|e| bad_request(e.to_string()))?;
     Ok(Json(out))
-}
-
-async fn pf_list_games(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
-    let mut entries: Vec<(String, std::time::SystemTime)> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(state.pf_games_dir()) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.extension().and_then(|x| x.to_str()) == Some("gtop") {
-                if let Some(stem) = p.file_stem().and_then(|x| x.to_str()) {
-                    let t = e
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(std::time::UNIX_EPOCH);
-                    entries.push((stem.to_string(), t));
-                }
-            }
-        }
-    }
-    entries.sort_by_key(|e| std::cmp::Reverse(e.1)); // newest first
-    Json(serde_json::json!(entries
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect::<Vec<_>>()))
 }
 
 // ---------------------------------------------------------------------------
@@ -7662,8 +7655,13 @@ fn sanitize_name(name: &str) -> Result<String, ApiError> {
     if clean.is_empty() {
         return Err(bad_request("invalid save name"));
     }
-    named_file(saves_dir(), &clean, "gto").map_err(bad_request)?;
+    solve_path(&clean)?;
     Ok(clean)
+}
+
+/// The file of a two-player save, by its clean name.
+fn solve_path(name: &str) -> Result<std::path::PathBuf, ApiError> {
+    named_file(saves_dir(), name, "gto").map_err(bad_request)
 }
 
 #[derive(Deserialize)]
@@ -7732,7 +7730,8 @@ async fn save_solve(
             .map(|s| s.solver.clone())
             .ok_or_else(|| bad_request("no spot built yet"))?
     };
-    let path = saves_dir().join(format!("{name}.gto"));
+    let path = solve_path(&name)?;
+    let writing = saves::writing(&path);
     let path_str = path.to_str().unwrap().to_string();
     // the position names and the measured accuracy live with the session
     let (positions, measured) = {
@@ -7745,6 +7744,7 @@ async fn save_solve(
     };
     let app = state.clone();
     tokio::task::spawn_blocking(move || {
+        let _writing = writing;
         let mut s = browse_lock(&solver);
         if lock_unpoisoned(&app.status).busy() {
             return Err((
@@ -7927,7 +7927,8 @@ async fn load_solve(
     Json(req): Json<SaveRequest>,
 ) -> Result<Json<TreeInfo>, ApiError> {
     let name = sanitize_name(&req.name)?;
-    let path = saves_dir().join(format!("{name}.gto"));
+    let path = solve_path(&name)?;
+    let reading = saves::reading(&path);
     still_there(&path, &name)?;
     let path_str = path
         .to_str()
@@ -7982,6 +7983,7 @@ async fn load_solve(
     #[cfg(test)]
     let _mw = multiway_api::MW_TEST_LOCK.lock().await;
     replace_postflop(state, move |app, old| {
+        let _reading = reading;
         drop(old);
         let room = |bytes| probe_arena_mb + bytes as f64 / 1e6 <= cap_mb;
         let mut solver = Solver::load_with_room(&path_str, storage, room)?;
@@ -8083,50 +8085,6 @@ fn spot_request_from_config(config: &SpotConfig) -> Option<SpotRequest> {
         seven_deuce: t.seven_deuce,
         positions: None, // names are not part of the config; the caller adds them
     })
-}
-
-#[derive(Serialize)]
-struct SavedSolve {
-    name: String,
-    players: u8,
-}
-
-async fn list_saves() -> Result<Json<Vec<SavedSolve>>, ApiError> {
-    // Listing a three-player save also reads its header.
-    tokio::task::spawn_blocking(saved_solves)
-        .await
-        .map(Json)
-        .map_err(|e| bad_request(e.to_string()))
-}
-
-fn saved_solves() -> Vec<SavedSolve> {
-    let mut saves = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(saves_dir()) {
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|t| t.is_file()) {
-                continue;
-            }
-            let path = entry.path();
-            let players = match path.extension().and_then(|e| e.to_str()) {
-                Some("gto") => 2,
-                Some("gto4") => 4,
-                _ => continue,
-            };
-            if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
-                saves.push(SavedSolve {
-                    name: name.into(),
-                    players,
-                });
-            }
-        }
-    }
-    saves.extend(
-        multiway_api::saved_names()
-            .into_iter()
-            .map(|name| SavedSolve { name, players: 3 }),
-    );
-    saves.sort_by(|a, b| (a.players, &a.name).cmp(&(b.players, &b.name)));
-    saves
 }
 
 async fn get_presets() -> Json<serde_json::Value> {
@@ -8355,7 +8313,8 @@ async fn main() {
         .route("/api/range/parse", post(parse_range))
         .route("/api/save", post(save_solve))
         .route("/api/load", post(load_solve))
-        .route("/api/saves", get(list_saves))
+        .route("/api/saves", get(saves::solves))
+        .route("/api/saves/delete", post(saves::delete_solve))
         .route("/api/presets", get(get_presets))
         .route("/api/preflop/spot", post(pf_build))
         .route("/api/preflop/estimate", post(pf_estimate))
@@ -8424,7 +8383,8 @@ async fn main() {
         .route("/api/preflop/rangelab/export", post(rl_export))
         .route("/api/preflop/save", post(pf_save_game))
         .route("/api/preflop/load", post(pf_load_game))
-        .route("/api/preflop/saves", get(pf_list_games))
+        .route("/api/preflop/saves", get(saves::games))
+        .route("/api/preflop/saves/delete", post(saves::delete_game))
         .route("/api/preflop/hero", post(pf_hero))
         .route("/api/preflop/trust", post(pf_trust))
         .route("/api/preflop/profiles", get(pf_profiles_list))

@@ -6,7 +6,8 @@
 import { api } from './api.js';
 import { createPositionSizing, usesSituationalSizes } from './preflop_sizing.js';
 import { positionsFor, seatNameAt, straddleLabel } from './seat_names.js';
-import { writtenOver } from './file_name.js';
+import { fileKey, writtenOver } from './file_name.js';
+import { DELETE_SAVES_LEVEL, deleteQuestion, deletedText, saveLine } from './saves_list.js';
 import { unsupportedPreflopFeatures } from './version.js';
 import { createSeatStacks } from './preflop_stacks.js';
 import { createIcmControls } from './preflop_icm.js';
@@ -181,7 +182,11 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // and has blockers in a tournament game only on one that takes the two together
   let serverLevel = 0;
   const legacyServer = () => serverLevel > 0 && serverLevel < LOCK_SERVER_LEVEL;
-  const onServer = info => { serverLevel = info?.server_level ?? 0; leafNets.server(info); icmControls.server(info); };
+  const onServer = info => {
+    serverLevel = info?.server_level ?? 0;
+    leafNets.server(info); icmControls.server(info);
+    els.deleteGame.classList.toggle('hidden', serverLevel < DELETE_SAVES_LEVEL);
+  };
   const versionReady = api.version().then(onServer).catch(() => onServer(null));
   // hero mode's trust dial, fed by every status poll
   const trustDial = els.trust ? initPreflopTrust(els.trust, {
@@ -1321,15 +1326,20 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // 'foo'. Replicated here; the server stays authoritative.
   const sanitizeGameName = s => String(s).replace(/[^\p{L}\p{N} _-]/gu, '').trim();
 
-  let savedGameNames = []; // known on-disk names, for the overwrite confirm
+  let savedGames = []; // [{ name, bytes, saved }], for the list and the overwrite confirm
   async function refreshSavedGames() {
     try {
-      const list = await api.pfSavedGames();
-      savedGameNames = list;
-      els.savedSel.innerHTML = '<option value="">load a saved game…</option>' +
-        list.map(n => `<option>${esc(n)}</option>`).join('');
+      const now = await api.pfSavedGames(), picked = els.savedSel.value;
+      savedGames = now;
+      els.savedSel.innerHTML = '<option value="">saved games…</option>' +
+        savedGames.map(g => `<option value="${esc(g.name)}">${esc(saveLine(g))}</option>`).join('');
+      els.savedSel.value = savedGames.some(g => g.name === picked) ? picked : '';
+      syncSavedGame();
     } catch { /* server not up yet */ }
   }
+  /** LOAD and DELETE are there for a game that is picked. */
+  function syncSavedGame() { els.loadGame.disabled = els.deleteGame.disabled = !els.savedSel.value; }
+  els.savedSel.addEventListener('change', syncSavedGame);
   refreshSavedGames();
 
   els.saveGame.addEventListener('click', async () => {
@@ -1351,7 +1361,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       // made elsewhere (other tab, earlier session) still gets a warning
       await refreshSavedGames();
       if (!current() || pendingChanges().length) return toast('Game changed. Save canceled.', true);
-      const there = writtenOver(savedGameNames, name);
+      const there = writtenOver(savedGames.map(g => g.name), name);
       if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
       // tendencies edited since the last apply live only client-side; the
       // save stores the SERVER's profiles — push them first (a postflop-only
@@ -1376,9 +1386,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     finally { els.saveGame.textContent = 'SAVE'; renderSaveState(); }
   });
 
-  els.savedSel.addEventListener('change', async () => {
+  els.loadGame.addEventListener('click', async () => {
     const name = els.savedSel.value;
-    els.savedSel.value = '';
     if (!name) return;
     await replaceGame('Loading a game', async expected => {
       progressSet(40, `loading “${name}”…`);
@@ -1389,6 +1398,33 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         setTimeout(() => { if (!starting && !S.solveRunning) progressHide(); }, 1500);
       } catch (e) { progressHide(); toast(e.message, true); refreshSavedGames(); }
     });
+  });
+
+  /** Deletes the picked save. The game that is open stays: it is in memory. */
+  els.deleteGame.addEventListener('click', async () => {
+    const name = els.savedSel.value;
+    if (!name) return;
+    els.deleteGame.disabled = true; // (a double click asks once)
+    await refreshSavedGames(); // another window may have written over it: the question is about what is there now
+    syncSavedGame();
+    const pick = savedGames.find(g => g.name === name);
+    if (!pick) return toast(`"${name}" is not there any more`, true);
+    const isOpen = () => gameSaved() && !!S.savedName && fileKey(S.savedName) === fileKey(pick.name);
+    if (!confirm(deleteQuestion(pick, 'game', isOpen()))) return;
+    els.savedSel.disabled = els.loadGame.disabled = els.deleteGame.disabled = true; // until the list is read again
+    els.deleteGame.textContent = 'DELETING…';
+    try {
+      const { freed } = await api.pfDeleteGame(pick).finally(refreshSavedGames);
+      if (isOpen()) {
+        S.savedStamp = S.savedName = null;
+        renderSaveState();
+        startPolling(); // drops a status read while the file was there
+      }
+      toast(deletedText(pick.name, freed));
+    } catch (e) { toast(e.message, true); }
+    els.savedSel.disabled = false;
+    els.deleteGame.textContent = 'DELETE';
+    syncSavedGame();
   });
 
   /** Restore the whole lab session from a loaded game: config form, built

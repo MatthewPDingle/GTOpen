@@ -466,6 +466,7 @@ fn tournament_prizes() {
     let mut c = config("Ks8h4d2c");
     (c.tree.rake_pct, c.tree.rake_cap) = (0.0, 0.0);
     c.tree.icm = Some(PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: Some(vec![120.0, 90.0]),
         others: vec![60.0, 30.0],

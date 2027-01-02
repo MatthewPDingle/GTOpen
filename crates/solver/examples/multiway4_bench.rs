@@ -81,6 +81,7 @@ fn rank_key(ranks: [u32; NP]) -> usize {
 fn tournament(cfg: &mut Mw4TreeConfig) {
     cfg.stacks = [3., 6., 9., 9.];
     cfg.icm = Some(PostflopIcm {
+        before_hand: None,
         payouts: vec![100., 50., 25., 10.],
         others: vec![20.],
         behind: None,

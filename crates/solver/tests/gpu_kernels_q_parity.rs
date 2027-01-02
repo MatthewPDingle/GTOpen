@@ -332,6 +332,7 @@ fn raked_pots_prizes_and_iso() {
 
         let mut icm = config("Ks7h2dQh", TO_64, TO_128, "60", "100");
         icm.tree.icm = Some(PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![600.0, 900.0],
