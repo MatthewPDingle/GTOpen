@@ -12,6 +12,8 @@ pub(super) struct PfLockState {
     session_id: String,
     pub revision: u64,
     pub locks_moved: bool,
+    /// They did not: the game is from a save that was solved with other values.
+    old_values: bool,
     pub rnr_active: bool,
     /// A status response can arrive before the list of locks. Confirmation
     /// must cover every lock at the revision that BUILD or LOAD will replace.
@@ -34,11 +36,21 @@ impl Default for PfLockState {
             ),
             revision: 0,
             locks_moved: false,
+            old_values: false,
             rnr_active: false,
             lock_count: 0,
             can_undo: false,
             can_redo: false,
         }
+    }
+}
+
+impl PfLockState {
+    /// Whether the play on screen is an old solve, and of what kind.
+    pub(super) fn mirror(&mut self, s: &PreflopSolver) {
+        self.locks_moved = s.locks_moved();
+        // (in hero mode it can be the table's alone, which waits behind the hero's solve)
+        self.old_values = self.locks_moved && s.old_values();
     }
 }
 
@@ -219,7 +231,7 @@ async fn edit_locks(
                 st.invalidate_accuracy(s.iteration);
                 st.refresh_gpu_policy_size(&s);
                 st.locks.revision += 1;
-                st.locks.locks_moved = s.locks_moved();
+                st.locks.mirror(&s);
                 st.locks.lock_count = locks.len();
                 st.locks.can_undo = s.can_undo_point_lock();
                 st.locks.can_redo = s.can_redo_point_lock();

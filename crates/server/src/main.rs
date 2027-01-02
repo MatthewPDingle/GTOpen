@@ -3086,7 +3086,7 @@ fn pf_finish_preflop(
     if end == PfEnd::Interrupted && st.locks.locks_moved {
         s.defer_lock_check();
     }
-    st.locks.locks_moved = s.locks_moved();
+    st.locks.mirror(s);
     if end == PfEnd::Interrupted {
         st.invalidate_accuracy(s.iteration);
         st.preview_note = "Snapshot may include an interrupted player sweep; accuracy has not been measured for this snapshot.".into();
@@ -3173,7 +3173,7 @@ impl PreflopStatus {
 
     /// Mirror the dial's engine state (hero, profiles and trust shape it).
     fn mirror_trust(&mut self, s: &solver::preflop::PreflopSolver) {
-        self.locks.locks_moved = s.locks_moved();
+        self.locks.mirror(s);
         self.trust = s.trust();
         self.trust_seats = s.trust_seats();
         self.locks.rnr_active = self.trust.is_some() && !self.trust_seats.is_empty();

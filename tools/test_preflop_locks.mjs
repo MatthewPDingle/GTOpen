@@ -99,6 +99,15 @@ test('OLD SOLVE takes priority over an old gap and is cleared by a finished answ
   assert.match(staleText(moved, true), /Solving again/);
   assert.equal(staleText(stamp, false), '');
   assert.doesNotMatch(labels({ ...moved, locks_moved:false }), /OLD SOLVE/);
+  // a save from before the hands were worth something else: no lock is to blame
+  const old = { ...moved, old_values:true };
+  assert.match(labels(old), /OLD SOLVE/);
+  for (const text of [statusChips(old)[0].tip, staleText(old, false), staleText(old, true), staleText(old, false, 'BTN')]) {
+    assert.match(text, /worth/);
+    assert.doesNotMatch(text, /lock/i);
+  }
+  assert.match(staleText(old, false, 'BTN'), /updates BTN alone/);
+  assert.equal(staleText({ ...old, locks_moved:false }, false), '');
 });
 
 test('API guards every mutation, including empty-body history commands and a root freeze', async t => {

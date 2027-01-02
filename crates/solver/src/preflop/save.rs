@@ -97,6 +97,24 @@ pub(super) const MAGIC_LIMPS: &[u8] = b"GTOPREFLOPI\n";
 // be present or not).
 pub(super) const MAGIC_FOLDED_CARDS: &[u8] = b"GTOPREFLOPJ\n";
 
+/// What the hands of a game are worth can change with GTOpen while its settings
+/// stay the same. A save has the number of the values it was solved with, and
+/// one with another number opens as an old solve (`PreflopSolver::old_values`).
+/// Raise it with every such change, for the games that the change touches:
+/// `saved_values_tests.rs` fails until you do. 0 for cash games: their values
+/// change with a new net or a new estimate, which a save names.
+pub(super) fn values(cfg: &PreflopConfig) -> u32 {
+    if cfg.icm.is_some() {
+        1
+    } else {
+        0
+    }
+}
+
+fn is_zero(values: &u32) -> bool {
+    *values == 0
+}
+
 fn legacy_multiway_equity_model() -> String {
     "legacy_product".into()
 }
@@ -131,6 +149,10 @@ struct Header {
     /// Hero mode: they changed since the TABLE's last solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table_locks_moved: Option<bool>,
+    /// The number of the values the play answers (`values`), left out when it
+    /// is 0. Saves from before 1.146.3 have none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    values: u32,
     /// The "trust the read" level, left out when it was never set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trust: Option<f32>,
@@ -364,6 +386,12 @@ impl PreflopSolver {
             hero_backup: self.hero_backup_meta(),
             locks_moved: self.locks_moved.then_some(true),
             table_locks_moved: self.table_locks_moved.then_some(true),
+            // (not solved again since it was opened: still an old solve)
+            values: if self.old_values() {
+                0
+            } else {
+                values(&self.cfg)
+            },
             trust: self.trust(),
             free_seats: free.map(|f| f.seats.clone()),
             measured,
@@ -621,12 +649,16 @@ impl PreflopSolver {
         // The learned correction is not saved: recompute it from the loaded
         // averages. A solve measures against exactly these values and is
         // left priced with them when it ends (leaf_settle), so the loaded
-        // game shows the EVs and the gap the solve reported.
+        // game shows the EVs and the gap the solve reported (but not one
+        // from before its values changed, see `values`).
         if s.iteration > 0 {
             s.refresh_leaf_values();
             s.refresh_leaf3_values();
         }
-        let measured = header.measured.filter(|m| m.fits(&s));
+        if header.values != values(&s.cfg) && (s.iteration > 0 || s.hero.is_some()) {
+            s.note_old_values();
+        }
+        let measured = (header.measured).filter(|m| !s.old_values() && m.fits(&s));
         Ok((s, measured))
     }
 }

@@ -1357,3 +1357,48 @@ async fn a_save_has_the_name_it_has_in_the_list() {
         assert_eq!(on_disk(&state).await.0, "link");
     }
 }
+
+/// A tournament game from before an update changed what its hands are worth:
+/// an old solve without its accuracy, and no lock is to blame. Here nothing
+/// really changed, so the next solve goes on from the play as it is.
+#[tokio::test]
+async fn a_save_with_older_values_is_an_old_solve() {
+    let state = Arc::new(AppState::default());
+    let game = json!({
+        "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0], "stack": 5.0,
+        "stacks": [5.0, 4.0, 6.0], "open_raises": [], "raise_mults": [], "max_raises": 1,
+        "add_allin": true, "limp": false, "realization": "raw",
+        "icm": {"payouts": [50.0, 30.0, 20.0]}
+    });
+    post_json(&state, "/api/preflop/spot", game).await;
+    let solved = solve(&state).await;
+    save_as(&state, "old").await;
+    let marks = |st: &Value| {
+        let keys = [
+            "locks_moved",
+            "old_values",
+            "accuracy_iteration",
+            "stop_reason",
+        ];
+        keys.map(|k| st[k].clone())
+    };
+    let open = async || {
+        post_json(&state, "/api/preflop/load", json!({"name": "old"})).await;
+        marks(&get_json(&state, "/api/preflop/status").await.1)
+    };
+    let done = json!([false, false, solved.iteration, "target_reached"]);
+    assert_eq!(json!(open().await), done);
+
+    let file = state.pf_games_dir().join("old.gtop");
+    let bytes = std::fs::read(&file).unwrap();
+    let text = br#","values":1"#;
+    let at = (bytes.windows(text.len()).position(|w| w == text)).expect("no number");
+    std::fs::write(&file, [&bytes[..at], &bytes[at + text.len()..]].concat()).unwrap();
+    assert_eq!(json!(open().await), json!([true, true, null, ""]));
+
+    let again = solve(&state).await;
+    assert!(again.iteration > solved.iteration, "no new start");
+    let now = get_json(&state, "/api/preflop/status").await.1;
+    let solved_again = json!([false, false, again.iteration, "target_reached"]);
+    assert_eq!(json!(marks(&now)), solved_again);
+}

@@ -64,7 +64,7 @@ Follow the strip to a decision and press **node locking** above the chart. The b
 - **Which hands move.** **Least EV loss** moves the hands that lose least by it. **Scale** changes every hand in proportion, and does little where most hands always play the same way.
 - **Freeze** keeps a decision exactly as it is played now.
 - The locks are listed above the chart: click one to go there, × to take it off. Undo, redo and clear all are there too, and a saved game keeps its locks.
-- **OLD SOLVE** means the numbers on screen are from before the last change. Press RE-SOLVE beside it.
+- **OLD SOLVE** means the numbers on screen are from before the last change. Press RE-SOLVE beside it. A tournament game from a save has the mark when an update has changed what its hands are worth since.
 
 A lock holds at that one decision, on that exact line. For a player who is off everywhere, use a player model.
 

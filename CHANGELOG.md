@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.3 - 2027-01-02
+
+- Preflop Lab: a tournament game you saved before an update changed what its hands are worth now opens as an OLD SOLVE. Until now it said "Target gap reached" with the accuracy from back then, while its play answered the old amounts. Press RE-SOLVE beside the mark: it starts from the old play, so it is quicker than a new game.
+- Every tournament game you saved until now gets the mark once, also where little changed. Cash games do not.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.146.2 - 2027-01-02
 
 - Tournament games near the money with many players at other tables: a player who is left with almost nothing, under about a hundredth of a big blind, now gets the right prize. It was too low before, by as much as the smallest prize paid. Games with stacks typed to two decimals were right already. It mattered most for a player in the blinds typed as just over the blind, such as 1.001 bb. If you have such a game, build and solve it again.
