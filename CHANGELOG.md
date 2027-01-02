@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.5 - 2027-01-02
+
+- My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
+- A session that you deleted on another page (a phone, or a second window) is called that. My Hands said "This needs the newer GTOpen program: close GTOpen, start it again", which changed nothing, and the session stayed in the list. Now it goes from the list. A hand you were typing in for it is kept, and SAVE puts it into a new session.
+- The time a flop takes is the average of those that were solved. Flops left out as too big for the graphics card were counted too, so a check looked faster than it was.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 688 this comes from.
+
 ## 1.135.4 - 2027-01-02
 
 - Browse, two players: the note OLD SOLVE says that the numbers on screen are from before your last lock change. It now stays until you have solved again. It used to go when you refreshed the page or loaded a save, and a second window never had it, so old numbers looked like the answer to your lock. With three and four players it was right already.

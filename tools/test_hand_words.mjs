@@ -296,6 +296,7 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100 }), 100);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100, work: 0.1 }), 900, 'half the flops, a tenth of the work');
   assert.equal(secondsLeft({ done: 10, total: 10, seconds: 100, work: 1 }), 0);
+  assert.equal(secondsLeft({ done: 3, left: 3, total: 10, seconds: 40, work: 0.1 }), null, 'three left out as too big, and the first one still being solved');
   // the bar goes by the number of flops, whatever their size
   assert.equal(barShare({ done: 216, total: 1395, seconds: 300, work: 0.026 }), 216 / 1395);
   assert.equal(barShare({ done: 5, total: 10 }), 0.5);
