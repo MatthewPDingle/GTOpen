@@ -30,7 +30,7 @@ fn app(state: &Arc<AppState>) -> Router {
         .route("/api/preflop/generate", post(pf_generate))
         .route("/api/preflop/trust", post(pf_trust))
         .route("/api/preflop/stop", post(pf_stop))
-        .route("/api/preflop/saves", get(pf_list_games))
+        .route("/api/preflop/saves", get(saves::games))
         .route("/api/preflop/session", get(pf_session_info))
         .route("/api/preflop/node", post(pf_node))
         .route("/api/preflop/save", post(pf_save_game))
@@ -1345,7 +1345,8 @@ async fn a_save_has_the_name_it_has_in_the_list() {
     for typed in ["Mine", "MINE", "mine"] {
         let saved = save_as(&state, typed).await;
         let (_, list) = get_json(&state, "/api/preflop/saves").await;
-        assert!(list.as_array().unwrap().contains(&saved), "{saved}: {list}");
+        let mut listed = list.as_array().unwrap().iter();
+        assert!(listed.any(|s| s["name"] == saved), "{saved}: {list}");
     }
     // a link keeps its own name
     #[cfg(unix)]

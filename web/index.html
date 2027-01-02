@@ -245,7 +245,7 @@
             <canvas id="convergence-chart" width="900" height="320" tabindex="0" data-tip="Exploitability over iterations on a log scale. The dashed line is your target — when the curve crosses it, the solve stops."></canvas>
           </div>
           <div class="solve-saves">
-            <h3>Saved solves <button type="button" class="info-dot" aria-label="Saving and loading" data-tip="Writes the full solution to ./saves/. Loading replaces the spot that is loaded now. The list holds 2-player and 3-player solves.">?</button></h3>
+            <h3>Saved solves <button type="button" class="info-dot" aria-label="Saving and loading" data-tip="Writes the full solution to ./saves/. Loading replaces the spot that is loaded now. The list holds the solves for two, three and four players, the newest first, with how much of the disk each takes.">?</button></h3>
             <div class="btn-row">
               <input type="text" id="save-name" placeholder="save name…">
               <button id="btn-save" class="btn">save</button>
@@ -253,6 +253,7 @@
             <div class="btn-row">
               <select id="load-select"><option value="">saved solves…</option></select>
               <button id="btn-load" class="btn">load</button>
+              <button id="btn-delete" class="btn danger hidden" disabled data-tip="Deletes this save for good, after a question. The solve that is open stays open.">delete</button>
             </div>
           </div>
         </div>
@@ -579,7 +580,9 @@
         <div id="pfl-solve-saved">
         <div class="pfl-step" style="margin-top:14px" tabindex="0" data-tip="A saved game keeps its setup, the players at each seat and the solution.">SAVED GAMES</div>
         <div class="btn-row">
-          <select id="pfl-savedsel" style="flex:1" data-tip="Loads a saved game with its solution, its players, the node locks, the HERO choice and the trust level."><option value="">load a saved game…</option></select>
+          <select id="pfl-savedsel"><option value="">saved games…</option></select>
+          <button id="pfl-loadgame" class="btn ghost" disabled data-tip="Loads the game with its solution, its players, the node locks, the HERO choice and the trust level.">LOAD</button>
+          <button id="pfl-deletegame" class="btn ghost danger hidden" disabled data-tip="Deletes this save for good, after a question. The game that is open stays open.">DELETE</button>
           <button id="pfl-savegame" class="btn ghost" data-tip="Saves to the saves/preflop folder. A big game with many players can take hundreds of MB to a few GB of disk.">SAVE</button>
         </div>
         </div>

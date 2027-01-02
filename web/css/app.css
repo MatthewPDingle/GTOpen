@@ -349,9 +349,12 @@ b { font-weight: inherit; }
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
   letter-spacing: .16em; text-transform: uppercase; color: var(--ink-faint);
 }
-.solve-saves .btn-row { flex-wrap: nowrap; }
-.solve-saves .btn-row input, .solve-saves .btn-row select { flex: 1; min-width: 0; }
+.solve-saves .btn-row input { flex: 1; min-width: 0; }
 .solve-saves .btn-row .btn { min-width: 58px; }
+/* a line of the list holds a save's size and day too: it has the row to itself,
+   the buttons for it are under it */
+#load-select, #pfl-savedsel { flex: 1 1 100%; min-width: 0; }
+#pfl-savegame { margin-left: auto; }
 
 /* preflop segments in the browse history ribbon (read-only) */
 .hist-seg.hist-preflop { border-style: dashed; opacity: .82; }

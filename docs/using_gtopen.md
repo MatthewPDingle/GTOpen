@@ -183,6 +183,8 @@ Files stay in the repository's `saves/` directory:
 | `saves/reports/` | Reports and their per-node summaries |
 | `saves/3way/` | Three-player postflop solves (they show in the same saved-solves list, marked "3 players") |
 
+The lists of saved solves (Setup/Solve Postflop) and saved games (Preflop Lab) show how much of the disk each save takes and from which day it is, the newest first. **Delete** beside a list removes the save you picked for good, after a question. The solve or game that is open stays open.
+
 Saved solves use GTOpen's own format.
 
 ## What the results mean

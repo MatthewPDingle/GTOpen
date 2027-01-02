@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.136.0 - 2027-01-02
+
+- The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
+- DELETE beside each list removes the save you picked, after a question. What you have open stays open. Until now you had to look for the files in the "saves" folder.
+- In the Preflop Lab you now pick a saved game and press LOAD, as for saved solves. Picking one opened it at once before, so there was no way to pick one for DELETE.
+- A save that GTOpen is writing or reading at that moment is not deleted, also when you ask for it in another window.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.135.6 - 2027-01-02
 
 - My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
