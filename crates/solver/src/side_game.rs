@@ -306,7 +306,18 @@ impl SideGame {
                             "the squid game's higher price must start at {MAX_SQUIDS} squids or fewer"
                         ));
                     }
-                    _ => amount_ok("higher price", *raised_amount)?,
+                    k => {
+                        amount_ok("higher price", *raised_amount)?;
+                        // (a pot that costs its winner money has no price in the Lab)
+                        let least = amount * (k - 1) as f64 / *k as f64;
+                        if *raised_amount < least {
+                            return Err(format!(
+                                "with the squid game's higher price {k} squids would be worth less than {}: it must be at least {} bb",
+                                k - 1,
+                                (100.0 * least).ceil() / 100.0
+                            ));
+                        }
+                    }
                 }
                 let without = held.iter().filter(|&&c| c == 0).count();
                 match pots_left {
@@ -585,6 +596,38 @@ mod tests {
             let played = played_out(&game, 1_000_000);
             for (a, b) in exact.iter().zip(&played) {
                 assert!((a - b).abs() < 0.12, "{game:?}: {exact:?} vs {played:?}");
+            }
+        }
+    }
+
+    /// A higher price that makes one more squid worth less takes money from
+    /// whoever wins the pot. From the least one on, where that squid adds
+    /// nothing, nobody would rather see somebody else win.
+    #[test]
+    fn a_higher_price_may_not_make_a_squid_cost_money() {
+        let round = |price| squid(1.0, &[0, 2, 0], (3, price), None).validate(3);
+        assert!(round(0.67).is_ok() && round(2.0).is_ok());
+        let why = round(0.66).unwrap_err();
+        assert!(why.contains("3 squids would be worth less than 2"), "{why}");
+        assert!(why.ends_with("at least 0.67 bb"), "{why}");
+
+        for (from, held) in [
+            (2, [0, 1, 0, 0]),
+            (3, [0, 2, 0, 1]),
+            (4, [3, 0, 5, 0]),
+            (5, [4, 4, 0, 0]),
+        ] {
+            let least = 1.0 * (from - 1) as f64 / from as f64;
+            for pots_left in [None, Some(1), Some(4)] {
+                let game = squid(1.0, &held, (from, least), pots_left);
+                game.validate(4).unwrap();
+                let gains = game.gains(4).unwrap();
+                for (w, row) in gains.iter().enumerate() {
+                    for (p, gain) in row.iter().enumerate() {
+                        let own = gains[p][p];
+                        assert!(own > gain - 1e-9, "{game:?}: {p} would rather see {w} win");
+                    }
+                }
             }
         }
     }
