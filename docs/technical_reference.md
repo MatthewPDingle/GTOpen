@@ -110,7 +110,9 @@ less than the player's own stack.
   nothing to configure (`GpuSolver::new_auto`; three players: `choose` in
   `multiway/gpu.rs`): 16-bit regrets, sums and reaches (`kernels_q.cu`,
   `gpu/small.rs`), whole or in groups of first-layer cards, then 8-bit numbers
-  on the river. Locks, fits and "trust the read" run whole only. A spot that
+  on the river. Locks, fits and "trust the read" run whole only: one that comes
+  while two players are solved in groups has the solve go on whole, where that
+  fits (`gpu_solve_inner` in `crates/server/src/main.rs`). A spot that
   fits uses the f32 kernels of `kernels.cu`, unchanged. Small
   numbers take as many iterations as f32 to 0.3% of the pot. Closer than that
   some spots need more (about 1.5 times as many to 0.1% on Td9d6h), and 8-bit

@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- Two players, with a graphics card: a spot too big for the card's free memory is solved on the card a part at a time. A lock that you set during such a solve sent the rest of it to the processor. Now the card goes on from there with the whole spot in smaller numbers, where that fits.
+- It fits where the spot is up to about a quarter too big for the card. With bigger ones the processor goes on as before, and with player models too, because they need more memory than a lock.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
