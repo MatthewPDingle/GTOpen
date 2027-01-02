@@ -488,6 +488,7 @@ fn rake_and_prize_money_are_in_it() {
     let paid = |board, ranges, stacks, sizes| {
         let mut spot = spot(board, ranges, stacks, sizes);
         spot.tree.icm = Some(crate::icm::postflop::PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![],

@@ -2,6 +2,7 @@
 // the hands worker, what the list says about such a hand with the choice on
 // and off, and its odds.
 import assert from 'node:assert/strict';
+import { readHand } from '../web/js/hand_history.js';
 import { threeAt, threeOnFlop, threeJob, browseThree, spotOf, THREE_MENUS, THREE_LEVEL } from '../web/js/hand_three.js';
 import { rowsOf, summaryOf } from '../web/js/my_hands.js';
 import { moneyAt, mdfOf, bluffsOf, oddsOf, bareOdds } from '../web/js/hand_odds.js';
@@ -98,6 +99,50 @@ const preChecked = { decisions: [], cut: null, end: { kind: 'flop', three: true,
   assert.equal(all[0].sizes[0].bet, '33 36 75');
   assert.equal(all[0].sizes[1].bet, '43 75');
   assert.equal(browseThree(job, 99).length, 1);
+}
+
+// ----- three-way ICM uses the played hand's stacks, including its antes -----
+{
+  const h = readHand(`PokerStars Hand #731: Tournament #12, Hold'em No Limit - Level I (500/1000)
+Table '12 1' 3-max Seat #1 is the button
+Seat 1: Button (12000 in chips)
+Seat 2: Small (9990 in chips)
+Seat 3: Big (9991 in chips)
+Button: posts the ante 125
+Small: posts the ante 125
+Big: posts the ante 125
+Small: posts small blind 500
+Big: posts big blind 1000
+*** HOLE CARDS ***
+Dealt to Big [Td 9s]
+Button: raises 1000 to 2000
+Small: calls 1500
+Big: calls 1000
+*** FLOP *** [9d 8d 4s]
+Small: checks
+Big: checks
+Button: checks`.split('\n'));
+  assert.equal(h.odd, null);
+  const icm = { payouts: [100, 60, 20], before_hand: [10.1, 10, 12] };
+  const exp = { ranges: exp3.ranges, icm };
+  const { spot } = threeJob(h, exp).three;
+  assert.deepEqual(spot.seats, ['SB', 'BB', 'BTN']);
+  assert.deepEqual(spot.icm.before_hand, [9.99, 9.991, 12]); // BB started one chip ahead of SB
+  assert.deepEqual(icm.before_hand, [10.1, 10, 12]);
+  assert.equal(spot.icm.behind, undefined);
+  assert.equal(spot.starting_pot, 6.375);
+  spot.stacks.forEach((s, i) => near(s, spot.icm.before_hand[i] - 2.125));
+
+  // Rounding the pot and each stack separately could put more into the
+  // pot than it contains, making the worker refuse the hand.
+  for (const move of h.pre) move.to = 2.00006;
+  const precise = threeJob(h, exp).three.spot;
+  const put = precise.stacks.reduce((sum, s, i) => sum + precise.icm.before_hand[i] - s, 0);
+  near(precise.starting_pot, 6.37518);
+  near(put, precise.starting_pot);
+  const legacy = threeJob(h, { ...exp, icm: { payouts: icm.payouts } }).three.spot;
+  assert.equal(legacy.icm.before_hand, undefined);
+  assert.equal(legacy.starting_pot, 6.3752);
 }
 
 // ----- a real raise takes the place of the raises of whoever made it -----

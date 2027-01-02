@@ -108,11 +108,7 @@ impl Mw4TreeConfig {
                     "four-player ICM takes stacks from the tree, leave behind unset".into(),
                 );
             }
-            icm.validate(
-                NP,
-                self.stacks.into_iter().fold(f64::INFINITY, f64::min),
-                self.rake_pct,
-            )?;
+            icm.validate_multiway(&self.stacks, self.starting_pot, self.rake_pct)?;
         }
         Ok(())
     }

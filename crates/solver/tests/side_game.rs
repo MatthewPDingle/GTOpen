@@ -263,6 +263,7 @@ fn saves_and_what_is_refused() {
     assert!(refused(two(10.0, (0.0, 0.0), Some(vec![vec![f64::NAN; 2]; 2]))).contains("finite"));
     let mut both = two(10.0, (0.0, 0.0), gains);
     both.tree.icm = Some(solver::icm::postflop::PostflopIcm {
+        before_hand: None,
         payouts: vec![50.0, 30.0, 20.0],
         behind: None,
         others: vec![20.0],

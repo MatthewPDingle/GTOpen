@@ -26,6 +26,11 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PostflopIcm {
+    /// Multiway stacks before any blinds or antes, in postflop seat order.
+    /// Only breaks ties between players eliminated together. Older spots
+    /// without this information rank them by chips behind at the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_hand: Option<Vec<f64>>,
     /// Prize for each finishing place among the players still in, first
     /// place first (only ratios matter).
     pub payouts: Vec<f64>,
@@ -131,6 +136,21 @@ impl PostflopIcm {
         self.validate_impl(players, effective, rake_pct, true)
     }
 
+    /// With more than two players each stack comes from the tree.
+    pub fn validate_multiway(&self, stacks: &[f64], pot: f64, rake_pct: f64) -> Result<(), String> {
+        let least = stacks.iter().copied().fold(f64::INFINITY, f64::min);
+        self.validate(stacks.len(), least, rake_pct)?;
+        if let Some(before) = &self.before_hand {
+            // Folded players can account for the rest of the pot.
+            let tol = 1e-9_f64.max(1e-12 * before.iter().sum::<f64>());
+            let put = before.iter().zip(stacks).map(|(a, b)| a - b);
+            if put.clone().any(|x| x < -tol) || put.sum::<f64>() > pot + tol {
+                return Err("ICM before_hand stacks do not match the pot and chips behind".into());
+            }
+        }
+        Ok(())
+    }
+
     /// Lenient validation for loading pre-existing saved `.gto` files whose
     /// `behind` stacks may exceed `effective` (e.g. from older turn/river sweeps).
     pub(crate) fn validate_lenient(
@@ -151,6 +171,17 @@ impl PostflopIcm {
     ) -> Result<(), String> {
         if self.payouts.is_empty() || self.payouts.iter().any(|p| !p.is_finite() || *p < 0.0) {
             return Err("ICM payouts must be a list of finite, non-negative prizes".into());
+        }
+        if let Some(before) = &self.before_hand {
+            if players < 3
+                || before.len() != players
+                || before.iter().any(|s| *s <= 0.0)
+                || !before.iter().sum::<f64>().is_finite()
+            {
+                return Err(
+                    "ICM before_hand needs one positive finite stack per multiway seat".into(),
+                );
+            }
         }
         let behind = self.behind_for(players, effective);
         if behind.len() != players {
@@ -219,6 +250,7 @@ impl PostflopIcm {
 
 /// Prices final stacks for the players in a hand.
 pub struct IcmPricer {
+    before_hand: Option<Vec<f64>>,
     reference: Vec<f64>,
     groups: Vec<Group>,
     payouts: Vec<f64>,
@@ -249,6 +281,7 @@ impl IcmPricer {
             *e += pool * stack / chips;
         }
         IcmPricer {
+            before_hand: icm.before_hand.clone(),
             reference,
             groups,
             payouts: icm.payouts.clone(),
@@ -294,7 +327,10 @@ impl IcmPricer {
             .enumerate()
             .map(|(q, &x)| if self.is_busted(q, x) { 0.0 } else { x })
             .collect();
-        let (mut eq, _) = icm_after_hand(&self.reference, &fin, &self.groups, &self.payouts);
+        // Keep the even pot split for the EV baseline and chip accounting.
+        // Only the finishing order of simultaneous busts uses the true stacks.
+        let before = self.before_hand.as_deref().unwrap_or(&self.reference);
+        let (mut eq, _) = icm_after_hand(before, &fin, &self.groups, &self.payouts);
         if let Some(b) = &self.bounties {
             for (e, money) in eq.iter_mut().zip(b.after_hand(&fin, self.chips, takers)) {
                 *e += money;

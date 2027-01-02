@@ -480,13 +480,8 @@ pub(crate) fn check_report_spot(req: &MwSpotRequest) -> Result<(), String> {
         }
     }
     if let Some(icm) = &cfg.tree.icm {
-        let least = cfg
-            .tree
-            .stacks
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        icm.validate(NP, least, cfg.tree.rake_pct)?;
+        let t = &cfg.tree;
+        icm.validate_multiway(&t.stacks, t.starting_pot, t.rake_pct)?;
     }
     match &cfg.tree.side_gains {
         Some(_) if cfg.tree.icm.is_some() => Err(solver::side_game::NOT_WITH_ICM.into()),
