@@ -4576,6 +4576,7 @@ mod tests {
         let turn = spot("Ks9d4c7h", [40.0, 60.0, 50.0], "75", "a", 0.0);
         let mut payouts = turn.config.clone();
         payouts.tree.icm = Some(crate::icm::postflop::PostflopIcm {
+            before_hand: None,
             payouts: vec![50.0, 30.0, 20.0],
             behind: None,
             others: vec![50.0],
