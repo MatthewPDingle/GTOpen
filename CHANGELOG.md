@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.2 - 2027-01-02
+
+- Tournament games near the money with many players at other tables: a player who is left with almost nothing, under about a hundredth of a big blind, now gets the right prize. It was too low before, by as much as the smallest prize paid. Games with stacks typed to two decimals were right already. It mattered most for a player in the blinds typed as just over the blind, such as 1.001 bb. If you have such a game, build and solve it again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Building and solving take as long as before.
+
 ## 1.146.1 - 2027-01-02
 
 - Preflop Lab without a graphics card: GTOpen works out what the flops are worth a little faster, with the same answers. Solving a cash game takes 2 to 3% less time on the PC we measured. Tournament games take as long as before there.
