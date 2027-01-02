@@ -273,7 +273,7 @@ impl PreflopSolver {
         if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
             let mixed = self.mixed_reaches(f, tp, reaches, mix);
-            self.terminal_value(node, ps, &mixed, &mut out);
+            self.lone_terminal_value(node, ps, &mixed, &mut out);
             return out;
         }
         if depth < PAR_DEPTH && self.stop_requested() {
@@ -434,7 +434,7 @@ impl PreflopSolver {
         if nd.kind != KIND_ACTION || self.settled(nd, ps) {
             let mut out = vec![0f32; NUM_CLASSES];
             let mixed = self.mixed_reaches(f, tp, reaches, mix);
-            self.terminal_value(node, ps, &mixed, &mut out);
+            self.lone_terminal_value(node, ps, &mixed, &mut out);
             return Some((out.clone(), out));
         }
         if depth < PAR_DEPTH && self.stop_requested() {
@@ -591,7 +591,9 @@ impl PreflopSolver {
                 return false;
             }
             let mut reaches = self.rnr_root_reaches(&f);
+            self.share.open(self.iteration, tp);
             self.traverse_rnr(&f, 0, tp, &mut reaches, mix, 0);
+            self.share.close();
         }
         if self.stop_requested() {
             self.pf_free = Some(f);
