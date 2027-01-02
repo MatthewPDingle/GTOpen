@@ -714,7 +714,9 @@ function renderDeckPicker() {
         const i = state.board.indexOf(cs);
         if (i >= 0) state.board.splice(i, 1);
         else if (state.board.length < 5) state.board.push(cs);
+        const at = [...el.children].indexOf(b);
         renderBoardInput(); renderDeckPicker();
+        el.children[at].focus({ preventScroll: true }); // drawn anew: the keyboard goes on from this card
       });
       el.appendChild(b);
     }
@@ -2182,11 +2184,18 @@ viewMenu.querySelectorAll('.vm-item').forEach(b =>
     syncViewMenu();
     browser.renderMatrix();
   }));
+function closeViewMenu() {
+  viewMenu.classList.add('hidden');
+  viewMenuBtn.classList.remove('open');
+}
 document.addEventListener('click', (e) => {
-  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) {
-    viewMenu.classList.add('hidden');
-    viewMenuBtn.classList.remove('open');
-  }
+  if (!viewMenu.classList.contains('hidden') && !viewMenu.parentElement.contains(e.target)) closeViewMenu();
+});
+viewMenu.parentElement.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || viewMenu.classList.contains('hidden')) return;
+  e.stopPropagation(); // Browse would let go of the hand that is picked
+  closeViewMenu();
+  viewMenuBtn.focus();
 });
 syncViewMenu();
 
