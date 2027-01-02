@@ -2,10 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.137.1 - 2027-01-02
+## 1.137.2 - 2027-01-02
 
 - Other bet sizes in Browse, three players, on a graphics card: where one of the three folded before the decision on screen, a round now takes two walks through the tree instead of three. The third was for the player who had folded and decides nothing any more. The answers are the same.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.137.1 - 2027-01-02
+
+- Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.
+- A round from the Preflop Lab says so when another game is opened in the middle of it, as a round from a solve already did. Before, it went on with hands of the other game.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 695 this comes from.
 
 ## 1.137.0 - 2027-01-02
 
