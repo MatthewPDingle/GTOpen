@@ -58,7 +58,8 @@ mod gpu {
     use serde_json::json;
     use solver::check_plan::CheckPlan;
     use solver::preflop::{
-        gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED, ROTATE_ABOVE_GAP},
+        gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED},
+        sample_steps::SampleSteps,
         PreflopConfig,
     };
     use std::time::Instant;
@@ -164,6 +165,8 @@ mod gpu {
         let init = Instant::now();
         let (mut g, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
         g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED).unwrap();
+        let mut steps = SampleSteps::new(s.cfg.icm.is_some());
+        g.set_learning_samples(steps.samples()).unwrap();
         assert!(g.rotating() && g.can_refresh_leaf_gpu(&s));
         assert!(!g.has_leaf3() || g.can_refresh_leaf3_gpu(&s));
         let setup = init.elapsed().as_secs_f64();
@@ -206,7 +209,7 @@ mod gpu {
                 break (gaps, evs, gap);
             }
             plan.measured(i, gap);
-            g.set_rotating(gap >= ROTATE_ABOVE_GAP).unwrap();
+            g.set_learning_samples(steps.measured(i, gap)).unwrap();
         };
         let iteration = s.iteration;
         assert!(g.leaf_settle_on_gpu(&mut s, iteration).unwrap());
