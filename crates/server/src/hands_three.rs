@@ -258,31 +258,38 @@ pub(super) fn set_up<'a>(check: &Check<'a>, job: &Job3) -> Result<Flop3<'a>, Job
     let threads = rayon::current_num_threads();
     let gpu = Gpu::of(card_mb);
     let pick = |gpu| choose(&job.three, cap_mb, gpu, threads).map_err(JobErr::Failed);
-    let (choice, spot) = {
-        let choice = pick(gpu)?;
+    // (the room is claimed before the tree is built: that takes memory too)
+    let build = |choice: &Choice| {
+        let in_full = host_mb(&choice.size, 8.0);
+        let full = in_full <= cap_mb;
+        let room = check.batch.map(|(room, _)| {
+            let need = if full {
+                in_full
+            } else {
+                host_mb(&choice.size, 4.0)
+            };
+            room.claim(need, cap_mb)
+        });
         let spot = MwSpot::new(choice.config.clone()).map_err(JobErr::Failed)?;
-        // a Mac's GPU has no room for it after all: what the processor takes
-        #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
-        let (choice, spot) = if matches!(gpu, Gpu::Mac)
-            && choice.size.swept > on_threads(threads).0
-            && !crate::metal::takes_three(&spot)
-        {
-            drop(spot);
-            let choice = pick(Gpu::No)?;
-            let spot = MwSpot::new(choice.config.clone()).map_err(JobErr::Failed)?;
-            (choice, spot)
-        } else {
-            (choice, spot)
-        };
-        (choice, spot)
+        Ok::<_, JobErr>((spot, room, full))
     };
+    let choice = pick(gpu)?;
+    let built = build(&choice)?;
+    // a Mac's GPU has no room for it after all: what the processor takes
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    let (choice, built) = if matches!(gpu, Gpu::Mac)
+        && choice.size.swept > on_threads(threads).0
+        && !crate::metal::takes_three(&built.0)
+    {
+        drop(built);
+        let choice = pick(Gpu::No)?;
+        let built = build(&choice)?;
+        (choice, built)
+    } else {
+        (choice, built)
+    };
+    let (spot, room, full) = built;
     let Choice { menu, size, .. } = choice;
-    let in_full = host_mb(&size, 8.0);
-    let full = in_full <= cap_mb;
-    let room = check.batch.map(|(room, _)| {
-        let need = if full { in_full } else { host_mb(&size, 4.0) };
-        room.claim(need, cap_mb)
-    });
     #[cfg(feature = "card")]
     let least_mb = {
         let algo = solver::Algorithm::Dcfr;
