@@ -583,8 +583,9 @@ impl PreflopGpu {
                                     .collect(),
                             ));
                         }
-                        // The three-player net, then blockers: as terminals_masked,
-                        // after every terminal kernel.
+                        // Pots of three, the three-player net, then blockers: as
+                        // terminals_masked, after every other terminal kernel.
+                        g.three_way_terminals(p)?;
                         g.leaf3_terminals(p)?;
                         g.removal_scale(p)?;
                         for (slot, mode) in [if g.constrained_br[p as usize] { 3 } else { 2 }, 1]

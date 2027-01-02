@@ -215,7 +215,9 @@ pub(crate) fn promote(
         .and_then(|x| x.checked_add(metadata))
         .ok_or("C24 budget overflow")?;
     let reserve = 256 * 1024 * 1024;
-    if final_bytes as u128 + reserve as u128 > budget as u128 * 1_000_000 {
+    // (not among the buffers counted above)
+    let exact = g.three_way.as_ref().map_or(0, |t| t.bytes());
+    if (final_bytes + exact) as u128 + reserve as u128 > budget as u128 * 1_000_000 {
         return Err("C24 final allocation exceeds reserved budget".into());
     }
     let (free, _) = crate::device::memory(&g._ctx)
@@ -347,6 +349,7 @@ pub(crate) fn launch(
         g.phase_mark("coupled_terminals", p)?;
         let k = g.static_cdf.as_ref().ok_or("C24 tables missing")?;
         if let Some(side_pots) = &k.side_pots {
+            let exact = g.three_way.is_some() as i32;
             g.stream
                 .launch_builder(side_pots)
                 .arg(&g.d_sp_terms)
@@ -367,6 +370,7 @@ pub(crate) fn launch(
                 .arg(&sample_start)
                 .arg(&sample_count)
                 .arg(&samples)
+                .arg(&exact)
                 .arg(&g.d_val_slot)
                 .arg(&mut g.d_val)
                 .launch(LaunchConfig {

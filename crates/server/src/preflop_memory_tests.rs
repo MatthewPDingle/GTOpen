@@ -186,6 +186,11 @@ async fn estimate_and_status_report_the_same_plan() {
     let est = pf_estimate(Json(cfg.clone())).await.unwrap().0;
     let eq = Arc::new(solver::preflop::equity::EquityTable::build(1000));
     let mut built = solver::preflop::PreflopSolver::new(cfg, eq).unwrap();
+    // (the estimate is of a new game)
+    let model = PfBuildOptions::default();
+    built
+        .set_multiway_equity_model(model.model().unwrap())
+        .unwrap();
     let size = PfSize::of(&built);
     let mut status = PreflopStatus {
         state: "idle".into(),

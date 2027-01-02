@@ -495,19 +495,28 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   if (stepEls.model) stepEls.model.after(modelStrip);
   else els.modelBox.before(modelStrip);
   const VALUE_LABEL = { leafnet: 'learned flop values', balanced: 'simple flop values' };
-  const MULTIWAY_LABEL = {
-    coupled_deck_v1: '3+ players \u00b7 estimate',
-    three_way_table_v1: '3 players \u00b7 exact equity (beta)',
-    legacy_product: '3+ players \u00b7 older estimate',
-  };
-  const MULTIWAY_TIP = {
-    coupled_deck_v1: 'Pots with three or more players are valued by an estimate of each hand\u2019s share at showdown, after rake. It is roughest when several tight ranges meet.',
-    three_way_table_v1: 'Three-player pots are valued with all three hands dealt from one deck. Pots with four or more players use a rougher estimate.',
-    legacy_product: 'This saved game keeps the older estimate for pots with three or more players. BUILD GAME starts a game with the current one.',
-  };
-  const THREE_NET_LABEL = '3 players \u00b7 learned, 4+ \u00b7 estimate';
-  const THREE_NET_TIP = 'Flops three players see are valued by a second leaf net, trained on solved three-player flops. ' +
-    'Pots with four or more players, and three-player pots with a side pot or everyone all in, are valued by an estimate of each hand\u2019s share at showdown, after rake.';
+  // how pots of three and more are valued, for a table of `seats`; `net`: the three-player leaf net prices flops
+  function multiwayChip(model, seats, net) {
+    if (seats < 3) return [];
+    const flops = net ? 'Flops three players see are valued by a second leaf net, trained on solved three-player flops. ' : '';
+    const four = seats > 3 ? ' Pots with four or more players are valued by an estimate of each hand\u2019s share at showdown, after rake.' : '';
+    if (model === 'three_way_table_v1') {
+      return [statusChip(seats > 3 ? '3 players \u00b7 nearly exact, 4+ \u00b7 estimate' : '3 players \u00b7 nearly exact',
+        `${flops}${net ? 'Other three-player pots, all-ins above all,' : 'Three-player pots'} are valued with all three hands dealt from one deck, ` +
+        `to about a thousandth of the pot.${four}`)];
+    }
+    if (model === 'legacy_product') {
+      return [statusChip('3+ players \u00b7 older estimate',
+        'This saved game keeps the older estimate for pots with three or more players. BUILD GAME starts a game with the current one.')];
+    }
+    if (model !== 'coupled_deck_v1') return [statusChip(model, '')];
+    const now = 'BUILD GAME starts a game that works three-player pots out almost exactly.';
+    return [net
+      ? statusChip('3 players \u00b7 learned, 4+ \u00b7 estimate', `${flops}In this saved game pots with four or more players, and three-player pots with a side pot ` +
+        `or everyone all in, are valued by an estimate of each hand\u2019s share at showdown, after rake. ${now}`)
+      : statusChip('3+ players \u00b7 estimate', 'This saved game values pots with three or more players by an estimate of each hand\u2019s share at showdown, after rake. ' +
+        `It is roughest when several tight ranges meet. ${now}`)];
+  }
   function renderModelStrip() {
     const visible = S.built && !canon.on;
     modelStrip.classList.toggle('hidden', !visible);
@@ -523,10 +532,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         legacy
           ? 'This saved game keeps the flop values it was solved with. RE-SOLVE continues it; BUILD GAME starts a game with the current ones.'
           : valueTip(value, !!builtCfg.icm, three, !!builtCfg.leaf_net_icm)),
-      ...(S.multiwayModel ? [three && S.multiwayModel === 'coupled_deck_v1'
-        ? statusChip(THREE_NET_LABEL, THREE_NET_TIP)
-        : statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
-          MULTIWAY_TIP[S.multiwayModel] || '')] : []),
+      ...(S.multiwayModel ? multiwayChip(S.multiwayModel, S.positions.length, three) : []),
       statusChip(...blockersTag(builtCfg)),
       ...(ahead ? [statusChip(...ahead)] : []),
     );
@@ -1170,7 +1176,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       `${expected ? `${expected.toLocaleString()} nodes · ` : ''}${Math.round(el / 1000)} s` +
       (expectedMs ? ` of about ${Math.max(1, Math.round(expectedMs / 1000))} s` : ''), expectedMs);
     try {
-      const info = await api.pfBuild(cfg, els.eq3?.checked ? 'three_way_table_v1' : null, expectedGame);
+      const info = await api.pfBuild(cfg, null, expectedGame);
       resetGameControls(info);
       S.multiwayModel = info.multiway_equity_model || S.multiwayModel;
       renderModelStrip();

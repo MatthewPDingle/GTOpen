@@ -89,10 +89,6 @@ fn gpu_matches_cpu_side_pots() {
 fn gpu_matches_cpu_three_way_table() {
     // three_way_table_v1: single-pot 3-way terminals, 3-seat side pots, and
     // coupled 4-way pots next to the table.
-    static T: OnceLock<Arc<solver::preflop::three_way::ThreeWayTable>> = OnceLock::new();
-    let tw = T
-        .get_or_init(|| Arc::new(solver::preflop::three_way::ThreeWayTable::build(64)))
-        .clone();
     let mut equal = hu25();
     equal.positions = vec!["BTN".into(), "SB".into(), "BB".into()];
     equal.posts = vec![0.0, 0.5, 1.0];
@@ -112,8 +108,10 @@ fn gpu_matches_cpu_three_way_table() {
     for cfg in [equal, short, four] {
         let mut cpu = PreflopSolver::new(cfg.clone(), table()).unwrap();
         let mut gs = PreflopSolver::new(cfg, table()).unwrap();
-        cpu.set_three_way_table(tw.clone()).unwrap();
-        gs.set_three_way_table(tw.clone()).unwrap();
+        for s in [&mut cpu, &mut gs] {
+            s.set_multiway_equity_model(solver::preflop::three_way::MODEL)
+                .unwrap();
+        }
         cpu.prune = false;
         gs.prune = false;
         run_side_pot_equivalence(cpu, gs);

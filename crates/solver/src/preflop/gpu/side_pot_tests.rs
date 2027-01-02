@@ -157,12 +157,19 @@ fn side_pot_trees_take_the_normal_plan() {
 
 #[test]
 fn packed_side_pots_alone_keep_every_batch_and_window() {
-    let mut cfg = configs().remove(0);
+    // (the exact table takes the pots of three out of the second game's)
+    for (game, model) in [(0, "coupled_deck_v1"), (1, "three_way_table_v1")] {
+        packed_side_pots_keep(configs().remove(game), model);
+    }
+}
+
+fn packed_side_pots_keep(mut cfg: PreflopConfig, model: &str) {
     cfg.open_raises.clear();
     cfg.raise_mults.clear();
     cfg.max_raises = 1;
     cfg.limp = false;
-    let s = PreflopSolver::new(cfg, table()).unwrap();
+    let mut s = PreflopSolver::new(cfg, table()).unwrap();
+    s.set_multiway_equity_model(model).unwrap();
     let mut plain = PreflopGpu::new(&s, 2000).unwrap();
     assert_eq!(plain.mw_nterms, 0);
     assert!(plain.sp_ncoupled > 0);
@@ -196,7 +203,7 @@ fn packed_side_pots_alone_keep_every_batch_and_window() {
                 };
                 assert!(
                     values(&mut plain) == values(&mut packed),
-                    "batch {batch}, seat {p}"
+                    "{model}, batch {batch}, seat {p}"
                 );
             }
         }
