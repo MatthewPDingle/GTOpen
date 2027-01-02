@@ -153,6 +153,8 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   such field. The accuracy asked for is 0.3% of the pot, but a solve of three has
   no guarantee that it is an equilibrium: the "?" beside THE SOLVE WITH
   (`THREE_TIP`) says to trust the big mistakes and not the small ones.
+- The seven-deuce prize is left out with three players (the solver has none):
+  `gameNotes` says so under the opened hand. With two it goes along (`flopJob`).
 - NOT BUILT: WHY (it splits a bet against one opponent), which hands a line
   means, SHARE SOLVES, and four players or more.
 - OPEN IN BROWSE fills the three-player Setup (`browseThree`): one list of
