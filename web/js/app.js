@@ -2011,7 +2011,7 @@ async function deleteSave() {
   $('load-select').disabled = true; // until it is read again
   try {
     const { freed } = await whileBusy($('btn-delete'), 'deleting…', () =>
-      api.deleteSave(pick.name, pick.players).finally(refreshSaves)); // (also when another window was first; what is open is unsaved then)
+      api.deleteSave(pick).finally(refreshSaves)); // (also when another window was first; what is open is unsaved then)
     clearError();
     toast(deletedText(pick.name, freed));
   } catch (e) { reportError(e, deleteSave); }
@@ -2090,6 +2090,7 @@ const trustDial = initTrust($('trust-panel'), {
   startSweep: async () => {
     // A sweep is a solve: it discards a running or unsaved solve, so it takes
     // the same discard confirms as LOAD and BUILD rather than silently losing work.
+    if (state.saved) await refreshSaves(); // is it still there?
     if (state.running && !confirm('A solve is RUNNING — starting the sweep discards it. Continue?')) return;
     if (state.solved && !state.saved &&
         !confirm('The current solve has not been saved — starting the sweep discards it. Continue?')) return;

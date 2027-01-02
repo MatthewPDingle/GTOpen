@@ -70,10 +70,14 @@ fn every_kind_of_save_is_listed_and_deleted() {
         let bytes = fs::metadata(&file).unwrap().len();
         let first = s.get("/api/saves")[0].clone();
         let saved = 1_800_000_000 - age as u64;
-        let line = json!({"name": NAME, "players": n, "bytes": bytes, "saved": saved});
+        let rev = format!("{bytes}-{saved}000000000");
+        let line = json!({"name": NAME, "players": n, "bytes": bytes, "saved": saved, "rev": rev});
         assert_eq!(first, line);
         fs::write(&left, "cut off").unwrap();
-        let this = json!({"name": NAME, "players": n});
+        let old = json!({"name": NAME, "players": n, "rev": format!("{rev}1")});
+        assert_eq!(s.refused("/api/saves/delete", old).0, 409, "saved again");
+        assert!(file.exists() && left.exists());
+        let this = json!({"name": NAME, "players": n, "rev": rev});
         let reply = s.post("/api/saves/delete", this.clone());
         assert_eq!(reply, json!({"ok": true, "freed": bytes + 7}));
         assert!(!file.exists() && !left.exists());
@@ -93,9 +97,17 @@ fn every_kind_of_save_is_listed_and_deleted() {
         made_at(&file, at);
     }
     fs::write(dir.join(format!("{NAME}.gtop.tmp")), "cut off").unwrap();
-    let older = json!({"name": "older", "bytes": 5, "saved": 1_700_000_000});
-    let line = json!({"name": NAME, "bytes": 13, "saved": 1_800_000_000});
+    let line = |name: &str, bytes: u64, at: u64| {
+        let rev = format!("{bytes}-{at}000000000");
+        json!({"name": name, "bytes": bytes, "saved": at, "rev": rev})
+    };
+    let (older, line) = (
+        line("older", 5, 1_700_000_000),
+        line(NAME, 13, 1_800_000_000),
+    );
     assert_eq!(s.get("/api/preflop/saves"), json!([line, older]));
+    let old = json!({"name": NAME, "rev": older["rev"]});
+    assert_eq!(s.refused("/api/preflop/saves/delete", old).0, 409);
     let this = json!({ "name": NAME });
     let reply = s.post("/api/preflop/saves/delete", this.clone());
     assert_eq!(reply, json!({"ok": true, "freed": 20}));

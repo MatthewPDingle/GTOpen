@@ -1414,7 +1414,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     els.savedSel.disabled = els.loadGame.disabled = els.deleteGame.disabled = true; // until the list is read again
     els.deleteGame.textContent = 'DELETING…';
     try {
-      const { freed } = await api.pfDeleteGame(pick.name).finally(refreshSavedGames);
+      const { freed } = await api.pfDeleteGame(pick).finally(refreshSavedGames);
       if (isOpen()) {
         S.savedStamp = S.savedName = null;
         renderSaveState();

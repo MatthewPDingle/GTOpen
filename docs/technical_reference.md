@@ -703,9 +703,11 @@ response + EV gain vs the current strategy), `POST /api/lock {path, mode}`,
 `POST /api/locks/undo`, `POST /api/locks/redo`, `POST /api/runouts {path}`,
 `POST /api/range/parse`, `POST /api/save|load {name}`, `GET /api/saves` (the
 saves for two, three and four players, the newest first, with their size in
-`bytes` and the time they were written, `saved`, in unix seconds),
-`POST /api/saves/delete {name, players}` (`freed` in the reply: bytes; refused
-with 409 while that save is written or read),
+`bytes` and the time they were written, `saved`, in unix seconds; `rev` is
+another one once the file is written again),
+`POST /api/saves/delete {name, players, rev}` (`freed` in the reply: bytes; refused
+with 409 while that save is written or read, and when `rev` is given and is not
+that of the file any more),
 `GET /api/presets`, `GET /api/version` (`version` and `date` from the newest
 `CHANGELOG.md` entry, the checkout's `commit`, `changelog_url`).
 
@@ -740,7 +742,7 @@ of lock, unlock, load and session), `POST /api/preflop/locks/clear`,
 `POST /api/preflop/save|load {name}` + `GET /api/preflop/saves` (whole-session
 snapshots: config, seat models, point locks, hero, trust level, full solver
 state — loading resumes mid-convergence; the list and `POST
-/api/preflop/saves/delete {name}` as for the solves above).
+/api/preflop/saves/delete {name, rev}` as for the solves above).
 
 **Lock history.** `/api/lock` (with optional `"lock_path": true`), `/api/unlock`
 and `/api/profile_locks` (POST and DELETE) each record one undoable edit and

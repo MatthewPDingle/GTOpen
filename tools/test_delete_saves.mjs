@@ -56,8 +56,9 @@ async function setup(level, disk) {
     fileKey, writtenOver, saveLine, deleteQuestion, deletedText, DELETE_SAVES_LEVEL,
     api: {
       saves: async () => [...disk.list], save: async () => {},
-      deleteSave: async (name, players) => {
+      deleteSave: async ({ name, players, rev }) => {
         sent.push([name, players]);
+        if (disk.list.some(s => s.name === name && s.players === players && s.rev !== rev)) throw new Error('saved again');
         const i = disk.list.findIndex(s => s.name === name && s.players === players);
         if (i < 0) throw new Error(`"${name}" is not there any more`);
         return { ok: true, freed: disk.list.splice(i, 1)[0].bytes };
@@ -68,11 +69,11 @@ async function setup(level, disk) {
   assert.ok(from > 0 && to > from);
   new Function('page', `with (page) { ${app.slice(from, to)} }`)(page);
   await wait(0);
-  return { sent, state, list: $('load-select'), button: $('btn-delete') };
+  return { page, sent, state, list: $('load-select'), button: $('btn-delete') };
 }
 {
   const disk = { list: [{ ...flop, name: 'new' }, { ...flop, name: 'K72' }, { ...flop, name: 'K72', players: 2, bytes: 3.2e6 }] };
-  const { sent, state, list, button } = await setup(DELETE_SAVES_LEVEL, disk);
+  const { page, sent, state, list, button } = await setup(DELETE_SAVES_LEVEL, disk);
   assert.match(lines(list).join('\n'), /^new · 3 players · 412 MB · 28 Dec( \d+)?\nK72 · 3 players · 412 MB · .*\nK72 · 3\.2 MB · 28 Dec( \d+)?$/);
   assert.ok(shown(button) && button.disabled, 'nothing is picked');
   await pick(list, '2');
@@ -108,6 +109,14 @@ async function setup(level, disk) {
   assert.equal(asked.length, 1, 'a double click asks once');
   assert.match(asked.pop(), /77 MB/);
   assert.ok(!button.disabled);
+
+  // another window writes over it while the question is open
+  disk.list = [{ ...disk.list[0], rev: 'a' }];
+  const answer = globalThis.confirm;
+  page.confirm = () => { disk.list = [{ ...disk.list[0], rev: 'b' }]; return true; };
+  await button.click();
+  page.confirm = answer;
+  assert.deepEqual([sent.splice(0), told.pop(), lines(list).length, button.disabled], [[['new', 3]], '! saved again', 1, false]);
 
   // another window deleted the save of the solve that is open here: it is not saved any more, and not dropped unasked
   Object.assign(state, { solved: true, saved: true, savedAs: { name: 'gone', players: 3 } });
@@ -146,6 +155,7 @@ globalThis.fetch = async (url, opt = {}) => {
   if (path === '/api/preflop/load') { sent.push(['load', name]); return file() || reply(200, { config, seats: SEATS.map(() => ({ frozen: false, profile: null })), iteration: 50 }); }
   if (path === '/api/preflop/saves/delete') {
     sent.push(['delete', name]);
+    assert.equal(JSON.parse(opt.body).rev, games.find(g => g.name === name)?.rev);
     const no = file(), gone = games.find(g => g.name === name);
     games = games.filter(g => g !== gone);
     return no || reply(200, { ok: true, freed: gone.bytes });
@@ -165,7 +175,7 @@ async function lab() {
   return els;
 }
 {
-  games = [{ name: 'a "new" one', bytes: 1.44e9, saved: at(2025, 4, 1) }, { name: 'old', bytes: 40, saved: at(2025, 3, 30) }];
+  games = [{ name: 'a "new" one', bytes: 1.44e9, saved: at(2025, 4, 1) }, { name: 'old', bytes: 40, saved: at(2025, 3, 30), rev: '40-1' }];
   const { savedSel, loadGame, deleteGame } = await lab();
   assert.deepEqual(lines(savedSel), ['a "new" one · 1.4 GB · 1 May 2025', 'old · 1 kB · 30 Apr 2025']);
   assert.ok(shown(deleteGame) && deleteGame.disabled && loadGame.disabled, 'nothing is picked');

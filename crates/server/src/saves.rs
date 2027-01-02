@@ -23,6 +23,14 @@ pub(crate) struct Save {
     /// When it was written; in the reply as unix seconds.
     #[serde(serialize_with = "unix_seconds")]
     saved: SystemTime,
+    /// Another one once the file is written again, also within a second.
+    rev: String,
+}
+
+fn rev(file: &std::fs::Metadata) -> String {
+    let at = file.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+    let since = at.duration_since(SystemTime::UNIX_EPOCH);
+    format!("{}-{}", file.len(), since.map_or(0, |d| d.as_nanos()))
 }
 
 fn unix_seconds<S: Serializer>(at: &SystemTime, reply: S) -> Result<S::Ok, S::Error> {
@@ -42,6 +50,7 @@ pub(crate) fn files(dir: impl AsRef<Path>, ext: &str) -> Vec<Save> {
                 name: path.file_stem()?.to_str()?.into(),
                 bytes: file.len(),
                 saved: file.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                rev: rev(&file),
             })
         })
         .collect();
@@ -138,6 +147,8 @@ pub(crate) struct SolveName {
     name: String,
     /// Solves for two, three and four players may have the same name.
     players: u8,
+    /// Of the list the user picked it from: only that very file is deleted.
+    rev: Option<String>,
 }
 
 pub(crate) async fn delete_solve(Json(req): Json<SolveName>) -> Result<Json<Value>, ApiError> {
@@ -148,7 +159,7 @@ pub(crate) async fn delete_solve(Json(req): Json<SolveName>) -> Result<Json<Valu
             4 => multiway4_api::save_path(&req.name)?,
             n => return Err(bad_request(format!("there are no saves for {n} players"))),
         };
-        delete(&file, &req.name)
+        delete(&file, &req.name, req.rev.as_deref())
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
@@ -158,6 +169,7 @@ pub(crate) async fn delete_solve(Json(req): Json<SolveName>) -> Result<Json<Valu
 #[serde(deny_unknown_fields)]
 pub(crate) struct GameName {
     name: String,
+    rev: Option<String>,
 }
 
 pub(crate) async fn delete_game(
@@ -166,14 +178,15 @@ pub(crate) async fn delete_game(
 ) -> Result<Json<Value>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let file = crate::pf_game_path(state.pf_games_dir(), &req.name).map_err(bad_request)?;
-        delete(&file, &req.name)
+        delete(&file, &req.name, req.rev.as_deref())
     })
     .await
     .map_err(|e| bad_request(e.to_string()))?
 }
 
 /// Deletes a save and what is left of one that was cut off under its name.
-fn delete(file: &Path, name: &str) -> Result<Json<Value>, ApiError> {
+/// With `listed`, its `rev` in the list, only if it was not written since.
+fn delete(file: &Path, name: &str, listed: Option<&str>) -> Result<Json<Value>, ApiError> {
     // Without the signs no save has in its name it may be that of another one.
     if file.file_stem() != Some(name.as_ref()) {
         return Err(bad_request(format!(
@@ -194,6 +207,13 @@ fn delete(file: &Path, name: &str) -> Result<Json<Value>, ApiError> {
         ));
     }
     crate::still_there(file, name)?;
+    let now = std::fs::metadata(file).map(|file| rev(&file)).ok();
+    if listed.is_some() && listed != now.as_deref() {
+        return Err((
+            StatusCode::CONFLICT,
+            format!("\"{name}\" was saved again in the meantime and is not deleted: look at it in the list first"),
+        ));
+    }
     let size = |file: &Path| std::fs::symlink_metadata(file).map_or(0, |f| f.len());
     let mut freed = size(file);
     crate::delete_file(file)?;
@@ -275,12 +295,16 @@ mod tests {
             file.unwrap().set_modified(at).unwrap();
         }
         std::fs::create_dir(d.0.join("folder.gto")).unwrap();
+        let line = |name: &str, bytes: u64, at: u64| {
+            let rev = format!("{bytes}-{at}000000000");
+            json!({"name": name, "bytes": bytes, "saved": at, "rev": rev})
+        };
         assert_eq!(
             json!(files(&d.0, "gto")),
             json!([
-                {"name": "as new", "bytes": 0, "saved": 1_800_000_000},
-                {"name": "newer", "bytes": 4000, "saved": 1_800_000_000},
-                {"name": "older", "bytes": 3, "saved": 1_700_000_000},
+                line("as new", 0, 1_800_000_000),
+                line("newer", 4000, 1_800_000_000),
+                line("older", 3, 1_700_000_000),
             ])
         );
         assert!(files(d.0.join("none"), "gto").is_empty());
@@ -308,7 +332,7 @@ mod tests {
             d.put(name, 10);
         }
         for (i, (save, left)) in kinds.iter().enumerate() {
-            let Json(reply) = delete(&d.0.join(save), "a.b c").unwrap();
+            let Json(reply) = delete(&d.0.join(save), "a.b c", None).unwrap();
             assert_eq!(reply, json!({"ok": true, "freed": 20}));
             assert!(!d.has(save) && !d.has(left), "{save}");
             assert!(kinds[i + 1..].iter().all(|k| d.has(k.0) && d.has(k.1)));
@@ -316,12 +340,36 @@ mod tests {
         assert!(stay.iter().all(|name| d.has(name)));
     }
 
+    /// Another window saves under the name while the question is open.
+    #[test]
+    fn a_save_that_was_written_over_since_the_list_is_not_deleted() {
+        let d = Folder::new("rev");
+        let file = d.put("K72.gto", 10);
+        let at = |nanos| {
+            let at = SystemTime::UNIX_EPOCH + Duration::new(1_800_000_000, nanos);
+            let file = std::fs::File::options().write(true).open(&file).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        let listed = || files(&d.0, "gto").remove(0).rev;
+        at(100);
+        let old = listed();
+        at(900); // within the same second, and as large
+        let (code, words) = delete(&file, "K72", Some(&old)).unwrap_err();
+        assert!(code == StatusCode::CONFLICT && words.contains("saved again"));
+        at(100);
+        d.put("K72.gto", 11);
+        at(100);
+        assert!(delete(&file, "K72", Some(&old)).is_err() && file.exists());
+        let _ = delete(&file, "K72", Some(&listed())).unwrap();
+        assert!(!file.exists());
+    }
+
     #[test]
     fn a_save_that_is_written_or_read_is_not_deleted() {
         let d = Folder::new("busy");
         let (file, _) = (d.put("K72.gto", 10), d.put("K72.gto.tmp", 10));
         let refused = |name: &str| {
-            let (code, words) = delete(&d.0.join(format!("{name}.gto")), name).unwrap_err();
+            let (code, words) = delete(&d.0.join(format!("{name}.gto")), name, None).unwrap_err();
             assert!(code == StatusCode::CONFLICT, "{words}");
             assert!(d.has("K72.gto") && d.has("K72.gto.tmp"));
             words
@@ -332,7 +380,7 @@ mod tests {
             "\"K72\" is being saved right now: delete it when that is done"
         );
         refused("k72"); // one file with the other on Windows and a Mac
-        let _ = delete(&d.put("K73.gto", 10), "K73").unwrap();
+        let _ = delete(&d.put("K73.gto", 10), "K73", None).unwrap();
         drop(save);
         // two windows open it
         let (one, two) = (reading(&file), reading(&file));
@@ -342,8 +390,8 @@ mod tests {
             "\"K72\" is being loaded right now: delete it when that is done"
         );
         drop(two);
-        assert_eq!(delete(&file, "K72").unwrap().0["freed"], 20);
-        let (_, words) = delete(&file, "K72").unwrap_err();
+        assert_eq!(delete(&file, "K72", None).unwrap().0["freed"], 20);
+        let (_, words) = delete(&file, "K72", None).unwrap_err();
         assert_eq!(words, "\"K72\" is not there any more");
     }
 
@@ -373,7 +421,8 @@ mod tests {
         };
         let request = || {
             let name = name.clone();
-            delete_solve(Json(SolveName { name, players: 2 }))
+            let (players, rev) = (2, None);
+            delete_solve(Json(SolveName { name, players, rev }))
         };
 
         let solver = {
