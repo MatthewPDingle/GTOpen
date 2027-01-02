@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.145.1 - 2027-01-02
+
+- Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.
+- Short stacks in a tournament, where the Preflop Lab looks a few hands ahead: when three or more players go out in one hand, the next hands of the last two are played out as they should be. Until now folding AA behind four all-ins could look better than calling. Such hands are rare.
+- This needs the new server part: restart GTOpen (it rebuilds itself), then build and solve the game again. Thanks to iseeulie, whose pull requests 716 and 723 these are.
+
 ## 1.145.0 - 2027-01-02
 
 - My Hands: while a flop is solved that takes a while, the line beside STOP says about how long it still takes, "about 3 min left". Hold the mouse on it to see how close the solve is and where it ends. With one hand to check, or on the last flop of many, nothing said that before. Flops of three players take minutes each.

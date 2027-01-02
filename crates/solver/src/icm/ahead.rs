@@ -70,6 +70,9 @@ struct Hand {
     /// What it changes on top of both moves when seats `a` and `c` lose
     /// everything to seat b, `[(a * n + c) * n + b]` for a < c.
     both: Vec<Vec<f64>>,
+    /// With three or more out and only two left, by the next big blind's
+    /// stack, in big blind, small blind order.
+    heads_up: Vec<(f64, [f64; 2])>,
 }
 
 /// What losing chips changes for every seat.
@@ -110,8 +113,9 @@ impl Ahead {
             for (x, stack) in posted.iter_mut().zip(start) {
                 *x = x.max(stack.min(LEFT[0] * coming.big));
             }
+            let heads_up = all.heads_up(left, start, &posted, coming);
             for big in first..=first + usize::from(first > 0) {
-                let hand = all.hand(left, big % n, start, posted.clone(), coming);
+                let hand = all.hand(left, big % n, start, posted.clone(), coming, &heads_up);
                 all.hands.push(hand);
             }
         }
@@ -122,10 +126,51 @@ impl Ahead {
     /// What the hands to come make of every seat's stack after this hand, in big
     /// blinds, beyond its plain price and what they made of it before the hand.
     pub fn change(&self, stacks: &[f64]) -> Vec<f64> {
-        let now = self.hands.last().expect("a hand to come").read(stacks);
+        let now = self.hands.last().expect("a hand to come").read(0, stacks);
         now.iter()
             .zip(&self.before)
             .map(|(now, before)| now - before)
+            .collect()
+    }
+
+    /// Adding up losses in pairs misses what happens when three or more
+    /// players go out together. With two left, the chips on the table are
+    /// fixed, so one curve serves every pair of seats. Sample both orders,
+    /// including the stacks of players who folded and the short stacks a
+    /// blind can move by half a big blind in a hand.
+    fn heads_up(
+        &self,
+        left: usize,
+        start: &[f64],
+        posted: &[f64],
+        coming: &Coming,
+    ) -> Vec<(f64, [f64; 2])> {
+        if start.len() < 5 {
+            return Vec::new();
+        }
+        let total = start.iter().sum::<f64>();
+        let live = (1e-6 * coming.big).max(2.0 * CHIP);
+        let mut points: Vec<_> = (0..=12)
+            .map(|k| k as f64 * 0.5 * coming.big)
+            .chain(LEFT.map(|x| x * coming.big))
+            .chain(start.iter().chain(posted).copied())
+            // Posting the whole stack as ante and having a live blind are
+            // different games. Do not smooth that jump over a whole interval.
+            .chain([coming.ante, coming.ante + live, total / 2.0])
+            .filter(|&x| x <= total)
+            .flat_map(|x| [x, total - x])
+            .collect();
+        points.sort_by(f64::total_cmp);
+        points.dedup_by(|a, b| (*a - *b).abs() <= CHIP);
+        points
+            .into_par_iter()
+            .map(|x| {
+                let mut stacks = vec![0.0; start.len()];
+                stacks[0] = x;
+                stacks[1] = total - x;
+                let value = self.play(left, 0, &stacks, coming, None).0;
+                (x, [value[0], value[1]])
+            })
             .collect()
     }
 
@@ -137,6 +182,7 @@ impl Ahead {
         start: &[f64],
         posted: Vec<f64>,
         coming: &Coming,
+        heads_up: &[(f64, [f64; 2])],
     ) -> Hand {
         let n = posted.len();
         let (_, first) = self.play(left, big, start, coming, None);
@@ -195,6 +241,7 @@ impl Ahead {
             won,
             moves,
             both,
+            heads_up: heads_up.to_vec(),
         }
     }
 
@@ -232,7 +279,7 @@ impl Ahead {
                 for (&q, x) in seats.iter().zip(end) {
                     after[q] = *x;
                 }
-                let more = later.read(&after);
+                let more = later.read(next, &after);
                 for (&q, x) in seats.iter().zip(worth) {
                     *x += more[q];
                 }
@@ -260,12 +307,31 @@ impl Ahead {
 
 impl Hand {
     /// The correction of `stacks`.
-    fn read(&self, stacks: &[f64]) -> Vec<f64> {
+    fn read(&self, big: usize, stacks: &[f64]) -> Vec<f64> {
         let n = stacks.len();
+        let mut out = vec![0.0; n];
+        let mut live = (0..n).filter(|&q| stacks[q] > CHIP);
+        // As in play, there is no next hand at a table with one player left.
+        let (Some(a), Some(b)) = (live.next(), live.next()) else {
+            return out;
+        };
+        if self.heads_up.len() >= 2 && live.next().is_none() {
+            // Use the actual next blind, even when table() had to fall back
+            // to a different seat because several blinds have been skipped.
+            let (bb, sb) = if a < big && big <= b { (b, a) } else { (a, b) };
+            let x = stacks[bb];
+            let above = self.heads_up.partition_point(|(s, _)| *s < x);
+            let i = above.clamp(1, self.heads_up.len() - 1);
+            let (lo, from) = self.heads_up[i - 1];
+            let (hi, to) = self.heads_up[i];
+            let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+            out[bb] = from[0] + t * (to[0] - from[0]);
+            out[sb] = from[1] + t * (to[1] - from[1]);
+            return out;
+        }
         let gain = |b: usize| (stacks[b] - self.posted[b]).max(0.0);
         let gains: f64 = (0..n).map(gain).sum();
         let out_of_chips = |q: usize| stacks[q] <= CHIP;
-        let mut out = vec![0.0; n];
         for b in (0..n).filter(|&b| gain(b) > CHIP) {
             let share = gain(b) / gains;
             mix(&mut out, &self.won[b], share);
@@ -737,6 +803,82 @@ mod tests {
             moved > 0.3 && off < 0.2 * moved,
             "{off} off, where it changes up to {moved}"
         );
+    }
+
+    #[test]
+    fn no_next_hand_after_one_player_busts_the_other_three() {
+        let deck = deck();
+        let price = prizes(&[50.0, 30.0, 20.0]);
+        let rules = rules(3, &deck, 0.16, &price);
+        let start = [4.0; 4];
+        let ahead = Ahead::new(&start, &rules);
+        // The last hand has no continuation, but the price before it still counts.
+        let before = &ahead.before;
+        for winner in 0..4 {
+            let mut end = [0.0; 4];
+            end[winner] = 16.0;
+            let got = ahead.change(&end);
+            for q in 0..4 {
+                assert!(
+                    (got[q] + before[q]).abs() < 1e-9,
+                    "winner {winner}, seat {q}: {} left after the last hand",
+                    got[q] + before[q]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn three_busts_leave_a_heads_up_game() {
+        let deck = deck();
+        let price = prizes(&[50.0, 30.0, 20.0]);
+        for hands in [1, 3] {
+            let mut rules = rules(hands, &deck, 0.2, &price);
+            rules.ante = 0.0;
+            rules.big_ante = 0.0;
+            let ahead = Ahead::new(&[4.0; 5], &rules);
+            // The first player still in posts the next big blind. Try both
+            // orders, including a player who folded the current big blind.
+            for end in [
+                [17.0, 0.0, 0.0, 0.0, 3.0],
+                [0.0, 3.0, 0.0, 17.0, 0.0],
+                [0.0, 10.0, 10.0, 0.0, 0.0],
+            ] {
+                let want = played_out(hands, 0, &end, &rules);
+                let got = ahead.change(&end);
+                for q in 0..5 {
+                    let error = got[q] + ahead.before[q] - want[q];
+                    let limit = if hands == 1 { 1e-9 } else { 0.01 };
+                    assert!(
+                        error.abs() < limit,
+                        "{hands} hands, {end:?}, seat {q}: {error} off"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn last_two_with_a_short_blind_and_antes() {
+        let deck = deck();
+        let price = prizes(&[50.0, 30.0, 20.0]);
+        for (ante, big_ante) in [(0.125, 0.0), (0.0, 1.0)] {
+            let mut rules = rules(1, &deck, 0.2, &price);
+            rules.ante = ante;
+            rules.big_ante = big_ante;
+            let ahead = Ahead::new(&[4.0; 5], &rules);
+            let end = [0.0, 19.9, 0.0, 0.1, 0.0];
+            for big in [0, 2, 4] {
+                let want = played_out(1, big, &end, &rules);
+                let got = ahead.table(1, big).read(big, &end);
+                for q in 0..5 {
+                    assert!(
+                        (got[q] - want[q]).abs() < 1e-5,
+                        "{big}: {got:?} vs {want:?}"
+                    );
+                }
+            }
+        }
     }
 
     /// Who posts next has the least of an equal stack, and who has just posted

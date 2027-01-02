@@ -203,6 +203,8 @@ __device__ __forceinline__ float icm_total(
 
 // odds[pair] = the chance that the pair's first range beats the second, a split
 // counting half: sum_j second[j] sum_h bal[h][j] first[h]; or that they split.
+// With blockers the tables include the weight of each legal matchup. Divide
+// by the same sum for deals, after both ranges have been taken into account.
 // An entry of the work list is a first range (keys: its reach block * 2, + 1 for
 // the chance of a split) and the pairs of it to work out. A block takes eight
 // entries for the same table (ICM_NONE fills up) and adds up their inner sums
@@ -218,6 +220,7 @@ extern "C" __global__ void __launch_bounds__(192) pf_icm_project(
     int count, const u32* __restrict__ keys, const u32* __restrict__ from,
     const u32* __restrict__ list, const u32* __restrict__ seconds,
     const float* __restrict__ bal, const float* __restrict__ ties,
+    const float* __restrict__ deals, int blockers,
 #ifdef PF_ICM_PROJECT
     const u32* __restrict__ slots, float* rows,
 #endif
@@ -229,7 +232,9 @@ extern "C" __global__ void __launch_bounds__(192) pf_icm_project(
     int first = (int)place;
     int end = min(ICM_RANGES, count - first) + first;
     __shared__ IcmRoom room;
+    __shared__ float legal[ICM_RANGES * ICM_ROW];
 #ifdef PF_ICM_PROJECT
+    size_t stride = blockers ? 2 * NC : NC;
     bool kept = slots[first] & SLOT_READ;
 #else
     const bool kept = false;
@@ -238,16 +243,24 @@ extern "C" __global__ void __launch_bounds__(192) pf_icm_project(
         IcmRanges r = icm_ranges(keys, first, count, reach_mass);
         int held = icm_shares(r, reach, room);
         const float* table[1] = {(keys[first] & 1) ? ties : bal};
-        float sum[1][ICM_RANGES];
+        float sum[1][ICM_RANGES], mass[1][ICM_RANGES];
         icm_sums(table, held, room, sum);
+        if (blockers) {
+            const float* weights[1] = {deals};
+            icm_sums(weights, held, room, mass);
+        }
         __syncthreads();
         #pragma unroll
         for (int k = 0; k < ICM_RANGES; k++) {
             room.share[k * ICM_ROW + threadIdx.x] = sum[0][k];
+            if (blockers) legal[k * ICM_ROW + threadIdx.x] = mass[0][k];
 #ifdef PF_ICM_PROJECT
             u32 slot = r.mass[k] > 0.f ? slots[first + k] : 0;
-            if ((slot & SLOT_WRITE) && threadIdx.x < NC)
-                rows[(size_t)SLOT_AT(slot) * NC + threadIdx.x] = sum[0][k];
+            if ((slot & SLOT_WRITE) && threadIdx.x < NC) {
+                size_t at = SLOT_AT(slot) * stride + threadIdx.x;
+                rows[at] = sum[0][k];
+                if (blockers) rows[at + NC] = mass[0][k];
+            }
 #endif
         }
         __syncthreads();
@@ -256,21 +269,30 @@ extern "C" __global__ void __launch_bounds__(192) pf_icm_project(
     for (u32 i = from[first] + (threadIdx.x >> 5); i < from[end]; i += ICM_WARPS) {
         while (i >= from[e + 1]) e++;
         u32 lane = threadIdx.x & 31, pair = list[i], second = seconds[pair];
-        float m = reach_mass[second], row[ICM_WARPS];
+        float m = reach_mass[second], row[ICM_WARPS], mass[ICM_WARPS];
         // An empty range: some seat never gets there, and nobody reads the pair.
         if (!(reach_mass[keys[e] >> 1] > 0.f && m > 0.f)) continue;
 #ifdef PF_ICM_PROJECT
         if (kept) {
-            const float* its = rows + (size_t)SLOT_AT(slots[e]) * NC;
+            const float* its = rows + SLOT_AT(slots[e]) * stride;
             #pragma unroll
-            for (u32 w = 0; w < ICM_WARPS; w++) row[w] = lane + 32 * w < NC ? its[lane + 32 * w] : 0.f;
+            for (u32 w = 0; w < ICM_WARPS; w++) {
+                u32 h = lane + 32 * w;
+                row[w] = h < NC ? its[h] : 0.f;
+                if (blockers) mass[w] = h < NC ? its[NC + h] : 0.f;
+            }
         } else
 #endif
         {
             #pragma unroll
-            for (u32 w = 0; w < ICM_WARPS; w++) row[w] = room.share[(e - first) * ICM_ROW + lane + 32 * w];
+            for (u32 w = 0; w < ICM_WARPS; w++) {
+                u32 at = (e - first) * ICM_ROW + lane + 32 * w;
+                row[w] = room.share[at];
+                if (blockers) mass[w] = legal[at];
+            }
         }
         float total = icm_total(reach + (size_t)second * NC, m, row);
+        if (blockers) total /= icm_total(reach + (size_t)second * NC, m, mass);
         if (lane == 0) odds[pair] = total;
     }
 }
