@@ -154,6 +154,41 @@ fn restarts_only_what_has_something_to_outweigh() {
     assert_eq!(plus.iteration, 40, "the clock is DCFR's");
 }
 
+/// Stopped soon after a lock, saved and opened, a solve goes on as if it had
+/// kept running.
+#[test]
+fn a_save_goes_on_after_a_lock_as_the_solve_does() {
+    let mut s = Solver::with_storage(turn().spot, Storage::F32);
+    for _ in 0..40 {
+        s.iterate();
+    }
+    always_bets(&mut s);
+    s.restart_after_locks(s.iteration);
+    s.iterate();
+
+    let dir = std::env::temp_dir().join(format!("gtopen-goes-on-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (full, small) = (dir.join("full.gto"), dir.join("small.gto"));
+    let (full, small) = (full.to_str().unwrap(), small.to_str().unwrap());
+    s.save(full).unwrap();
+    s.save_small(small, None).unwrap();
+    let mut opened = Solver::load_with_storage(full, Storage::F32).unwrap();
+    // (a small save works its regrets out from the play, so only the full one
+    // goes on digit by digit)
+    for file in [full, small] {
+        let bytes = std::fs::read(file).unwrap();
+        let said = bytes.windows(15).any(|w| w == b"\"regrets_ahead\"");
+        assert!(said, "{file} does not say how old the regrets are");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    for _ in 0..10 {
+        s.iterate();
+        opened.iterate();
+    }
+    assert_eq!(opened.exploitability(), s.exploitability());
+}
+
 #[test]
 fn every_change_of_the_locks_is_noticed_and_kept_in_a_save() {
     let mut s = turn();

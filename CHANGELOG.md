@@ -2,11 +2,18 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.148.2 - 2027-01-02
+## 1.148.3 - 2027-01-02
 
 - Preflop Lab: a tournament game you saved before an update changed what its hands are worth now opens as an OLD SOLVE. Until now it said "Target gap reached" with the accuracy from back then, while its play answered the old amounts. Press RE-SOLVE beside the mark: it starts from the old play, so it is quicker than a new game.
 - Every tournament game you saved until now gets the mark once, also where little changed. Cash games do not.
 - This needs the new server part: restart GTOpen (it rebuilds itself).
+
+## 1.148.2 - 2027-01-02
+
+- Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
+- How: GTOpen now lets go of what it learned in the first rounds as fast as it has done with two players since 1.86.1. Those rounds are the worst guesses. Turns, rivers and four players solve as before. After a lock, a flop with three players takes about 4% more rounds than before.
+- If you save a solve soon after a lock and open it again, it goes on about as well as if it had kept running, with two and with three players. In our tests with three players it took up to half as many rounds again before. Older saves still open.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 742 this comes from.
 
 ## 1.148.1 - 2027-01-02
 

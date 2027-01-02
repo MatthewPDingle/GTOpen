@@ -150,7 +150,7 @@ struct Header {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table_locks_moved: Option<bool>,
     /// The number of the values the play answers (`values`), left out when it
-    /// is 0. Saves from before 1.148.2 have none.
+    /// is 0. Saves from before 1.148.3 have none.
     #[serde(default, skip_serializing_if = "is_zero")]
     values: u32,
     /// The "trust the read" level, left out when it was never set.

@@ -126,6 +126,9 @@ impl SavedTrust {
 struct Header {
     config: SpotConfig,
     iteration: u32,
+    // `Solver::regrets_ahead`, left out when it is 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    regrets_ahead: Option<u32>,
     // The algorithm and isomorphism switch are runtime settings, not tree
     // shape, but they decide how the arenas are updated: resuming a CFR+ or
     // non-isomorphic solve in a process with different defaults silently
@@ -181,6 +184,22 @@ struct Header {
     // Where the play without the locks is, if it is in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     without_locks: Option<SavedPlay>,
+}
+
+/// What a header says of `regrets_ahead`: nothing when it is 0, so a save of
+/// such a solve keeps the header it always had.
+pub(crate) fn ahead_to_save(regrets_ahead: u32) -> Option<u32> {
+    (regrets_ahead > 0).then_some(regrets_ahead)
+}
+
+/// The other way round. An older save never says it, and its solve goes on with
+/// regrets as old as its average.
+pub(crate) fn saved_ahead(iteration: u32, saved: Option<u32>) -> Result<u32, String> {
+    let ahead = saved.unwrap_or(0);
+    match iteration.checked_add(ahead) {
+        Some(_) => Ok(ahead),
+        None => Err("bad header: regrets_ahead is too large".into()),
+    }
 }
 
 /// Nodes of the tree and numbers held for each player.
@@ -451,6 +470,7 @@ impl Solver {
         Header {
             config: self.spot.config.clone(),
             iteration: self.iteration,
+            regrets_ahead: ahead_to_save(self.regrets_ahead),
             algo: Some(self.algo.name().to_string()),
             use_isomorphism: Some(self.use_isomorphism),
             locks,
@@ -571,6 +591,7 @@ impl Solver {
         .map_err(|e| format!("bad header: {e}"))?;
         let mut solver = Solver::with_storage(Arc::new(spot), storage);
         solver.iteration = header.iteration;
+        solver.regrets_ahead = saved_ahead(header.iteration, header.regrets_ahead)?;
         // A save without these fields predates them and was solved with the
         // engine defaults, so leave today's defaults in place. An unknown
         // tag is corruption, not an invitation to guess a different update.

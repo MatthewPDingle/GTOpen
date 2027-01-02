@@ -69,6 +69,16 @@ pub(crate) fn warm_ahead(board_cards: usize) -> u32 {
     }
 }
 
+/// The same for a solve of three players that goes on after its locks changed.
+/// Only one from the flop forgets fast at round `WARM_CLOCK` (`Discounts::multiway`).
+pub(crate) fn warm_ahead_of_three(board_cards: usize) -> u32 {
+    if board_cards == 3 {
+        WARM_AHEAD
+    } else {
+        0
+    }
+}
+
 /// The least two ranges must have in common (`shared_weight`) for a solve of
 /// one to be a start for the other.
 const RANGE_REACH: f64 = 2.0 / 3.0;

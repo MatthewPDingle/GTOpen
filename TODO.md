@@ -469,9 +469,12 @@ same exploitability, before keeping any of them.
   single-raised pots with deep stacks, 9% fewer on 4 turns and 2% on 2 flops of
   3-bet pots, 7% fewer on 3 flops with short stacks, and as many as before with
   the narrow ranges of a 4-bet pot. Solves that start on the river keep the
-  published 1.5 and 2 (`Discounts::for_solve`). Three and four players keep 1.5
-  too (`Discounts::multiway`): with three it saved nothing on seven turns and
-  cost a tenth more rounds after a lock. Tried with two and no better: a
+  published 1.5 and 2 (`Discounts::for_solve`). Three players on the flop take
+  the growing one too (`Discounts::multiway`): 6% fewer rounds to 0.3% and 13%
+  fewer to 0.1% on seven flops, 14% fewer after a first pass, 5% fewer after a
+  lock. From the turn on three players keep 1.5: it saved nothing on seven turns
+  and cost a tenth more rounds after a lock. Four players keep it as well: 6 to
+  14% more rounds on seven turns. Tried with two and no better: a
   constant 1.3 (10% fewer, but up to a third more on some), gamma 6 and up,
   beta below 0 (as many rounds as with 0) and beta 0.5 (18% more). A warm start
   counts from round 20 (`WARM_CLOCK`) as before: 19 locks on five turns took
