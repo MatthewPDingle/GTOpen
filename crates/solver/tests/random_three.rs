@@ -4,9 +4,9 @@
 //!
 //!     cargo test --release -p solver --features rocm --test random_three -- --ignored --nocapture
 //!
-//! `gpu` for NVIDIA. A game that goes wrong is printed with its number;
-//! SOLVER_RANDOM_FROM=number SOLVER_RANDOM=1 plays it alone.
-#![cfg(feature = "card")]
+//! `gpu` for NVIDIA, `metal` for a Mac. A game that goes wrong is printed with
+//! its number; SOLVER_RANDOM_FROM=number SOLVER_RANDOM=1 plays it alone.
+#![cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
 
 mod after_flop;
 mod dice;
@@ -17,21 +17,25 @@ use after_flop::{
     board, dealt, prizes, range, same_round, side_gains, well_kept, Decision, Kept, Learned,
 };
 use dice::{far, play_all, Dice};
+#[cfg(not(feature = "card"))]
+use solver::metal::three::MwMetalSolver;
+#[cfg(feature = "card")]
 use solver::{
     gpu::plan::RiverMode,
-    multiway::{
-        gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
-        query::node_view,
-        MwProgress, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig, NP,
-    },
+    multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers},
+};
+use solver::{
+    multiway::{query::node_view, MwProgress, MwSolver, MwSpot, MwSpotConfig, MwTreeConfig, NP},
     query::HandEdit,
     tree::{parse_sizes, StreetSizing, KIND_ACTION, KIND_CHANCE},
     warm::WARM_CLOCK,
     Algorithm, LockMode, PathStep, Storage,
 };
 
+#[cfg(feature = "card")]
 struct Card(MwGpuSolver);
 
+#[cfg(feature = "card")]
 impl Card {
     /// In one of the ways it has for more and for less memory.
     fn new(s: &mut MwSolver, d: &mut Dice) -> Result<(Card, Kept), String> {
@@ -79,6 +83,28 @@ impl Card {
     fn fetch(&mut self, s: &mut MwSolver) -> Result<(), String> {
         *s = self.0.to_cpu()?;
         Ok(())
+    }
+}
+
+#[cfg(not(feature = "card"))]
+struct Card(MwMetalSolver);
+
+#[cfg(not(feature = "card"))]
+impl Card {
+    fn new(s: &mut MwSolver, _: &mut Dice) -> Result<(Card, Kept), String> {
+        Ok((Card(MwMetalSolver::new(s)?), Kept::exactly("Metal")))
+    }
+
+    fn round(&mut self) -> Result<(), String> {
+        self.0.iterate()
+    }
+
+    fn measure(&mut self) -> Result<MwProgress, String> {
+        self.0.progress(0.0)
+    }
+
+    fn fetch(&mut self, s: &mut MwSolver) -> Result<(), String> {
+        self.0.sync_to_cpu(s)
     }
 }
 
@@ -261,7 +287,8 @@ fn play(number: u64) -> Result<String, String> {
     };
     let storage = d.pick(&[Storage::F32, Storage::F32, Storage::Compressed]);
     let mut algo = d.pick(&[Algorithm::Dcfr, Algorithm::Dcfr, Algorithm::CfrPlus]);
-    if d.chance(0.15) {
+    // (a Mac's GPU leaves this one to the CPU)
+    if cfg!(feature = "card") && d.chance(0.15) {
         algo = Algorithm::PcfrPlus;
     }
     let alike = d.chance(0.6);

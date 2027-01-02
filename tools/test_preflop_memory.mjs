@@ -99,6 +99,37 @@ assert.equal(largeGame({ ...cpu, gpu_mode: 'large' }), false);
 assert.doesNotMatch(estimateView(estimate()).tip, /This game is in large-game mode/);
 assert.match(estimateView(estimate()).tip, /can still solve on the GPU in large-game mode/);
 
+// a Mac's GPU works in the RAM: its part is in the RAM line, and nothing calls that memory its own
+const mac = { engine: 'gpu', card: 'fits', shared: true, reason: '', ram_mb: 0.5 * GB, gpu_need_mb: 0.3 * GB,
+  gpu_free_mb: 40 * GB, gpu_total_mb: 48 * GB, gpu_limit_mb: 47.5 * GB };
+view = estimateView(estimate({ plan: mac, nodes: 170_000, arena_mb: 0.1 * GB, limit_arena_mb: 10 * GB }));
+assert.deepEqual(view.lines.slice(1), [
+  'RAM: needs about 512 MB — fits\u00a0✓',
+  'GPU memory: needs 307 MB of that RAM — fits\u00a0✓',
+  'Solves on: GPU — works in the same RAM',
+]);
+assert.match(view.tip, /up to about 20\.0 GB besides what the GPU needs\. A GPU solve is faster\. This computer's GPU works in the RAM/);
+assert.doesNotMatch(view.tip, /own memory|large-game/);
+const macBusy = { ...mac, engine: 'cpu', card: 'busy', gpu_need_mb: 9 * GB, gpu_free_mb: 8 * GB, reason: 'x' };
+assert.equal(cardText(macBusy), 'GPU memory: needs 9.0 GB, only 8.0 GB free now — no room\u00a0✗');
+assert.equal(engineText(macBusy), 'Solves on: CPU, slower — uses the RAM only');
+assert.match(estimateView(estimate({ plan: macBusy })).tip, /close other programs, or make the game smaller/);
+assert.equal(cardText({ ...noCard('none'), shared: true, reason: 'no Apple silicon GPU found' }), 'GPU: no Apple silicon GPU found');
+// a game that is as fast on the CPU: said as that, and the CPU is not the slower one then
+const small = { ...noCard('unused'), shared: true, reason: 'the GPU is no faster for a game this small' };
+view = estimateView(estimate({ plan: small, nodes: 60 }));
+assert.deepEqual(view.lines.slice(2), [
+  'GPU: not used — the GPU is no faster for a game this small',
+  'Solves on: CPU — uses the RAM only',
+]);
+assert.ok(view.lines.every(line => line.length <= 58), 'the lines fit a narrow panel');
+assert.match(view.tip, /This game solves on the CPU: the GPU is no faster for a game this small\.$/);
+assert.equal(planChip(small).tip, 'The next solve will run on the CPU: the GPU is no faster for a game this small.');
+// a list of sizes too long for it
+const long = { ...small, reason: 'a decision has more than 32 choices' };
+assert.equal(cardText(long), 'GPU: not used — a decision has more than 32 choices');
+assert.ok(cardText(long).length <= 58);
+
 // near the RAM limit, and over it
 view = estimateView(estimate({ arena_mb: 36_000 }));
 assert.equal(view.state, 'warn');
@@ -111,7 +142,8 @@ assert.equal(view.lines.length, 2, 'no card or engine line for a game that canno
 assert.match(view.tip, /To make the game smaller/);
 
 // nothing a player reads uses the engine's own words
-for (const v of [estimateView(estimate()), estimateView(estimate({ plan: cpu })), estimateView(estimate({ ok: false }))]) {
+for (const v of [estimateView(estimate()), estimateView(estimate({ plan: cpu })), estimateView(estimate({ ok: false })),
+  estimateView(estimate({ plan: mac })), estimateView(estimate({ plan: small }))]) {
   assert.doesNotMatch(v.lines.join(' ') + v.tip, /arena|VRAM|CUDA|env var/i);
 }
 console.log('preflop memory: ok');

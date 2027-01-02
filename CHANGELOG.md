@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.150.0 - 2027-01-03
+
+- On an Apple silicon Mac (M1 or newer, macOS 13), the Preflop Lab solves on the Mac's own GPU too, by itself: cash games and tournaments, with side games, locks, player models, HERO and "trust the read". On an M1 Max a six-handed game of 100 bb takes about half the time, one with different stacks a quarter, and a small game as long as before, for the same answers. A newer Mac can gain less, because its processor is faster.
+- The line under the game's settings says where a game will solve. Very small games, heads-up with the usual sizes for example, stay on the processor, and so does a game that does not fit in the free memory.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes on other computers.
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

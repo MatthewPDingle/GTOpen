@@ -60,14 +60,19 @@ impl Run<'_> {
         Ok(done.then_some(false))
     }
 
-    /// A heads-up solve that somebody asked for on the GPU of a Mac: false on
-    /// STOP. None when the processor has to do it; the solver is as it was then.
+    /// A solve that somebody asked for on the GPU of a Mac: false on STOP. None
+    /// when the processor has to do it; the solver is as it was then.
     #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
     fn macs_gpu(&self, game: &mut Game) -> Option<bool> {
-        let Game::Two(r) = game else {
-            return None;
+        use solver::metal::three::MwMetalSolver;
+        let faster = match game {
+            Game::Two(r) => !keeps_to_processor(r) && crate::metal::tries(&r.solver),
+            Game::Three(r) => {
+                let in_small = r.solver.storage == solver::Storage::Compressed;
+                !(in_small && r.preparing_model()) && crate::metal::tries_three(&r.solver.spot)
+            }
         };
-        if !self.wanted || keeps_to_processor(r) || !crate::metal::tries(&r.solver) {
+        if !self.wanted || !faster {
             return None;
         }
         // (a solve that was stopped just now still holds its memory, and the next
@@ -76,22 +81,42 @@ impl Run<'_> {
         if self.stopped() {
             return Some(false);
         }
-        let s = &mut r.solver;
-        let mut gpu = crate::metal::unwatched(s)?;
-        let done = self
-            .rounds(
-                gpu.iteration,
-                &mut gpu,
-                |g| g.iterate().map(|_| true),
-                |g| g.exploitability(s).map(Some),
-            )
-            .and_then(|done| {
-                if done {
-                    gpu.sync_to_cpu(s)?;
-                    s.accept_locks();
-                }
-                Ok(done)
-            });
+        let quit = || self.stop.load(Ordering::Relaxed);
+        let done = match game {
+            Game::Two(r) => {
+                let s = &mut r.solver;
+                let mut gpu = crate::metal::unwatched(s)?;
+                self.rounds(
+                    gpu.iteration,
+                    &mut gpu,
+                    |g| g.iterate().map(|_| true),
+                    |g| g.exploitability(s).map(Some),
+                )
+                .and_then(|done| {
+                    if done {
+                        gpu.sync_to_cpu(s)?;
+                        s.accept_locks();
+                    }
+                    Ok(done)
+                })
+            }
+            Game::Three(r) => {
+                let s = &mut r.solver;
+                MwMetalSolver::for_solve(s).and_then(|mut gpu| {
+                    let done = self.rounds(
+                        gpu.iteration,
+                        &mut gpu,
+                        |g| g.iterate_until(&quit),
+                        |g| Ok(g.progress_until(0.0, &quit)?.map(|p| p.exploit_chips)),
+                    )?;
+                    if done {
+                        gpu.sync_to_cpu(s)?;
+                        s.accept_locks();
+                    }
+                    Ok(done)
+                })
+            }
+        };
         if let Err(why) = &done {
             if self.stopped() {
                 return Some(false);

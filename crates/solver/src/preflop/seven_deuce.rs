@@ -126,7 +126,8 @@ impl SevenDeuce {
         })
     }
 
-    fn at(&self, node: usize) -> Option<&Stake> {
+    /// The prize at terminal `node`, if there is one.
+    pub fn at(&self, node: usize) -> Option<&Stake> {
         self.stakes.get(self.index[node] as usize)
     }
 }

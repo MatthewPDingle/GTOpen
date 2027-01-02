@@ -30,12 +30,12 @@ pub struct MwRiverEval {
     /// Each player's valid hands as (strength, hand index), ascending.
     pub sorted: [Vec<(u32, u16)>; NP],
     /// The same hands with their cards, for the walks of `eval`.
-    pub(super) places: [Vec<Place>; NP],
+    pub(crate) places: [Vec<Place>; NP],
 }
 
 /// One hand in strength order.
 #[derive(Clone, Copy)]
-pub(super) struct Place {
+pub(crate) struct Place {
     /// Hands of any player with the same strength have the same class;
     /// a stronger hand has a higher one.
     pub class: u16,

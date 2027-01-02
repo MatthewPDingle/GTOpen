@@ -746,20 +746,20 @@ impl PreflopSolver {
 
     /// True when the standard on-device Leafnet refresh path covers this game's
     /// settings (no research pin/blocking rules and no external correction file).
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn leaf_can_run_on_gpu(&self) -> bool {
         self.leaf.as_ref().is_some_and(|st| {
             !st.nodes.is_empty() && st.books == LeafBooks::default() && st.fix.is_none()
         })
     }
 
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn leaf_net_arc(&self) -> Option<&Arc<LeafNet>> {
         self.leaf.as_ref().map(|st| &st.net)
     }
 
     /// The payout net of this game and its flops (leaf_icm.rs).
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn leaf_payout_net(&self) -> Option<&LeafPayouts> {
         self.leaf.as_ref()?.payout.as_ref()
     }
@@ -809,9 +809,46 @@ impl PreflopSolver {
         }
     }
 
+    /// The net's output for the average strategies of `iteration`, which a
+    /// Mac's GPU ran it on (metal/preflop/nets.rs), as `leaf_bring_latest`
+    /// leaves it.
+    #[cfg(all(feature = "metal", target_os = "macos"))]
+    pub(crate) fn leaf_take_latest(&mut self, latest: Vec<f32>, iteration: u32) {
+        if let Some(st) = self.leaf.as_mut() {
+            st.latest = latest;
+            st.fresh_at = Some(iteration);
+        }
+    }
+
+    /// A scheduled refresh with that output, as `refresh_leaf_values` makes one
+    /// with its own. `reached`: the terminals that both players reach, for a
+    /// blend leaves the others as they are.
+    #[cfg(all(feature = "metal", target_os = "macos"))]
+    pub(crate) fn leaf_take_refresh(&mut self, latest: Vec<f32>, iteration: u32, reached: &[bool]) {
+        self.leaf_measure_end();
+        self.leaf_take_latest(latest, iteration);
+        let Some(st) = self.leaf.as_mut() else {
+            return;
+        };
+        let w = st.weight.unwrap_or(2.0 / (st.refreshes as f32 + 2.0));
+        if st.corr.is_empty() || w >= 1.0 {
+            st.corr = st.latest.clone();
+        } else {
+            const EACH: usize = 2 * NUM_CLASSES;
+            let blocks = st.corr.chunks_mut(EACH).zip(st.latest.chunks(EACH));
+            for ((block, new), _) in blocks.zip(reached).filter(|(_, reached)| **reached) {
+                for (c, n) in block.iter_mut().zip(new) {
+                    *c = (1.0 - w) * *c + w * n;
+                }
+            }
+        }
+        st.refreshes += 1;
+        st.version += 1;
+    }
+
     /// Static per-leaf metadata for GPU feature construction:
     /// `(meta_10_per_leaf, room_per_leaf, rake_scale_per_leaf)`.
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn leaf_static_metadata(&self) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>)> {
         let st = self.leaf.as_ref()?;
         let n = st.nodes.len();

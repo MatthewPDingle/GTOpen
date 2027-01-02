@@ -51,7 +51,7 @@ pub(crate) const INPUTS_NEAR_ZERO: usize = INPUTS + 2 * NUM_CLASSES;
 pub const NEAR_ZERO_TAU: f32 = 0.02;
 
 /// Read-only view of one tidied MLP layer (for GPU upload).
-#[cfg(feature = "card")]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
 pub(crate) struct LayerRef<'a> {
     pub rows: usize,
     pub cols: usize,
@@ -60,7 +60,7 @@ pub(crate) struct LayerRef<'a> {
 }
 
 /// Read-only view of one ensemble member (for GPU upload).
-#[cfg(feature = "card")]
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
 pub(crate) struct MemberRef<'a> {
     pub mu: &'a [f32],
     pub sd: &'a [f32],
@@ -210,7 +210,7 @@ impl LeafNet {
     }
 
     /// Read-only views of the tidied members and their layers (for GPU inference).
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(crate) fn member_refs(&self) -> Vec<MemberRef<'_>> {
         self.members.iter().map(Member::as_ref).collect()
     }
@@ -375,7 +375,7 @@ impl Member {
             .chain(self.layers.iter().flat_map(|l| l.w.iter().chain(&l.b)))
     }
 
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub(super) fn as_ref(&self) -> MemberRef<'_> {
         MemberRef {
             mu: &self.mu,

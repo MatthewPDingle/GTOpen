@@ -16,8 +16,6 @@ use objc2_metal::{
     MTLLibrary, MTLResource, MTLResourceOptions, MTLResourceUsage, MTLSize,
 };
 
-const SOURCE: &str = include_str!("kernels.metal");
-
 pub(super) struct Device {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -27,6 +25,18 @@ pub(super) struct Device {
 pub(super) struct Kernel {
     state: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     group: usize,
+}
+
+impl Kernel {
+    /// Threads of a threadgroup.
+    pub fn group(&self) -> usize {
+        self.group
+    }
+
+    /// Threads of a simdgroup.
+    pub fn lanes(&self) -> usize {
+        self.state.threadExecutionWidth()
+    }
 }
 
 /// A buffer both the CPU and the GPU see.
@@ -42,6 +52,11 @@ unsafe impl Sync for Buf {}
 impl Buf {
     pub fn address(&self) -> u64 {
         self.raw.gpuAddress()
+    }
+
+    /// Entries of `T` it holds.
+    pub fn len<T>(&self) -> usize {
+        self.bytes / size_of::<T>()
     }
 
     /// # Safety
@@ -64,9 +79,10 @@ impl Buf {
 }
 
 impl Device {
-    /// This Mac's GPU, with the kernels compiled. Apple silicon only: the
-    /// kernels use GPU addresses in a plain struct (Metal 3) and shared memory.
-    pub fn open() -> Result<Device, String> {
+    /// This Mac's GPU, with the kernels of `source` compiled. Apple silicon
+    /// only: they use GPU addresses in a plain struct (Metal 3) and shared
+    /// memory.
+    pub fn open(source: &str) -> Result<Device, String> {
         autoreleasepool(|_| {
             let device = MTLCreateSystemDefaultDevice().ok_or("no Metal device")?;
             if !device.hasUnifiedMemory()
@@ -83,7 +99,7 @@ impl Device {
             #[allow(deprecated)] // its successor needs macOS 15
             options.setFastMathEnabled(false);
             let library = device
-                .newLibraryWithSource_options_error(&NSString::from_str(SOURCE), Some(&options))
+                .newLibraryWithSource_options_error(&NSString::from_str(source), Some(&options))
                 .map_err(|e| format!("Metal compile: {}", e.localizedDescription()))?;
             let queue = device.newCommandQueue().ok_or("no Metal command queue")?;
             Ok(Device {
@@ -97,6 +113,11 @@ impl Device {
     /// Memory macOS recommends the GPU to use at most, in bytes.
     pub fn working_set(&self) -> u64 {
         self.device.recommendedMaxWorkingSetSize()
+    }
+
+    /// Bytes of threadgroup memory a kernel can have at most.
+    pub fn group_memory(&self) -> usize {
+        self.device.maxThreadgroupMemoryLength()
     }
 
     /// `group` threads at most, a multiple of the pipeline's simdgroup.
