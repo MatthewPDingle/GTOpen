@@ -2,9 +2,17 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.138.2 - 2027-01-02
+## 1.138.3 - 2027-01-02
 
 - When the Preflop Lab looks ahead in a tournament and three or more players go out in one hand, it now plays out the next hands for the last two players at the table, or counts no more hands if only one is left. This could change the price of both calling and folding.
+
+## 1.138.2 - 2027-01-02
+
+- The Preflop Lab solves games with learned flop values (every new game has them) in about half the rounds, to the same accuracy. To 0.005 bb a six-handed 100 bb game with limps takes 750 rounds instead of 1,650.
+- How: what a flop is worth depends on the hands that get there, and those change while the game solves. GTOpen now works the flops out again every 5 rounds and not every 50, so the solve runs after old values for less time.
+- With "trust the read" below 100% on a graphics card the processor works out the flops, which takes longer. There it happens every 25 rounds.
+- Solving a game again gives slightly other numbers than before, just as close to the answer.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 693 this comes from.
 
 ## 1.138.1 - 2027-01-02
 

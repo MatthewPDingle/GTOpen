@@ -114,13 +114,24 @@ pub(crate) struct LeafFixAt {
     line: Vec<u32>,
 }
 
-/// Iterations between refreshes (env PREFLOP_LEAF_REFRESH, default 50).
-pub(super) fn refresh_interval() -> u32 {
+/// Rounds between two refreshes of the learned values. The oftener, the fewer
+/// rounds a solve needs: to 0.005 bb a six-handed game with limps takes 750 at
+/// 5 and 1,650 at 50. At 2 it takes hardly fewer. A refresh lasts about half a
+/// round of such a game on a card and one to two on the processor. Checks
+/// (`check_plan`) fall on these rounds too: a check where the nets just ran does
+/// not need them again.
+pub const REFRESH_EVERY: u32 = 5;
+/// The same where a card plays the rounds and the processor runs the nets,
+/// which takes as long as ten rounds and more.
+pub const REFRESH_EVERY_APART: u32 = 25;
+
+/// `rounds`, unless PREFLOP_LEAF_REFRESH asks for something else (research).
+pub(super) fn refresh_interval(rounds: u32) -> u32 {
     std::env::var("PREFLOP_LEAF_REFRESH")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&v| v > 0)
-        .unwrap_or(50)
+        .unwrap_or(rounds)
 }
 
 /// Summary of one refresh, for logs and tests.
@@ -271,7 +282,7 @@ impl PreflopSolver {
             seats,
             corr: Vec::new(),
             refreshes: 0,
-            interval: refresh_interval(),
+            interval: refresh_interval(REFRESH_EVERY),
             weight: refresh_weight(),
             latest: Vec::new(),
             fresh_at: None,
@@ -531,6 +542,19 @@ impl PreflopSolver {
         self.leaf
             .as_ref()
             .is_some_and(|st| iteration > 0 && iteration.is_multiple_of(st.interval))
+    }
+
+    /// Refresh the values of both nets every `rounds` rounds from here on: a
+    /// solve says so when it starts, by who runs the nets (`REFRESH_EVERY`,
+    /// `REFRESH_EVERY_APART`).
+    pub fn leaf_refresh_every(&mut self, rounds: u32) {
+        let rounds = refresh_interval(rounds);
+        if let Some(st) = self.leaf.as_mut() {
+            st.interval = rounds;
+        }
+        if let Some(st) = self.leaf3.as_mut() {
+            st.interval = rounds;
+        }
     }
 
     /// Iterations between refreshes and the weight of the newest net output
@@ -1875,6 +1899,30 @@ mod tests {
                 .iter()
                 .all(|&c| c > 0.0 && (c as f64) <= 1.0 + room + 1e-6));
         }
+    }
+
+    #[test]
+    fn both_nets_run_every_few_rounds_and_at_every_check() {
+        let mut cfg = game("leafnet", 3).cfg.clone();
+        cfg.leaf_net_3p = Some("v1".into());
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        let grid = crate::check_plan::PREFLOP_EVERY;
+        for every in [REFRESH_EVERY, REFRESH_EVERY_APART] {
+            assert!(grid.is_multiple_of(every));
+            s.leaf_refresh_every(every);
+            for round in 0..=2 * grid {
+                let due = round > 0 && round.is_multiple_of(every);
+                assert_eq!(s.leaf_refresh_due(round), due, "round {round}");
+                assert_eq!(s.leaf3_refresh_due(round), due, "round {round}");
+            }
+        }
+        // a solve that says nothing has the short way
+        let mut s = PreflopSolver::new(s.cfg.clone(), table()).unwrap();
+        for _ in 0..2 * REFRESH_EVERY {
+            s.iterate();
+        }
+        assert_eq!(s.leaf_refreshes(), 2);
+        assert_eq!(s.leaf3.as_ref().unwrap().refreshes, 2);
     }
 
     #[test]

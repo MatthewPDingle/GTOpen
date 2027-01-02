@@ -32,6 +32,7 @@ use rayon::prelude::*;
 
 use super::{
     equity::{class_prob, NUM_CLASSES},
+    leaf_model::{refresh_interval, REFRESH_EVERY},
     leafnet::{pot_type_for_raises, Layer, Member},
     PreflopSolver, KIND_ACTION, KIND_POT_SHARE,
 };
@@ -438,7 +439,7 @@ impl PreflopSolver {
             seats,
             corr: Vec::new(),
             refreshes: 0,
-            interval: super::leaf_model::refresh_interval(),
+            interval: refresh_interval(REFRESH_EVERY),
             fresh_at: None,
             version: 0,
         }));
@@ -932,7 +933,8 @@ mod tests {
             plain.iterate();
             with.iterate();
         }
-        assert_eq!(with.leaf3.as_ref().unwrap().refreshes, 1);
+        let refreshes = with.leaf3.as_ref().unwrap().refreshes;
+        assert_eq!(refreshes, 60 / REFRESH_EVERY);
         let (ga, ea) = plain.gaps_and_evs();
         let (gb, eb) = with.gaps_and_evs();
         assert_eq!((ga, ea), (gb, eb));

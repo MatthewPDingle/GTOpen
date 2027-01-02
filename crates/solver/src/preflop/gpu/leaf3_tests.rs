@@ -65,8 +65,8 @@ fn game_with(n: usize, blockers: bool, exact: bool, side_game: Option<SideGame>)
     with_nets(s)
 }
 
-/// The three-player net, and the heads-up net too, held still: both
-/// corrections are on at once.
+/// The three-player net and the heads-up net, both corrections on at once.
+/// They stay as they are until a test refreshes them.
 fn with_nets(mut s: PreflopSolver) -> PreflopSolver {
     let heads_up: Vec<f32> = (0..2 * NUM_CLASSES)
         .map(|k| 0.03 * (((k * 5) % 7) as f32 - 3.0) / 3.0)
@@ -76,6 +76,7 @@ fn with_nets(mut s: PreflopSolver) -> PreflopSolver {
     s.set_leaf_schedule(u32::MAX, Some(1.0));
     s.install_leaf3_net(Arc::new(constant_net3(&pattern(0.04, 0.01))))
         .unwrap();
+    s.leaf_refresh_every(u32::MAX);
     s
 }
 
@@ -448,7 +449,7 @@ fn a_refresh_on_the_card_matches_the_host_refresh() {
         }
         let round = s.iteration;
         assert_eq!(g.large_game().is_some(), plan == "large", "{at}");
-        assert!(g.can_refresh_leaf3_gpu(&s), "{at}");
+        assert!(g.can_refresh_leaf3_gpu(&s) && g.runs_the_nets(&s), "{at}");
         let before = s.leaf3.as_ref().unwrap().corr.clone();
         assert!(g.refresh_leaf3_on_gpu(&mut s, round).unwrap(), "{at}");
         // the host's copy is one refresh behind until a snapshot is published
