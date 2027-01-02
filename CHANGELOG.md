@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.139.0 - 2027-01-02
+
+- Browse: click TURN or RIVER in the line at the top and the cards open right there. Pick another one and you stay at the same decision, on the new card. Before, the click took you back to the deal and the cards were in the panel on the right.
+- Under the cards are two buttons: TURN REPORT or RIVER REPORT, and one that goes to the point just before the card, as the click did until now.
+- Esc, a second click or a click anywhere else closes it. The deck in the panel now marks the card of your line too.
+- Refresh the page to get this. Thanks to Thomas-MMJ, whose pull request 719 the idea comes from.
+
 ## 1.138.2 - 2027-01-02
 
 - The Preflop Lab solves games with learned flop values (every new game has them) in about half the rounds, to the same accuracy. To 0.005 bb a six-handed 100 bb game with limps takes 750 rounds instead of 1,650.
