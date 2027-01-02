@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.137.1 - 2027-01-02
+
+- Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.
+- A round from the Preflop Lab says so when another game is opened in the middle of it, as a round from a solve already did. Before, it went on with hands of the other game.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 695 this comes from.
+
 ## 1.137.0 - 2027-01-02
 
 - Preflop Lab: tournament games now count the blinds to come. When somebody at the table has 12 bb or less, a new game plays the next three hands before it shares out the prizes. Before, 6 bb were worth the same to the player about to post the big blind as to the one who had just posted it.
