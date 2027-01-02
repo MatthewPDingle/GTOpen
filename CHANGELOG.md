@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.3 - 2027-01-02
+
+- Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
+- How: GTOpen now lets go of what it learned in the first rounds as fast as it has done with two players since 1.86.1. Those rounds are the worst guesses. Turns, rivers and four players solve as before. After a lock, a flop with three players takes about 4% more rounds than before.
+- If you save a solve soon after a lock and open it again, it goes on about as well as if it had kept running, with two and with three players. In our tests with three players it took up to half as many rounds again before. Older saves still open.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 742 this comes from.
+
 ## 1.146.2 - 2027-01-02
 
 - Tournament games near the money with many players at other tables: a player who is left with almost nothing, under about a hundredth of a big blind, now gets the right prize. It was too low before, by as much as the smallest prize paid. Games with stacks typed to two decimals were right already. It mattered most for a player in the blinds typed as just over the blind, such as 1.001 bb. If you have such a game, build and solve it again.

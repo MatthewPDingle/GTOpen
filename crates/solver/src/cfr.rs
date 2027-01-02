@@ -239,8 +239,7 @@ pub struct Solver {
     /// (`carry_regrets`); `begin_carried` starts the clock to match.
     pub(crate) carried: bool,
     /// Iterations the regrets have behind them beyond `iteration`
-    /// (`Discounts::regrets_ahead`). Not saved: it no longer matters by the
-    /// time a solve is.
+    /// (`Discounts::regrets_ahead`).
     pub(crate) regrets_ahead: u32,
     /// Exploit suit symmetries by traversing one chance branch per orbit.
     pub use_isomorphism: bool,

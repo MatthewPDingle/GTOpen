@@ -28,6 +28,7 @@ use crate::{
     game::HandInfo,
     pack::{self, PackedSolve, Step},
     query::{PathStep, PlayerModel},
+    save::{ahead_to_save, saved_ahead},
     store::Storage,
     tree::SENTINEL,
     without_locks::{pack_play, unpack_play, KeepsPlay, Kept, SavedPlay},
@@ -158,6 +159,9 @@ pub fn lock_bytes(hdr: &MwSaveHeader, spot: &MwSpot) -> u64 {
 pub struct MwSaveHeader {
     pub config: MwSpotConfig,
     pub iteration: u32,
+    /// `MwSolver::regrets_ahead`, left out when it is 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    regrets_ahead: Option<u32>,
     #[serde(default)]
     pub algo: Option<String>,
     #[serde(default)]
@@ -381,6 +385,7 @@ fn header(s: &MwSolver, exploit_pct_pot: Option<f64>, packed: Option<ModelLocks>
     MwSaveHeader {
         config,
         iteration: s.iteration,
+        regrets_ahead: ahead_to_save(s.regrets_ahead),
         algo: Some(s.algo.name().into()),
         exploit_pct_pot,
         use_isomorphism: has_lock_header.then_some(s.use_isomorphism),
@@ -599,6 +604,7 @@ pub fn load_with_room(
         .map_err(|e| format!("bad lock_labels section: {e}"))?;
     let mut s = MwSolver::new(spot.clone(), storage);
     s.iteration = hdr.iteration;
+    s.regrets_ahead = saved_ahead(hdr.iteration, hdr.regrets_ahead)?;
     s.algo = algo;
     s.use_isomorphism = use_iso;
     s.models = hdr

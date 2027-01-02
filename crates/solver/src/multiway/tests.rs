@@ -2886,6 +2886,59 @@ fn mw_lock_history_freeze_line_and_restart_after_locks() {
     assert!(gaps.iter().all(|g| g.is_finite() && *g < 0.2));
 }
 
+/// Stopped soon after a lock, saved and opened, a flop goes on as if it had kept
+/// running: its regrets stay older than its average.
+#[test]
+fn a_save_keeps_the_age_of_the_regrets() {
+    use super::save;
+    use crate::query::LockMode;
+
+    let ranges = ["AA,KK,QQ", "JJ,TT,99", "AKs,AQs,KQs"];
+    let c = cfg("Ks7h2h", ranges, 10.0, [20.0; 3], "50", "");
+    let (mut s, _) = solve(c, 30, Storage::F32, true, Algorithm::Dcfr);
+    let header = |file: &[u8]| {
+        let line = file.split(|&b| b == b'\n').nth(1).unwrap();
+        String::from_utf8(line.to_vec()).unwrap()
+    };
+    let mut plain = Vec::new();
+    save::save_small(&s, None, &mut plain).unwrap();
+    assert!(!header(&plain).contains("regrets_ahead"), "nothing to say");
+
+    let freqs = vec![0.5, 0.5];
+    s.lock_node(&[], LockMode::Range { freqs }, "half".into())
+        .unwrap();
+    assert!(s.restart_after_locks(s.iteration));
+    s.iterate();
+    s.ensure_symmetric();
+    let ahead = s.regrets_ahead;
+    assert!(ahead > 0);
+
+    let (mut full, mut small) = (Vec::new(), Vec::new());
+    save::save(&s, None, &mut full).unwrap();
+    save::save_small(&s, None, &mut small).unwrap();
+    let (opened, _) = save::load(&small[..], Storage::F32).unwrap();
+    assert_eq!(opened.regrets_ahead, ahead);
+    let (mut opened, _) = save::load(&full[..], Storage::F32).unwrap();
+    for _ in 0..5 {
+        s.iterate();
+        opened.iterate();
+    }
+    assert_eq!(opened.exploitability(), s.exploitability());
+
+    // an older save does not say it, and a broken one is refused
+    let with = |says: &str| {
+        let was = header(&small);
+        let now = was.replace(&format!("\"regrets_ahead\":{ahead},"), says);
+        assert_ne!(was, now);
+        let at = small.windows(was.len()).position(|w| w == was.as_bytes());
+        let at = at.unwrap();
+        let file = [&small[..at], now.as_bytes(), &small[at + was.len()..]].concat();
+        save::load(&file[..], Storage::F32).map(|(s, _)| s.regrets_ahead)
+    };
+    assert_eq!(with(""), Ok(0));
+    assert!(with(&format!("\"regrets_ahead\":{},", u32::MAX)).is_err());
+}
+
 #[test]
 fn mw_save_load_gtomw4_roundtrip_and_corrupt_lock_rejection() {
     use super::save;

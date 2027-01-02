@@ -232,7 +232,7 @@ pub struct MwSolver {
     pub preds: Option<Box<[Store; NP]>>,
     pub iteration: u32,
     /// Iterations the regrets have behind them beyond `iteration`
-    /// (`Discounts::regrets_ahead`); not saved.
+    /// (`Discounts::regrets_ahead`).
     pub(crate) regrets_ahead: u32,
     pub algo: Algorithm,
     pub use_isomorphism: bool,
