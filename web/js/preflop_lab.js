@@ -895,6 +895,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   // ----- live tree-size estimate -----
   let estSeq = 0;
   async function updateEstimate() {
+    syncEmptySizes();
     const seq = ++estSeq;
     let e;
     try { e = await api.pfEstimate(config()); }
@@ -936,6 +937,12 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   window.addEventListener('focus', () => estSoon());
   let estT = null;
   const estSoon = () => { clearTimeout(estT); estT = setTimeout(updateEstimate, 350); };
+  // A size box left empty is a choice, so it says which one.
+  function syncEmptySizes() {
+    const allin = els.allin.checked;
+    els.opens.placeholder = allin ? 'all-in' : 'no raise';
+    els.mult.placeholder = allin && +els.maxRaises.value > 1 ? 'all-in' : 'no 3-bet';
+  }
   // Who pays matters only once there is an ante to pay.
   function syncAnteBy() {
     els.anteBy.closest('label').classList.toggle('pfl-off', !(+els.ante.value > 0) || els.anteBy.disabled);
@@ -2332,7 +2339,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
   const BUCKET_TIPS = [
     'Nobody has entered yet: open-limp, open-raise, or fold.',
     'Facing limper(s), no raise: limp behind, raise, or fold.',
-    'Facing one raise and no callers. The same range is used against every open size.',
+    'Facing one raise and no callers.',
     'Facing a raise that has callers: the squeeze spot.',
     'Facing a re-raise. Choose the situation to see a cold response, the usual response or a separate range against a 4-bet.',
   ];
@@ -2831,7 +2838,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         <label data-tip="How often they fold when they limped and someone raises. Limpers fold much less than players with no money in, about 30 to 55%, and it matters a lot in games with many limpers. The number is for a usual size, about 4 bb: they fold far more to a bigger raise and hardly ever to the smallest.">fold vs raise after limping % <input id="pfe-fvrl" type="number" value="${st.cont_vs_raise_limped != null ? (100 - st.cont_vs_raise_limped).toFixed(0) : ''}" min="0" max="100"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they raise when one or more players have limped in front of them.">iso-raise vs limpers % <input id="pfe-ir" type="number" value="${st.iso_raise != null ? st.iso_raise : ''}" min="0" max="100" step="0.5"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="How often they limp along after other limpers. This is what builds the big multiway pots in loose live games.">limp behind % <input id="pfe-lb" type="number" value="${st.limp_behind != null ? st.limp_behind : ''}" min="0" max="100" step="0.5"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
-        <label data-tip="How often they fold to a raise to at least the size in the second box. Leave it empty for a player who reacts to the size like most do. With it, every raise from that size on goes by this number, and every smaller one by the number for a raise.">fold vs big raise % <span style="display:inline-flex;align-items:center;gap:3px"><input id="pfe-fvrb" type="number" value="${(st.cont_vs_raise_bands && st.cont_vs_raise_bands.length > 1) ? (100 - st.cont_vs_raise_bands[st.cont_vs_raise_bands.length - 1][1]).toFixed(0) : ''}" min="0" max="100"><span class="dim">\u2265</span><input id="pfe-fvrthr" type="number" value="${(st.cont_vs_raise_bands && st.cont_vs_raise_bands.length > 1) ? st.cont_vs_raise_bands[0][0] : ''}" min="1" step="0.5" placeholder="bb" style="width:56px"><span class="dim">bb</span></span><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
+        <label data-tip="How often they fold to a raise to at least the size in the second box. Leave it empty for a player who reacts to the size like most do. With it, every raise from that size on goes by this number, and every smaller one by the number for a raise.">fold vs big raise % <span style="display:inline-flex;align-items:center;gap:3px"><input id="pfe-fvrb" type="number" value="${(st.cont_vs_raise_bands && st.cont_vs_raise_bands.length > 1) ? (100 - st.cont_vs_raise_bands[st.cont_vs_raise_bands.length - 1][1]).toFixed(0) : ''}" min="0" max="100"><span class="dim">\u2265</span><input id="pfe-fvrthr" type="number" value="${(st.cont_vs_raise_bands && st.cont_vs_raise_bands.length > 1) ? st.cont_vs_raise_bands[0][0] : ''}" min="1" step="0.5" placeholder="bb" style="width:56px"><span class="dim">bb</span></span><span class="pfe-needs" id="pfe-fvrb-needs" hidden></span></label>
         <label data-tip="How often they fold to a raise that already has callers, with no money in yet. They fold more to a big raise than to a small one.">fold vs squeeze % <input id="pfe-fsq" type="number" value="${st.cont_squeeze != null ? (100 - st.cont_squeeze).toFixed(0) : ''}" min="0" max="100"><span class="pfe-derived dim" style="font-size:9px;margin-left:3px" hidden>derived</span></label>
         <label data-tip="From 0 to 1: which hands they pick, not how many. At 0 they choose hands like a solver, by position and by how well a hand plays. At 1 they play their cards: the same hands from every seat, high cards and anything suited. A regular is about 0.2, a very loose player 0.7 or more.">naiveté <input id="pfe-flat" type="number" value="${st.flatten}" min="0" max="1" step="0.05"></label>
         <label data-tip="The raise size used when there is no measured size for this player: the smallest, the largest, or all-in.">fallback raise size <select id="pfe-size"><option value="min">min</option><option value="max">max</option><option value="jam">jam</option></select></label>
@@ -2948,9 +2955,9 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       // in the squeeze spot; shown as approximations
       'pfe-fvr': () => [100 - 0.65 * (numOf('pfe-vpip') ?? 0), true],
       'pfe-fsq': () => [100 - 0.5 * (numOf('pfe-vpip') ?? 0), true],
-      // blank = the cold number, after limping and for big raises
+      // blank = the cold number after limping; for big raises it has none:
+      // how much more they fold depends on the size
       'pfe-fvrl': () => [numOf('pfe-fvr') ?? (100 - 0.65 * (numOf('pfe-vpip') ?? 0)), true],
-      'pfe-fvrb': () => [numOf('pfe-fvr') ?? (100 - 0.65 * (numOf('pfe-vpip') ?? 0)), true],
     };
     function syncDerived() {
       for (const [id, value] of Object.entries(derivedPlaceholders)) {
@@ -2962,10 +2969,15 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         const tag = input.closest('label')?.querySelector('.pfe-derived');
         if (tag) tag.hidden = !usable;
       }
+      // a number for big raises counts with its size, and beside one for the
+      // smaller raises (collectStats)
+      const needs = document.getElementById('pfe-fvrb-needs');
+      needs.textContent = numOf('pfe-fvrb') === null ? ''
+        : !(numOf('pfe-fvrthr') > 0) ? 'not used without its size'
+        : numOf('pfe-fvr') === null ? 'not used without \u201cfold vs raise\u201d' : '';
+      needs.hidden = !needs.textContent;
     }
-    for (const id of ['pfe-vpip', 'pfe-pfr', 'pfe-fvr', 'pfe-or', 'pfe-ol']) {
-      document.getElementById(id)?.addEventListener('input', syncDerived);
-    }
+    document.getElementById('pfe-stats').addEventListener('input', syncDerived);
     syncDerived();
     for (const id of ['pfe-context-invested','pfe-context-to','pfe-context-pot']) {
       document.getElementById(id).addEventListener('input', () => {

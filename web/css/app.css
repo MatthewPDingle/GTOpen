@@ -2045,6 +2045,7 @@ button.lb-go:hover { background: var(--panel2); }
 .pfe-settings, .pfe-ranges { min-width: 0; }
 .pfe-settings .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pfe-settings .field-grid input, .pfe-settings .field-grid select { width: 100%; min-width: 0; }
+.pfe-needs { margin-left: 3px; font-size: 9px; color: #f5c542; }
 .pfe-ranges #pfl-paint { max-width: 520px; }
 .pfe-ranges .seg { flex-wrap: wrap; }
 .pfe-preview-seat { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--ink-dim); }

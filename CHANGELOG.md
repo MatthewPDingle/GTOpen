@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.4 - 2027-01-02
+
+- The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.
+- Left empty, that box no longer shows the number for an ordinary raise. Players fold more to a bigger one, so a TAG who folds 84% to a small raise folds 94% to one of 5 bb. The tip on VS RAISE said one range is used against every open size. That was no longer so.
+- "Derived" goes away under every box you type in, not only under some of them.
+- An empty box for open or 3-bet sizes says what that means: "all-in", "no raise" or "no 3-bet".
+
 ## 1.135.3 - 2027-01-02
 
 - EXPLOIT in Browse, two players: the best reply is clear again on a line the other player hardly ever takes. There it could show two actions as equally good, half and half, although one of them wins many chips more. The EVs beside them were right. With three players it was right already.
