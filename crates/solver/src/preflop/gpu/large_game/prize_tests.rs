@@ -1,7 +1,9 @@
 //! Large-game mode with prizes, side games, different stacks and the trust
 //! dial: what it plans, and on the card the same bits as the normal plan.
 use super::*;
-use crate::preflop::{equity::EquityTable, BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS};
+use crate::preflop::{
+    equity::EquityTable, three_way::MODEL, BucketPolicy, PreflopConfig, SeatProfile, NUM_BUCKETS,
+};
 use serde_json::json;
 
 const CASES: [&str; 8] = [
@@ -15,7 +17,13 @@ const CASES: [&str; 8] = [
     "icm+unequal+dial",
 ];
 
-fn game(case: &str) -> PreflopSolver {
+/// Each with every pot of three and more by sample deals, and with those of
+/// three by the exact table, as a new game has them.
+fn cases() -> impl Iterator<Item = (&'static str, bool)> {
+    (CASES.into_iter()).flat_map(|case| [(case, false), (case, true)])
+}
+
+fn game(case: &str, exact: bool) -> PreflopSolver {
     static TABLE: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
     let mut cfg: PreflopConfig = serde_json::from_value(json!({
         "positions":["CO","BTN","SB","BB"],"posts":[0,0,0.5,1],"stack":30,
@@ -46,6 +54,9 @@ fn game(case: &str) -> PreflopSolver {
     };
     let eq = TABLE.get_or_init(|| Arc::new(EquityTable::build(300)));
     let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();
+    if exact {
+        s.set_multiway_equity_model(MODEL).unwrap();
+    }
     s.set_leaf_schedule(u32::MAX, Some(0.3));
     if case.contains("dial") {
         let mut profiles = vec![None; s.n];
@@ -76,9 +87,10 @@ fn game(case: &str) -> PreflopSolver {
 
 #[test]
 fn prize_tables_and_free_arenas_fit_before_allocating() {
-    for case in CASES {
-        let s = game(case);
+    for (case, exact) in cases() {
+        let s = game(case, exact);
         let lists = Lists::build(&s).unwrap();
+        assert_eq!(!lists.three.is_empty(), exact, "{case}");
         let plan = Plan::build(&s, &lists, 16).unwrap();
         let fixed = plan.fixed_bytes(&s, &lists).unwrap();
         let least = fixed + plan.least_cdf_bytes(&lists);
@@ -119,15 +131,17 @@ fn prize_tables_and_free_arenas_fit_before_allocating() {
         if case == "pko" {
             let mut counts = vec![0; 1 << s.n];
             multiway_prices(&s.cfg, crate::preflop::root_state(&s.cfg, s.n), &mut counts);
-            for nd in s.nodes.iter().filter(|nd| coupled_terminal(&s, nd)) {
+            let many = |live: u32| live.count_ones() >= 3;
+            for nd in (s.nodes.iter()).filter(|nd| nd.kind == KIND_POT_SHARE && many(nd.live)) {
                 counts[nd.live as usize] -= 1;
             }
             assert!(counts.iter().all(|&k| k == 0));
             assert_eq!(winner_bound(&s.cfg, 0b1111), 8);
         }
         let before = large_need_of(&s.cfg, &estimate);
+        // (it takes every game for a new one)
         assert!(
-            before.is_finite() && before >= large_tree_need_mb(&s),
+            before.is_finite() && (!exact || before >= large_tree_need_mb(&s)),
             "{case}"
         );
     }
@@ -144,7 +158,8 @@ fn prize_tables_and_free_arenas_fit_before_allocating() {
     }))
     .unwrap();
     let sq9_est = crate::preflop::estimate_tree(&sq9).unwrap();
-    let sq9_solver = PreflopSolver::new(sq9, Arc::new(EquityTable::build(300))).unwrap();
+    let mut sq9_solver = PreflopSolver::new(sq9, Arc::new(EquityTable::build(300))).unwrap();
+    sq9_solver.set_multiway_equity_model(MODEL).unwrap();
     let before = large_need_of(&sq9_solver.cfg, &sq9_est);
     let after = large_tree_need_mb(&sq9_solver);
     assert!(
@@ -198,9 +213,9 @@ mod on_the_card {
 
     #[test]
     fn prizes_sides_and_dial_match_every_bit() {
-        for case in CASES {
-            let mut a = game(case);
-            let mut b = game(case);
+        for (case, exact) in cases() {
+            let mut a = game(case, exact);
+            let mut b = game(case, exact);
             let mut normal = PreflopGpu::new(&a, 4000).unwrap();
             if a.cfg.icm.is_some() {
                 assert!(normal.icm.as_ref().unwrap().split_count > 0);
@@ -231,7 +246,7 @@ mod on_the_card {
                     normal.set_rotating(false).unwrap();
                     large.set_rotating(false).unwrap();
                 }
-                let at = format!("{case}, round {round}");
+                let at = format!("{case}, exact {exact}, round {round}");
                 assert!(normal.try_iterate_counter(&mut i, None).unwrap());
                 assert!(large.try_iterate_counter(&mut j, None).unwrap());
                 if round % 2 == 0 {
@@ -262,7 +277,7 @@ mod on_the_card {
 
     #[test]
     fn auto_uses_parts_for_a_tight_tournament_with_reads() {
-        let s = game("icm+unequal+dial");
+        let s = game("icm+unequal+dial", true);
         let budget = large_need_mb(&s).ceil() as u64;
         assert!(PreflopGpu::new(&s, budget).is_err());
         let (mut g, choice) = PreflopGpu::new_throughput(&s, budget).unwrap();

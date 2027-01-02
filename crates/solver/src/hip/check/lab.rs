@@ -11,8 +11,7 @@ use crate::preflop::{
     archetypes,
     equity::EquityTable,
     gpu::{PreflopGpu, LEARN_SAMPLES, LEARN_SEED},
-    three_way::ThreeWayTable,
-    PreflopConfig, PreflopSolver,
+    multiway, three_way, PreflopConfig, PreflopSolver,
 };
 
 /// How a game goes on the card. The app gives a small one the first way; the
@@ -46,8 +45,8 @@ pub(super) struct Case {
     seats: usize,
     /// What it has of its own beside the settings all of them share, as JSON.
     settings: &'static str,
-    /// The model that prices pots of three and more, if not a new game's.
-    many: Option<&'static str>,
+    /// The model that prices pots of three and more.
+    many: &'static str,
     models: Models,
     plan: Plan,
 }
@@ -69,14 +68,20 @@ impl Case {
         name: "three players",
         seats: 3,
         settings: "{}",
-        many: None,
+        many: three_way::MODEL,
         models: Models::None,
         plan: Plan::App,
     };
-    const PACKED: Case = Case {
-        name: "three players, short of memory",
-        plan: Plan::Packed,
+    /// A small game with pots that the sample deals price.
+    const DEALS: Case = Case {
+        name: "three players by sample deals",
+        many: multiway::MODEL,
         ..Case::PLAIN
+    };
+    const PACKED: Case = Case {
+        name: "three players by sample deals, short of memory",
+        plan: Plan::Packed,
+        ..Case::DEALS
     };
     /// (Two, six and eight players have kernels of their own.)
     const SIX: Case = Case {
@@ -148,29 +153,35 @@ impl Case {
     /// Every raise at most once: few spots for many seats.
     const ONE_RAISE: &str =
         r#"{"stack": 6, "open_raises": [2], "max_raises": 1, "add_allin": false, "limp": false}"#;
-    pub const ALL: [Case; 23] = [
+    pub const ALL: [Case; 24] = [
         Case {
             name: "two players",
             seats: 2,
             ..Case::PLAIN
         },
         Case::PLAIN,
+        Case::DEALS,
         Case::PACKED,
         Case {
-            name: "three players, very short of memory",
+            name: "three players by sample deals, very short of memory",
             plan: Plan::Bare,
-            ..Case::PLAIN
+            ..Case::DEALS
         },
         Case {
-            name: "three players, tables not packed",
+            name: "three players by sample deals, tables not packed",
             plan: Plan::Unpacked,
-            ..Case::PLAIN
+            ..Case::DEALS
         },
         Case {
             name: "three players, a part of the game at a time",
             settings: learned!(r#""leaf_net_3p": "v1", "card_removal": true"#),
             plan: Plan::Parts,
             ..Case::PLAIN
+        },
+        Case {
+            name: "three players by sample deals, a part of the game at a time",
+            plan: Plan::Parts,
+            ..Case::DEALS
         },
         Case::SIX,
         Case {
@@ -186,13 +197,8 @@ impl Case {
             ..Case::STACKS
         },
         Case {
-            name: "exact three-way table",
-            many: Some("three_way_table_v1"),
-            ..Case::PLAIN
-        },
-        Case {
             name: "three players as in an old save",
-            many: Some("legacy_product"),
+            many: "legacy_product",
             ..Case::PLAIN
         },
         Case {
@@ -243,13 +249,7 @@ impl Case {
         let settings: PreflopConfig =
             serde_json::from_value(settings).map_err(|e| e.to_string())?;
         let mut s = PreflopSolver::new(settings, equities())?;
-        match self.many {
-            Some("three_way_table_v1") => {
-                s.set_three_way_table(Arc::new(ThreeWayTable::build(64)))?
-            }
-            Some(model) => s.set_multiway_equity_model(model)?,
-            None => {}
-        }
+        s.set_multiway_equity_model(self.many)?;
         // `refresh` asks the nets, and takes what they say as it is
         s.set_leaf_schedule(u32::MAX, Some(1.0));
         if self.models != Models::None {

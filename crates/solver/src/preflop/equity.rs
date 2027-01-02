@@ -141,7 +141,7 @@ fn deal_class(class: usize, used: u64, rng: &mut Rng) -> Option<(Card, Card)> {
 
 /// The 134,459 five-card boards that differ by more than a renaming of the
 /// suits, each with the number of boards it stands for (2,598,960 in all).
-fn distinct_boards() -> Vec<([Card; 5], u32)> {
+pub(super) fn distinct_boards() -> Vec<([Card; 5], u32)> {
     let mut renamings: Vec<[u8; 4]> = Vec::with_capacity(24);
     for code in 0..256u32 {
         let pm = [0, 2, 4, 6].map(|shift| (code >> shift & 3) as u8);

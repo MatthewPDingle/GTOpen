@@ -1247,7 +1247,7 @@ pub struct PreflopSolver {
     pub(crate) multiway: Option<Arc<multiway::CoupledDeck>>,
     /// Jointly dealt 3-way showdown table (three_way_table_v1): replaces the
     /// coupled model in pots with exactly three seats.
-    pub(crate) three_way: Option<Arc<three_way::ThreeWayTable>>,
+    pub(crate) three_way: Option<&'static three_way::ThreeWay>,
     /// What each seat gains when a given seat wins the pot, in a game with a
     /// side game.
     pub(crate) side: Option<Arc<Gains>>,
@@ -1582,25 +1582,7 @@ impl PreflopSolver {
         } else {
             Some(multiway::CoupledDeck::shared())
         };
-        self.three_way = if model == three_way::MODEL {
-            Some(three_way::ThreeWayTable::shared())
-        } else {
-            None
-        };
-        Ok(())
-    }
-
-    /// three_way_table_v1 with a specific table (tests and research use
-    /// coarse ones; the production table comes from the cache).
-    pub fn set_three_way_table(
-        &mut self,
-        table: Arc<three_way::ThreeWayTable>,
-    ) -> Result<(), String> {
-        if self.iteration != 0 {
-            return Err("rebuild the game before changing its multiway equity model".into());
-        }
-        self.multiway = Some(multiway::CoupledDeck::shared());
-        self.three_way = Some(table);
+        self.three_way = (model == three_way::MODEL).then(three_way::ThreeWay::shared);
         Ok(())
     }
 
@@ -3585,7 +3567,7 @@ impl PreflopSolver {
         const FEW: usize = 6;
         static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
         let small = matches!(self.n, 3 | 4) && self.nodes.len() < 600;
-        let small = small && self.three_way.is_none() && self.rnr_active().is_none();
+        let small = small && self.rnr_active().is_none();
         let inside = rayon::current_thread_index().is_some();
         if !small || inside || rayon::current_num_threads() <= FEW {
             return None;
@@ -5948,7 +5930,8 @@ pub struct TreeEstimate {
 
 /// Counts from the estimate walk that size the GPU engine's tables, so the
 /// lab can say before a build whether a game fits the graphics card
-/// (`gpu::minimum_need_of`). They assume the default multiway model.
+/// (`gpu::minimum_need_of`). They assume the model of new games, by which the
+/// exact 3-way table prices pots of three.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct GpuCounts {
     /// The widest even and odd action level below the root: action values
@@ -5962,14 +5945,19 @@ pub struct GpuCounts {
     /// the three-player leaf net prices, when the game names one).
     pub leaf3_terminals: u64,
     /// Terminals with side pots, their pots in total, and how many of the
-    /// terminals are multiway.
+    /// terminals are multiway, with three seats and with more.
     pub side_pot_terminals: u64,
     pub side_pots: u64,
     pub side_pot_multiway: u64,
-    /// Multiway (3+ seats) flop terminals and the range tables they read:
-    /// distinct tables, the sum of each seat's own count, and the largest
-    /// single seat's count.
+    pub side_pot_of_four: u64,
+    /// Multiway (3+ seats) flop terminals, those of exactly three seats, and
+    /// every pot that just three can win, side pots too.
     pub multiway_terminals: u64,
+    pub three_way_terminals: u64,
+    pub three_way_pots: u64,
+    /// The range tables that terminals of four and more seats read: distinct
+    /// tables, the sum of each seat's own count, and the largest single seat's
+    /// count.
     pub multiway_tables: u64,
     pub multiway_seat_tables: u64,
     pub multiway_max_seat_tables: u64,
@@ -6037,8 +6025,8 @@ struct CountWalk<'a> {
     est: TreeEstimate,
     /// Action nodes per depth.
     levels: Vec<u64>,
-    /// Per seat, the range tables of its opponents at multiway terminals
-    /// (one bit per table).
+    /// Per seat, the range tables of its opponents at terminals of four and
+    /// more seats (one bit per table).
     tables: Vec<Vec<u64>>,
 }
 
@@ -6087,14 +6075,24 @@ impl CountWalk<'_> {
         };
         let pots = settled.as_ref().map_or(0, |(_, pots)| pots.len());
         let multiway = live.count_ones() >= 3;
+        let three = live.count_ones() == 3;
+        gpu.three_way_terminals += u64::from(three);
+        gpu.three_way_pots += match &settled {
+            Some((_, pots)) if !pots.is_empty() => {
+                let of_three = pots.iter().filter(|(_, seats)| seats.count_ones() == 3);
+                of_three.count() as u64
+            }
+            _ => u64::from(three),
+        };
         if pots > 0 {
             gpu.side_pot_terminals += 1;
             gpu.side_pots += pots as u64;
             gpu.side_pot_multiway += u64::from(multiway);
+            gpu.side_pot_of_four += u64::from(multiway && !three);
         }
         if multiway {
             gpu.multiway_terminals += 1;
-            if live.count_ones() == 3 && pots == 0 {
+            if three && pots == 0 {
                 let invested = settled
                     .as_ref()
                     .map_or(&st.invested, |(invested, _)| invested);
@@ -6106,7 +6104,7 @@ impl CountWalk<'_> {
                     gpu.leaf3_terminals += 1;
                 }
             }
-            for p in (0..n).filter(|&p| live & (1 << p) != 0) {
+            for p in (0..n).filter(|&p| !three && live & (1 << p) != 0) {
                 for q in (0..n).filter(|&q| q != p && live & (1 << q) != 0) {
                     let (word, bit) = (sources[q] as usize / 64, sources[q] % 64);
                     let seat = &mut self.tables[p];

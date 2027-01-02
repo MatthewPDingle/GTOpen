@@ -2865,7 +2865,11 @@ struct PfBuildOptions {
 }
 impl PfBuildOptions {
     fn model(&self) -> Result<&str, ApiError> {
-        match self.multiway_model.as_deref().unwrap_or("coupled_deck_v1") {
+        match self
+            .multiway_model
+            .as_deref()
+            .unwrap_or("three_way_table_v1")
+        {
             model @ ("coupled_deck_v1" | "three_way_table_v1") => Ok(model),
             _ => Err(bad_request(
                 "unsupported fresh-build multiway_model; use coupled_deck_v1 or three_way_table_v1",
@@ -3346,7 +3350,7 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     }
                     match engine {
                         Ok((mut g, selection)) => {
-                            // Pots with three or more players: learn on a rotating
+                            // Pots on the sample deals: learn on a rotating
                             // share of the sample deals, check on all of them. The
                             // engine says where that does not apply (the trust
                             // dial, no such pots) and stays as it was.
