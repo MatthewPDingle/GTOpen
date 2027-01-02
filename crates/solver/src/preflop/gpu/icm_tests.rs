@@ -4,10 +4,7 @@
 //! must the raked cash games with a side game, which go the same way, and
 //! those with a seven-deuce prize, which comes on top of the chips.
 use super::*;
-use crate::preflop::{
-    equity::EquityTable, sample_steps::SampleSteps, three_way::tests::small, IcmConfig,
-    PreflopConfig,
-};
+use crate::preflop::{equity::EquityTable, sample_steps::SampleSteps, IcmConfig, PreflopConfig};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -143,11 +140,7 @@ fn icm_terminals_match_cpu() {
                 continue; // only old saves use it, and it does not know blockers
             }
             let mut s = PreflopSolver::new(cfg.clone(), table()).unwrap();
-            if model == "three_way_table_v1" {
-                s.set_three_way_table(small()).unwrap();
-            } else {
-                s.set_multiway_equity_model(model).unwrap();
-            }
+            s.set_multiway_equity_model(model).unwrap();
             let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
             assert!(gpu.icm.is_some() != gpu.seven_deuce.is_some());
             if cfg.icm.is_some() {
@@ -581,19 +574,22 @@ fn icm_zero_reach_blocks_match_cpu() {
         elsewhere: 0.0,
         paid: 0.5,
     });
-    for (cfg, packed) in [
-        (configs().remove(1), false),
-        (equal_freezeout, false),
-        (equal_bounty, false),
-        (configs().remove(3), true),
+    for (cfg, packed, exact) in [
+        (configs().remove(1), false, true),
+        (equal_freezeout, false, true),
+        (equal_bounty, false, true),
+        (configs().remove(3), true, false),
+        (configs().remove(3), true, true),
     ] {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        if exact {
+            s.set_multiway_equity_model("three_way_table_v1").unwrap();
+        }
         let mut gpu = if packed {
             let (g, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
             assert!(selection.static_cdf && g.icm_rows() > 0);
             g
         } else {
-            s.set_three_way_table(small()).unwrap();
             PreflopGpu::new(&s, 4000).unwrap()
         };
         let terms: Vec<usize> = (0..s.nodes.len())

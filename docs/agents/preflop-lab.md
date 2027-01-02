@@ -251,13 +251,26 @@ game). Config shape (see `PreflopConfig` in
   Refresh every row for a check and the first learning seat, then only the
   rows owned by the last seat that updated. Test with `gpu::icm_tests`,
   `gpu::side_pot_tests` and `crates/solver/tests/preflop_side_pot_perf.rs`.
-- New games use `coupled_deck_v1` for 3+ live-player leaves: 1,024 deterministic
+- New games price a pot that three players can win with all three hands dealt
+  from one deck (`three_way_table_v1`, `preflop/three_way.rs`, since January 2027),
+  and pots of four and more by `coupled_deck_v1`: 1,024 deterministic
   latent-strength samples (seed 90210), whole-pot shares net configured rake,
-  no positional realization multiplier. This is not a shared physical deal;
-  overlapping premium ranges still expose large card-removal errors. Do not
-  claim full multiway postflop solving or exact equity. Legacy saves retain
-  `legacy_product`; RE-SOLVE preserves that model. Build a fresh game to change
-  models. V2 saves require model metadata and are refused by old binaries.
+  no positional realization multiplier. The samples are not a shared physical
+  deal; overlapping premium ranges still expose large card-removal errors there.
+  Do not claim full multiway postflop solving, or exact equity for four and
+  more. A save keeps the model it was solved with (`legacy_product`,
+  `coupled_deck_v1`), and so does RE-SOLVE. Build a fresh game to change models.
+  V2 saves require model metadata and are refused by old binaries.
+- The exact table itself (`cache/preflop_eq169x3_exact.bin`) is read by tests and
+  by `build_three_way_table`, which makes what a solve prices with from it, two
+  files compiled into the program: the short form (`preflop/three_way/short.bin`)
+  and the deals with a pair that both opponents hold most of the time
+  (`blocked.bin`: without them aces against two such ranges of aces were off by
+  more than half of the pot). Run it from the repository's root after a change of
+  `three_way/squeeze.rs` or `three_way/blocked.rs`. The processor and the cards
+  read both, so change their layout and the sums in `three_way.rs` and in
+  `gpu/three_way.cu`. Tests: `cargo test --release -p solver --lib three_way`, on
+  a card `--lib three_way_tests`.
 - Nearly all of a preflop solve on the processor is spent in
   `CoupledDeck::equities`. It goes through eight particles at a time and works
   out each group of equal hands once, without branches. In the plain loops it

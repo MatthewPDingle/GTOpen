@@ -38,8 +38,8 @@ export function valueTip(model, icm, three = false, prizes = false) {
   if (model === 'leafnet') {
     return 'Each hand is valued by how it plays after the flop, using the leaf net: a neural net trained on many thousands of real flop solves. ' +
       (three
-        ? 'It covers flops with two players, and a second net trained on solved three-player flops covers flops with three. Flops with four or more players and all-in pots use a simpler estimate. '
-        : 'It covers flops with two players. Bigger pots and all-in pots use a simpler estimate. ') +
+        ? 'It covers flops with two players, and a second net trained on solved three-player flops covers flops with three. Flops with four or more players are valued as if everyone checked to showdown. '
+        : 'It covers flops with two players. Flops with more players are valued as if everyone checked to showdown. ') +
       'Close decisions are the least reliable.' +
       (!icm ? ''
         : prizes

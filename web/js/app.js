@@ -2177,7 +2177,7 @@ const preflopLab = initPreflopLab({
     opens: $('pfl-opens'), mult: $('pfl-mult'), maxRaises: $('pfl-maxraises'),
     ante: $('pfl-ante'), anteBy: $('pfl-ante-by'), splash: $('pfl-splash'),
     sideGame: $('pfl-side-game'), sideGameBox: $('pfl-side-game-box'), rakeType: $('pfl-raketype'), rakePct: $('pfl-rakepct'), rakeCap: $('pfl-rakecap'),
-    limps: $('pfl-limps'), limpSeats: $('pfl-limp-seats'), coldCalls: $('pfl-cold-calls'), coldCallSeats: $('pfl-cold-call-seats'), allin: $('pfl-allin'), jamPct: $('pfl-jampct'), eq3: $('pfl-eq3'),
+    limps: $('pfl-limps'), limpSeats: $('pfl-limp-seats'), coldCalls: $('pfl-cold-calls'), coldCallSeats: $('pfl-cold-call-seats'), allin: $('pfl-allin'), jamPct: $('pfl-jampct'),
     build: $('pfl-build'), solve: $('pfl-solve'), stop: $('pfl-stopbtn'),
     prog: $('pfl-prog'),
     buildInfo: $('pfl-buildinfo'), status: $('pfl-status'),

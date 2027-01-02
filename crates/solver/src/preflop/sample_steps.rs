@@ -1,5 +1,6 @@
 //! How many of the 1,024 sample deals a learning round on the graphics card
-//! prices the pots of three and more players on.
+//! prices the pots of four and more players on (of three, too, where they are
+//! not on the exact table, as in all that was measured here).
 //!
 //! Few deals make a round quick and its answer noisy. Far from the target the
 //! noise does not show; close to it a game gets no nearer until it reads more

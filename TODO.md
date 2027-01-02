@@ -349,8 +349,6 @@ in the memory file (SOLVER_THREADS).
 - **Side pots in the GPU throughput variants**: side-pot trees run on the
   normal GPU plan; retained cohorts and static CDFs decline them
   (docs/technical_reference.md, "Per-seat stacks and side pots").
-- **3-way table as the default?** `three_way_table_v1` is opt-in; decide
-  after comparing it with `coupled_deck_v1` on standard 3-handed spots.
 - **Safe re-solving for "Solve further"**: solving one line further with both
   ranges held fixed (`subgame.rs`) can make the whole spot a little easier to
   beat. A maxmargin or resolving gadget prevents that. Tried in PR 542

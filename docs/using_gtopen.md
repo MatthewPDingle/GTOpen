@@ -75,7 +75,8 @@ The Preflop Lab does not play out the flop, turn and river. It estimates what ea
 - **Two-player flops** use **learned flop values**: a neural net (the leaf net, `cache/leaf_net_v4.bin`) trained on exact flop solves. It values hands by how they play after the flop and counts rake on the final pot.
 - **Three-player flops** use a second net (`cache/leaf_net_3p_v1.bin`) trained on solved three-player flops. With tournament payouts its share of the pot is turned into prize money. Without it a three-way flop was valued as if everyone checked to showdown, which gives every hand its full share of the pot and made calls into three-way pots look too good.
 - **Tournament payouts and bounties** use one more net on two-player flops (`cache/leaf_net_icm_v1.bin`), trained on flops solved for prize money: it knows that players take fewer risks near the money and more when a bounty can be won.
-- **Pots with four or more players and all-in pots** use a simpler estimate.
+- **Flops with four or more players** are valued as if everyone checked to showdown.
+- **All-ins** are worth each hand's share of the pot at showdown. With two or three players in them that share is worked out from every deal and every board. With four or more it is an estimate.
 - **Blockers** are on for every new game, tournament payouts included: each hand accounts for the cards it takes away from the other players' ranges.
 - **Folded cards** count too: players who fold mostly fold low cards, so the players still to act hold high cards more often. It matters most in the blinds with short stacks. A game you saved before version 1.132.0 keeps its answers; press BUILD GAME for one that counts them.
 
@@ -188,7 +189,7 @@ Saved solves use GTOpen's own format.
 ## What the results mean
 
 - **Postflop** solves the configured tree to the target you set. Results depend on the ranges, sizes, rake, locks, and convergence target you choose.
-- **Preflop** uses an approximate continuation model (see [How hands are valued](#how-hands-are-valued)). It does not solve the full multiway game through the river, and overlapping tight ranges in pots of three or more can still expose card-removal errors. [Model details](technical_reference.md#preflop-continuation-model).
+- **Preflop** uses an approximate continuation model (see [How hands are valued](#how-hands-are-valued)). It does not solve the full multiway game through the river, and what a hand is worth in a pot of four or more players is an estimate that is roughest when several tight ranges meet. [Model details](technical_reference.md#preflop-continuation-model).
 - **Rare preflop lines are not solved**; see [Lines the solution never plays](#lines-the-solution-never-plays).
 - **Player models** combine observations and inference. Sparse or unsupported situations need estimates; a dataset label is not proof that every displayed hand frequency was observed.
 - **3-way postflop** is in beta. Set **Players** to 3 on the Setup/Solve Postflop page. Supports full CPU/GPU solving, Exploit, Why, node locking and player models; the turn and river reports and the flop reports work with three too, without Why and without trying other sizes. A flop report with three players uses the bet sizes from SETUP and takes much longer than one with two. Find best size and other bet sizes are for two players only for now.

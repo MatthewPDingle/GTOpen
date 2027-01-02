@@ -8,7 +8,7 @@ use solver::preflop::{
     equity::EquityTable,
     estimate_tree,
     gpu::{minimum_need_mb, minimum_need_of, policy_need_mb, tree_need_mb},
-    PreflopConfig, PreflopSolver,
+    three_way, PreflopConfig, PreflopSolver,
 };
 
 fn games() -> Vec<serde_json::Value> {
@@ -57,7 +57,9 @@ fn the_estimate_before_a_build_matches_the_built_game() {
         let cfg: PreflopConfig = serde_json::from_value(game.clone()).unwrap();
         let est = estimate_tree(&cfg).unwrap();
         let before = minimum_need_of(&cfg, &est);
-        let s = PreflopSolver::new(cfg, eq.clone()).unwrap();
+        let mut s = PreflopSolver::new(cfg, eq.clone()).unwrap();
+        // pots of three as a new game has them
+        s.set_multiway_equity_model(three_way::MODEL).unwrap();
         assert_eq!(est.nodes as usize, s.nodes.len(), "{game}");
         let built = minimum_need_mb(&s);
         assert!(

@@ -1754,7 +1754,6 @@ mod same_bits {
     use super::super::{
         equity::EquityTable,
         leaf3::{constant_net3, OUTPUTS3},
-        three_way::tests::small,
         KIND_ACTION,
     };
     use super::*;
@@ -1947,7 +1946,7 @@ mod same_bits {
                 assert!(s.refresh_leaf3_values().unwrap().priced > 0);
             }
             if kind == 2 {
-                s.set_three_way_table(small()).unwrap();
+                s.set_multiway_equity_model("three_way_table_v1").unwrap();
             }
             s
         };

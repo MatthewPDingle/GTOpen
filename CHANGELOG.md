@@ -2,6 +2,15 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.136.0 - 2027-01-02
+
+- The Preflop Lab works out pots that three players can win exactly: all three hands and the board are dealt from one deck, over every deal there is. Until now these pots went by an estimate that was off by 1.4 to 3.3% of the pot on average, and by far more where three strong ranges meet.
+- It matters most when you face an all-in and a call, above all in short-handed push-or-fold spots with payouts. A three-handed final table that folded T9o in the big blind against a shove and a call, because calling seemed to lose, now calls with it.
+- This is on for every new game: cash, tournaments, antes, side games, different stacks, on the processor and on graphics cards. The box "exact 3-way equity" is gone. It did the same, but the first game with it took minutes to build and rounds took several times as long.
+- Pots with four or more players still go by the estimate, and flops that three players see keep their learned values.
+- Games you saved keep the numbers they were solved with. RE-SOLVE goes on with those, and BUILD GAME starts a game with the new ones. The small tags under "4 · MODEL" say which a game has.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.135.6 - 2027-01-02
 
 - My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.

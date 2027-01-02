@@ -8,8 +8,9 @@
 //! value blocks. The kernels are the normal plan's, unchanged: they read
 //! blocks through `reach_src` and `val_slot`, so only those two tables, the
 //! launch order and the per-part terminal lists differ. Pots with three or
-//! more players are priced by the usual packed-table kernels: a shared CDF
-//! for equal reaches, or the compact rows read by side pots. Each node sees the
+//! more players that the sample deals price go through the usual packed-table
+//! kernels: a shared CDF for equal reaches, or the compact rows read by side
+//! pots. (Pots of three go by the exact table in a new game.) Each node sees the
 //! same inputs in the same order, so a solve matches the normal plan bit for
 //! bit when both use the same sample batch and equity-cache choice.
 //!
@@ -55,6 +56,7 @@ pub(super) struct Chunk {
     pub hu: (u32, u32),
     pub leaf: (u32, u32),
     pub leaf3: (u32, u32),
+    pub three: (u32, u32),
     pub mw_terms: (u32, u32),
     /// Two node-ordered runs in SidePots: sampled pots first, then the rest.
     pub sp: [(u32, u32); 2],
@@ -79,6 +81,9 @@ pub(super) struct Lists {
     pub leaf: Vec<u32>,
     /// Flops three players see, when the three-player net prices them.
     pub leaf3: Vec<u32>,
+    /// Pots of three that the exact table prices, side pots too, each by its
+    /// terminal.
+    pub three: Vec<u32>,
     /// Ordinary coupled terminals. Side pots have their own reader.
     pub mw: Vec<u32>,
     pub sp: SidePots,
@@ -121,6 +126,9 @@ impl Lists {
             }),
             leaf,
             leaf3,
+            three: (three_way::jobs(s, &sp).iter())
+                .map(|[node, ..]| *node)
+                .collect(),
             mw,
             sp,
             policy: std::cell::OnceCell::new(),
@@ -327,6 +335,7 @@ impl Plan {
                 hu: range_in(&lists.hu, lo, hi),
                 leaf: range_in(&lists.leaf, lo, hi),
                 leaf3: range_in(&lists.leaf3, lo, hi),
+                three: range_in(&lists.three, lo, hi),
                 mw_terms: range_in(&lists.mw, lo, hi),
                 sp: [
                     range_in(&sp.terms[..sp.coupled], lo, hi),
@@ -457,7 +466,7 @@ impl Plan {
                 let mut any = false;
                 for &i in terms {
                     let node = &s.nodes[i as usize];
-                    if node.kind != KIND_POT_SHARE || coupled_terminal(s, node) != multiway {
+                    if !planned(s, node, multiway) {
                         continue;
                     }
                     for p in 0..np {
@@ -597,7 +606,7 @@ impl Plan {
             }
             None => 4,
         };
-        words += 3; // unused three-way table and its terminal list
+        words += three_way::bytes_of(lists.three.len()) / 4;
         words += 1; // cache placeholder, replaced when the cache fits
         words += lists.leaf3.len() * (1 + 3 + 3 * nc); // nodes, seats, corrections
         let sides = lists.sp.coupled != 0;
@@ -921,6 +930,8 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
     let side_mw = g.side_pot_multiway as f64;
     let side_hu = g.side_pot_terminals as f64 - side_mw;
     let mw = g.multiway_terminals as f64;
+    // (terminals with side pots that the sample deals price)
+    let sides = g.side_pot_of_four as f64;
     let terms = n - actions;
     let mut words = 11.0 * n + 3.0 * n * np; // tree
     words += n + 3.0 * n + actions + (n - actions); // children, src, foff, val_slot, level and terminal lists
@@ -941,8 +952,7 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
         }
     }
     if g.side_pot_terminals > 0 {
-        words +=
-            (2 * g.side_pot_terminals + 1 + 2 * g.side_pots) as f64 + side_mw.max(1.0) + nc * nc;
+        words += (2 * g.side_pot_terminals + 1 + 2 * g.side_pots) as f64 + sides.max(1.0) + nc * nc;
     }
     if let Some(crate::side_game::SideGame::SevenDeuce { suited, .. }) = &cfg.side_game {
         words += terms * (10.0 + np) + (if *suited { 2.0 } else { 1.0 }) * (1.0 + 2.0 * nc);
@@ -1007,19 +1017,21 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
             + terms * (np + 2.0)
             + 3.0 * table;
     }
-    if side_mw == 0.0 {
+    words += (three_way::bytes_of(g.three_way_pots as usize) / 4) as f64;
+    if sides == 0.0 {
         words += 3.0 * super::super::multiway::SAMPLES as f64 * nc;
     }
-    if mw > 0.0 {
+    let coupled = (g.multiway_terminals - g.three_way_terminals) as f64;
+    if coupled > 0.0 {
         let (union, seats) = (
             1.01 * g.multiway_tables as f64,
             1.01 * g.multiway_seat_tables as f64,
         );
         words += 1.01 * n + union + (union + seats) + union * np; // slots, blocks, work, compact maps
-        words += (mw - side_mw).max(1.0) + 2.0 * part; // terminal list, flags and probabilities
+        words += (coupled - sides).max(1.0) + 2.0 * part; // terminal list, flags and probabilities
         words += part * nc + part * (nc + 1.0); // normalized reaches, one sample of CDFs
         words += static_cdf::TABLE_WORDS as f64;
-        if side_mw == 0.0 {
+        if sides == 0.0 {
             words += 5.0 * part; // equal reaches
         }
     }
@@ -1028,9 +1040,6 @@ pub fn large_need_of(cfg: &super::super::PreflopConfig, est: &super::super::Tree
 
 /// The coupled model uses the same cut with prizes, side pots and the dial.
 pub(super) fn supported(s: &PreflopSolver) -> Result<(), String> {
-    if s.three_way.is_some() {
-        return Err("large-game mode does not cover the exact 3-way table".into());
-    }
     if s.multiway.is_none() {
         return Err("large-game mode needs the coupled multiway model".into());
     }
@@ -1770,7 +1779,10 @@ impl PreflopGpu {
             .d_eq_slots
             .slice(chunk.eq.slots_at..chunk.eq.slots_at + chunk.eq.nblocks);
         let stride = (chunk.eq.union * nc) as u64;
-        let term_flags = self.use_multiway | if self.removal.is_some() { 2 } else { 0 };
+        let exact = self.three_way.is_some() as i32;
+        let term_flags = self.use_multiway
+            | if self.removal.is_some() { 2 } else { 0 }
+            | if exact != 0 { 4 } else { 0 };
         unsafe {
             self.stream
                 .launch_builder(&self.f_terminal)
@@ -1868,9 +1880,7 @@ impl PreflopGpu {
                     .arg(&self.d_reach)
                     .arg(&self.d_reach_mass)
                     .arg(&self.use_multiway)
-                    .arg(&self.use_tw)
-                    .arg(&self.d_tw_ew)
-                    .arg(&self.d_tw_w)
+                    .arg(&exact)
                     .arg(&self.d_val_slot)
                     .arg(&mut self.d_val)
                     .launch(LaunchConfig {
@@ -1908,6 +1918,7 @@ impl PreflopGpu {
         }
         self.icm_split(p, chunk.index)?;
         self.lg_multiway(chunk, p, gate)?;
+        self.three_way_terminals_in(p, chunk.three.0 as usize, chunk.three.1 as usize)?;
         self.leaf3_terminals_in(p, chunk.leaf3.0 as usize, chunk.leaf3.1 as usize)?;
         self.seven_deuce_terminals_in(p, chunk.seven.0, chunk.seven.1)?;
         if let Some(r) = &self.removal {
@@ -1968,6 +1979,7 @@ impl PreflopGpu {
                 self.d_sp_start.slice(s0..s0 + sn as usize + 1),
             )
         });
+        let exact = self.three_way.is_some() as i32;
         // all 1,024, or a learning pass's rotating share (sample_rotation.rs)
         let samples = self.mw_samples;
         unsafe {
@@ -2127,6 +2139,7 @@ impl PreflopGpu {
                         .arg(&sample_start)
                         .arg(&sample_count)
                         .arg(&samples)
+                        .arg(&exact)
                         .arg(&self.d_val_slot)
                         .arg(&mut self.d_val)
                         .launch(LaunchConfig {
