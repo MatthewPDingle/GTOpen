@@ -185,7 +185,7 @@ const browser = (over = {}) => {
   assert.match(b.said(), /equally often\.$/);
   b.view.locked = true; // it plays its lock
   b.renderLiveNote();
-  assert.equal(b.said(), '');
+  assert.match(b.said(), /^NOT SOLVED .*your lock shows here, but without one every action is played equally often\.$/);
   b.view.locked = false;
   // the line about the locks stands there until the solve with them has ended; EXPLOIT goes without that one
   b.pendingLockEdits = 1;
