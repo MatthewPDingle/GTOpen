@@ -270,7 +270,7 @@ The table is dealt, you act, and the solve's answer comes after you do: its mix 
 - **What has no price.** An action the range takes less than 5% of the time after the flop has no trained line behind it. Choosing one counts as a miss with no cost shown, and the hand ends there.
 - **Read the player.** Needs no solve. You watch a stranger for 12, 25 or 60 hands at a live table and say which of [seven player types](docs/player_types.md) they are. The answer shows how likely each type is after exactly those hands, what gave the stranger away and what to do against them, and it prices a wrong read in bb/100.
 
-*Screenshots are from version 1.50 (December 2026). The hands in the My Hands pictures are made up.*
+*Screenshots are from version 1.148 (January 2027), those of My Hands from 1.50 (December 2026). The hands in them are made up.*
 
 ## Accuracy and limits
 
