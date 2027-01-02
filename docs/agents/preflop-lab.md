@@ -562,7 +562,8 @@ situation, and `generate_profile` writes it. A situation that is not listed
 answers every size alike: that is every profile saved before 1.121.0, so a
 saved game keeps the answers it was solved with. A band by size
 (`cont_vs_raise_bands`) has a price of its own there (`raise_3.5`) and moves
-around it. Measured `raise_tilts` and `contextual_reraise` go first. The seats
+around it. Measured `spot_rule` ([spot_rule.md](../spot_rule.md)), `raise_tilts`
+and `contextual_reraise` go first. The seats
 move the folds too (`PreflopSolver::seats`), not heads-up. `fold_to_3bet` is the
 raiser's own rate; who came in otherwise has `REBET`, `CALLED` or `LIMPED`.
 `fold_to_4bet` (`response.vs_4bet`) is the 3-bettor's and moves the same way.

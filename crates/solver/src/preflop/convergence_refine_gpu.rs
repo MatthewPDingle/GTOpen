@@ -272,6 +272,8 @@ impl PreflopSolver {
                 bucket: nd.bucket,
                 raises: nd.raises,
                 raised: nd.raised,
+                limpers: nd.limpers,
+                callers: nd.callers,
                 line: nd.line,
                 past: nd.past,
                 price: nd.price,

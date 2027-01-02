@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.0 - 2027-01-02
+
+- Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.
+- For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
+- The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
+- For whoever builds a model: docs/spot_rule.md has the format.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.145.1 - 2027-01-02
 
 - Tournament games in the Preflop Lab: folding before two players who are all-in is priced more exactly. GTOpen now counts which hands the two can hold together. If one has aces and the other calls with aces or kings, only one pair of aces is left but all six pairs of kings. Counting them equally made a split too likely and could make folding look worse than it is. Most spots move by less than 1%.

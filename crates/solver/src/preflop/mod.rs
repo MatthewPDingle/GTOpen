@@ -46,6 +46,7 @@ pub mod rnr;
 pub mod sample_steps;
 mod seven_deuce;
 pub mod shape;
+pub mod spot_rule;
 pub use continuation::{ContinuationEstimate, ContinuationPlayerValue};
 mod compare;
 #[cfg(feature = "preflop-research")]
@@ -697,6 +698,10 @@ pub struct ProfileResponse {
     /// size faced; they act on top of the policies above, edits included.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub raise_tilts: dataset::RaiseTilts,
+    /// Measured corrections of every answer, by everything about the spot. A
+    /// model that has them does not use `raise_tilts` or `usual_prices`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot_rule: Option<spot_rule::SpotRule>,
     /// What a call costs in the raises an answer above is about, as a share of
     /// the pot with the call in it, by situation. An answer listed here moves
     /// with the price (price.rs); one that is not is the same for every size,
@@ -765,6 +770,9 @@ pub struct PNode {
     /// Exact prior raise depth and ever-raised seats, rebuilt from the action history.
     pub raises: u8,
     pub raised: u32,
+    /// Seats that limped in, and that called the latest raise.
+    pub limpers: u8,
+    pub callers: u8,
     /// Action nodes: how the actor came in, its calls and raises so far
     /// (`price::step`, four bits each, the latest lowest). 0 = nothing by choice.
     pub line: u32,
@@ -865,6 +873,9 @@ pub(crate) fn validate_profiles(profiles: &[Option<SeatProfile>]) -> Result<(), 
             }
             if !dataset::valid_tilts(&response.raise_tilts) {
                 return Err("invalid raise tilts".into());
+            }
+            if response.spot_rule.as_ref().is_some_and(|r| !r.valid()) {
+                return Err("invalid spot rule".into());
             }
             if !response.usual_prices.valid() {
                 return Err("invalid usual prices".into());
@@ -1391,6 +1402,8 @@ impl PreflopSolver {
             bucket: 0,
             raises: 0,
             raised: 0,
+            limpers: 0,
+            callers: 0,
             line: 0,
             past: 0,
             price: 0.0,
@@ -1720,6 +1733,8 @@ impl PreflopSolver {
                 bucket: 0,
                 raises: st.raises,
                 raised: st.raised,
+                limpers: st.limpers,
+                callers: st.callers,
                 line: 0,
                 past: 0,
                 price: 0.0,
@@ -1756,6 +1771,8 @@ impl PreflopSolver {
                 bucket: 0,
                 raises: st.raises,
                 raised: st.raised,
+                limpers: st.limpers,
+                callers: st.callers,
                 line: 0,
                 past: 0,
                 price: 0.0,
@@ -1788,6 +1805,8 @@ impl PreflopSolver {
             bucket: bucket_of(&st),
             raises: st.raises,
             raised: st.raised,
+            limpers: st.limpers,
+            callers: st.callers,
             line: st.lines[actor],
             past: st.pasts[actor],
             price: price::of_call(&self.cfg, &st, actor) as f32,
@@ -1860,7 +1879,8 @@ impl PreflopSolver {
                         .iter()
                         .find(|c| c.free_check == free && c.limpers == limpers)
                 }) {
-                    return Some(self.policy_sigma(node, &c.policy));
+                    let moved = self.moved_by_spot(node, prof, &c.policy);
+                    return Some(self.policy_sigma(node, moved.as_ref().unwrap_or(&c.policy)));
                 }
             }
             if nd.bucket >= BUCKET_VS_RAISE
@@ -1984,6 +2004,9 @@ impl PreflopSolver {
         band: Option<(usize, f64)>,
         pol: &BucketPolicy,
     ) -> Vec<f32> {
+        if let Some(moved) = self.moved_by_spot(node, prof, pol) {
+            return self.policy_sigma(node, &moved);
+        }
         if let Some((table, spot)) = self.raise_tilt(node, prof, key) {
             return self.policy_sigma(node, &dataset::tilt(pol, table, &spot));
         }
@@ -1991,6 +2014,17 @@ impl PreflopSolver {
             Some(moved) => self.policy_sigma(node, &moved.policy),
             None => self.policy_sigma(node, pol),
         }
+    }
+
+    /// A model with a spot rule moves every answer by it, and by nothing else.
+    fn moved_by_spot(
+        &self,
+        node: usize,
+        prof: &SeatProfile,
+        pol: &BucketPolicy,
+    ) -> Option<BucketPolicy> {
+        let rule = prof.response.as_ref()?.spot_rule.as_ref()?;
+        Some(rule.apply(pol, &self.spot(node)))
     }
 
     fn raise_tilt<'a>(
@@ -5138,7 +5172,7 @@ impl PreflopSolver {
         let sized = stats
             .dataset
             .as_ref()
-            .is_some_and(|d| !d.raise_tilts.is_empty());
+            .is_some_and(|d| !d.raise_tilts.is_empty() || d.spot_rule.is_some());
         let usual_prices = price::LAWS
             .iter()
             .filter(|law| {
@@ -5234,6 +5268,11 @@ impl PreflopSolver {
                         .filter(|_| stats.raise_size != "jam")
                         .map(|d| d.raise_tilts.clone())
                         .unwrap_or_default(),
+                    spot_rule: stats
+                        .dataset
+                        .as_ref()
+                        .filter(|_| stats.raise_size != "jam")
+                        .and_then(|d| d.spot_rule.clone()),
                     usual_prices,
                     painted_hands: Default::default(),
                 }),
