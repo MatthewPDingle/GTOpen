@@ -297,6 +297,7 @@ impl Settings {
                 // the shape of trees from before September 2026, not for new ones
                 carry_aggressor_through_checks: None,
                 single_action_rows: None,
+                old_chip_limit: None,
                 add_lines: Vec::new(),
                 remove_lines: Vec::new(),
             },
@@ -1331,10 +1332,7 @@ impl UpiSession {
             }
         }
         let old_tree = self.game.as_ref().is_some_and(|game| match &game.engine {
-            Engine::Hu(s) => {
-                let tree = &s.spot.config.tree;
-                [tree.carry_aggressor_through_checks, tree.single_action_rows].contains(&Some(true))
-            }
+            Engine::Hu(s) => s.spot.config.tree.may_be_old_shape(),
             Engine::Mw(s) => {
                 let tree = &s.spot.config.tree;
                 [tree.old_unequal_stacks, tree.old_chip_limit].contains(&Some(true))
@@ -2731,9 +2729,10 @@ fn check_room_for_save(path: &str, storage: Storage) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let header: Header = serde_json::from_slice(&header).map_err(|e| format!("bad header: {e}"))?;
     let mut config = header.config;
-    // as the loader takes a save from before this switch
+    // as the loader takes a save from before these switches
     (config.tree.carry_aggressor_through_checks).get_or_insert(true);
     (config.tree.single_action_rows).get_or_insert(true);
+    (config.tree.old_chip_limit).get_or_insert(true);
     let cap = memory_cap(0);
     let most = node_budget(cap, &[&config.range_oop, &config.range_ip], storage);
     let spot = Spot::new_lenient_with_limit(config, Some(most))?;

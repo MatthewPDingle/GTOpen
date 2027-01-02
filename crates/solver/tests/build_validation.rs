@@ -4,7 +4,7 @@
 //! plus input validation on the node-lock path.
 
 use solver::{
-    tree::{parse_sizes, BetSize, StreetSizing, TreeConfig},
+    tree::{parse_sizes, BetSize, Node, StreetSizing, TreeConfig},
     Spot, SpotConfig,
 };
 
@@ -712,6 +712,37 @@ fn an_all_in_limit_must_be_a_positive_number() {
                 let [bets, raises] = menus;
                 let built = river(players, 40.0, [100.0; 4], bets, raises);
                 assert!(built.is_err(), "{players} players, a{bad}");
+            }
+        }
+    }
+}
+
+/// Tournament chips: in a spot in millions rounding leaves more than a fixed
+/// limit of a stack that is all in, and that was offered as one more raise
+/// over the all-in. Such a spot is the same tree as in units of a million.
+#[test]
+fn a_spot_in_chips_is_the_same_tree() {
+    for (pot, stack, oop, ip) in [
+        (7.230547, 23.253439, ("a", "a"), ("33", "2.5x")),
+        (8.836498, 40.188393, ("33 75", "e"), ("33", "2.5x")),
+        (6.105367, 59.197638, ("33 75", "2.5x"), ("33 75", "60")),
+        (55.09963, 1675.028752, ("50", "60"), ("75", "a")),
+    ] {
+        for board in ["KsQs2d7h7c", "KsQs2d7h"] {
+            let shape = |unit: f64| {
+                let mut c = flop_config();
+                c.board = board.to_string();
+                c.tree.starting_pot = pot * unit;
+                c.tree.effective_stack = stack * unit;
+                c.tree.oop = [(); 3].map(|()| sizing(oop.0, oop.1));
+                c.tree.ip = [(); 3].map(|()| sizing(ip.0, ip.1));
+                let tree = Spot::new(c).unwrap().tree;
+                let node = |n: &Node| (n.kind, n.player, n.street, n.num_children);
+                tree.nodes.iter().map(node).collect::<Vec<_>>()
+            };
+            let millions = shape(1.0);
+            for unit in [1e3, 1e6, 1e9] {
+                assert!(shape(unit) == millions, "pot {pot} million, unit {unit}");
             }
         }
     }

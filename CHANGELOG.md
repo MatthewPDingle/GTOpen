@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.138.2 - 2027-01-02
+
+- Two players with tournament stacks in chips, such as 7,230,547 in the pot and 23,253,439 behind: nobody can raise over an all-in any more. In some of these spots Browse offered the player who faces an all-in **All-in** once more, next to **Call**. What rounding leaves of a chip counted as a stack. Both are the same play, so the answer was split: Call 14% and All-in 14% where it is Call 29%. Spots in bb never had this, and nothing changes in them.
+- Such a spot you have saved opens as it was solved, with both. Solve it again for the plain answer.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
