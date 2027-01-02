@@ -16,7 +16,10 @@ use std::{
     time::Instant,
 };
 
-use solver::preflop::sample_steps::{SampleSteps, STEPS};
+use solver::preflop::{
+    sample_share::deals_on_processor,
+    sample_steps::{SampleSteps, STEPS},
+};
 
 /// The gap falls with the round count to about the first power until `TURN`
 /// steps of the checks' grid (round 100 after the flop, 500 in the Preflop Lab)
@@ -41,10 +44,12 @@ const WINDOW: f64 = 0.5;
 /// those are three steps of the grid: until its third check, at round 250.
 const EARLY: u32 = 20;
 const EARLY_STEPS: u32 = 3;
-/// On a graphics card a game in the Preflop Lab learns on a share of the sample
-/// deals, and on more of them the closer it gets (`SampleSteps`). A round takes
-/// about as long as this many deals more than it reads, checks included...
+/// A game in the Preflop Lab learns on a share of the sample deals, and on more of
+/// them the closer it gets (`SampleSteps`). A round takes about as long as this many
+/// deals more than it reads, checks included: on a graphics card, and on the
+/// processor...
 const BESIDES: f64 = 128.0;
+const BESIDES_ON_PROCESSOR: f64 = 2500.0;
 /// ...and under this gap (bb) their noise holds the game up: after `TURN` the
 /// gap falls to this power of the round count only (docs/agents/solving.md).
 const NOISY: f64 = 0.015;
@@ -56,19 +61,26 @@ const GUESSED_ROUNDS: f64 = 5.0;
 /// An accuracy check: the round, the gap it found, and when it was over.
 pub(crate) type Check = (u32, f64, Instant);
 
-/// How a game in the Preflop Lab learns on a graphics card.
+/// How a game in the Preflop Lab learns on the sample deals.
 #[derive(Clone, Debug)]
 struct Samples {
     steps: SampleSteps,
+    on_card: bool,
     /// The deals a round read before the last step.
     before: u32,
     /// When that step was.
     since: Instant,
 }
 
-/// What a round on so many deals takes next to one on others.
-fn effort(samples: u32) -> f64 {
-    samples as f64 + BESIDES
+impl Samples {
+    /// What a round takes at a step of so many deals, next to one at others.
+    fn effort(&self, samples: u32) -> f64 {
+        if self.on_card {
+            samples as f64 + BESIDES
+        } else {
+            deals_on_processor(samples) as f64 + BESIDES_ON_PROCESSOR
+        }
+    }
 }
 
 /// What ends a solve.
@@ -132,9 +144,8 @@ impl Run {
     }
 
     /// From the check that is just over on, a game in the Preflop Lab learns on
-    /// these sample deals.
-    #[cfg_attr(not(feature = "card"), allow(dead_code))]
-    pub(crate) fn learns_on(&mut self, steps: &SampleSteps) {
+    /// these sample deals, on a graphics card or on the processor.
+    pub(crate) fn learns_on(&mut self, steps: &SampleSteps, on_card: bool) {
         let now = steps.samples();
         let (before, since) = match &self.samples {
             Some(s) if s.steps.samples() == now => (s.before, s.since),
@@ -143,6 +154,7 @@ impl Run {
         };
         self.samples = Some(Samples {
             steps: steps.clone(),
+            on_card,
             before,
             since,
         });
@@ -248,7 +260,7 @@ impl Run {
             (Some(&(from, _, since)), (to, _, at)) if played < every => {
                 let theirs = (at - since).as_secs_f64() / (to as f64 - from as f64).max(1.0);
                 let guess = (self.samples.as_ref()).map_or(theirs, |s| {
-                    theirs * effort(s.steps.samples()) / effort(s.before)
+                    theirs * s.effort(s.steps.samples()) / s.effort(s.before)
                 });
                 (GUESSED_ROUNDS * guess + took) / (GUESSED_ROUNDS + played)
             }
@@ -265,7 +277,7 @@ impl Run {
             .chain([self.target])
         {
             let to = on_grid(met(goal)).max(at);
-            left += (to - at) * effort(steps.at(goal)) / effort(steps.samples());
+            left += (to - at) * samples.effort(steps.at(goal)) / samples.effort(steps.samples());
             at = to;
         }
         Some(left.max(1.0) * pace)
@@ -492,6 +504,7 @@ mod tests {
         }
         run.samples = Some(Samples {
             steps,
+            on_card: true,
             before,
             since,
         });
@@ -584,6 +597,7 @@ mod tests {
         let gap = |n: u32| 0.01 * (600.0 / n as f64).powf(HELD_UP);
         let seen = [100, 150, 250, 400, 600].map(|n| (n, gap(n), 2.0 * n as f64));
         let (run, all) = on_a_card(false, 0.005, &seen);
+        let effort = |deals| run.samples.as_ref().unwrap().effort(deals);
         let now = effort(64);
         let rounds = |played: f64| 350.0 - played + 100.0 * effort(128) / now;
         let left = |round, at| run.left(round, at, all.iter().copied()).unwrap();
@@ -604,7 +618,7 @@ mod tests {
         let mut steps = SampleSteps::new(false);
         let mut learns = |round, gap| {
             steps.measured(round, gap);
-            run.learns_on(&steps);
+            run.learns_on(&steps, true);
             let s = run.samples.as_ref().unwrap();
             (s.before, s.steps.samples(), s.since)
         };
@@ -613,9 +627,13 @@ mod tests {
         assert_eq!(learns(150, 0.2), (32, 32, since));
         let (before, now, later) = learns(250, 0.01);
         assert!((before, now) == (32, 64) && later > since);
-        // the processor goes on: it has no share
+        // the processor goes on, and its next check says how
         run.new_pace(0);
         assert!(run.samples.is_none());
+        run.learns_on(&steps, false);
+        let s = run.samples.as_ref().unwrap();
+        let effort = [32, 64, 256, 1024].map(|deals| s.effort(deals));
+        assert!(effort.is_sorted() && effort[0] < effort[1] && effort[2] == effort[3]);
     }
 
     #[test]

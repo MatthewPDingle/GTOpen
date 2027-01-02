@@ -297,11 +297,6 @@ fn seven_deuce_goes_by_the_range_of_the_one_who_plays() {
 fn a_save_keeps_the_trust_level_and_the_adapting_players() {
     let path = std::env::temp_dir().join(format!("gtopen-rnr-{}.gtop", std::process::id()));
     let name = path.to_str().unwrap();
-    // a saved game prunes when it is loaded, as a new one does
-    let play = |s: &mut PreflopSolver, iterations| {
-        s.prune = false;
-        solve(s, iterations);
-    };
     let view = |s: &PreflopSolver| {
         let play: Vec<_> = hero_nodes(s)
             .iter()
@@ -317,7 +312,7 @@ fn a_save_keeps_the_trust_level_and_the_adapting_players() {
     for level in [0.5, 1.0] {
         let mut s = hero_vs(&[(1, "Maniac"), (2, "Calling station")]);
         s.set_trust(Some(level)).unwrap();
-        play(&mut s, 100);
+        solve(&mut s, 100);
         s.save_game(name).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         assert!(
@@ -329,8 +324,8 @@ fn a_save_keeps_the_trust_level_and_the_adapting_players() {
         assert_eq!(back.trust_seats(), vec![1, 2]);
         for _ in 0..2 {
             assert_eq!(view(&s), view(&back));
-            play(&mut s, 60);
-            play(&mut back, 60);
+            solve(&mut s, 60);
+            solve(&mut back, 60);
         }
         // saved again it is the same file
         s.save_game(name).unwrap();
@@ -388,7 +383,6 @@ fn a_save_where_the_dial_does_nothing_keeps_its_old_format() {
     assert_eq!(version, b'G');
     assert!(header.get("free_seats").is_none());
     let mut back = PreflopSolver::load_game(name, table()).unwrap();
-    back.prune = false;
     solve(&mut s, 30);
     solve(&mut back, 30);
     assert_eq!(s.average_strategy(0), back.average_strategy(0));

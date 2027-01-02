@@ -9,7 +9,9 @@
 //! cargo run --release -p solver --example check_trace -- replay every first target[,target] recording.jsonl [recording.jsonl ...]
 //! Env: TRACE_BOARD (postflop: another board), TRACE_CPU=1 (stay on the processor),
 //!      TRACE_BUDGET_MB (preflop: a smaller card, for large-game mode),
-//!      TRACE_SWITCH_EVERY (preflop: rounds between looks at the sample share, default 50).
+//!      TRACE_SWITCH_EVERY (preflop: rounds between looks at the sample share, default 50),
+//!      TRACE_DECK=1 (preflop: pots of three on the sample deals, as in a game from before
+//!      January 2027), GTOPEN_FULL_SAMPLES=1 (preflop on the processor: every round on all deals).
 //! Takes the card's turn itself, for the solve alone.
 use std::{io::Write, sync::Arc, time::Instant};
 
@@ -124,28 +126,42 @@ fn preflop(args: &[String]) {
         std::fs::File::create(&args[3]).expect("out file"),
     ));
     let mut s = PreflopSolver::new(cfg, eq).expect("build");
+    if env("TRACE_DECK").is_none() {
+        // as the app builds a new game
+        s.set_multiway_equity_model(solver::preflop::three_way::MODEL)
+            .expect("model");
+    }
     out.line(
         serde_json::json!({"event": "game", "kind": "preflop", "nodes": s.nodes.len(), "cpu": cpu}),
     );
     let _turn = turn(cpu);
     if cpu {
+        use solver::preflop::sample_steps::SampleSteps;
+        let mut steps = std::env::var_os("GTOPEN_FULL_SAMPLES")
+            .is_none()
+            .then(|| SampleSteps::new(s.cfg.icm.is_some()));
         for round in 1..=max {
+            s.learn_on(steps.as_ref());
             let t = Instant::now();
             s.iterate();
             let refresh = s.leaf_refresh_due(round);
-            out.line(serde_json::json!({"event": "round", "round": round, "seconds": t.elapsed().as_secs_f64(), "refresh": refresh}));
+            out.line(serde_json::json!({"event": "round", "round": round, "seconds": t.elapsed().as_secs_f64(),
+                "samples": steps.as_ref().map(SampleSteps::samples), "refresh": refresh}));
             if round % every != 0 {
                 continue;
             }
             let t = Instant::now();
             s.leaf_measure_begin();
             let leaf = t.elapsed().as_secs_f64();
-            let gap = s.gaps_and_evs().0.iter().sum::<f64>();
+            let gap = s.check_accuracy().0.iter().sum::<f64>();
             s.leaf_measure_end();
             out.line(serde_json::json!({"event": "check", "round": round, "gap": gap, "leaf_seconds": leaf,
                 "seconds": t.elapsed().as_secs_f64()}));
             if gap < stop {
                 break;
+            }
+            if let Some(steps) = &mut steps {
+                steps.measured(round, gap);
             }
         }
     }

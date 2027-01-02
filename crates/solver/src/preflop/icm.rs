@@ -323,6 +323,8 @@ pub(crate) struct IcmTables {
     /// Node index -> term index (u32::MAX for action nodes).
     index: Vec<u32>,
     terms: Vec<Term>,
+    /// By term and seat, how far apart its best and its worst ending are.
+    stakes: Vec<f32>,
     /// Whether some all-in takes split pots apart (`Term::split`).
     splits: bool,
     /// Big blinds per unit of prize: total chips over total prizes, bounties
@@ -701,6 +703,26 @@ fn payouts_affine(payouts: &[f64], players: usize) -> bool {
     (2..players).all(|k| payouts.get(k).copied().unwrap_or(0.0) == tail)
 }
 
+/// `IcmTables::stakes`.
+fn stakes(terms: &[Term], n: usize) -> Vec<f32> {
+    let apart = |endings: &[(Vec<u8>, Vec<f32>)], p: usize| {
+        let worth = endings.iter().map(|ending| ending.1[p]);
+        let (least, most) = worth.fold((f32::INFINITY, f32::NEG_INFINITY), |(least, most), v| {
+            (least.min(v), most.max(v))
+        });
+        (most - least).max(0.0)
+    };
+    let stake = |term: &Term, p: usize| {
+        let all_in = (term.stack_off.as_ref())
+            .map_or((0.0, 0.0), |a| (a.weight as f32, apart(&a.outcomes, p)));
+        apart(&term.outcomes, p) * (1.0 - all_in.0) + all_in.0 * all_in.1
+    };
+    let terms = terms.iter();
+    terms
+        .flat_map(|term| (0..n).map(move |p| stake(term, p)))
+        .collect()
+}
+
 impl IcmTables {
     pub(super) fn build(s: &PreflopSolver, icm: &IcmConfig) -> IcmTables {
         let n = s.n;
@@ -861,6 +883,7 @@ impl IcmTables {
             id: new_id(),
             index,
             splits,
+            stakes: stakes(&terms, n),
             terms,
             scale,
             start_equity,
@@ -938,6 +961,7 @@ impl IcmTables {
             id: new_id(),
             index,
             splits,
+            stakes: stakes(&terms, n),
             terms,
             scale: 1.0,
             start_equity: Vec::new(),
@@ -946,6 +970,12 @@ impl IcmTables {
             bal: pair_equities(s),
             deals: s.cfg.card_removal.then(removal::weights_by_opponent),
         }
+    }
+
+    /// What hangs on the pots of the terminal `node` for seat `p`, in bb.
+    pub(super) fn at_stake(&self, node: usize, p: usize) -> f64 {
+        let n = self.stakes.len() / self.terms.len();
+        self.stakes[self.index[node] as usize * n + p] as f64
     }
 
     /// The tables flattened for the GPU (see `gpu/icm.rs`): one entry per
