@@ -343,14 +343,14 @@ mod choice_tests {
         for (nodes, batch, no_cache) in [
             (205_139, 16, true),
             (205_139, 8, true),
-            (410_270, 16, true),
-            (715_540, 16, true),
             (1_751_033, 32, false),
         ] {
             assert_eq!(slower_than_parts(nodes, batch, no_cache), None, "{nodes}");
         }
         for (nodes, batch, no_cache) in [
+            (410_270, 16, true),
             (410_270, 8, true),
+            (715_540, 16, true),
             (715_540, 8, true),
             (875_521, 16, true),
             (1_751_033, 2, true),
