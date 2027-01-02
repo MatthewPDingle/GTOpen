@@ -9,5 +9,7 @@ assert.equal(adaptiveFrom({ dataset: { rows: [] } }), 0.25);
 assert.equal(adaptiveFrom({ dataset: { raise_tilts: {} } }), 0.25);
 // one that has them answers every raise itself
 assert.equal(adaptiveFrom({ dataset: { raise_tilts: { raise: [0] } } }), null);
+// and so does one that knows the whole spot
+assert.equal(adaptiveFrom({ dataset: { spot_rule: { hidden: 1, rank: 1, weights: [] } } }), null);
 
 console.log('model defaults: ok');

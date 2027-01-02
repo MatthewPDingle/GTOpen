@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.147.2 - 2027-01-02
+## 1.148.1 - 2027-01-02
 
 - Preflop Lab: a tournament game you saved before an update changed what its hands are worth now opens as an OLD SOLVE. Until now it said "Target gap reached" with the accuracy from back then, while its play answered the old amounts. Press RE-SOLVE beside the mark: it starts from the old play, so it is quicker than a new game.
 - Every tournament game you saved until now gets the mark once, also where little changed. Cash games do not.
 - This needs the new server part: restart GTOpen (it rebuilds itself).
+
+## 1.148.0 - 2027-01-02
+
+- Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.
+- For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
+- The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
+- For whoever builds a model: docs/spot_rule.md has the format.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the ranges it was given, so after that pick the model again on each seat that plays it, and solve the game again.
 
 ## 1.147.1 - 2027-01-02
 

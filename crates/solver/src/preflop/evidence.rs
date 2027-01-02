@@ -829,7 +829,15 @@ impl PreflopSolver {
         strategy_note: Option<&str>,
     ) -> Option<ModelEvidence> {
         let mut e = self.node_model_evidence_inner(node, strategy_note)?;
-        let tilted = e.policy_key.as_deref().and_then(|key| {
+        let ruled = e.policy_key.is_some()
+            && self.seat_profiles[self.nodes[node].actor as usize]
+                .as_ref()
+                .and_then(|p| p.response.as_ref())
+                .is_some_and(|r| r.spot_rule.is_some());
+        if ruled {
+            e.details.insert(0, self.spot_words(node));
+        }
+        let tilted = e.policy_key.as_deref().filter(|_| !ruled).and_then(|key| {
             let key = if key.starts_with("raise_") {
                 "raise"
             } else {
@@ -852,7 +860,7 @@ impl PreflopSolver {
         if let Some(moved) = e
             .policy_key
             .as_deref()
-            .filter(|_| tilted.is_none())
+            .filter(|_| tilted.is_none() && !ruled)
             .and_then(|key| self.answer_at_price(node, key))
         {
             e.details.insert(

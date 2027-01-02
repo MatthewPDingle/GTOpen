@@ -25,6 +25,10 @@ pub struct DatasetModel {
     /// faced: one `TILT_LEN` table per situation in `TILT_KEYS` (see `tilt`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub raise_tilts: RaiseTilts,
+    /// How every answer moves with the spot (spot_rule.rs). Used in place of
+    /// `raise_tilts` when a model has both, which older versions of GTOpen read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot_rule: Option<super::spot_rule::SpotRule>,
 }
 
 pub type RaiseTilts = std::collections::BTreeMap<String, Vec<f32>>;
@@ -170,6 +174,9 @@ impl DatasetModel {
         };
         if !valid_tilts(&self.raise_tilts) {
             return Err("dataset: invalid raise tilts".into());
+        }
+        if self.spot_rule.as_ref().is_some_and(|r| !r.valid()) {
+            return Err("dataset: invalid spot rule".into());
         }
         if self.response_policies.iter().any(|p| !shaped(p)) {
             return Err("dataset: invalid response probabilities".into());
