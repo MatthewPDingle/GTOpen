@@ -1233,6 +1233,9 @@ pub struct PreflopSolver {
     /// The same for the TABLE while hero mode is on, where `locks_moved` is
     /// about the hero's own solve: leaving hero mode puts it back.
     pub(crate) table_locks_moved: bool,
+    /// What moved is GTOpen's own count of what a hand is worth: the game comes
+    /// from a save solved with another one. Read it with `old_values`.
+    old_values: bool,
     /// Regret-based pruning: skip an action that no hand takes right now, and
     /// all that lies behind it. Off unless PREFLOP_PRUNE is set. The averages in
     /// there stay as they were when the line died, and a best response finds a
@@ -1519,6 +1522,7 @@ impl PreflopSolver {
             iteration: 0,
             locks_moved: false,
             table_locks_moved: false,
+            old_values: false,
             prune: std::env::var("PREFLOP_PRUNE").is_ok_and(|v| v != "0"),
             fit,
             seat_frozen: vec![false; n],
@@ -2527,6 +2531,19 @@ impl PreflopSolver {
         self.locks_moved
     }
 
+    /// Is that because the game was saved with other values (`save::values`)?
+    pub fn old_values(&self) -> bool {
+        self.old_values && (self.locks_moved || self.table_locks_moved)
+    }
+
+    /// The play of this game answers other values than it has now: it is an
+    /// old solve, as after a lock, and the next solve weighs it the same way.
+    fn note_old_values(&mut self) {
+        self.locks_moved = true;
+        self.table_locks_moved = self.hero.is_some();
+        self.old_values = true;
+    }
+
     /// The change of the point locks needs no restart: the solve goes on as
     /// it is.
     pub fn accept_locks(&mut self) {
@@ -2833,6 +2850,8 @@ impl PreflopSolver {
     /// (in hero mode the hero's now, the table's after it), and the flop
     /// values belong to the play before it.
     fn note_locks_moved(&mut self) {
+        // (false once the game was solved with today's values)
+        self.old_values = self.old_values();
         self.locks_moved = true;
         self.table_locks_moved = self.hero.is_some();
         self.leaf_mark_moved();
@@ -6958,6 +6977,8 @@ mod no_blinds_tests;
 mod rake_tests;
 #[cfg(test)]
 mod removal_tests;
+#[cfg(test)]
+mod saved_values_tests;
 #[cfg(test)]
 mod side_game_tests;
 #[cfg(test)]

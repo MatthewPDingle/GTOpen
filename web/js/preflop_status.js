@@ -13,6 +13,9 @@ import { solveLeft, LEFT_TIP } from './time_left.js';
 
 const TARGET = '0.0050';
 
+/** Why a game from a save can be an old solve although no lock changed (`old_values`). */
+export const OLD_VALUES = 'This game was saved before an update changed what tournament hands are worth.';
+
 /** True from the STOP click until the solve has ended. `requested`: this page
  *  sent the STOP; the server says so too (`stopping`), for a page that did not. */
 export function isStopping(st, requested = false) {
@@ -99,7 +102,8 @@ export function statusChips(st, { positions = [], formEngine = null, stopping = 
     if (iteration > 0) {
       chips.push({
         label: `${st.locks_moved ? 'OLD SOLVE' : st.opened ? 'opened' : st.state} · iter ${iteration}`,
-        tip: st.locks_moved ? 'Node locks changed. Re-solve to update the other decisions.'
+        tip: st.locks_moved && st.old_values ? `${OLD_VALUES} Re-solve to update it.`
+          : st.locks_moved ? 'Node locks changed. Re-solve to update the other decisions.'
           : `${solveCompletionLabel(st)}. The iteration count carries over resumes and loads.`,
       });
     }

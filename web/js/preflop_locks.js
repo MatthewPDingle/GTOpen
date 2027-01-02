@@ -4,6 +4,7 @@
 import { cellInfo } from './cards.js';
 import { frequencyText, frequencyDetail } from './preflop_reach.js';
 import { publicationLabel } from './preflop_preview.js';
+import { OLD_VALUES } from './preflop_status.js';
 import { pressed as pressedKey } from './line_keys.js';
 
 const CLASSES = 169;
@@ -67,6 +68,10 @@ export function discardMessage(doing, { running, unsaved, count }) {
 
 export function staleText(meta, running, hero) {
   if (!meta?.locks_moved) return '';
+  if (meta.old_values) {
+    if (running) return 'Solving again with what hands are worth now. The chart updates as the solve runs.';
+    return `${OLD_VALUES} ${hero ? `Re-solving updates ${hero} alone: turn HERO off to update everyone.` : 'Re-solve to update it.'}`;
+  }
   if (running) return 'Solving again with your changes. The chart updates as the solve runs.';
   if (meta.rnr_active) return 'Re-solve to update HERO and the adapting opponents under Trust the read.';
   return hero ? `Only ${hero} adjusts in HERO mode. Re-solve to update that seat.`
@@ -293,7 +298,7 @@ export function createPreflopLocks({ els, cells, api, toast, context, go, onEdit
 
   // Amber means out of date here, as everywhere in the app.
   function solveButton(at) {
-    const b = button('RE-SOLVE', meta.locks_moved ? 'btn due' : 'btn', 'Solve this game again with the locks in place. Changes to setup are kept for the next build.', () => {
+    const b = button('RE-SOLVE', meta.locks_moved ? 'btn due' : 'btn', `Solve this game again with ${meta.old_values ? 'what hands are worth now' : 'the locks in place'}. Changes to setup are kept for the next build.`, () => {
       if (live(at)) solve(at.stamp);
     });
     b.disabled = !live(at);

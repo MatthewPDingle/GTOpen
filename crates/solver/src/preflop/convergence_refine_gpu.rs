@@ -306,6 +306,7 @@ impl PreflopSolver {
             point_edits: Default::default(),
             locks_moved: false,
             table_locks_moved: false,
+            old_values: false,
             realization_note: self.realization_note.clone(),
             multiway: self.multiway.clone(),
             three_way: self.three_way,

@@ -528,6 +528,15 @@ The pre-solved GTO charts and decisions with no strategy have no lock editor.
   `locks_moved` keeps OLD SOLVE
   visible until a new answer is published. Strip comparisons use the line
   visible before the first pending edit and last only on this page.
+- OLD VALUES (server level 99). Loading builds the prices of a game again, so after
+  a fix to them a saved play answers amounts that are gone. A save therefore has
+  a number, `values` in `crates/solver/src/preflop/save.rs`; with another number
+  than today's the game opens as after a lock: `locks_moved` with `old_values`
+  beside it (only the words differ), no accuracy, and the next solve weighs the
+  play before it restarts. RAISE THE NUMBER with every change to what a
+  tournament hand is worth, for the games it touches. `saved_values_tests.rs`
+  has four such games and fails when one moves. Cash games have none: their
+  nets and estimates are named in the save and stay as they were.
 - Checks include `node tools/test_preflop_locks.mjs`,
   `cargo test -p solver --lib --release --locked -- preflop` and
   `cargo test -p server --bin gto-server --release --locked` (includes the
