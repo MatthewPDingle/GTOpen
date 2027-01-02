@@ -171,8 +171,7 @@ Windows' usual two, and the longest there was 0.16 seconds. On the RX 6800S, und
 Linux, it was 0.56.
 
 If it happens, GTOpen notices that the card no longer answers and says so, and the
-processor goes on with the solve. One with three players ends there; press SOLVE
-and the processor goes on with it. Save, stop GTOpen and start it again to use the
+processor goes on with the solve. Save, stop GTOpen and start it again to use the
 card. And please tell us in an
 [issue](https://github.com/MatthewPDingle/GTOpen/issues), with the log of the
 check.

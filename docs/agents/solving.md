@@ -285,6 +285,13 @@ or when Browse may open now. Before 1.85.0 the first came after a second,
 however far off the solve still was, and with a copy of six seconds the next
 one two minutes later.
 
+When the card fails in the middle of a solve, one more copy is tried, and the
+processor goes on from that or from the last one, with a `gpu_note`
+(`gpu_solve_loop`; with three players `gave_up`, since January 2027). One that
+breaks off leaves parts of a later round. So accuracies are kept only from before
+the round the solver counts, and STOP measures again. "Solve on: GPU" (three
+players) ends with the error instead, and the solver holds the same.
+
 ## Three players on the processor
 
 Nearly all of a three-player solve goes into folds and showdowns

@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- Three players, with a graphics card: when the card fails in the middle of a solve, the processor goes on with it, as it already did with two players. The page says so and why. Until now such a solve ended with an error, and you had to press SOLVE again.
+- Nothing is lost if the card can still hand over what it has found. If it cannot, the processor goes on from what Browse was showing, or from the start if that was nothing yet. With "Solve on" set to GPU the solve still ends with the error.
+- Three players with "Solve on" set to CPU, on a computer with a graphics card: the page says from the start that the processor solves. Until now it said "starting GPU…" until the first round was over.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.
