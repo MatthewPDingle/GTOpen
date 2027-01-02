@@ -29,6 +29,8 @@ type ApiError = (StatusCode, String);
 
 #[cfg(any(feature = "card", test))]
 use solver::check_plan::CopyPace;
+#[cfg(feature = "card")]
+use solver::preflop::sample_steps::SampleSteps;
 
 #[cfg_attr(not(feature = "card"), allow(dead_code))]
 mod card;
@@ -427,6 +429,10 @@ struct PreflopStatus {
     left_secs: Option<f64>,
     #[serde(skip)]
     run: time_left::Run,
+    /// How the last solve on a card read the sample deals.
+    #[cfg(feature = "card")]
+    #[serde(skip)]
+    sample_steps: Option<SampleSteps>,
     #[serde(skip)]
     checks: Vec<time_left::Check>,
     /// When the round of `iteration` was over.
@@ -3297,6 +3303,19 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                 }
                 card
             });
+            // A game that was measured goes on with the deals its gap asks for,
+            // and with what its solve before this one learned about it.
+            #[cfg(feature = "card")]
+            let mut sample_steps = {
+                let s = lock_unpoisoned(&solver);
+                let st = lock_unpoisoned(&status);
+                let new = SampleSteps::new(s.cfg.icm.is_some());
+                if st.accuracy_iteration == Some(s.iteration) {
+                    (st.sample_steps.clone().unwrap_or(new)).go_on(st.gap_total)
+                } else {
+                    new
+                }
+            };
             #[cfg(feature = "card")]
             // no card (or no driver for it) is the processor's job, not an error
             let mut gpu: Option<solver::preflop::gpu::PreflopGpu> =
@@ -3319,23 +3338,13 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                             // share of the sample deals, check on all of them. The
                             // engine says where that does not apply (the trust
                             // dial, no such pots) and stays as it was.
-                            // A game already measured as close to solved starts on
-                            // every sample, as the check below switches a running one.
                             // GTOPEN_FULL_SAMPLES=1 is for comparing against it.
-                            let close = {
-                                let st = lock_unpoisoned(&status);
-                                st.accuracy_iteration == Some(s.iteration)
-                                    && st.gap_total < solver::preflop::gpu::ROTATE_ABOVE_GAP
-                            };
                             let rotation = if std::env::var_os("GTOPEN_FULL_SAMPLES").is_some() {
                                 Err("GTOPEN_FULL_SAMPLES is set".to_string())
                             } else {
-                                g.learn_on_samples(
-                                    &s,
-                                    solver::preflop::gpu::LEARN_SAMPLES,
-                                    solver::preflop::gpu::LEARN_SEED,
-                                )
-                                .and_then(|()| g.set_rotating(!close))
+                                use solver::preflop::gpu::{LEARN_SAMPLES, LEARN_SEED};
+                                g.learn_on_samples(&s, LEARN_SAMPLES, LEARN_SEED)
+                                    .and_then(|()| g.set_learning_samples(sample_steps.samples()))
                             };
                             match &rotation {
                                 Ok(()) => println!(
@@ -3916,14 +3925,12 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         .filter(|(_, l)| **l)
                         .map(|(g, _)| g)
                         .sum();
-                    // A share of the samples gets a game close; the last stretch
-                    // needs all of them (ROTATE_ABOVE_GAP says why, and why a
-                    // game whose gap rises again goes back to the share).
+                    // More sample deals as the gap falls, or when it no longer does.
                     #[cfg(feature = "card")]
                     if let Some(g) = gpu.as_mut() {
-                        let share = total >= solver::preflop::gpu::ROTATE_ABOVE_GAP;
-                        if g.can_rotate() && g.rotating() != share {
-                            match g.set_rotating(share) {
+                        let want = sample_steps.measured(iteration, total);
+                        if g.can_rotate() && g.learning_samples() != want {
+                            match g.set_learning_samples(want) {
                                 Ok(()) => println!(
                                     "preflop learning on {} of 1024 multiway samples a pass from round {iteration} (gap {total:.5})",
                                     g.learning_samples()
@@ -3939,6 +3946,8 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                         if let Some(keep) = pf_restart_for_locks(&mut s, total, req.target_gap) {
                             start_round = s.iteration;
                             plan.restart(start_round);
+                            #[cfg(feature = "card")]
+                            sample_steps.restart();
                             lock_unpoisoned(&status).invalidate_accuracy(start_round);
                             #[cfg(feature = "card")]
                             if let Some(g) = gpu.as_mut() {
@@ -3964,8 +3973,9 @@ fn pf_solve_start(state: &Arc<AppState>, req: PfSolveRequest) -> Result<(), ApiE
                     st.phase = "iterating".into();
                     st.accuracy_iteration = Some(iteration);
                     #[cfg(feature = "card")]
-                    if let Some(g) = gpu.as_ref().filter(|g| g.can_rotate()) {
-                        st.run.learns_on(g.rotating());
+                    if gpu.as_ref().is_some_and(|g| g.can_rotate()) {
+                        st.run.learns_on(&sample_steps);
+                        st.sample_steps = Some(sample_steps.clone());
                     }
                     st.checks
                         .push((iteration, total, std::time::Instant::now()));

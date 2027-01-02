@@ -8,6 +8,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The answers are the same. Rivers and small turns stay on the processor, which is faster there, and so does what the box starts by itself when you open it.
 - This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes with a graphics card or with three players.
 
+## 1.135.1 - 2027-01-02
+
+- Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
+- Bounty tournaments no longer get stuck short of their target: a solve that stands still reads more deals at once.
+- The time left of these solves follows the steps.
+- Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
+
 ## 1.135.0 - 2027-01-02
 
 - Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.

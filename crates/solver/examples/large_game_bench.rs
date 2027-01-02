@@ -10,14 +10,16 @@
 //!      BENCH_LEARN_SAMPLES=64 (learn on a rotating share of the 1,024 multiway samples;
 //!      checks keep all of them), BENCH_LEARN_SEED (default 1),
 //!      BENCH_CHECK_EVERY=N (a full accuracy check every N rounds, timed apart),
-//!      BENCH_SWITCH_GAP=0.01 (as the app: every sample while a check is under this),
+//!      BENCH_SAMPLE_STEPS=1 (with those: more of them from check to check, as the app),
 //!      BENCH_CPU_CHECK=1 (also check the result on the processor),
 //!      BENCH_LEAF_GPU=1 (refresh the learned nets on the card, as the app
 //!      does when it can; otherwise on the processor),
 //!      BENCH_SAVE=path.gtop (save the solved game, for preflop_compare).
 use std::{sync::Arc, time::Instant};
 
-use solver::preflop::{equity::EquityTable, gpu::PreflopGpu, PreflopConfig, PreflopSolver};
+use solver::preflop::{
+    equity::EquityTable, gpu::PreflopGpu, sample_steps::SampleSteps, PreflopConfig, PreflopSolver,
+};
 
 fn fingerprint(s: &PreflopSolver) -> String {
     let (regrets, strategy) = s.arena_snapshot();
@@ -148,9 +150,12 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0);
-    let switch_gap: Option<f64> = std::env::var("BENCH_SWITCH_GAP")
-        .ok()
-        .and_then(|v| v.parse().ok());
+    let mut steps = std::env::var_os("BENCH_SAMPLE_STEPS")
+        .is_some()
+        .then(|| SampleSteps::new(s.cfg.icm.is_some()));
+    if let Some(steps) = steps.as_ref().filter(|_| g.can_rotate()) {
+        g.set_learning_samples(steps.samples()).expect("samples");
+    }
     let leaf_gpu = std::env::var("BENCH_LEAF_GPU").is_ok();
     let (mut times, mut refreshes) = (Vec::new(), Vec::new());
     let (mut learning, mut checking) = (0f64, 0f64);
@@ -176,10 +181,10 @@ fn main() {
                 "gaps": gaps, "seconds": seconds, "learning_seconds": learning, "checking_seconds": checking,
                 "learning_samples": g.learning_samples()})
             );
-            if let Some(level) = switch_gap {
-                let share = total >= level;
-                if g.can_rotate() && g.rotating() != share {
-                    g.set_rotating(share).expect("sample share");
+            if let Some(steps) = &mut steps {
+                let want = steps.measured(s.iteration, total);
+                if g.can_rotate() && g.learning_samples() != want {
+                    g.set_learning_samples(want).expect("samples");
                     println!(
                         "{}",
                         serde_json::json!({"event": "sample_share", "iteration": s.iteration, "gap_total": total,
