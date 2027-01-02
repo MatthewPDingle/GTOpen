@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.1 - 2027-01-02
+
+- Preflop Lab without a graphics card: GTOpen works out what the flops are worth a little faster, with the same answers. Solving a cash game takes 2 to 3% less time on the PC we measured. Tournament games take as long as before there.
+- With a graphics card it helps where "trust the read" is below 100%, because the processor works out the flops there too: 3 to 4% less time. Other solves on a card take as long as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 740 this comes from.
+
 ## 1.146.0 - 2027-01-02
 
 - Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all. It matters most near the money, where a player about to bust at another table lets you shove more.
