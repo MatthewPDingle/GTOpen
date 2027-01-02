@@ -1543,7 +1543,7 @@ impl Device {
                     .map_err(e)?,
             );
         }
-        use cudarc::driver::DevicePtr;
+        use crate::device::driver::DevicePtr;
         let mut val_ptrs = Vec::with_capacity(selected.fit.eval_seats.max(1));
         let mut prob_ptrs = Vec::with_capacity(selected.fit.eval_seats.max(1));
         val_ptrs.push(gpu.d_val.device_ptr(&gpu.stream).0);
