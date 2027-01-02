@@ -130,11 +130,11 @@ inline std::string compile(std::string source, std::string& said)
         source = text.str();
     }
     std::vector<std::string> kernels;
-    std::regex head("extern\\s+\"C\"\\s+__global__\\s+void\\s+(?:__launch_bounds__\\(\\d+\\)\\s+)?(\\w+)");
+    std::regex head("extern\\s+\"C\"\\s+__global__\\s+void\\s+(?:__launch_bounds__\\([^)]*\\)\\s+)?(\\w+)");
     for (std::sregex_iterator i(source.begin(), source.end(), head), end; i != end; ++i)
         kernels.push_back((*i)[1]);
     source = std::regex_replace(source,
-        std::regex("extern\\s+__shared__\\s+(\\w+)\\s+(\\w+)\\s*\\[\\s*\\]\\s*;"),
+        std::regex("extern\\s+__shared__\\s+([\\w:]+)\\s+(\\w+)\\s*\\[\\s*\\]\\s*;"),
         "$1* $2 = ($1*)gto_dynamic;");
     {
         std::ofstream f(base + "/k.cpp");
@@ -168,7 +168,7 @@ struct Launch {
     Kernel* kernel;
     unsigned int grid[3], block[3];
     size_t shared;
-    std::vector<uint64_t> cells;
+    std::vector<std::vector<uint64_t>> cells;  // one for each argument, however large
 
     Launch(Kernel* k, const unsigned int* g, const unsigned int* b, size_t s, void** arguments)
         : kernel(k), shared(s)
@@ -176,16 +176,15 @@ struct Launch {
         memcpy(grid, g, sizeof grid);
         memcpy(block, b, sizeof block);
         for (size_t i = 0; i < k->sizes.size(); i++) {
-            uint64_t cell = 0;
-            memcpy(&cell, arguments[i], k->sizes[i]);
-            cells.push_back(cell);
+            cells.emplace_back((k->sizes[i] + 7) / 8);
+            memcpy(cells.back().data(), arguments[i], k->sizes[i]);
         }
     }
     void run()
     {
         if (env("STANDIN_DRY") == "1") return;
         std::vector<void*> p;
-        for (auto& c : cells) p.push_back(&c);
+        for (auto& c : cells) p.push_back(c.data());
         kernel->launch(p.data(), grid, block, shared);
     }
     /// "300", or "300,8" in two dimensions.
@@ -198,8 +197,9 @@ struct Launch {
         std::string s = kernel->name + " " + size(grid) + "x" + size(block) + " shared " +
             std::to_string(shared);
         for (size_t i = 0; i < cells.size(); i++) {
-            std::string m = kernel->sizes[i] == 8 ? where(cells[i]) : "";
-            s += " " + (m.empty() ? std::to_string(cells[i]) : m);
+            std::string m = kernel->sizes[i] == 8 ? where(cells[i][0]) : "";
+            if (kernel->sizes[i] > 8) m = digest({(const char*)cells[i].data(), kernel->sizes[i]});
+            s += " " + (m.empty() ? std::to_string(cells[i][0]) : m);
         }
         return s;
     }

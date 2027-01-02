@@ -281,6 +281,29 @@ pub mod driver {
         }
     }
 
+    impl<'a, T> CudaView<'a, T> {
+        /// # Safety
+        /// As cudarc's: the bytes are values of the new type.
+        pub unsafe fn transmute<S>(&self, len: usize) -> Option<CudaView<'a, S>> {
+            // SAFETY: the caller's word, for both.
+            Some(match self {
+                Self::Nvidia(v) => CudaView::Nvidia(unsafe { v.transmute(len) }?),
+                Self::Amd(v) => CudaView::Amd(unsafe { v.transmute(len) }?),
+            })
+        }
+    }
+    impl<T> CudaViewMut<'_, T> {
+        /// # Safety
+        /// As [`CudaView::transmute`].
+        pub unsafe fn transmute_mut<S>(&mut self, len: usize) -> Option<CudaViewMut<'_, S>> {
+            // SAFETY: the caller's word, for both.
+            Some(match self {
+                Self::Nvidia(v) => CudaViewMut::Nvidia(unsafe { v.transmute_mut(len) }?),
+                Self::Amd(v) => CudaViewMut::Amd(unsafe { v.transmute_mut(len) }?),
+            })
+        }
+    }
+
     /// Device memory that can be read, all of it as a view.
     pub trait DevicePtr<T> {
         fn whole(&self) -> CudaView<'_, T>;

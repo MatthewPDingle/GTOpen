@@ -27,7 +27,7 @@ export function fourComputeText(st) {
 
 function graphicsMemory(info) {
   // The run's fallback note already explains why this one uses the CPU.
-  // Stay quiet on machines without a supported NVIDIA card.
+  // Stay quiet on machines without a card that can take four players.
   if (!(info.gpu_mb > 0) || info.gpu_note || !info.gpu_available) return '';
   const need = mb(info.gpu_mb);
   return info.gpu_fits === false ? ` · ${need} exceeds available GPU memory` : ` · ${need} of GPU memory`;

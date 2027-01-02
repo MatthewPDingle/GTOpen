@@ -1,6 +1,6 @@
 # GTOpen on an AMD card
 
-GTOpen solves on AMD graphics cards: spots after the flop with two or three
+GTOpen solves on AMD graphics cards: spots after the flop with two, three or four
 players, those of reports and My Hands among them, and Preflop Lab games. On Windows
 the card's driver is all it needs, on [Linux](#on-linux) AMD's ROCm.
 
@@ -18,7 +18,8 @@ the RX 6800S ran on Linux, the RX 5700 XT on Windows 10 and the others on
 Windows 11. The RX 6800S and the RX 5700 XT have 8 GB, the others 16. What they run
 also compiles for every other Radeon from the RX 5000 series on. So the other cards
 may work too, and GTOpen finds out by itself (see
-[below](#how-gtopen-knows-the-card-is-right)).
+[below](#how-gtopen-knows-the-card-is-right)). Four players came later (January
+2027) and have run on the RX 9070 XT only.
 
 ## How fast it is
 
@@ -29,6 +30,7 @@ The RX 9070 XT, in a PC with a Ryzen 7 9800X3D:
 | Two players, a flop of 1.35 million nodes (`bench_spot.json`) | 50 ms a round, 0.3% of the pot after 8 seconds | RTX 3090 about 52 ms, the PC's processor 0.26 s |
 | Three players, a turn (`bench/multiway/turn_srp.json`) | 13 ms a round | |
 | Three players, a flop that takes 8.3 GB on the card | 0.29 s a round | |
+| Four players, a turn with 100 hands each | 3.1 seconds for 20 rounds | the PC's processor 6.1 seconds, most likely beside a game |
 | Preflop Lab, six players, 145,590 spots | 28 ms a round | |
 
 The RX 6800 XT, beside the same processor, takes 70 ms a round for the first of
@@ -61,6 +63,9 @@ The same as on an NVIDIA card. These go to the processor:
 
 - A spot or game that does not fit the card's memory in any of the smaller
   forms GTOpen has.
+- Four players, where the processor is done first: every river, small trees, and
+  in cash games wide ranges when it has more than six cores. **Solve on** in Setup
+  says otherwise.
 - Everything, when the only AMD graphics are a small unit inside the processor.
   It would be slower than the processor itself, so GTOpen works as in a computer
   without a graphics card.
@@ -141,9 +146,9 @@ cargo run --release -p solver --features rocm --bin solve-cli -- hip-check 2>&1 
 
 It shows the libraries and the card, compiles the programs, runs small tests on
 the card and solves small spots on both the processor and the card: seventeen
-with two players, fourteen with three, and 23 Preflop Lab games. It also
-measures how fast the card is. The RX 9070 XT needs about a minute. Near the
-end, `engines:` says for each of the three whether it works, and the last line
+with two players, fourteen with three, thirteen with four, and 23 Preflop Lab
+games. It also measures how fast the card is. The RX 9070 XT needs about a minute.
+Near the end, `engines:` says for each of the four whether it works, and the last line
 is `RESULT: PASS` or `RESULT: FAIL` with a reason. The screen may stutter while
 it runs. Lines such as `preflop gpu: …` are notes of the engines.
 
@@ -158,6 +163,7 @@ The tests, for more:
 ```powershell
 cmd /c "cargo test --release -p solver --features rocm --test hip --test hip_apart --test gpu --test gpu_fit --test gpu_rnr --test first_pass --test preflop_gpu --test preflop_gpu_rnr --no-fail-fast -- --test-threads=1 --nocapture 2>&1" | Tee-Object hip-tests.log
 cmd /c "cargo test --release -p solver --features rocm --lib multiway -- --ignored --skip write_the_small_save_of_today --test-threads=1 --nocapture 2>&1" | Tee-Object hip-tests-three.log
+cmd /c "cargo test --release -p solver --features rocm --lib multiway4::gpu -- --test-threads=1 --nocapture 2>&1" | Tee-Object hip-tests-four.log
 ```
 
 ## If the screen goes black for a moment

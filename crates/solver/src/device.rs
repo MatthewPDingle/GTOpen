@@ -136,6 +136,24 @@ pub fn small_three_refused() -> Option<String> {
     None
 }
 
+/// The same for four players.
+pub fn four_refused() -> Option<String> {
+    #[cfg(feature = "rocm")]
+    if card_or_crash() {
+        return crate::hip::check::four_refused();
+    }
+    None
+}
+
+/// Whether nothing is left to find out before four players solve on the card: an
+/// AMD card has shown that it computes what the CPU does.
+pub(crate) fn four_checked() -> bool {
+    #[cfg(feature = "rocm")]
+    return !is_amd() || crate::hip::check::has_passed(crate::hip::check::Kernels::Four);
+    #[cfg(not(feature = "rocm"))]
+    true
+}
+
 /// Whether there is an AMD card, or a driver for one that crashed before it
 /// showed any.
 #[cfg(feature = "rocm")]

@@ -19,7 +19,7 @@ use std::{
     fmt,
     marker::PhantomData,
     ops::{Bound, RangeBounds},
-    ptr::{null_mut, NonNull},
+    ptr::null_mut,
     sync::{atomic::Ordering, Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -71,6 +71,7 @@ mod plain {
         )*};
     }
     numbers!(u8, i8, u16, i16, u32, i32, u64, i64, usize, f32, f64);
+    unsafe impl<T: DeviceRepr, const N: usize> DeviceRepr for [T; N] {}
 }
 
 /// The names of cudarc's `sys` the engines mention: how a CUDA graph is made
@@ -298,6 +299,34 @@ pub struct CudaViewMut<'a, T> {
     _of: PhantomData<&'a mut T>,
 }
 
+impl<'a, T> CudaView<'a, T> {
+    /// The same memory as `len` values of another type, `None` where it is too
+    /// small for them.
+    ///
+    /// # Safety
+    /// Its bytes are such values.
+    pub unsafe fn transmute<S>(&self, len: usize) -> Option<CudaView<'a, S>> {
+        let fits = len * size_of::<S>() <= self.len * size_of::<T>();
+        fits.then_some(CudaView {
+            address: self.address,
+            len,
+            _of: PhantomData,
+        })
+    }
+}
+impl<T> CudaViewMut<'_, T> {
+    /// # Safety
+    /// As [`CudaView::transmute`].
+    pub unsafe fn transmute_mut<S>(&mut self, len: usize) -> Option<CudaViewMut<'_, S>> {
+        let fits = len * size_of::<S>() <= self.len * size_of::<T>();
+        fits.then_some(CudaViewMut {
+            address: self.address,
+            len,
+            _of: PhantomData,
+        })
+    }
+}
+
 #[cfg(feature = "gpu")] // for device_either.rs
 impl<T> CudaView<'_, T> {
     pub(crate) fn again(&self) -> CudaView<'_, T> {
@@ -424,14 +453,45 @@ pub struct LaunchConfig {
     pub shared_mem_bytes: u32,
 }
 
+/// The arguments of a launch: their bytes, each argument from a cell of its own
+/// on.
+#[derive(Clone, Debug, Default)]
+struct Arguments {
+    cells: Vec<u64>,
+    /// The cell each one starts at.
+    at: Vec<usize>,
+}
+
+impl Arguments {
+    fn push<T: DeviceRepr>(&mut self, value: &T) {
+        const { assert!(size_of::<T>() > 0 && align_of::<T>() <= 8) };
+        let start = self.cells.len();
+        self.at.push(start);
+        self.cells.resize(start + size_of::<T>().div_ceil(8), 0);
+        // SAFETY: as many bytes as the value has, into the cells made for them.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                (value as *const T).cast::<u8>(),
+                self.cells[start..].as_mut_ptr().cast::<u8>(),
+                size_of::<T>(),
+            )
+        };
+    }
+
+    /// Where each argument is, for HIP, which knows their sizes from the kernel.
+    fn pointers(&self) -> Vec<*mut c_void> {
+        let pointer = |&at: &usize| &self.cells[at] as *const u64 as *mut c_void;
+        self.at.iter().map(pointer).collect()
+    }
+}
+
 /// Something asked of the card, as it can be asked again.
 #[derive(Clone, Debug)]
 enum Work {
     Launch {
         function: CudaFunction,
         config: LaunchConfig,
-        /// Every argument's bytes, one to a cell (all are 8 bytes or less).
-        arguments: Vec<u64>,
+        arguments: Arguments,
     },
     Copy {
         to: u64,
@@ -643,10 +703,7 @@ impl CudaStream {
                 config,
                 arguments,
             } => {
-                let mut cells: Vec<*mut c_void> = arguments
-                    .iter()
-                    .map(|cell| cell as *const u64 as *mut c_void)
-                    .collect();
+                let mut pointers = arguments.pointers();
                 let (grid, block) = (config.grid_dim, config.block_dim);
                 // SAFETY: whoever launched vouches for the arguments
                 // (`LaunchArgs::launch`); HIP reads them during the call.
@@ -661,7 +718,7 @@ impl CudaStream {
                         block.2,
                         config.shared_mem_bytes,
                         null_mut(),
-                        cells.as_mut_ptr(),
+                        pointers.as_mut_ptr(),
                         null_mut(),
                     )
                 };
@@ -900,7 +957,7 @@ impl CudaStream {
         LaunchArgs {
             stream: self,
             function,
-            arguments: Vec::new(),
+            arguments: Arguments::default(),
         }
     }
 }
@@ -924,7 +981,7 @@ impl CudaGraph {
 pub struct LaunchArgs<'a> {
     stream: &'a CudaStream,
     function: &'a CudaFunction,
-    arguments: Vec<u64>,
+    arguments: Arguments,
 }
 
 /// # Safety
@@ -935,17 +992,7 @@ pub unsafe trait PushKernelArg<T> {
 
 unsafe impl<'b, T: DeviceRepr> PushKernelArg<&'b T> for LaunchArgs<'_> {
     fn arg(&mut self, arg: &'b T) -> &mut Self {
-        const { assert!(size_of::<T>() <= 8) };
-        let mut cell = 0u64;
-        // SAFETY: at most the cell's 8 bytes, of a plain number.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                NonNull::from(arg).as_ptr() as *const u8,
-                &mut cell as *mut u64 as *mut u8,
-                size_of::<T>(),
-            )
-        };
-        self.arguments.push(cell);
+        self.arguments.push(arg);
         self
     }
 }
@@ -954,7 +1001,7 @@ macro_rules! device_arguments {
     ($($t:ty),*) => {$(
         unsafe impl<T> PushKernelArg<$t> for LaunchArgs<'_> {
             fn arg(&mut self, arg: $t) -> &mut Self {
-                self.arguments.push(arg.address);
+                self.arguments.push(&arg.address);
                 self
             }
         }
@@ -1035,6 +1082,10 @@ mod tests {
             block_dim: (128, 1, 1),
             shared_mem_bytes: 64,
         };
+        #[repr(C)]
+        struct Three([u32; 3]);
+        // SAFETY: plain numbers.
+        unsafe impl DeviceRepr for Three {}
         let flags = (
             sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL,
             sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
@@ -1046,6 +1097,7 @@ mod tests {
                 .arg(&a)
                 .arg(&-1i32)
                 .arg(&1.5f32)
+                .arg(&Three([5, 6, 9]))
                 .arg(&u64::MAX)
                 .arg(&b.slice(2..))
                 .arg(&7u8)
@@ -1067,16 +1119,19 @@ mod tests {
         };
         assert_eq!((config.grid_dim.0, config.shared_mem_bytes), (3, 64));
         assert_eq!(
-            arguments[..],
+            arguments.cells,
             [
                 0x1_0000_0000,
                 0xffff_ffff,
                 1.5f32.to_bits() as u64,
+                0x6_0000_0005,
+                9,
                 u64::MAX,
                 0x2_0000_0008,
                 7
             ]
         );
+        assert_eq!(arguments.at, [0, 1, 2, 3, 5, 6, 7]);
         assert_eq!((*to, *from, *bytes), (0x1_0000_0000, 0x2_0000_0004, 8));
         assert_eq!((*at, *zeroed), (0x1_0000_0010, 16));
         std::mem::forget((a, b, function, graph));

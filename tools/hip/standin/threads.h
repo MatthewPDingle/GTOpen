@@ -17,8 +17,12 @@
 #define __shared__ static thread_local
 #define __constant__ static const
 #define __launch_bounds__(...)
+#define __noinline__ __attribute__((noinline))
 
 struct gto_dim { unsigned int x, y, z; };
+struct uint2 { unsigned int x, y; };
+struct float3 { float x, y, z; };
+static inline float3 make_float3(float x, float y, float z) { return {x, y, z}; }
 static thread_local gto_dim threadIdx, blockIdx, blockDim, gridDim;
 static thread_local char* gto_dynamic;
 // The thread's number in its block, row after row: it decides warp and lane.
@@ -208,8 +212,20 @@ static inline unsigned int __ballot_sync(unsigned int mask, int predicate)
     __syncwarp();
     return all;
 }
-static inline float __fsqrt_rn(float x) { return sqrtf(x); }
 static inline int __ffsll(long long x) { return __builtin_ffsll(x); }
+static inline int __any_sync(unsigned int mask, int predicate) { return __ballot_sync(mask, predicate) != 0; }
+// The whole block votes. A thread that has ended takes no part any more.
+static inline int __syncthreads_or(int predicate)
+{
+    gto_block* b = gto_now;
+    unsigned int threads = blockDim.x * blockDim.y;
+    b->lane[gto_number] = predicate != 0;
+    __syncthreads();
+    int any = 0;
+    for (unsigned int i = 0; i < threads; i++) any |= b->stop[i] != GTO_DONE && b->lane[i];
+    __syncthreads();
+    return any;
+}
 // (these on the card's memory, where blocks meet that run at the same time)
 static inline unsigned int atomicExch(unsigned int* at, unsigned int value)
 {
@@ -220,17 +236,30 @@ static inline unsigned int atomicCAS(unsigned int* at, unsigned int old, unsigne
     __atomic_compare_exchange_n(at, &old, value, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     return old;
 }
+static inline float __fsqrt_rn(float x) { return sqrtf(x); }
 static inline int __popc(unsigned int u) { return __builtin_popcount(u); }
 static inline int __ffs(int i) { return __builtin_ffs(i); }
 static inline int __clz(int i) { return i ? __builtin_clz((unsigned int)i) : 32; }
 // (in shared memory only: the threads of a block take turns)
 static inline float atomicAdd(float* at, float value) { float old = *at; *at = old + value; return old; }
 static inline unsigned int atomicOr(unsigned int* at, unsigned int bits) { unsigned int old = *at; *at = old | bits; return old; }
+static inline unsigned int atomicAdd(unsigned int* at, unsigned int value) { unsigned int old = *at; *at = old + value; return old; }
+static inline unsigned int atomicMin(unsigned int* at, unsigned int value) { unsigned int old = *at; if (value < old) *at = value; return old; }
 static inline unsigned int __float_as_uint(float f) { unsigned int u; memcpy(&u, &f, 4); return u; }
 static inline float __uint_as_float(unsigned int u) { float f; memcpy(&f, &u, 4); return f; }
+static inline float __int_as_float(int i) { float f; memcpy(&f, &i, 4); return f; }
+static inline int __float2int_rn(float x) { return (int)rintf(x); }
+// Sums and products CUDA never joins to one operation, while the compiler here
+// may do so with any it can see: it does not see through these.
+static inline float gto_alone(float x) { __asm__("" : "+w"(x)); return x; }
+static inline float __fadd_rn(float x, float y) { return gto_alone(x) + gto_alone(y); }
+static inline float __fsub_rn(float x, float y) { return gto_alone(x) - gto_alone(y); }
+static inline float __fmul_rn(float x, float y) { return gto_alone(x * y); }
+static inline float __fmaf_rn(float x, float y, float z) { return fmaf(x, y, z); }
 static inline int min(int a, int b) { return a < b ? a : b; }
 static inline int max(int a, int b) { return a > b ? a : b; }
 static inline unsigned int min(unsigned int a, unsigned int b) { return a < b ? a : b; }
+static inline unsigned int max(unsigned int a, unsigned int b) { return a > b ? a : b; }
 static inline float min(float a, float b) { return fminf(a, b); }
 static inline float max(float a, float b) { return fmaxf(a, b); }
 

@@ -668,7 +668,7 @@ pub(crate) fn left_in_a_round(error: Option<&str>) {
 
 // Hold the same guard as a Browse query, without depending on CPU speed
 // or the size of the query to keep it busy throughout the STOP request.
-#[cfg(all(test, feature = "gpu"))]
+#[cfg(all(test, feature = "card"))]
 pub(crate) async fn while_browsing(work: impl std::future::Future<Output = ()>) {
     let session = current().unwrap();
     let _reader = session.game.lock().await;

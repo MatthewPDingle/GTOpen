@@ -1,7 +1,8 @@
-//! Exact four-player CUDA CFR. Keep the CPU arena format, including the
-//! original offsets for skipped suit twins. Only the work lists, reaches read
-//! at chance and CFV rows use the reduced tree. The CPU solver is the point of
-//! exchange for Browse, save/load, editing locks and switching engines.
+//! Exact four-player CFR on the graphics card. Keep the CPU arena format,
+//! including the original offsets for skipped suit twins. Only the work lists,
+//! reaches read at chance and CFV rows use the reduced tree. The CPU solver is
+//! the point of exchange for Browse, save/load, editing locks and switching
+//! engines. Written for CUDA. An AMD card runs the same code (`crate::device`).
 
 mod plan;
 #[cfg(test)]
@@ -16,56 +17,52 @@ use std::{
     },
 };
 
-use cudarc::{
-    driver::{
-        CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStream, DeviceRepr, LaunchConfig,
-        PushKernelArg,
-    },
-    nvrtc::Ptx,
-};
-
 pub use super::layout::{gpu_bytes, solver_gpu_bytes};
 use super::{
     layout::{share_pairs, Item, Layout, Offsets, GROUP_HANDS, PIVOTS, PIVOT_HANDS},
     Mw4Progress, Mw4Solver, Mw4Spot, NP,
 };
-use crate::{cfr::Discounts, store::Store, Algorithm, Storage};
+use crate::{
+    cfr::Discounts,
+    device::{
+        self,
+        driver::{
+            CudaContext, CudaFunction, CudaModule, CudaSlice, CudaStream, DeviceRepr, LaunchConfig,
+            PushKernelArg,
+        },
+        nvrtc::Ptx,
+    },
+    store::Store,
+    Algorithm, Storage,
+};
 use plan::Plan;
 
 fn cuda(err: impl std::fmt::Debug) -> String {
     eprintln!("four-player GPU error: {err:?}");
+    if device::is_amd() {
+        return crate::gpu::e(err); // (in words, with what to do)
+    }
     "The NVIDIA graphics card reported an error.".into()
 }
 
-// Device ordinals are relative to CUDA_VISIBLE_DEVICES. The base repository
-// exposes a WDDM-aware query per context, but no shared device selector.
 fn device() -> Result<Arc<CudaContext>, String> {
     if std::env::var("SOLVER_GPU").as_deref() == Ok("0") {
         return Err("GPU solving is disabled (SOLVER_GPU=0)".into());
+    }
+    if let Some(why) = device::four_refused() {
+        return Err(why);
     }
     static DEVICE: OnceLock<Arc<CudaContext>> = OnceLock::new();
     if let Some(ctx) = DEVICE.get() {
         return Ok(ctx.clone());
     }
-    if crate::device::is_amd() {
-        return Err("Four-player GPU solving needs an NVIDIA graphics card.".into());
-    }
-    crate::gpu::ensure_cuda()?;
-    let ctx = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: check dynamic loading before cudarc tries to call the driver.
-        if !unsafe { cudarc::driver::sys::is_culib_present() } {
-            return Err("The NVIDIA driver is not installed.".to_string());
-        }
-        let count = CudaContext::device_count().map_err(|err| {
-            eprintln!("four-player GPU probe failed: {err:?}");
-            "Could not find a usable NVIDIA graphics card.".to_string()
-        })?;
-        (0..count)
-            .filter_map(|ordinal| CudaContext::new(ordinal as usize).ok())
-            .max_by_key(|ctx| crate::gpu::wddm::vram_info_bytes_for(ctx).map(|v| v.0))
-            .ok_or_else(|| "No NVIDIA graphics card is available.".to_string())
-    }))
-    .map_err(|_| "The NVIDIA driver could not be started.".to_string())??;
+    let ctx = match device::is_amd() {
+        true => crate::gpu::shared_context()?,
+        #[cfg(feature = "gpu")]
+        false => nvidia()?,
+        #[cfg(not(feature = "gpu"))]
+        false => unreachable!("built for AMD cards alone"),
+    };
     Ok(DEVICE
         .get_or_init(|| {
             // SAFETY: every solve has its own allocation. All launches, copies
@@ -74,6 +71,35 @@ fn device() -> Result<Arc<CudaContext>, String> {
             ctx
         })
         .clone())
+}
+
+// Device ordinals are relative to CUDA_VISIBLE_DEVICES. The base repository
+// exposes a WDDM-aware query per context, but no shared device selector.
+#[cfg(feature = "gpu")]
+fn nvidia() -> Result<Arc<CudaContext>, String> {
+    crate::gpu::ensure_cuda()?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: check dynamic loading before cudarc tries to call the driver.
+        if !unsafe { cudarc::driver::sys::is_culib_present() } {
+            return Err("The NVIDIA driver is not installed.".to_string());
+        }
+        let count = cudarc::driver::CudaContext::device_count().map_err(|err| {
+            eprintln!("four-player GPU probe failed: {err:?}");
+            "Could not find a usable NVIDIA graphics card.".to_string()
+        })?;
+        (0..count)
+            .filter_map(|ordinal| CudaContext::new(ordinal as usize).ok())
+            .max_by_key(|ctx| device::memory(ctx).map(|v| v.0))
+            .ok_or_else(|| "No NVIDIA graphics card is available.".to_string())
+    }))
+    .map_err(|_| "The NVIDIA driver could not be started.".to_string())?
+}
+
+/// Free and total bytes of the card.
+fn memory(ctx: &CudaContext) -> Option<(u64, u64)> {
+    let (free, total) = device::memory(ctx)?;
+    // (to AMD's driver on Windows what other programs hold is free too)
+    Some((free.min(device::left_now().unwrap_or(u64::MAX)), total))
 }
 
 fn limit(name: &str, unit: f64) -> Result<u64, String> {
@@ -92,8 +118,7 @@ fn limit(name: &str, unit: f64) -> Result<u64, String> {
 /// for driver allocations, code and changes in other processes' footprints.
 pub fn vram_budget_bytes() -> Result<u64, String> {
     let ctx = device()?;
-    let (free, _) = crate::gpu::wddm::vram_info_bytes_for(&ctx)
-        .ok_or("Could not read free graphics memory.")?;
+    let (free, _) = memory(&ctx).ok_or("Could not read free graphics memory.")?;
     Ok(free
         .saturating_sub(512 << 20)
         .min(limit("SOLVER_GPU_MEM_GB", 1e9)?)
@@ -104,8 +129,7 @@ pub fn vram_budget_bytes() -> Result<u64, String> {
 /// on temporary GPU memory held by background or stopping solves (`#326`).
 pub fn vram_static_limit_bytes() -> Result<u64, String> {
     let ctx = device()?;
-    let (_, total) =
-        crate::gpu::wddm::vram_info_bytes_for(&ctx).ok_or("Could not read graphics memory.")?;
+    let (_, total) = memory(&ctx).ok_or("Could not read graphics memory.")?;
     Ok(total
         .saturating_sub(512 << 20)
         .min(limit("SOLVER_GPU_MEM_GB", 1e9)?)
@@ -133,6 +157,7 @@ fn check_budget(need: u64, budget: u64) -> Result<(), String> {
 }
 
 pub(crate) const KERNELS: &str = include_str!("kernels.cu");
+pub(crate) const NOT_MEASURED: &str = "The GPU could not measure these ranges. Try the CPU.";
 
 // device() retains a single selected context for the process. Auto must
 // be able to check readiness without waiting on the compiler's mutex.
@@ -144,7 +169,7 @@ static WARM_FAILED: AtomicBool = AtomicBool::new(false);
 /// rather than giving up minutes on the processor. A forced GPU solve may
 /// retry a failed load.
 pub fn auto_cpu_reason(large_tree: bool) -> Option<&'static str> {
-    if READY.load(Ordering::Acquire) {
+    if READY.load(Ordering::Acquire) && device::four_checked() {
         None
     } else if WARM_FAILED.load(Ordering::Acquire) {
         Some("Using the CPU. The four-player GPU program could not be loaded.")
@@ -159,16 +184,18 @@ pub fn auto_cpu_reason(large_tree: bool) -> Option<&'static str> {
 // Extra compiler flags (even --fmad=false) would bypass the lookup.
 fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> {
     use crate::device::nvrtc::{compile_ptx_with_opts, CompileOptions};
-    use std::sync::LazyLock;
-    #[derive(Default)]
     struct Program {
         arch: OnceLock<&'static str>,
         ptx: Option<Ptx>,
         module: Option<Arc<CudaModule>>,
     }
-    static PROGRAMS: LazyLock<Mutex<HashMap<usize, Program>>> = LazyLock::new(Default::default);
-    let mut programs = PROGRAMS.lock().unwrap_or_else(|e| e.into_inner());
-    let program = programs.entry(ctx.ordinal()).or_default();
+    // (one: device() stays with the card it took)
+    static PROGRAM: Mutex<Program> = Mutex::new(Program {
+        arch: OnceLock::new(),
+        ptx: None,
+        module: None,
+    });
+    let mut program = PROGRAM.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(m) = &program.module {
         return Ok(m.clone());
     }
@@ -176,7 +203,7 @@ fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> {
     // Cache successes only. A failed driver load can retry the same PTX.
     if program.ptx.is_none() {
         let (major, minor) = ctx.compute_capability().map_err(cuda)?;
-        // cudarc wants a static architecture name, one per device.
+        // cudarc wants a static architecture name.
         let arch = program
             .arch
             .get_or_init(|| Box::leak(format!("compute_{major}{minor}").into_boxed_str()));
@@ -184,13 +211,7 @@ fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> {
             arch: Some(arch),
             ..Default::default()
         };
-        let ptx = compile_ptx_with_opts(KERNELS, opts).map_err(cuda)?;
-        #[cfg(feature = "rocm")]
-        let crate::device::nvrtc::Ptx::Nvidia(ptx) = ptx
-        else {
-            return Err("Four-player GPU solves need an NVIDIA card.".into());
-        };
-        program.ptx = Some(ptx);
+        program.ptx = Some(compile_ptx_with_opts(KERNELS, opts).map_err(cuda)?);
     }
     let m = ctx
         .load_module(program.ptx.as_ref().unwrap().clone())
@@ -200,15 +221,25 @@ fn module(ctx: &Arc<CudaContext>) -> Result<Arc<CudaModule>, String> {
     Ok(m)
 }
 
+/// The card and its program. An AMD card shows first that it computes what the
+/// processor does.
+fn ready() -> Result<(Arc<CudaContext>, Arc<CudaModule>), String> {
+    #[cfg(feature = "rocm")]
+    crate::hip::check::passed(crate::hip::check::Kernels::Four)?;
+    let ctx = device()?;
+    let module = module(&ctx)?;
+    Ok((ctx, module))
+}
+
 /// Start the source compiler or the driver's first PTX load during Setup.
 /// Don't allocate a solve, block the page, or make a failed warm-up final.
 pub fn warm_up() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         let thread = std::thread::Builder::new()
-            .name("four-player CUDA setup".into())
+            .name("four-player card setup".into())
             .spawn(|| {
-                if device().and_then(|ctx| module(&ctx)).is_err() {
+                if ready().is_err() {
                     WARM_FAILED.store(true, Ordering::Release);
                 }
             });
@@ -413,9 +444,8 @@ impl Mw4GpuSolver {
         let layout = Layout::of(s, algo);
         check_budget(layout.bytes, cap)?;
         check_budget(layout.bytes, vram_budget_bytes()?)?;
-        let ctx = device()?;
+        let (ctx, module) = ready()?;
         ctx.bind_to_thread().map_err(cuda)?;
-        let module = module(&ctx)?;
         let func = |name| module.load_function(name).map_err(cuda);
         let down = func("mw4_down")?;
         let up = func("mw4_up")?;
@@ -601,7 +631,7 @@ impl Mw4GpuSolver {
     }
 
     pub fn device_name(&self) -> Result<String, String> {
-        self.mem.stream.context().name().map_err(cuda)
+        device()?.name().map_err(cuda)
     }
 
     fn launch(
@@ -882,7 +912,7 @@ impl Mw4GpuSolver {
             let ev = dot(&row[..stride]);
             let best = dot(&row[stride..]);
             if !ev.is_finite() || !best.is_finite() {
-                return Err("The GPU could not measure these ranges. Try the CPU.".into());
+                return Err(NOT_MEASURED.into());
             }
             gaps[p] = (best - ev).max(0.);
             let direct = self.levels.is_empty();
