@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.141.0 - 2027-01-02
+
+- Browse on a phone is one screen now. The line, the hand grid, the hand you tapped and the action buttons are all in sight, and nothing scrolls.
+- Tap a hand and its numbers show right under the grid: how often it takes each action, its EV, its equity and each combo. Tap them for all the details and for WHY.
+- Tap an action to go on. When the turn or river comes, the cards open by themselves. Tap a box of the line to go back.
+- Everything else is behind the "⋯" button: equity graph, filters, Why, Compare, blockers, runouts, node locking, the bet size tools and Drill here.
+- The bar at the top is one short row on every tab. Tap the name of the tab for the other tabs. In Browse the dot at the right opens the solve: its progress, SOLVE and STOP.
+- Held sideways the grid is on the left and the rest beside it.
+- On a computer and on a tablet the page is as before. Refresh the page to get this.
+
 ## 1.140.0 - 2027-01-02
 
 - Browse: click TURN or RIVER in the line at the top and the cards open right there. Pick another one and you stay at the same decision, on the new card. Before, the click took you back to the deal and the cards were in the panel on the right.

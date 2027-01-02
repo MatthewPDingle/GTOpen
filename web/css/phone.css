@@ -1,0 +1,301 @@
+/* The page of a phone. js/viewport.js puts the class `phone` on <html> for a
+   window as narrow as a phone or as low as one held sideways, before the page is
+   first drawn. Here are the bar at the top of every tab (js/phone_bar.js) and
+   Browse as one screen (js/phone_browse.js). The other tabs have their rules for
+   narrow windows in app.css. */
+
+html:not(.phone) .phone-only { display: none !important; }
+
+/* ------------------------------ the bar ------------------------------- */
+/* One row: the open tab, then the solve (or, in Browse, the board and the pot).
+   The list of tabs opens as more rows of the same bar, over the page. */
+.phone { --bar: 44px; }
+.phone #app { padding-top: var(--bar); }
+.phone #topbar {
+  position: fixed; inset: 0 0 auto; z-index: 70; flex-wrap: wrap; gap: 0 10px;
+  height: auto; min-height: var(--bar); padding: 0 10px 0 0; background: var(--bg2);
+}
+#phone-tab {
+  flex: none; height: calc(var(--bar) - 1px); padding: 0 4px 0 12px; border: 0; background: none; cursor: pointer;
+  font: 600 13px var(--font-disp); color: var(--accent);
+}
+#phone-tab::after { content: '▾'; margin-left: 5px; font-size: 11px; }
+.phone .tabs-open #phone-tab::after { content: '▴'; }
+/* GTOpen wants to be restarted: the list says it, this dot says to look there */
+.phone #topbar:has(.app-restart:not(.hidden)) #phone-tab::before {
+  content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; border-radius: 50%; background: #efca80;
+}
+.phone :is(.wordmark, .app-version, .app-restart, #share-item, #tabs) { display: none; }
+.phone #hdr-right { display: contents; }
+.phone #solve-controls { margin-left: auto; }
+.phone #solve-controls.hidden + #status-pill { margin-left: auto; }
+.phone #status-pill { min-width: 0; padding: 4px 10px; font-size: 10.5px; }
+.phone #status-pill .dot { flex: none; }
+.phone #status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.phone .tabs-open { box-shadow: 0 14px 34px rgba(0, 0, 0, .6); }
+.phone .tabs-open #tabs { order: 2; display: flex; flex: 1 0 calc(100% + 10px); flex-flow: column nowrap; gap: 0; margin-right: -10px; border-top: 1px solid var(--line); }
+.phone .tabs-open .tab {
+  min-height: 46px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  font-size: 12.5px; letter-spacing: .04em; text-align: left;
+}
+.phone .tabs-open :is(.app-version, .app-restart:not(.hidden), #share-item:not(.hidden)) { display: flex; order: 3; align-items: center; min-height: 44px; margin-left: 12px; }
+.phone .tabs-open .app-version { margin-left: auto; }
+.phone .tabs-open .app-restart { order: 4; flex: 1 0 auto; min-height: 30px; margin: 0 2px 10px 12px; }
+.phone .sh-panel { position: fixed; top: calc(var(--bar) + 6px); max-height: calc(100dvh - var(--bar) - 12px); overflow-y: auto; z-index: 80; }
+.phone #error-bar { top: calc(var(--bar) + 6px); width: max-content; }
+
+/* ------------------------------- Browse ------------------------------- */
+#phone-board { display: flex; gap: 3px; }
+#phone-board .bcard { width: 24px; height: 31px; border-radius: 3px; cursor: default; box-shadow: none; }
+#phone-board .rank { font-size: 15px; top: 2px; left: 3px; }
+#phone-board .pip { font-size: 20px; }
+#phone-pot { margin-left: auto; font: 12px var(--font-data); color: var(--ink-dim); white-space: nowrap; }
+#phone-pot b { color: var(--ink); }
+#phone-solve { display: grid; place-items: center; width: 40px; height: calc(var(--bar) - 1px); margin-right: -10px; border: 0; background: none; cursor: pointer; }
+#phone-solve i { width: 10px; height: 10px; border-radius: 50%; background: var(--ink-faint); }
+#topbar:has(#status-pill.running) #phone-solve i { background: var(--accent); animation: pulse 1.2s infinite; }
+#topbar:has(#status-pill.done) #phone-solve i { background: var(--green); }
+#topbar:has(#status-pill.ready) #phone-solve i { background: var(--blue); }
+.phone:not([data-tab="browse"]) :is(#phone-board, #phone-pot, #phone-solve) { display: none; }
+/* in Browse the solve's own things wait behind the dot: its status, SOLVE and STOP, and the spot */
+.phone[data-tab="browse"] :is(#solve-controls, #status-pill, #spot-strip) { display: none; }
+.phone[data-tab="browse"] .solve-open { border-bottom: 0; }
+.phone[data-tab="browse"] .solve-open::after { content: ''; flex: 1 0 100%; order: 1; }
+.phone[data-tab="browse"] .solve-open #status-pill { display: flex; order: 2; height: 28px; margin: 4px auto 0 12px; }
+.phone[data-tab="browse"] .solve-open #solve-controls:not(.hidden) { display: flex; order: 3; height: 28px; margin: 4px 0 0; }
+.phone[data-tab="browse"] .solve-open ~ #spot-strip {
+  position: fixed; inset: calc(var(--bar) + 32px) 0 auto; z-index: 69; display: flex; padding: 10px 12px 12px; box-shadow: 0 14px 34px rgba(0, 0, 0, .6);
+}
+
+.phone[data-tab="browse"] body { overflow: hidden; overscroll-behavior: none; }
+.phone #view-browse.active {
+  display: flex; flex-direction: column; height: calc(100dvh - var(--bar)); padding: 0; max-width: none; animation: none;
+  overflow: hidden auto; /* (nothing to scroll, but on a screen under 500 px high) */
+}
+.phone #browse-empty { margin: 8px; }
+.phone #view-browse :is(.browse-grid, .browse-top) { display: contents; }
+.phone #view-browse :is(.seg-cap, #browse-pot, .hist-nav, .hands-tabs .htab) { display: none; }
+
+/* the line: a pill for each decision, with what was done there */
+.phone #history-wrap { flex: none; padding: 5px 6px; }
+.phone #history-bar { display: flex; gap: 4px; padding: 0; scrollbar-width: none; }
+.phone #history-bar::-webkit-scrollbar { display: none; }
+.phone #view-browse .hist-seg {
+  flex: none; display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  min-width: 0; height: 40px; padding: 2px 9px 3px; border-radius: 5px; background: var(--panel);
+}
+.phone #view-browse .hist-seg.current { background: var(--accent-soft); opacity: 1; }
+.phone #view-browse .hist-head { margin: 0; font-size: 9.5px; letter-spacing: .06em; justify-content: flex-start; }
+.phone #view-browse .hist-head b { display: none; }
+/* (the pill goes to its decision, the buttons under the grid take the actions) */
+.phone #view-browse .hist-chip { display: none; width: auto; margin: 0; padding: 0; font-size: 12.5px; line-height: 16px; pointer-events: none; }
+.phone #view-browse .hist-chip.taken { display: block; background: none; color: var(--ink); }
+.phone #view-browse .hist-seg.current:not(.hist-deal, :has(.taken))::after { content: 'to act'; font: 12.5px/16px var(--font-data); color: var(--accent); }
+.phone #view-browse .hist-seg:is(.hist-deal, .dim:has(.facedown)) { flex-direction: row; align-items: center; gap: 7px; padding: 0 8px; }
+.phone #view-browse .hist-seg .bcard { width: 20px; height: 27px; border-radius: 3px; box-shadow: none; }
+.phone #view-browse .hist-seg .rank { font-size: 13px; top: 2px; left: 2px; }
+.phone #view-browse .hist-seg .pip { font-size: 17px; }
+.phone #view-browse .hist-board .hist-cards { display: none; } /* the bar has them */
+/* the next card opens from its pill, over the grid */
+.phone #hist-deck { left: 4px; width: auto; right: 4px; top: 100%; border-radius: 8px; }
+.phone #hist-deck .pick { flex-direction: column; gap: 1px; min-height: 42px; padding: 2px 0; font-size: 14px; }
+.phone .hist-deck-foot .btn { flex: 1; min-height: 38px; }
+
+/* whose hands and what the grid shows, and the three dots for the rest */
+.phone #view-browse .browse-modes { flex: none; flex-wrap: nowrap; gap: 5px; padding: 0 6px 5px; }
+.phone #view-browse .browse-modes .seg { flex: none; }
+.phone #view-browse .browse-modes #seg-mode { flex: 1; min-width: 0; }
+.phone #view-browse .browse-modes .seg button { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 6px; font-size: 11px; letter-spacing: .01em; white-space: nowrap; }
+.phone #view-browse.players-4 .browse-modes .seg button { padding: 0 4px; font-size: 10.5px; }
+#phone-more {
+  position: relative; flex: none; width: 38px; height: 34px; border: 1px solid var(--line2); border-radius: 4px;
+  background: var(--bg2); color: var(--ink); font-size: 17px; line-height: 1; cursor: pointer;
+}
+/* there are locks or filters: the way to them shows it */
+#phone-more.on::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #f5c542; }
+
+/* the grid: edge to edge, and lower where the screen has not the height for squares */
+.phone #view-browse .matrix-panel {
+  flex: 0 1 auto; display: flex; flex-direction: column; min-height: 236px; padding: 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+.phone #view-browse .matrix {
+  flex: 0 1 100vw; min-height: 0; margin: 0 auto; container-type: size;
+  grid-template-rows: repeat(13, minmax(0, 1fr));
+}
+.phone #view-browse .cell { aspect-ratio: auto; line-height: 1.15; }
+.phone #view-browse .cell .tag { font-size: clamp(8.5px, 2.75cqh, 13px); padding: 1px 2px; }
+.phone #view-browse .cell .sub { font-size: clamp(7.5px, 2.3cqh, 11px); padding: 1px 2px; }
+.phone #view-browse .matrix.why .cell .sub { font-size: clamp(7px, 2.2cqh, 10px); }
+@container (max-height: 310px) { .phone #view-browse .cell :is(.tag, .sub) { padding-block: 0; } }
+.phone #view-browse .cell:hover { outline-color: transparent; z-index: auto; }
+/* the hand whose numbers stand under the grid, in the colour the Preflop Lab gives it */
+.phone #view-browse .cell:is(.selected, .picked) { overflow: visible; outline: 0; z-index: 3; }
+.phone #view-browse .cell:is(.selected, .picked)::after { content: ''; position: absolute; inset: -1px; z-index: 5; border: 2px solid #f5c542; border-radius: 2px; box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000; pointer-events: none; }
+.phone #view-browse .matrix-panel .stale-note { flex: none; align-items: center; margin: 0; padding: 4px 8px 6px; }
+.phone .stale-note .btn { flex: none; min-height: 32px; }
+.phone .lb-next { display: none; } /* (that button stands in this note) */
+.phone[data-tab="browse"] #toast { bottom: 120px; width: max-content; max-width: 92vw; pointer-events: none; } /* over the hand, not over the actions */
+.phone #view-browse .matrix-panel > .matrix ~ * { display: none !important; } /* what the filters leave is said under the grid */
+
+/* the hand that was tapped, or both ranges */
+#phone-hand { flex: 1 0 84px; min-height: 0; overflow: hidden auto; scrollbar-width: none; padding: 7px 8px 2px; font-size: 12px; }
+#phone-hand.picked { cursor: pointer; }
+#phone-hand .legend { margin-top: 6px; }
+#phone-hand:not(.key) .legend { display: none; }
+#phone-hand .exploit-banner { margin: 0; }
+.ph-limit { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; color: #f5c542; }
+.ph-row { display: flex; align-items: center; gap: 10px; }
+.ph-name { flex: none; min-width: 42px; font: 600 19px/1.1 var(--font-data); }
+.ph-nums { flex: 1; display: flex; gap: 10px; min-width: 0; }
+.ph-nums .ph-num { min-width: 0; }
+.ph-num b { display: block; font: 500 13px/1.25 var(--font-data); white-space: nowrap; }
+.ph-num small { display: block; font: 10.5px/1.3 var(--font-body); color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-num i { display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; }
+.ph-up { flex: none; width: 34px; height: 30px; border: 1px solid var(--line2); border-radius: 5px; background: none; color: var(--ink-dim); font-size: 11px; cursor: pointer; }
+.ph-combos { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin-top: 6px; }
+.ph-combos.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; }
+.ph-combo { display: flex; align-items: center; gap: 6px; height: 16px; font: 500 12px var(--font-data); white-space: nowrap; }
+.ph-combo.fdim { opacity: .4; }
+.ph-combo .bar { flex: 1; display: flex; height: 9px; border-radius: 2px; overflow: hidden; background: #111; }
+.ph-wait { color: var(--ink-dim); line-height: 1.4; margin-top: 4px; }
+.ph-row .ph-wait { margin: 0; }
+.ph-why { display: flex; flex-wrap: wrap; gap: 3px 14px; margin-top: 6px; line-height: 1.35; color: var(--ink-dim); }
+.ph-why b { font: 500 12px var(--font-data); color: var(--ink); }
+.ph-why .cost b { color: var(--ink-dim); }
+.ph-why .ty { flex: 1 0 100%; font: 600 12.5px var(--font-body); }
+.ph-why .ty .ex { font-weight: 400; color: var(--ink-dim); }
+.ph-ranges { border-collapse: collapse; width: 100%; font: 13px var(--font-data); }
+.ph-ranges :is(th, td) { padding: 1px 0; text-align: right; font-weight: 400; }
+.ph-ranges tr:first-child th { font: 10.5px var(--font-body); color: var(--ink-dim); }
+.ph-ranges th:first-child { text-align: left; font: 600 12px var(--font-disp); }
+.ph-ranges .out { opacity: .5; }
+.ph-hint { margin-top: 5px; color: var(--ink-dim); }
+
+/* the actions: a tap goes on */
+#phone-acts { flex: none; display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); gap: 5px; padding: 5px 6px calc(7px + env(safe-area-inset-bottom)); }
+#phone-acts:empty { display: none; }
+.ph-act {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 60px; padding: 7px 9px;
+  border: 0; border-radius: 7px; color: #fff; text-align: left; overflow: hidden; cursor: pointer;
+}
+.ph-act::after { content: '›'; position: absolute; right: 8px; bottom: 6px; font: 20px/1 var(--font-body); opacity: .8; }
+.ph-act > span { font: 500 12.5px/1.15 var(--font-data); white-space: nowrap; }
+.ph-act > span small { font-size: 11.5px; opacity: .85; }
+.ph-act > b em { margin-left: 7px; vertical-align: 3px; padding: 0 4px; border-radius: 3px; background: rgba(0, 0, 0, .35); font: 10px/1.4 var(--font-body); }
+.ph-act > b { font: 500 21px/1 var(--font-data); white-space: nowrap; }
+.ph-act > b small { font-size: 12.5px; }
+.ph-act.taken { box-shadow: inset 0 0 0 2px #fff; }
+.ph-act:nth-last-child(n+5), .ph-act:nth-last-child(n+5) ~ .ph-act { height: 46px; padding: 5px 8px; } /* five or more stand in two rows */
+.ph-act:nth-last-child(n+5) > b, .ph-act:nth-last-child(n+5) ~ .ph-act > b { font-size: 16px; }
+.ph-deal, .ph-end { height: 60px; border-radius: 7px; display: grid; place-items: center; background: none; }
+.ph-deal { border: 1px solid var(--accent); color: var(--accent); font: 600 13px var(--font-disp); cursor: pointer; }
+.ph-end { border: 1px dashed var(--line2); color: var(--ink-dim); font-size: 13px; }
+.phone .locks-off #phone-acts { opacity: 1; }
+
+/* ---- what the three dots open: the desktop page's right side, one part at a time ---- */
+#phone-shade { position: fixed; inset: 0; z-index: 75; background: rgba(0, 0, 0, .5); }
+.phone #view-browse:is(:not([data-part]), .split) #phone-shade { display: none; }
+.phone #view-browse .browse-right {
+  position: fixed; inset: auto 0 0; z-index: 76; display: none; max-height: calc(100dvh - var(--bar) - 50px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 10px calc(12px + env(safe-area-inset-bottom)); background: #1b1e1c; border-radius: 16px 16px 0 0; box-shadow: 0 -10px 30px rgba(0, 0, 0, .35);
+}
+.phone #view-browse[data-part] .browse-right { display: block; }
+#phone-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; margin: 0 -10px 4px; padding: 7px 6px 7px 14px; background: #1b1e1c; }
+#phone-head b { font: 600 16px var(--font-body); }
+#phone-head .info-dot { margin: 0; }
+#phone-head .seg { margin-left: auto; }
+#phone-head .seg button { height: 32px; padding: 0 10px; font-size: 11px; letter-spacing: .03em; }
+#phone-head :is(.ph-back, .ph-x) { width: 40px; height: 36px; border: 0; background: none; color: var(--ink-dim); font-size: 17px; line-height: 1; cursor: pointer; }
+#phone-head .ph-back { width: 30px; margin-left: -10px; font-size: 26px; }
+#phone-head .ph-x { margin-left: auto; }
+#phone-head .seg + .ph-x { margin-left: 0; }
+
+.phone .browse-right > :not(#phone-head), .phone #panel-actions > *, .phone #action-list > * { display: none; }
+.phone .browse-right .panel { padding: 0; border: 0; background: none; box-shadow: none; }
+.phone [data-part="tools"] #phone-tools,
+.phone [data-part="graph"] #panel-eqchart,
+.phone :is([data-part="hand"], [data-part="filters"], [data-part="why"], [data-part="compare"], [data-part="blockers"], [data-part="runouts"]) #panel-hands,
+.phone :is([data-part="lock"], [data-part="further"], [data-part="best"], [data-part="sizes"], [data-part="filters"], [data-part="why"]) #panel-actions,
+.phone [data-part="further"] #subgame-browse, .phone [data-part="best"] #bestsize-browse, .phone [data-part="sizes"] #resize-browse,
+.phone :is([data-part="lock"], [data-part="filters"], [data-part="why"]) #action-list,
+.phone [data-part="lock"] :is(#trust-panel, .lock-panel) { display: block; }
+.phone [data-part="lock"] :is(.locks-bar, #villain-locks) { display: flex; margin-bottom: 8px; }
+.phone [data-part="lock"] #action-list .two-only { display: flex; }
+.phone :is([data-part="filters"], [data-part="why"]) #action-list .act-tiles { display: grid; margin-bottom: 8px; }
+/* (one action alone: the same tiles, smaller, without the arrow that goes on) */
+.phone .act-tile { min-height: 40px; padding: 4px 7px; }
+.phone .act-tile :is(.at-go, .at-combos) { display: none; }
+.phone .act-tile .at-pct { font-size: 14px; }
+.phone .browse-right :is(.lock-panel, .bs-browse) { margin-top: 0; padding-top: 0; border-top: 0; }
+.phone .browse-right :is(.lock-toggle, .bs-browse-head > b:first-child) { display: none; } /* the sheet is named already */
+.phone .lock-head { flex-wrap: wrap; }
+.phone .lock-head .btn { white-space: nowrap; }
+.phone #trust-panel { position: static; width: auto; margin-bottom: 10px; box-shadow: none; }
+.phone #hands-label { margin: 0 0 6px; }
+.phone :is([data-part="hand"] #hands-label, #hands-label:empty) { display: none; }
+.phone .hands-tabs { margin: 0; border: 0; padding: 0; }
+.phone :is([data-part="hand"] .hands-tabs, .hands-tabs:has(#hands-label:empty)) { display: none; }
+.phone .blocker-body { max-height: none; }
+/* WHY: the words of a reason under its number, not in a narrow column beside it */
+.phone #hands-content .why-pop .pr { grid-template-columns: 96px 44px 1fr; row-gap: 1px; }
+.phone #hands-content .why-pop .pr .w { grid-column: 1 / -1; }
+.phone .filter-cols { grid-template-columns: minmax(0, 1fr); }
+.phone .players-4 :is(.cmp-row, .cmp-head) { padding-inline: 0; }
+.phone .players-4 .cmp-row { font-size: 10px; }
+.phone .eqchart-wrap { flex-direction: column; }
+.phone #equity-chart { flex: none; width: 100%; height: 220px; }
+.phone .eqchart-stats { flex-flow: row wrap; width: 100%; }
+.phone .eqstat { flex: 1 1 40%; }
+
+.pt-list { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.pt-list button { min-height: 54px; padding: 7px 11px; border: 0; border-radius: 7px; background: var(--panel2); color: var(--ink); font: 500 14px/1.25 var(--font-body); text-align: left; cursor: pointer; }
+.pt-list small { display: block; margin-top: 2px; font: 11.5px/1.25 var(--font-body); color: var(--ink-dim); }
+.pt-list button:disabled { opacity: .5; cursor: default; }
+.pt-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 10px; }
+.pt-foot .view-menu-btn { width: 100%; min-height: 40px; }
+.phone .pt-foot .view-menu { top: auto; bottom: calc(100% + 4px); }
+
+/* a sheet that changes the grid stands under it: the whole grid stays in sight */
+.phone #view-browse.split .browse-right { position: relative; inset: auto; z-index: auto; flex: 1 1 46%; min-height: 200px; max-height: none; }
+.phone #view-browse.split :is(#phone-hand, #phone-acts) { display: none; }
+
+/* (the room beside the grid of a small phone held sideways is as narrow) */
+@media (max-width: 380px), (min-width: 561px) and (max-width: 800px) and (max-height: 500px) {
+  .phone #view-browse .browse-modes { gap: 4px; padding-inline: 4px; }
+  .phone #view-browse .browse-modes .seg button { padding: 0 4px; font-size: 10px; }
+  .phone #view-browse.players-4 .browse-modes .seg button { padding: 0 2px; font-size: 9.5px; letter-spacing: 0; }
+  #phone-more { width: 34px; }
+  .ph-row, .ph-nums { gap: 7px; }
+  /* (five cards and a pot of three figures on one row) */
+  .phone #topbar { column-gap: 7px; }
+  #phone-board { gap: 2px; }
+  #phone-board .bcard { width: 21px; height: 29px; }
+  #phone-board .rank { font-size: 14px; }
+}
+@media (max-width: 340px) {
+  #phone-tab { padding-left: 8px; }
+  #phone-pot span { display: none; }
+  .phone #view-browse .browse-modes { gap: 3px; padding-inline: 3px; }
+  .phone #view-browse .browse-modes .seg button { padding: 0 2px; font-size: 9px; letter-spacing: 0; }
+  #phone-more { width: 30px; }
+}
+
+/* held sideways: the grid on the left at the full height, everything else beside it */
+@media (min-width: 561px) and (max-height: 500px) {
+  .phone { --bar: 40px; --grid: min(52vw, 430px); }
+  .phone #view-browse.active { display: grid; grid-template: auto auto minmax(0, 1fr) auto / var(--grid) minmax(0, 1fr); }
+  .phone #view-browse .matrix-panel { grid-area: 1 / 1 / -1 / 2; min-height: 0; height: 100%; }
+  .phone #view-browse .matrix { flex: 1 1 0; }
+  .phone #view-browse :is(#history-wrap, .browse-modes, #phone-hand, #phone-acts) { grid-column: 2; min-width: 0; }
+  .phone #phone-hand { min-height: 0; }
+  .phone .ph-act, .phone .ph-deal, .phone .ph-end { height: 50px; }
+  .phone #hist-deck .pick { min-height: 34px; }
+  .phone .tabs-open #tabs { flex-flow: row wrap; }
+  .phone .tabs-open .tab { flex: 1 0 33%; }
+  .phone #view-browse .browse-right, .phone #view-browse.split .browse-right {
+    position: fixed; inset: var(--bar) 0 0 var(--grid); z-index: 60; max-height: none; border-radius: 0; box-shadow: none;
+  }
+  .phone #view-browse #phone-shade { display: none; }
+}

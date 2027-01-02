@@ -42,7 +42,7 @@ assert.ok(V.DESKTOP_WIDTH > widest, `desktop page (${V.DESKTOP_WIDTH}px) is wide
 assert.match(css, /html\.desktop-fit\s*\{[^}]*text-size-adjust:\s*100%/);
 
 // index.html loads it in <head>, after the viewport tag and before the styles,
-// so the width is set before the page is first drawn.
+// so the width and the phone's page are known before the page is first drawn.
 const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 const head = html.slice(0, html.indexOf('</head>'));
 const at = s => { const i = head.indexOf(s); assert.ok(i >= 0, `${s} is in <head>`); return i; };
@@ -59,7 +59,7 @@ assert.equal(V.fitScale(undefined), 0);
 
 // Against a stand-in page: the tag and the class follow the screen, also when
 // the device is folded, unfolded or turned while the page is open.
-function fakePage(w, h) {
+function fakePage(w, h, narrow = null) {
   const classes = new Set();
   const meta = { content: PHONE, writes: [],
     getAttribute() { return this.content; },
@@ -78,6 +78,7 @@ function fakePage(w, h) {
     setTimeout: fn => { later.push(fn); },
   };
   win.window = win;
+  if (narrow) win.matchMedia = query => (assert.equal(query, V.PHONE_PAGE), narrow);
   vm.runInNewContext(src, win);
   const settle = () => { while (later.length) later.shift()(); };
   const setScreen = (sw, sh, vvW, vvScale) => {
@@ -134,5 +135,28 @@ p.settle();
 assert.ok(p.meta.writes.every(w => w === PHONE));
 assert.equal(p.meta.content, PHONE);
 assert.ok(!p.classes.has('desktop-fit'));
+
+// The phone's page (html.phone): known before the page is drawn, and who asked
+// is told at once and when a window gets narrow or wide.
+{
+  const window_ = matches => ({ matches, addEventListener(ev, fn) { assert.equal(ev, 'change'); this.change = fn; } });
+  const narrow = window_(true), told = [];
+  p = fakePage(390, 844, narrow);
+  assert.ok(p.classes.has('phone'));
+  p.win.GTOpenViewport.onPhone(on => told.push(on));
+  narrow.change();
+  assert.deepEqual(told, [true], 'told now, and not again while nothing changed');
+  narrow.matches = false;
+  narrow.change();
+  assert.ok(!p.classes.has('phone'));
+  assert.deepEqual(told, [true, false]);
+  // a tablet's window is narrow too until the browser has read the new tag
+  assert.ok(!fakePage(820, 1180, window_(true)).classes.has('phone'));
+  // folded with the page open: the phone's page as soon as the screen is a phone's
+  p = fakePage(802, 890, window_(true));
+  p.setScreen(384, 900, 384, 1);
+  p.handlers.resize();
+  assert.ok(p.classes.has('phone'));
+}
 
 console.log('viewport: ok');

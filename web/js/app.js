@@ -5,6 +5,8 @@ import { createSeatSizing, fourDeadCards, fourTreeText, fourComputeText, watchFo
 import { RangeEditor } from './range_editor.js';
 import { initRangeCopy, toRoom } from './range_copy.js';
 import { Browser, cardChip } from './browse.js';
+import { initPhoneBar } from './phone_bar.js';
+import { initPhoneBrowse } from './phone_browse.js';
 import { RANKS, SUITS, SUIT_GLYPH, cardToString, weightsToText } from './cards.js';
 import { initTooltips } from './tooltip.js';
 import { initPreflopLab } from './preflop_lab.js';
@@ -87,6 +89,14 @@ initShare({
 // ---------------------------------------------------------------------------
 
 const tabs = document.querySelectorAll('.tab');
+const nameTab = initPhoneBar($('topbar'));
+/** The open tab, for the bar of a phone and for css/phone.css. */
+function markTab() {
+  const { tab, short } = document.querySelector('.tab.active').dataset;
+  document.documentElement.dataset.tab = tab;
+  nameTab(short);
+}
+markTab();
 // The tab this page was on before a refresh (read before anything shows a
 // tab), and whether a tab has been shown since the page loaded.
 let tabBeforeRefresh = null;
@@ -97,9 +107,7 @@ function showTab(name) {
   const was = document.querySelector('.tab.active')?.dataset.tab;
   try { sessionStorage.setItem(TAB_STORE, name); } catch { /* storage off */ }
   tabs.forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  // a phone has the tabs on one line that slides: keep the open one in view
-  const strip = $('tabs'), on = strip.querySelector('.tab.active');
-  if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - 40;
+  markTab();
   document.querySelectorAll('.view').forEach(v =>
     v.classList.toggle('active', v.id === `view-${name}`));
   $('spot-strip').classList.toggle('hidden', !STRIP_TABS.has(name));
@@ -2110,6 +2118,7 @@ const trustDial = initTrust($('trust-panel'), {
     startPolling();
   },
 });
+initPhoneBrowse(browser, window.GTOpenViewport);
 browser.onVillainLocksChange = () => trustDial.refresh();
 browser.modelDial = () => trustDial.chip();
 browser.onModelChip = () => trustDial.toggle();

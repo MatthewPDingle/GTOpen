@@ -234,7 +234,7 @@ const make = (over = {}) => Object.assign(Object.create(Browser.prototype), {
   const browser = { waiting: false, onScreen: () => tab === 'browse', refresh: () => { did.push('read'); browser.waiting = false; } };
   let tab = '';
   const world = {
-    state, browser, tabs: [], tabShown: false, TAB_STORE: '', sessionStorage: { setItem() {} }, STRIP_TABS: new Set(), $: () => ({ classList: { toggle() {} }, querySelector: () => null }),
+    state, browser, tabs: [], markTab() {}, tabShown: false, TAB_STORE: '', sessionStorage: { setItem() {} }, STRIP_TABS: new Set(), $: () => ({ classList: { toggle() {} }, querySelector: () => null }),
     document: { querySelector: () => null, querySelectorAll: () => [] }, renderStrip() {}, myHands: { show() {} }, drawChart() {}, chartHistory: [], recheckFour() {},
   };
   const { showTab, told } = new Function('world', `with (world) { ${show} return { showTab, told: () => { ${rule} } }; }`)(world);
