@@ -1,5 +1,5 @@
 //! Random games for the tests that hold the graphics card to the processor
-//! (random_postflop.rs, random_three.rs).
+//! (random_postflop.rs, random_three.rs, random_preflop.rs).
 //!
 //! Every game has a number, and the number says all of it. SOLVER_RANDOM is
 //! how many are played (300 without it), SOLVER_RANDOM_FROM the first one.
