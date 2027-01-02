@@ -210,6 +210,15 @@ pub struct TreeConfig {
     /// so their stored arena offsets and `shape` continue to match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub single_action_rows: Option<bool>,
+    /// The same kind of switch for what counts as no chips left, as with three
+    /// players (`MwTreeConfig::old_chip_limit`). Until January 2027 that was
+    /// `EPS` whatever the amounts. In stacks of millions rounding leaves more
+    /// of an all-in, and some trees offered that as a raise over it. New builds
+    /// record `Some(false)`: the limit grows with the amounts (`chip_limit`).
+    /// A save that does not say was built the old way and loads with
+    /// `Some(true)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_chip_limit: Option<bool>,
     /// Tournament payouts: terminals pay each player's ICM prize-equity
     /// change instead of chips (see `icm::postflop`). The tree is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,7 +259,36 @@ fn default_max_raises() -> u8 {
     10
 }
 
+/// Chips under this are none in any spot (see `TreeConfig::chip_limit`).
+const EPS: f64 = 1e-9;
+
 impl TreeConfig {
+    /// More than rounding leaves over of the amounts of this spot.
+    fn rounding(&self) -> f64 {
+        1e-12 * (self.starting_pot + 2.0 * self.effective_stack)
+    }
+
+    /// Chips under this are none.
+    fn chip_limit(&self) -> f64 {
+        match self.old_chip_limit {
+            Some(true) => EPS,
+            _ => EPS.max(self.rounding()),
+        }
+    }
+
+    /// Two amounts this close are the same bet, and a bet this close to all-in
+    /// is all-in.
+    fn same_bet(&self) -> f64 {
+        self.chip_limit().max(1e-6)
+    }
+
+    /// The tree of a save from an older version, which these settings may not
+    /// build any more.
+    pub(crate) fn may_be_old_shape(&self) -> bool {
+        [self.carry_aggressor_through_checks, self.single_action_rows].contains(&Some(true))
+            || self.old_chip_limit == Some(true) && self.rounding() > EPS
+    }
+
     /// Only these EVs can be divided by the chip pot for equity realization.
     pub fn chip_ev(&self) -> bool {
         self.side_gains.is_none()
@@ -282,6 +320,7 @@ impl Default for TreeConfig {
             max_raises: default_max_raises(),
             carry_aggressor_through_checks: None,
             single_action_rows: None,
+            old_chip_limit: None,
             icm: None,
             side_gains: None,
             seven_deuce: None,
@@ -911,15 +950,16 @@ impl<'a> TreeBuilder<'a> {
         let me = st.to_act as usize;
         let opp = 1 - me;
         let mut actions = Vec::new();
+        let (eps, same) = (self.config.chip_limit(), self.config.same_bet());
 
         let facing = st.street_bet[opp] - st.street_bet[me];
-        debug_assert!(facing >= -1e-9);
+        debug_assert!(facing >= -eps);
 
-        if facing > 1e-9 {
+        if facing > eps {
             // Facing a bet/raise: fold, call, raise.
             actions.push(Action::Fold);
             actions.push(Action::Call(st.street_bet[opp]));
-            let can_raise = stack_me > facing + 1e-9 && st.num_raises < self.config.max_raises;
+            let can_raise = stack_me > facing + eps && st.num_raises < self.config.max_raises;
             if can_raise {
                 let pot_after_call = st.put[0] + st.put[1] + facing;
                 let max_to = st.street_bet[me] + stack_me; // all-in "to" amount
@@ -946,20 +986,20 @@ impl<'a> TreeBuilder<'a> {
                 if self.config.add_allin && only.is_none() {
                     candidates.push(max_to);
                 }
-                let min_to = st.street_bet[opp] + st.last_increment.max(1e-9);
+                let min_to = st.street_bet[opp] + st.last_increment.max(eps);
                 let mut tos: Vec<f64> = Vec::new();
                 for mut to in candidates {
                     if to < min_to {
                         to = min_to;
                     }
-                    if to >= max_to - 1e-6 || to >= self.config.allin_threshold * max_to - 1e-6 {
+                    if to >= max_to - same || to >= self.config.allin_threshold * max_to - same {
                         to = max_to;
                     }
-                    if to > st.street_bet[opp] + 1e-9 {
+                    if to > st.street_bet[opp] + eps {
                         tos.push(to);
                     }
                 }
-                dedupe_amounts(&mut tos);
+                dedupe_amounts(&mut tos, same);
                 for to in tos {
                     actions.push(Action::Raise(to));
                 }
@@ -967,7 +1007,7 @@ impl<'a> TreeBuilder<'a> {
         } else {
             // No bet yet this street: check or bet.
             actions.push(Action::Check);
-            if stack_me > 1e-9 {
+            if stack_me > eps {
                 let sizing = self.sizing(st.to_act, st.street);
                 // Donk situation: OOP leading into the previous street's aggressor.
                 let donking = st.to_act == OOP
@@ -999,15 +1039,15 @@ impl<'a> TreeBuilder<'a> {
                 }
                 let mut tos: Vec<f64> = Vec::new();
                 for mut to in candidates {
-                    if to <= 1e-9 {
+                    if to <= eps {
                         continue;
                     }
-                    if to >= max_to - 1e-6 || to >= self.config.allin_threshold * max_to - 1e-6 {
+                    if to >= max_to - same || to >= self.config.allin_threshold * max_to - same {
                         to = max_to;
                     }
                     tos.push(to);
                 }
-                dedupe_amounts(&mut tos);
+                dedupe_amounts(&mut tos, same);
                 for to in tos {
                     actions.push(Action::Bet(to));
                 }
@@ -1167,18 +1207,17 @@ impl<'a> TreeBuilder<'a> {
         stack: f64,
         mut aggressor: Option<u8>,
     ) -> bool {
-        if stack <= 1e-9 {
+        let eps = self.config.chip_limit();
+        if stack <= eps {
             return false;
         }
         let pot = put[0] + put[1];
         let has_bet = |list: &[BetSize], street: u8| {
             list.iter().any(|size| match *size {
-                BetSize::PotPct(p) => p / 100.0 * pot > 1e-9,
+                BetSize::PotPct(p) => p / 100.0 * pot > eps,
                 BetSize::PrevMult(_) => false,
                 BetSize::AllIn => true,
-                BetSize::Geometric(n, most) => {
-                    geometric_to(n, most, street, 0.0, pot, stack) > 1e-9
-                }
+                BetSize::Geometric(n, most) => geometric_to(n, most, street, 0.0, pot, stack) > eps,
                 BetSize::AllInUpTo(p) => allin_within(stack, p, pot),
             })
         };
@@ -1299,7 +1338,7 @@ impl<'a> TreeBuilder<'a> {
     }
 
     fn showdown_node(&mut self, street: u8, put: [f64; 2]) -> u32 {
-        debug_assert!((put[0] - put[1]).abs() < 1e-6);
+        debug_assert!((put[0] - put[1]).abs() < self.config.same_bet());
         let pot = put[0] + put[1];
         let rake = self.rake(pot);
         self.push_node(Node {
@@ -1318,10 +1357,11 @@ impl<'a> TreeBuilder<'a> {
     }
 }
 
-fn dedupe_amounts(v: &mut Vec<f64>) {
+/// Each bet once: amounts within `same` of each other are one.
+fn dedupe_amounts(v: &mut Vec<f64>, same: f64) {
     // total_cmp: amounts are validated finite at build entry, but a NaN that
     // ever slipped through must not panic the sort (defense in depth — this
     // used to be partial_cmp().unwrap(), which panicked on NaN sizes).
     v.sort_by(f64::total_cmp);
-    v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    v.dedup_by(|a, b| (*a - *b).abs() < same);
 }
