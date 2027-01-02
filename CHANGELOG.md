@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.143.2 - 2027-01-02
+
+- Two players with tournament stacks in millions of chips, such as 7,230,547 in the pot and 23,253,439 behind: nobody can raise over an all-in any more. In some of these spots Browse offered the player who faces an all-in **All-in** once more, next to **Call**. Both are the same play, so the answer was split: Call 14% and All-in 14% where it is Call 29%. What rounding leaves of a chip had counted as a stack. Spots in bb never had this, and nothing changes in them.
+- Such a spot you have saved opens as it was solved, with both. Solve it again for the plain answer.
+- Other bet sizes in Browse, three players, on a graphics card: faster where one of the three has folded before the decision on screen. The card does no more work for the player who is out. The answers are the same.
+- Browse, two players: locking a whole range with **Least exploitable** where that player can only check no longer moves the whole solve from the graphics card to the processor. The answers were right, only slow.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull requests 713, 714 and 721 this comes from.
+
 ## 1.143.0 - 2027-01-02
 
 - Browse: stepping through a line is much faster on big flops and with three players. GTOpen keeps the decisions you have seen and works out the likely next ones while you look at the one on screen. On a big flop in our test a step took 0.2 to 0.6 seconds and now mostly takes about 0.04.
