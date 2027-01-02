@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 550" width="820" height="550" role="img" aria-labelledby="t d">
+<title id="t">GTOpen value-net training data by type</title>
+<desc id="d">Turn spots, random ranges: 255,560 of 250,000, being solved now. Turn spots reached in flop solves: 255,440 of 250,000, being solved now. Flops, random ranges: 341,164 of 300,000. Flops, ranges from our own preflop solves: 40,036 of 15,000. Three-player flops: 3,641 of 3,000. Flops from whole solved games: 5,041. Flops shared from the app: 1,223.</desc>
+<style>
+  .bg{fill:#fcfcfb}.t1{fill:#0b0b0b}.t2{fill:#52514e}.grid{stroke:#e4e3df}.axis{stroke:#b9b8b2}
+  .mark{stroke:#8a8983;stroke-dasharray:5 4}.line{stroke:#2a78d6;fill:none}.area{fill:#2a78d6;fill-opacity:.12}
+  .dot{fill:#2a78d6;stroke:#fcfcfb}.stage{stroke:#8a8983;stroke-dasharray:2 4}.num{fill:#52514e}.numt{fill:#fcfcfb}
+  .rule{stroke:#e4e3df}.track{fill:#e4e3df}.fill{fill:#2a78d6}.now{fill:#1f66bd}
+  text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  @media (prefers-color-scheme: dark){
+    .bg{fill:#1a1a19}.t1{fill:#f0efec}.t2{fill:#c3c2b7}.grid{stroke:#33332f}.axis{stroke:#5a5953}
+    .mark{stroke:#8f8e87}.line{stroke:#3987e5}.area{fill:#3987e5;fill-opacity:.18}.dot{fill:#3987e5;stroke:#1a1a19}
+    .stage{stroke:#8f8e87}.num{fill:#c3c2b7}.numt{fill:#1a1a19}.rule{stroke:#33332f}.track{fill:#33332f}.fill{fill:#3987e5}.now{fill:#6fabf2}
+  }
+</style>
+<rect class="bg" width="820" height="550" rx="8"/>
+<text class="t1" x="24" y="30" font-size="17" font-weight="600">The 902,105 training examples by type</text>
+<text class="t2" x="24" y="50" font-size="12.5">Each bar fills up to the first goal for that type · updated 2027-01-02 11:21 UTC</text>
+<line class="rule" x1="24" x2="796" y1="68" y2="68" stroke-width="1"/>
+<text class="t1" x="24" y="87" font-size="13"><tspan font-weight="600">Turn spots, random ranges</tspan><tspan class="now" font-weight="600"> · solving now</tspan></text>
+<text class="t2" x="24" y="104" font-size="12">Teaches the next net what a hand is worth on any turn, whatever the ranges.</text>
+<rect class="track" x="24" y="114" width="300" height="9" rx="4.5"/>
+<rect class="fill" x="24" y="114" width="300.0" height="9" rx="4.5"/>
+<text class="t2" x="336" y="123" font-size="12.5"><tspan class="t1" font-weight="600">255,560</tspan> of 250,000 · goal reached</text>
+<text class="t2" x="796" y="87" font-size="12" text-anchor="end">limped 8% · single-raised 43% · 3-bet 26% · 4-bet 22%</text>
+<line class="rule" x1="24" x2="796" y1="134" y2="134" stroke-width="1"/>
+<text class="t1" x="24" y="153" font-size="13"><tspan font-weight="600">Turn spots reached in flop solves</tspan><tspan class="now" font-weight="600"> · solving now</tspan></text>
+<text class="t2" x="24" y="170" font-size="12">Teaches it the ranges a flop solve really arrives with. Needs a graphics card.</text>
+<rect class="track" x="24" y="180" width="300" height="9" rx="4.5"/>
+<rect class="fill" x="24" y="180" width="300.0" height="9" rx="4.5"/>
+<text class="t2" x="336" y="189" font-size="12.5"><tspan class="t1" font-weight="600">255,440</tspan> of 250,000 · goal reached</text>
+<text class="t2" x="796" y="153" font-size="12" text-anchor="end">limped 6% · single-raised 40% · 3-bet 28% · 4-bet 25%</text>
+<line class="rule" x1="24" x2="796" y1="200" y2="200" stroke-width="1"/>
+<text class="t1" x="24" y="219" font-size="13"><tspan font-weight="600">Flops, random ranges</tspan></text>
+<text class="t2" x="24" y="236" font-size="12">Taught the Preflop Lab what a flop is worth to every hand.</text>
+<rect class="track" x="24" y="246" width="300" height="9" rx="4.5"/>
+<rect class="fill" x="24" y="246" width="300.0" height="9" rx="4.5"/>
+<text class="t2" x="336" y="255" font-size="12.5"><tspan class="t1" font-weight="600">341,164</tspan> of 300,000 · goal reached</text>
+<line class="rule" x1="24" x2="796" y1="266" y2="266" stroke-width="1"/>
+<text class="t1" x="24" y="285" font-size="13"><tspan font-weight="600">Flops, ranges from our own preflop solves</tspan></text>
+<text class="t2" x="24" y="302" font-size="12">Taught it the hands just outside each range, so calling ranges come out right.</text>
+<rect class="track" x="24" y="312" width="300" height="9" rx="4.5"/>
+<rect class="fill" x="24" y="312" width="300.0" height="9" rx="4.5"/>
+<text class="t2" x="336" y="321" font-size="12.5"><tspan class="t1" font-weight="600">40,036</tspan> of 15,000 · goal reached</text>
+<text class="t2" x="796" y="285" font-size="12" text-anchor="end">limped 2% · single-raised 16% · 3-bet 23% · 4-bet 59%</text>
+<line class="rule" x1="24" x2="796" y1="332" y2="332" stroke-width="1"/>
+<text class="t1" x="24" y="351" font-size="13"><tspan font-weight="600">Three-player flops</tspan></text>
+<text class="t2" x="24" y="368" font-size="12">Taught it what a flop is worth with three players in the hand.</text>
+<rect class="track" x="24" y="378" width="300" height="9" rx="4.5"/>
+<rect class="fill" x="24" y="378" width="300.0" height="9" rx="4.5"/>
+<text class="t2" x="336" y="387" font-size="12.5"><tspan class="t1" font-weight="600">3,641</tspan> of 3,000 · goal reached</text>
+<text class="t2" x="796" y="351" font-size="12" text-anchor="end">limped 13% · single-raised 62% · 3-bet 21% · 4-bet 5%</text>
+<line class="rule" x1="24" x2="796" y1="398" y2="398" stroke-width="1"/>
+<text class="t1" x="24" y="417" font-size="13"><tspan font-weight="600">Flops from whole solved games</tspan></text>
+<text class="t2" x="24" y="434" font-size="12">The flops that matter most in a solved game. Some are kept back to check every new net.</text>
+<text class="t2" x="24" y="453" font-size="12.5"><tspan class="t1" font-weight="600">5,041</tspan> solved, no goal set</text>
+<line class="rule" x1="24" x2="796" y1="464" y2="464" stroke-width="1"/>
+<text class="t1" x="24" y="483" font-size="13"><tspan font-weight="600">Flops shared from the app</tspan></text>
+<text class="t2" x="24" y="500" font-size="12">Spots people studied themselves, added with the SHARE SOLVES switch.</text>
+<text class="t2" x="24" y="519" font-size="12.5"><tspan class="t1" font-weight="600">1,223</tspan> solved, no goal set</text>
+</svg>
