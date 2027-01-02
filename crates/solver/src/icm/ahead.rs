@@ -642,13 +642,7 @@ mod tests {
     }
 
     /// The correction of `stacks` with every hand to come really played.
-    fn played_out(
-        ahead: &Ahead,
-        left: usize,
-        big: usize,
-        stacks: &[f64],
-        rules: &Coming,
-    ) -> Vec<f64> {
+    fn played_out(left: usize, big: usize, stacks: &[f64], rules: &Coming) -> Vec<f64> {
         let n = stacks.len();
         let mut seats: Vec<usize> = (0..n).map(|k| (big + k) % n).collect();
         seats.retain(|&q| stacks[q] > CHIP);
@@ -665,7 +659,7 @@ mod tests {
         for (end, worth) in ends.iter().zip(worth.chunks_mut(m)).filter(|_| left > 1) {
             let mut after = vec![0.0; n];
             seats.iter().zip(end).for_each(|(&q, x)| after[q] = *x);
-            let more = played_out(ahead, left - 1, (seats[m - 1] + 1) % n, &after, rules);
+            let more = played_out(left - 1, (seats[m - 1] + 1) % n, &after, rules);
             seats.iter().zip(worth).for_each(|(&q, x)| *x += more[q]);
         }
         let now = (rules.price)(&chips, std::slice::from_ref(&chips));
@@ -724,10 +718,10 @@ mod tests {
         let start = [5.0, 9.0, 7.0, 12.0];
         let rules = rules(2, &deck, 33.0 / 100.0, &price);
         let ahead = Ahead::new(&start, &rules);
-        let before = played_out(&ahead, 2, 0, &start, &rules);
+        let before = played_out(2, 0, &start, &rules);
         let (mut moved, mut off) = (0.0f64, 0.0f64);
         for end in Posted::new(&start, &rules).endings(&start) {
-            let want = played_out(&ahead, 2, 0, &end, &rules);
+            let want = played_out(2, 0, &end, &rules);
             let got = ahead.change(&end);
             assert!(
                 got.iter().sum::<f64>().abs() < 0.05,
