@@ -255,6 +255,11 @@ game). Config shape (see `PreflopConfig` in
   See "Bounties" in `docs/technical_reference.md`; tests in
   `crates/solver/src/preflop/icm/tests.rs` and
   `node tools/test_preflop_bounties.mjs`.
+- Side pots with payouts: a seat's chance to win a side pot comes off the
+  ways to lose everything in which that pot goes to a new winner
+  (`icm_lost_later` in `preflop/icm.rs`, `STEP_LATER` in `gpu/icm.cu`), so
+  `v_t[t] - v_t[t + 1]` alone is not a pot's coefficient. Check a change
+  there with `side_pots_pay_the_prizes_of_really_dealt_hands`.
 - On the normal GPU plan, `PreflopGpu::packed` also covers coupled side
   pots. Keep the sample windows on whole batches. The writer stores the
   class and batch-relative prefix location together. For different stacks

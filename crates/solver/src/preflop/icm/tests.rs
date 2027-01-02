@@ -1386,6 +1386,219 @@ fn freezeout_icm_split_correction_and_zero_bounty_equivalence() {
     assert!(!s_hu.icm.as_ref().unwrap().has_splits());
 }
 
+/// The `share` strongest hands against any two cards, as reach.
+fn strongest(eq: &EquityTable, share: f32) -> Vec<f32> {
+    let any: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
+    let mut strength = [0f32; NUM_CLASSES];
+    eq.eqs_vs_dist(&any, &mut strength);
+    let mut order: Vec<usize> = (0..NUM_CLASSES).collect();
+    order.sort_by(|&a, &b| strength[b].total_cmp(&strength[a]));
+    let (mut reach, mut held) = (vec![0.0; NUM_CLASSES], 0.0);
+    for h in order {
+        if held < share {
+            reach[h] = any[h];
+            held += any[h];
+        }
+    }
+    reach
+}
+
+/// What seat `p` wins or loses on average at an all-in, in bb of prize money,
+/// with really dealt cards: it holds any two, the others still in their `ranges`.
+fn dealt_prize(s: &PreflopSolver, node: usize, p: usize, ranges: &[Vec<f32>]) -> f64 {
+    const DEALS: usize = 400_000;
+    let (nd, tables) = (&s.nodes[node], s.icm.as_ref().unwrap());
+    let payouts = &s.cfg.icm.as_ref().unwrap().payouts;
+    let start: Vec<f64> = (0..s.n)
+        .map(|q| s.cfg.stack_of(q) + s.cfg.ante_of(q))
+        .collect();
+    let pots = super::pots_of(nd);
+    // (of those who go out together whoever had more gets the better place, and
+    // those who had the same share theirs)
+    let prize = |won: &[u32]| {
+        let mut chips: Vec<f64> = start.iter().zip(&nd.invested).map(|(s, i)| s - i).collect();
+        for (&(amount, _), who) in pots.iter().zip(won) {
+            for q in (0..s.n).filter(|q| who & (1 << q) != 0) {
+                chips[q] += amount / who.count_ones() as f64;
+            }
+        }
+        chips.iter_mut().for_each(|x| *x = (*x * 1e9).round() / 1e9);
+        if chips[p] > 0.0 {
+            return brute_icm(&chips, payouts)[p];
+        }
+        let out = |q: &usize| chips[*q] <= 0.0;
+        let first = (0..s.n).filter(|q| !out(q) || start[*q] > start[p]).count();
+        let same = (0..s.n).filter(|q| out(q) && start[*q] == start[p]).count();
+        payouts[first..first + same].iter().sum::<f64>() / same as f64
+    };
+    let combos: Vec<(u64, usize)> = (0..52u8)
+        .flat_map(|a| (a + 1..52).map(move |b| (a, b)))
+        .map(|(a, b)| {
+            (
+                1 << a | 1 << b,
+                equity::class_index(a / 4, b / 4, a % 4 == b % 4),
+            )
+        })
+        .collect();
+    let mut seed = 0x1234_5678_9abc_def1u64;
+    let mut below = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (((seed >> 32) * n as u64) >> 32) as usize
+    };
+    let seats: Vec<usize> = (0..s.n).filter(|q| nd.live & (1 << q) != 0).collect();
+    let mut known = std::collections::HashMap::new();
+    let (mut total, mut deals) = (0.0, 0);
+    while deals < DEALS {
+        let (mut used, mut hands) = (0u64, [0u64; 9]);
+        let fit = seats.iter().all(|&q| {
+            let (cards, class) = loop {
+                let hand = combos[below(combos.len())];
+                if q == p || ranges[q][hand.1] > 0.0 {
+                    break hand;
+                }
+            };
+            let free = used & cards == 0;
+            (used, hands[q]) = (used | cards, cards);
+            free && class < NUM_CLASSES
+        });
+        if !fit {
+            continue;
+        }
+        let mut board = 0u64;
+        while board.count_ones() < 5 {
+            board |= 1 << below(52) & !used;
+        }
+        let strength = hands.map(|hand| {
+            let cards: Vec<u8> = (0..52).filter(|c| (hand | board) & (1 << c) != 0).collect();
+            crate::evaluator::evaluate7(&cards)
+        });
+        let won: Vec<u32> = pots
+            .iter()
+            .map(|&(_, mask)| {
+                let its = || seats.iter().filter(|&q| mask & (1 << q) != 0);
+                let best = its().map(|&q| strength[q]).max().unwrap();
+                its()
+                    .filter(|&&q| strength[q] == best)
+                    .map(|q| 1 << q)
+                    .sum()
+            })
+            .collect();
+        total += *known.entry(won).or_insert_with_key(|won| prize(won));
+        deals += 1;
+    }
+    (total / deals as f64 - tables.start_equity[p]) * tables.scale
+}
+
+/// Shove-or-fold games in which three and more go all in with different stacks,
+/// and how often the big blind should call a shove and a call, in percent as the
+/// app counts them (of its own hands), by a separate calculation over every way
+/// three hands can be dealt. The first two are iseeulie's examples (pull request 680).
+fn side_pot_games() -> Vec<(PreflopConfig, Option<f64>)> {
+    let game = |stacks: &[f64], ante: f64, bb_ante: f64, payouts: &[f64]| {
+        let n = stacks.len();
+        let mut posts = vec![0.0; n - 2];
+        posts.extend([0.5, 1.0]);
+        let seats = &["CO", "BTN", "SB", "BB"][4 - n..];
+        let mut c = with_icm(
+            cfg(serde_json::json!({
+                "positions": seats, "posts": posts,
+                "stack": stacks[0], "stacks": stacks, "ante": ante, "bb_ante": bb_ante,
+                "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+                "realization": "raw", "card_removal": true, "folded_cards": true
+            })),
+            payouts,
+            &[],
+        );
+        c.stack = stacks.iter().copied().fold(0.0, f64::max);
+        c
+    };
+    vec![
+        (
+            game(&[4.0, 2.75, 3.875], 0.125, 0.0, &[369.0, 123.0, 88.0]),
+            Some(50.2),
+        ),
+        (
+            game(&[4.125, 4.5, 2.375], 0.0, 1.0, &[347.0, 67.0, 40.0]),
+            Some(52.3),
+        ),
+        (
+            game(&[10.0, 4.0, 9.0], 0.0, 1.0, &[50.0, 30.0, 20.0]),
+            Some(30.9),
+        ),
+        (
+            game(&[6.0, 15.0, 10.0, 3.0], 0.0, 1.0, &[50.0, 30.0, 20.0, 0.0]),
+            None,
+        ),
+        // two who had the same and may go out together
+        (
+            game(&[12.0, 8.0, 8.0, 5.0], 0.0, 1.0, &[50.0, 30.0, 20.0, 0.0]),
+            None,
+        ),
+    ]
+}
+
+/// A seat that loses a side pot has lost it to a hand that has more often won the
+/// main pot too, and then the place of whoever had less is left to it. What is
+/// still missing is mostly in split pots, which count as part of a win here.
+#[test]
+fn side_pots_pay_the_prizes_of_really_dealt_hands() {
+    let eq = exact_table();
+    // before `icm_lost_later` they were up to 0.08, 0.10, 0.19, 0.46 and 0.48 bb off
+    for ((c, _), most) in side_pot_games()
+        .into_iter()
+        .zip([0.06, 0.06, 0.06, 0.17, 0.25])
+    {
+        let s = PreflopSolver::new(c, eq.clone()).unwrap();
+        let shares = [0.45, 0.3, 0.35, 0.25];
+        let ranges: Vec<Vec<f32>> = (0..s.n).map(|q| strongest(&eq, shares[q])).collect();
+        let all = s
+            .nodes
+            .iter()
+            .position(|nd| nd.kind == KIND_POT_SHARE && nd.live.count_ones() as usize == s.n);
+        let node = all.unwrap();
+        assert!(s.nodes[node].side_pots.len() > 1);
+        for p in 0..s.n {
+            let (mut out, mut chance) = ([0f32; NUM_CLASSES], [0f64; NUM_CLASSES]);
+            s.terminal_value(node, p, &ranges, &mut out);
+            s.reach_chances(p, &ranges, &mut chance);
+            let (mut won, mut dealt) = (0.0, 0.0);
+            for h in 0..NUM_CLASSES {
+                won += class_prob(h) as f64 * out[h] as f64;
+                dealt += class_prob(h) as f64 * chance[h];
+            }
+            let (got, right) = (won / dealt, dealt_prize(&s, node, p, &ranges));
+            assert!(
+                (got - right).abs() < most,
+                "{:?} seat {p}: {got:.3}, not {right:.3}",
+                s.cfg.stacks
+            );
+        }
+    }
+}
+
+#[test]
+fn the_third_player_in_calls_often_enough() {
+    let eq = exact_table();
+    // they called 39.7, 44.5 and 17.9 times in a hundred before; what the first two
+    // still miss is the shared deck's price of a pot for three (three_way.rs)
+    for ((c, right), most) in side_pot_games().into_iter().zip([7.5, 8.5, 2.0]) {
+        let mut s = PreflopSolver::new(c, eq.clone()).unwrap();
+        for _ in 0..500 {
+            s.iterate();
+        }
+        let view = s.node_view(&[1, 1]).unwrap();
+        let got = 100.0 * view.actions[1].freq as f64;
+        let right = right.unwrap();
+        assert!(
+            (got - right).abs() < most,
+            "{:?}: {got:.1}, not {right}",
+            s.cfg.stacks
+        );
+    }
+}
+
 /// Two games alike but for the hands ahead: first to act with a short stack,
 /// the next big blind shoves more.
 #[test]
