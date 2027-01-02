@@ -12,8 +12,9 @@
 //! [`Spot::fold_values`] and [`Spot::showdown_values`] do both steps, and
 //! every walk over the tree prices its terminals with them, except WHY's
 //! hand against hand one ([`HandPrize::pair`]). The card's version is
-//! `gpu/seven_deuce.cu`. The game before the flop has its own
-//! (`preflop/seven_deuce.rs`), which knows flops only by a rule.
+//! `gpu/seven_deuce.cu`, a Mac's GPU has it in `metal/kernels.metal`. The game
+//! before the flop has its own (`preflop/seven_deuce.rs`), which knows flops
+//! only by a rule.
 
 use serde::{Deserialize, Serialize};
 
@@ -77,9 +78,9 @@ pub struct HandPrize {
     pub pay: f64,
     pub suited: bool,
     /// Per player: the hands that win it, by their place in the range.
-    hands: [Vec<u16>; 2],
+    pub(crate) hands: [Vec<u16>; 2],
     /// Per player and hand: whether it is one of them.
-    wins: [Vec<bool>; 2],
+    pub(crate) wins: [Vec<bool>; 2],
 }
 
 impl HandPrize {

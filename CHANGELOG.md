@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.149.0 - 2027-01-02
+
+- On an Apple silicon Mac, two-player turns and flops with the seven-deuce prize now solve on the Mac's own GPU, as those without it do. Until now they went to the processor. That goes for Solve Postflop, "Other bet sizes" in Browse, reports, My Hands and WHY.
+- The answers are as exact as on the processor. GTOpen still picks the part of the chip by itself: most rivers and small turns stay on the processor.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes on other computers.
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

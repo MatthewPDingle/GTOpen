@@ -256,9 +256,7 @@ fn spot(number: u64, d: &mut Dice) -> Result<Spot, String> {
         range_ip: range(d, most),
         tree,
     };
-    // (a Mac's GPU leaves the prize for 7-2 to the CPU)
-    let seven_deuce = seven_deuce(number).filter(|_| cfg!(feature = "card"));
-    if let (None, Some((prize, more))) = (&config.tree.icm, seven_deuce) {
+    if let (None, Some((prize, more))) = (&config.tree.icm, seven_deuce(number)) {
         config.tree.seven_deuce = Some(prize);
         config.range_oop += &more[0];
         config.range_ip += &more[1];

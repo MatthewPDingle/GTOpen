@@ -2,12 +2,16 @@
 //!
 //!   cargo run --release -p solver --features metal --example metal_bench -- \
 //!       [river|river-wide|river-big|turn-small|turn-mid|turn|flop-small|bench]... [--pairs N] [--reversed] [--metal-only]
+//!       [--prize CHIPS]
 //!
 //! Every pair runs both engines from nothing for the same number of rounds,
 //! one after the other, the order changing from pair to pair. The CPU runs
 //! with both of its stores (f32 and 16-bit), the GPU as the app would use it.
 //! `cores` is how many processors the CPU engine really got: on a busy machine
 //! its times say little, the processor time a round takes still does.
+//!
+//! `--prize` puts 7-2 into both ranges and a seven-deuce prize on it. With 0
+//! chips there is none: the same hands, to compare with.
 
 #[cfg(not(all(feature = "metal", target_os = "macos")))]
 fn main() {
@@ -16,7 +20,9 @@ fn main() {
 
 #[cfg(all(feature = "metal", target_os = "macos"))]
 fn main() {
-    use solver::{metal::MetalSolver, Solver, Spot, SpotConfig, Storage};
+    use solver::{
+        metal::MetalSolver, seven_deuce::SevenDeucePrize, Solver, Spot, SpotConfig, Storage,
+    };
     use std::{sync::Arc, time::Instant};
 
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +30,8 @@ fn main() {
         .iter()
         .position(|a| a == "--pairs")
         .map_or(3, |i| args[i + 1].parse::<usize>().expect("--pairs N"));
+    let prize = (args.iter().position(|a| a == "--prize"))
+        .map(|i| args[i + 1].parse::<u32>().expect("--prize CHIPS") as f64);
     let metal_only = args.iter().any(|a| a == "--metal-only");
     let reversed = args.iter().any(|a| a == "--reversed") as usize;
     let mut names: Vec<&str> = (args.iter().map(String::as_str))
@@ -91,6 +99,15 @@ fn main() {
             "bench" => 20,
             _ => panic!("no such spot: {name}"),
         };
+        if let Some(gain) = prize {
+            cfg.range_oop += ",72";
+            cfg.range_ip += ",72";
+            cfg.tree.seven_deuce = (gain > 0.0).then_some(SevenDeucePrize {
+                gain,
+                pay: gain,
+                suited: true,
+            });
+        }
         let spot = Arc::new(Spot::new(cfg).unwrap());
         println!(
             "\n{name}: {} nodes, work {}, {}x{} hands, {rounds} rounds",

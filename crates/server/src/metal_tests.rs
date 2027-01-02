@@ -120,10 +120,9 @@ async fn a_lock_right_before_stop_is_left_to_the_next_solve() {
     assert_eq!((s.iteration, s.locks_moved()), (5, true));
 }
 
-/// The seven-deuce prize is the CPU's: the tree says so before the solve, and
-/// the solve why.
+/// The seven-deuce prize: the tree says before the solve that the GPU takes it.
 #[tokio::test]
-async fn the_seven_deuce_prize_is_solved_on_the_cpu() {
+async fn the_seven_deuce_prize_is_solved_on_the_gpu() {
     let state = Arc::new(AppState::default());
     // (a turn big enough for the GPU)
     let mut req = request("KsQs2d7h");
@@ -138,13 +137,12 @@ async fn the_seven_deuce_prize_is_solved_on_the_cpu() {
         suited: true,
     });
     let _ = build_spot(State(state.clone()), Json(req)).await.unwrap();
-    assert!(!status(&state).tree.unwrap().gpu_available);
+    assert!(status(&state).tree.unwrap().gpu_available);
     let (solver, _) = session_solver(&state).unwrap();
-    assert!(solver::metal::worthwhile(&lock_unpoisoned(&solver).spot));
     start(&state, 2.0, 2000).await;
     let st = end(&state).await;
-    assert!(!st.gpu && st.state == "done", "{}", st.error);
-    assert!(st.gpu_note.contains("seven-deuce"), "{}", st.gpu_note);
+    assert!(st.gpu && st.gpu_note.is_empty(), "{}", st.gpu_note);
+    assert_eq!(st.state, "done", "{}", st.error);
     assert_shown_is_real(&solver, &st);
 }
 

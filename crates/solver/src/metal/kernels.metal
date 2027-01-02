@@ -7,7 +7,9 @@
 //  - a level's action nodes are listed player 0's first, so a dispatch only
 //    holds nodes of one actor;
 //  - the river tables are padded to one fixed stride per river, with the hands
-//    the board blocks after the sorted ones, so each value is written once.
+//    the board blocks after the sorted ones, so each value is written once;
+//  - the seven-deuce prize has no kernel of its own: folds and showdowns have the
+//    sums it takes and add it, in versions for a spot with the prize (PRIZE).
 //
 // One threadgroup works on one node; its threads stride over the hands.
 
@@ -65,6 +67,10 @@ struct Tables {
     uint nh[2];
     uint nh_max;
     uint pad;
+    device const uint* sevens[2]; // from here on: only with PRIZE
+    device const uint* fold_sevens[2];
+    device const uint* show_sevens[2];
+    float gain, pay;
 };
 
 struct Args {
@@ -145,7 +151,35 @@ kernel void down_chance(NODE_ARGS)
     for (uint i = tid; i < nh; i += tn) to[i] = (mask[i] & card) ? 0.f : from[i];
 }
 
+// The seven-deuce prize goes with the winner's cards: `gain` for a 7-2 that wins,
+// `-pay` for the hand it beats. seven_deuce.rs is the processor's version; keep the
+// two in step. A word for each hand says which of the other player's 7-2s beat it,
+// a bit for each (16 at most, one per pair of suits), and whether it wins the prize
+// itself (OWN). `PrizeTables` in mod.rs makes them.
+#define OWN 0x10000u
+
+// The reach of the other player's 7-2s: of the first four every choice of them
+// (16 sums), then of the next four and so on.
+static void sum_sevens(threadgroup float* held, device const uint* sevens,
+    device const float* ro, uint tid, uint tn)
+{
+    for (uint x = tid; x < 64; x += tn) {
+        float sum = 0.f;
+        for (uint q = 0; q < 4; q++)
+            if (x >> q & 1) sum += ro[sevens[x / 16 * 4 + q]];
+        held[x] = sum;
+    }
+}
+
+// The reach of the 7-2s in a hand's word.
+static float held_by(threadgroup const float* held, uint word)
+{
+    return held[word & 15] + held[16 + (word >> 4 & 15)]
+        + held[32 + (word >> 8 & 15)] + held[48 + (word >> 12 & 15)];
+}
+
 // Fold terminals: cfv = amount x compatible opponent reach.
+template <bool PRIZE>
 kernel void up_fold(NODE_ARGS, threadgroup float* s [[threadgroup(0)]])
 {
     const uint p = g.p, o = 1 - p;
@@ -158,23 +192,36 @@ kernel void up_fold(NODE_ARGS, threadgroup float* s [[threadgroup(0)]])
         for (uint k = off[c]; k < off[c + 1]; k++) sum += ro[idx[k]];
         s[c] = sum;
     }
+    threadgroup float held[64];
+    if (PRIZE) sum_sevens(held, t.sevens[p], ro, tid, tn);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     // every hand is in the sums of its two cards
     float total = 0.f;
     for (uint c = 0; c < 52; c++) total += s[c];
     total *= 0.5f;
-    const float amount = t.node_player[n] == (int)p ? t.tlose[p][n] : t.twin[p][n];
+    const bool folded = t.node_player[n] == (int)p;
+    const float amount = folded ? t.tlose[p][n] : t.twin[p][n];
     device float* cfv = t.cfv + (ulong)t.cfv_slot[n] * t.nh_max;
     const uint nh = t.nh[p];
     for (uint i = tid; i < nh; i += tn) {
         const uint sc = t.same[p][i];
         const float same = sc != SENTINEL ? ro[sc] : 0.f;
-        cfv[i] = amount * ((total - s[t.c1[p][i]] - s[t.c2[p][i]]) + same);
+        const float met = (total - s[t.c1[p][i]] - s[t.c2[p][i]]) + same;
+        float value = amount * met;
+        if (PRIZE) {
+            const uint word = t.fold_sevens[p][i];
+            if (folded) value -= t.pay * held_by(held, word);
+            else if (word & OWN) value += t.gain * met;
+        }
+        cfv[i] = value;
     }
 }
+template [[host_name("up_fold")]] kernel decltype(up_fold<false>) up_fold<false>;
+template [[host_name("up_fold_prize")]] kernel decltype(up_fold<true>) up_fold<true>;
 
 // Showdown terminals: prefix sums of the opponent's reach in strength order,
 // overall and per card, make every hand's value a few lookups.
+template <bool PRIZE>
 kernel void up_show(NODE_ARGS,
     uint sg [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]],
@@ -217,6 +264,8 @@ kernel void up_show(NODE_ARGS,
         }
         card_tot[c] = sum;
     }
+    threadgroup float held[64];
+    if (PRIZE) sum_sevens(held, t.sevens[p], ro, tid, tn);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     float base = before;
     for (uint q = 0; q < sg; q++) base += sg_tot[q];
@@ -248,15 +297,25 @@ kernel void up_show(NODE_ARGS,
         const float low2 = l2 > 0 ? card_sum[o2 + l2 - 1] : 0.f;
         const float high1 = tot1 - (u1 > 0 ? card_sum[o1 + u1 - 1] : 0.f);
         const float high2 = tot2 - (u2 > 0 ? card_sum[o2 + u2 - 1] : 0.f);
-        const uint sc = t.same[p][i];
-        const float same = sc != SENTINEL ? ro[sc] : 0.f;
-        const float valid = total - (tot1 + tot2) + same;
         lower -= low1 + low2;
         higher -= high1 + high2;
-        const float tied = valid - lower - higher;
-        cfv[i] = win * lower + lose * higher + tie * tied;
+        float value = win * lower + lose * higher;
+        if (tie != 0.f) { // without rake or payouts a split pot pays 0
+            const uint sc = t.same[p][i];
+            const float same = sc != SENTINEL ? ro[sc] : 0.f;
+            const float valid = total - (tot1 + tot2) + same;
+            value += tie * (valid - lower - higher);
+        }
+        if (PRIZE) {
+            const uint word = t.show_sevens[p][slot * nh_p + k];
+            if (word & OWN) value += t.gain * lower;
+            value -= t.pay * held_by(held, word);
+        }
+        cfv[i] = value;
     }
 }
+template [[host_name("up_show")]] kernel decltype(up_show<false>) up_show<false>;
+template [[host_name("up_show_prize")]] kernel decltype(up_show<true>) up_show<true>;
 
 // Chance nodes: the mean over the cards, twins read through the suit swap.
 kernel void up_chance(NODE_ARGS)

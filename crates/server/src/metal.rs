@@ -17,7 +17,7 @@ use std::{
 
 use solver::{
     check_plan::{CheckPlan, CopyPace},
-    metal::{budget, not_covered, room_to_solve, worthwhile, MetalSolver},
+    metal::{budget, room_to_solve, worthwhile, MetalSolver},
     Solver,
 };
 
@@ -50,8 +50,7 @@ pub(crate) fn unwatched(solver: &Solver) -> Option<MetalSolver> {
 /// `info` with what the page says of the GPU before a solve. It stays as it is
 /// for a tree that is the CPU's whatever memory is free.
 pub(crate) fn plan(solver: &Solver, info: TreeInfo) -> TreeInfo {
-    let spot = &solver.spot;
-    if !enabled() || !worthwhile(spot) || not_covered(spot).is_some() {
+    if !enabled() || !worthwhile(&solver.spot) {
         return info;
     }
     plan_in(solver, info, |need| room_to_solve(solver, need))
