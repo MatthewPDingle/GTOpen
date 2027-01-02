@@ -229,6 +229,17 @@ game). Config shape (see `PreflopConfig` in
   `IcmTables::build` turns them into weights and the card gets those.
   Measure a change with the examples `leafnet_icm_check` and
   `leafnet_icm_check3` and the scripts in `tools/stack_off/`.
+- Hands ahead: `icm.hands_ahead` (3) plays the next hands, shove or fold,
+  before the prizes are shared out. `web/js/preflop_ahead.js` decides which new
+  games get it (somebody with 12 bb or less, no bounties, no straddle, server
+  level 91) and `IcmConfig::validate_ahead` refuses the rest. All of it is in
+  the values `IcmTables::build` makes, so no kernel knows of it. `icm/ahead.rs`
+  adds a stack's correction up from a few hundred played hands: after a change
+  compare `Ahead::change` with hands played out, as its tests do. Endings where
+  three are all in are the roughest. `icm/race.rs` prices tables with many
+  players elsewhere. See "Hands ahead" in `docs/technical_reference.md`; tests
+  in both files, `crates/solver/src/preflop/icm/tests.rs` and
+  `node tools/test_preflop_ahead.mjs`.
 - Bounties: `icm.bounties` (`{seats, elsewhere, paid, start?}`, the payouts'
   unit; the form counts in starting bounties) adds the bounties taken and a
   chip share of the ones left to every ICM outcome (`icm/bounty.rs`,

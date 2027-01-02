@@ -13,8 +13,10 @@
 //! field of hundreds of equal stacks costs no more than a few dozen places.
 //! Only states with fewer players placed than there are paid places matter.
 
+pub(crate) mod ahead;
 pub mod bounty;
 pub mod postflop;
+pub(crate) mod race;
 
 /// Largest dynamic-programming state count priced exactly (table subsets
 /// times group placements, capped at the paid places).
