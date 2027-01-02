@@ -306,7 +306,7 @@ impl PreflopSolver {
             table_locks_moved: false,
             realization_note: self.realization_note.clone(),
             multiway: self.multiway.clone(),
-            three_way: self.three_way.clone(),
+            three_way: self.three_way,
             icm: None,
             side: None,
             seven_deuce: None,

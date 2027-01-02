@@ -3,9 +3,7 @@
 //! each realization (with the learned correction), 3+ way pots, side pots
 //! and the exact 3-way table.
 use super::*;
-use crate::preflop::{
-    equity::EquityTable, leafnet::constant_net, three_way::tests::small, PreflopConfig,
-};
+use crate::preflop::{equity::EquityTable, leafnet::constant_net, three_way, PreflopConfig};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -154,7 +152,7 @@ fn blockers_match_the_cpu() {
         let learned = cfg.realization == "leafnet";
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
         if three_way {
-            s.set_three_way_table(small()).unwrap();
+            s.set_multiway_equity_model(three_way::MODEL).unwrap();
         }
         if learned {
             let pattern: Vec<f32> = (0..2 * NUM_CLASSES)

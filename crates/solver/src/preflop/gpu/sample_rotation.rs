@@ -1,7 +1,8 @@
 //! Learning on a rotating share of the multiway samples. How many of them, the
 //! solve says from check to check (`sample_steps.rs`).
 //!
-//! Pots with three or more players are priced on 1,024 fixed sample deals.
+//! Pots with four or more players (with three, where they are not on the exact
+//! table) are priced on 1,024 fixed sample deals.
 //! With a rotation set, a learning pass prices them on `samples` of those
 //! deals, a different window for every seat's update, and every check still
 //! reads all 1,024. A window is a run of the original order, so each deal is

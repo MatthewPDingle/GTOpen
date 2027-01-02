@@ -3,8 +3,7 @@
 //!
 //!     cargo run --release -p solver --features gpu --example three_way_model_compare [iterations]
 //!
-//! The first run builds cache/preflop_eq169x3.bin (a few minutes) unless it
-//! exists. Without the gpu feature, solves run on CPU.
+//! Without the gpu feature, solves run on CPU.
 use std::sync::Arc;
 
 use solver::preflop::{
@@ -65,10 +64,7 @@ fn main() {
         .nth(1)
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
-    let eq = Arc::new(EquityTable::load_or_build(
-        "cache/preflop_eq169.bin",
-        20_000,
-    ));
+    let eq = Arc::new(EquityTable::standard());
     let base = serde_json::json!({
         "positions": ["BTN", "SB", "BB"], "posts": [0.0, 0.5, 1.0],
         "open_raises": [2.5], "raise_mults": [3.0], "max_raises": 2, "add_allin": true,

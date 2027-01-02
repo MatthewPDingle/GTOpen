@@ -16,8 +16,7 @@ use crate::{
         equity::EquityTable,
         leaf3::{constant_net3, OUTPUTS3},
         leafnet::constant_net,
-        three_way::tests::small,
-        PreflopConfig,
+        three_way, PreflopConfig,
     },
     side_game::SideGame,
 };
@@ -60,7 +59,7 @@ fn game_with(n: usize, blockers: bool, exact: bool, side_game: Option<SideGame>)
     cfg.side_game = side_game;
     let mut s = PreflopSolver::new(cfg, table()).unwrap();
     if exact {
-        s.set_three_way_table(small()).unwrap();
+        s.set_multiway_equity_model(three_way::MODEL).unwrap();
     }
     with_nets(s)
 }

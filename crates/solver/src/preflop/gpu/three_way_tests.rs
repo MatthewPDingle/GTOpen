@@ -1,7 +1,7 @@
-//! The 3-way table on the GPU must price exactly as on the CPU: single-pot
-//! 3-way terminals, 3-seat side pots, and coupled-deck 4+ way pots alongside.
+//! The 3-way table on the GPU must price as on the CPU: single-pot 3-way
+//! terminals, 3-seat side pots, and coupled-deck 4+ way pots alongside.
 use super::*;
-use crate::preflop::{equity::EquityTable, three_way::tests::small, PreflopConfig};
+use crate::preflop::{equity::EquityTable, three_way::MODEL, PreflopConfig};
 
 fn table() -> Arc<EquityTable> {
     static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -34,11 +34,20 @@ fn configs() -> Vec<PreflopConfig> {
 
 #[test]
 fn three_way_table_terminals_match_cpu() {
-    for cfg in configs() {
+    let games = configs().into_iter().map(|cfg| (cfg, false, false));
+    // (what is left for the sample deals in the last game, from packed tables too, and
+    // against ranges of little but aces or kings)
+    let last = configs().remove(2);
+    for (cfg, packed, narrow) in games.chain([(last.clone(), true, false), (last, false, true)]) {
         let mut s = PreflopSolver::new(cfg, table()).unwrap();
-        s.set_three_way_table(small()).unwrap();
-        let mut gpu = PreflopGpu::new(&s, 4000).unwrap();
-        assert_eq!(gpu.use_tw, 1);
+        s.set_multiway_equity_model(MODEL).unwrap();
+        let mut gpu = if packed {
+            PreflopGpu::new_throughput(&s, 4000).unwrap().0
+        } else {
+            PreflopGpu::new(&s, 4000).unwrap()
+        };
+        assert_eq!(gpu.static_cdf.is_some(), packed);
+        assert!(gpu.three_way.is_some());
         let three: Vec<usize> = (0..s.nodes.len())
             .filter(|&i| s.nodes[i].kind == KIND_POT_SHARE && s.nodes[i].live.count_ones() >= 3)
             .collect();
@@ -57,6 +66,9 @@ fn three_way_table_terminals_match_cpu() {
         for (block, r) in reaches.chunks_exact_mut(NUM_CLASSES).enumerate() {
             for (h, x) in r.iter_mut().enumerate() {
                 *x *= 1.0 + ((h * 7 + block) % 5) as f32;
+            }
+            if narrow {
+                r[14 * (12 - block % 2)] *= 1e4;
             }
             let mass: f32 = r.iter().sum();
             if mass > 0.0 {
@@ -112,7 +124,7 @@ fn three_way_table_terminals_match_cpu() {
                 let tolerance = 3e-5 * (1.0 + s.nodes[t].pot as f32);
                 for h in 0..NUM_CLASSES {
                     assert!((actual[base + h] - expected[h]).abs() <= tolerance,
-                        "{} seats, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
+                        "{} seats, packed {packed}, narrow {narrow}, terminal {t} (live {:b}, {} pots), p {p}, h {h}: gpu {} vs cpu {}",
                         s.n, s.nodes[t].live, s.nodes[t].side_pots.len(), actual[base + h], expected[h]);
                 }
             }
@@ -120,22 +132,16 @@ fn three_way_table_terminals_match_cpu() {
     }
 }
 
+/// A game of three players has no other pots of three or more: nothing is set
+/// up for the sample deals.
 #[test]
-fn three_way_table_takes_the_normal_plan() {
+fn a_game_of_three_needs_no_sample_deals() {
     let mut s = PreflopSolver::new(configs().remove(0), table()).unwrap();
-    s.set_three_way_table(small()).unwrap();
-    assert!(
-        PreflopGpu::new_with_cohort_mode(&s, 4000, true, false, true, false)
-            .err()
-            .unwrap()
-            .contains("3-way table")
-    );
+    s.set_multiway_equity_model(MODEL).unwrap();
     let gpu = PreflopGpu::new(&s, 4000).unwrap();
-    assert_eq!(
-        gpu.use_multiway, 0,
-        "a 3-handed game needs no coupled kernels under the table"
-    );
+    assert!(gpu.three_way.is_some());
+    assert_eq!(gpu.use_multiway, 0);
     assert!(!gpu.exact_reuse_compatible());
-    let (_, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
-    assert_eq!(selection.mode, "normal_gpu");
+    let (gpu, selection) = PreflopGpu::new_throughput(&s, 4000).unwrap();
+    assert_eq!((gpu.use_multiway, selection.mode), (0, "normal_gpu"));
 }

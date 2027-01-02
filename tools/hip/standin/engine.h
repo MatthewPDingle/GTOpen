@@ -113,6 +113,9 @@ struct Kernel {
 /// Compile `source`; the path of the library, or "" with `said` set.
 inline std::string compile(std::string source, std::string& said)
 {
+    // (`__launch_bounds__` may stand on either side of the `void`)
+    source = std::regex_replace(source,
+        std::regex("__global__\\s+(__launch_bounds__\\([^)]*\\))\\s+void"), "__global__ void $1");
     std::string base = env("TMPDIR", "/tmp") + "/gtopen-standin-XXXXXX";
     if (!mkdtemp(base.data())) {
         said = "no temporary folder";

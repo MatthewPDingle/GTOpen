@@ -297,11 +297,11 @@ fn publication_is_additive_to_existing_node_export_json() {
 }
 
 #[test]
-fn fresh_build_model_query_is_strict_and_defaults_to_reference() {
+fn fresh_build_model_query_is_strict_and_defaults_to_exact_pots_of_three() {
     let parse = |query: &str| {
         Query::<PfBuildOptions>::try_from_uri(&format!("/api/preflop/spot{query}").parse().unwrap())
     };
-    assert_eq!(parse("").unwrap().0.model().unwrap(), "coupled_deck_v1");
+    assert_eq!(parse("").unwrap().0.model().unwrap(), "three_way_table_v1");
     assert_eq!(
         parse("?multiway_model=coupled_deck_v1")
             .unwrap()

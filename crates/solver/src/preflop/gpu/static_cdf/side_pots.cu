@@ -1,15 +1,16 @@
 // Packed counterpart of pf_side_pot_multiway. pf_side_pot_terminal has
 // already set the investment and priced the 1/2-way pots, including the
 // folded traverser's constant. Add each eligible multiway pot in the
-// original pot order, with this traverser's ICM coefficient. No 3-way
-// lookup table, alias table or cohort map is active in this layout.
+// original pot order, with this traverser's ICM coefficient. Pots of three
+// are left to pf_three_way where the exact 3-way table prices them (`table`).
+// No alias table or cohort map is active in this layout.
 extern "C" __global__ void pf_ordinary_static_side_pots(
     const u32* terms, int p, int np, const u32* start,
     const float* amount, const int* mask, const u32* reach_src,
     const float* terminal_prob, const u32* slots, const u32* compact_slots,
     u32 union_slots, const float* cdf, const u32* hand,
     u32 stride, const u32* offsets, u32 sample_start, u32 sample_count, u32 samples,
-    const u32* val_slot, float* val)
+    int table, const u32* val_slot, float* val)
 {
     // pf_multiway_prepare assigns zero to folded seats and multiplies
     // every other seat's mass in the same order as pf_side_pot_multiway.
@@ -20,7 +21,8 @@ extern "C" __global__ void pf_ordinary_static_side_pots(
     u32 own = 1u << p;
     if (first == end || !(mask[first] & own)) return;
     u32 opponents = (u32)mask[first] & ~own;
-    if (__popc(opponents) < 2) return;
+    const int fewest = table ? 3 : 2;
+    if (__popc(opponents) < fewest) return;
     __shared__ u32 rows[9][8];
     u32 h = threadIdx.x;
     if (h < (u32)np && ((opponents >> h) & 1)) {
@@ -40,7 +42,7 @@ extern "C" __global__ void pf_ordinary_static_side_pots(
     float value = val[at];
     for (u32 k = first; k < end; k++) {
         int n = __popc((u32)mask[k]) - 1;
-        if (!(mask[k] & own) || n < 2) break;
+        if (!(mask[k] & own) || n < fewest) break;
         const u32* bases = rows[k - first];
         float scale = prob * amount[k];
         float sum;
