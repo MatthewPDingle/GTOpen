@@ -2,13 +2,20 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.146.0 - 2027-01-02
+## 1.147.0 - 2027-01-02
 
 - Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.
 - For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
 - The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
 - For whoever builds a model: docs/spot_rule.md has the format.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.146.0 - 2027-01-02
+
+- Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all. It matters most near the money, where a player about to bust at another table lets you shove more.
+- A saved game shows the stacks it was built with. It showed only their average before.
+- BUILD GAME is much faster for big tournaments. On a small test machine, a game near the money with eight different stacks at the table took 3 seconds instead of 12. Solving takes as long as before.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 732 this comes from.
 
 ## 1.145.2 - 2027-01-02
 

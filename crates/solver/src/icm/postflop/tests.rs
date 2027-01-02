@@ -36,6 +36,53 @@ fn ticket(ip: f64, oop: f64, other: f64) -> f64 {
     0.5 * (ip + oop * ip / (ip + other) + other * ip / (ip + oop))
 }
 
+/// Whoever folded and everyone elsewhere with a stack of their own: the pricer
+/// then runs a race, which pays what the finishing orders pay.
+#[test]
+fn many_stacks_are_priced_as_a_race() {
+    let mut seed = 0x5eed_u64;
+    let mut dice = |most: f64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 11) as f64 / (1u64 << 53) as f64 * most
+    };
+    for (seats, elsewhere, paid) in [(2, 13, 6), (2, 16, 18), (3, 14, 9), (4, 12, 16)] {
+        let icm = PostflopIcm {
+            before_hand: None,
+            payouts: (1..=paid).map(|place| 100.0 / place as f64).collect(),
+            behind: None,
+            others: (0..elsewhere).map(|_| 0.5 + dice(60.0)).collect(),
+            field_groups: vec![],
+            bounties: None,
+        };
+        let reference: Vec<f64> = (0..seats).map(|_| 1.0 + dice(40.0)).collect();
+        assert!(many_orders(seats, &icm.groups(), &icm.payouts));
+        let pricer = IcmPricer::new(&icm, reference.clone());
+        let prize =
+            |stacks: &[f64]| icm_after_hand(&reference, stacks, &icm.groups(), &icm.payouts).0;
+        let start = prize(&reference);
+        for round in 0..24 {
+            // one wins from the others, every third time all they have
+            let mut after = reference.clone();
+            for loser in 1..seats {
+                let part = if round % 3 == 0 { 1.0 } else { dice(1.0) };
+                let lost = after[loser] * part;
+                after[loser] -= lost;
+                after[0] += lost;
+            }
+            let want = prize(&after);
+            for (p, got) in pricer.value(&after, |_| 0).iter().enumerate() {
+                let want = (want[p] - start[p]) * pricer.scale;
+                assert!(
+                    (got - want).abs() < 1e-8,
+                    "{seats} {elsewhere}: {got} {want}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn before_hand_stacks_must_fit_the_multiway_spot() {
     let old = serde_json::json!({ "payouts": [100.0, 60.0, 20.0] });

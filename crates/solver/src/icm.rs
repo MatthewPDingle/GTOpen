@@ -49,6 +49,47 @@ pub fn state_count(table: usize, groups: &[Group], payouts: usize) -> Option<usi
     Some(states)
 }
 
+/// Whether the finishing orders are so many that [`race::Race`] prices them, far
+/// quicker and right to a billionth of the first prize. Every stack of its own
+/// doubles them, and costs the race one more short sum.
+pub(crate) fn many_orders(table: usize, groups: &[Group], payouts: &[f64]) -> bool {
+    state_count(table, groups, payouts.len()).is_none_or(|states| states > 1 << 12)
+}
+
+/// Whether a field is small enough to be priced: by its finishing orders, or as
+/// a race. That adds up the places paid for every player elsewhere who can take
+/// one, and past this many a game would take minutes to build.
+pub fn can_price(table: usize, groups: &[Group], payouts: usize) -> bool {
+    const MOST: usize = 1 << 15;
+    let sums = groups.iter().try_fold(0usize, |all, g| {
+        all.checked_add(g.count.min(payouts).checked_mul(payouts)?)
+    });
+    state_count(table, groups, payouts).is_some()
+        || (table <= 10 && sums.is_some_and(|sums| sums <= MOST))
+}
+
+/// What [`malmuth_harville_groups`] gives, as races where there are [`many_orders`].
+pub(crate) fn prizes_of_all(
+    stacks: &[f64],
+    groups: &[Group],
+    payouts: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    if !many_orders(stacks.len(), groups, payouts) {
+        return malmuth_harville_groups(stacks, groups, payouts);
+    }
+    // one of the players elsewhere at a table alone, and all others elsewhere
+    let alone = |i: usize| {
+        let mut others = groups.to_vec();
+        others[i].count -= 1;
+        others.extend(stacks.iter().map(|&stack| Group { stack, count: 1 }));
+        race::prizes_now(&[groups[i].stack], &others, payouts)[0]
+    };
+    let field = (0..groups.len())
+        .map(|i| if groups[i].count > 0 { alone(i) } else { 0.0 })
+        .collect();
+    (race::prizes_now(stacks, groups, payouts), field)
+}
+
 /// Expected prize of each table player and of each player in each group.
 /// Every stack must be > 0; `payouts[k]` is the prize for place k+1, places
 /// beyond the number of players are ignored and missing places pay 0.
@@ -533,6 +574,51 @@ mod tests {
         let want = brute(&[12.0, 30.0, 20.0, 20.0, 10.0, 10.0], &payouts);
         assert!((t[0] - want[0]).abs() < 1e-12 && (t[1] - want[1]).abs() < 1e-12);
         assert!((f[0] - want[2]).abs() < 1e-12 && (f[1] - want[4]).abs() < 1e-12);
+    }
+
+    /// A stack of its own for every player elsewhere: races pay the table and the
+    /// others what the finishing orders pay them, and go on where those end.
+    #[test]
+    fn races_pay_everyone_what_the_finishing_orders_pay() {
+        let own = |n: usize| -> Vec<Group> {
+            let stack = |k: usize| 6.0 + 2.9 * k as f64 + (k % 3) as f64;
+            (0..n)
+                .map(|k| Group {
+                    stack: stack(k),
+                    count: 1,
+                })
+                .collect()
+        };
+        let falling = |n: usize| (1..=n).map(|k| 100.0 / k as f64).collect::<Vec<_>>();
+        let table: Vec<f64> = (0..8).map(|k| 9.0 + 4.3 * k as f64).collect();
+        let mut bubble = own(4);
+        bubble.push(Group {
+            stack: 25.0,
+            count: 60,
+        });
+        for (seats, groups, paid) in [(8, own(10), 9), (8, own(9), 17), (3, bubble, 63)] {
+            let (table, payouts) = (&table[..seats], falling(paid));
+            assert!(many_orders(seats, &groups, &payouts) && can_price(seats, &groups, paid));
+            let (seats, field) = prizes_of_all(table, &groups, &payouts);
+            let want = malmuth_harville_groups(table, &groups, &payouts);
+            let pairs = (seats.iter().zip(&want.0)).chain(field.iter().zip(&want.1));
+            for (got, want) in pairs {
+                assert!((got - want).abs() < 1e-9 * payouts[0], "{got} {want}");
+            }
+        }
+        // three tables left
+        let (groups, payouts) = (own(19), falling(27));
+        assert!(state_count(8, &groups, 27).is_none() && can_price(8, &groups, 27));
+        let (seats, field) = prizes_of_all(&table, &groups, &payouts);
+        let got: f64 = seats.iter().chain(&field).sum();
+        let paid: f64 = payouts.iter().sum();
+        assert!((paid - got).abs() < 1e-8 * paid, "{got} of {paid}");
+        // thousands of places are still too many
+        let crowd = [Group {
+            stack: 20.0,
+            count: 4000,
+        }];
+        assert!(can_price(9, &crowd, 8) && !can_price(9, &crowd, 4000));
     }
 
     #[test]

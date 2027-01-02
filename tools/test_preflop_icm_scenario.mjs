@@ -25,6 +25,27 @@ assert.equal(legacy.stage, '', 'config shapes carry no stage');
 assert.equal(legacy.fieldCount, '144');
 assert.equal(icmFromConfig({}).edited, false, 'the no-ICM shape is uniform');
 
+// The players at other tables: so many at one stack, or a stack for each.
+const elsewhere = (fieldCount, fieldStack) => {
+  const { field, field_groups } = icmConfig({ ...state, fieldCount, fieldStack }, 30);
+  return { field, field_groups };
+};
+assert.deepEqual(elsewhere('144', '25'), { field: undefined, field_groups: [{ stack: 25, count: 144 }] });
+assert.deepEqual(elsewhere('144', '25,'), { field: undefined, field_groups: [{ stack: 25, count: 144 }] }, 'a comma alone makes no list');
+assert.throws(() => elsewhere('6', 'abc'), /positive average stack/);
+assert.deepEqual(elsewhere('6', ''), { field: undefined, field_groups: [{ stack: 30, count: 6 }] }, 'none typed: the stack of this table');
+assert.deepEqual(elsewhere('', ''), { field: undefined, field_groups: undefined });
+assert.deepEqual(elsewhere('5', '35, 22 3x18'), { field: [35, 22], field_groups: [{ count: 3, stack: 18 }] });
+assert.throws(() => elsewhere('6', '35, 22, 3x18'), /says 6, but there are 5 stacks/);
+assert.throws(() => elsewhere('2', '35, abc'), /positive numbers/);
+// A saved game's stacks come back as they were, not as their average.
+const back = icm => icmFromConfig({ icm: { payouts: [50, 30, 20], ...icm } });
+const mixed = { field: [35, 22.125], field_groups: [{ count: 3, stack: 18 }] };
+assert.deepEqual([back(mixed).fieldCount, back(mixed).fieldStack], ['5', '35, 22.125, 3x18']);
+assert.deepEqual(elsewhere(back(mixed).fieldCount, back(mixed).fieldStack), mixed);
+assert.equal(back({ field: [25, 25] }).fieldStack, '25', 'all with one stack read as so many at one stack');
+assert.deepEqual([back({}).fieldCount, back({}).fieldStack], ['', '']);
+
 // Flops three or more players see have their own stack-off rate, on a server
 // that knows it. It moves with a rate typed for two players.
 const rates = (more, three = true) => {

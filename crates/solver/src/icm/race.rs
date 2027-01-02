@@ -8,7 +8,7 @@
 //! counts about the players elsewhere is how many of them those are, and that is
 //! worked out once. A set of stacks then costs about a hundred short sums, where
 //! going through the finishing orders takes a thousand times as many.
-use super::Group;
+use super::{icm_after_hand, Group};
 
 /// When the race stops: even a stack of 0.01 bb has hardly a chance to be in it
 /// for longer.
@@ -47,6 +47,7 @@ impl Race {
         let chips = chips + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
         let floor = payouts.get(table + field - 1).copied().unwrap_or(0.0);
         let most = payouts.iter().copied().fold(0.0, f64::max) - floor;
+        let alike = Alike::of(groups, payouts.len());
         let mut moments = Vec::new();
         let (mut from, mut to) = (0.0, 0.5 / chips);
         loop {
@@ -70,7 +71,7 @@ impl Race {
                 let middle = from + (2 * part + 1) as f64 * half;
                 for (off, share) in POINTS.iter().flat_map(|&(x, w)| [(-x, w), (x, w)]) {
                     let time = middle + off * half;
-                    let prize = prizes_at(time, table, groups, payouts, floor);
+                    let prize = prizes_at(time, table, &alike, payouts, floor);
                     moments.push(Moment {
                         time,
                         span: share * half,
@@ -85,6 +86,27 @@ impl Race {
             (from, to) = (to, 2.0 * to);
         }
         Self { floor, moments }
+    }
+
+    /// What [`icm_after_hand`] gives the players at the table, but for rounding,
+    /// with so many others `elsewhere`.
+    pub fn after_hand(
+        &self,
+        before: &[f64],
+        after: &[f64],
+        elsewhere: usize,
+        payouts: &[f64],
+    ) -> Vec<f64> {
+        let left: Vec<usize> = (0..after.len()).filter(|&i| after[i] > 1e-9).collect();
+        // who is out has a place behind all the others
+        let mut behind = vec![0.0; left.len()];
+        behind.extend(payouts.iter().skip(left.len() + elsewhere));
+        let mut all = icm_after_hand(before, after, &[], &behind).0;
+        let stacks: Vec<Abreast> = left.iter().map(|&i| [after[i]; ABREAST]).collect();
+        for (prize, &i) in self.prizes(&stacks).iter().zip(&left) {
+            all[i] = prize[0];
+        }
+        all
     }
 
     /// The prize of every player at the table, all of them with chips:
@@ -184,29 +206,63 @@ fn ring(stack: f64, time: f64) -> f64 {
     -(-stack * time).exp_m1()
 }
 
+/// The prize of every player at a table as they sit there.
+pub(crate) fn prizes_now(stacks: &[f64], groups: &[Group], payouts: &[f64]) -> Vec<f64> {
+    let race = Race::new(stacks.len(), stacks.iter().sum(), groups, payouts);
+    let stacks: Vec<Abreast> = stacks.iter().map(|&x| [x; ABREAST]).collect();
+    race.prizes(&stacks).iter().map(|x| x[0]).collect()
+}
+
+/// The players elsewhere with one stack, and ln(ways to pick so many of them) as
+/// far as there are prizes.
+struct Alike {
+    stack: f64,
+    ways: Vec<f64>,
+    all: f64,
+}
+
+impl Alike {
+    /// The groups with the most players first: what each adds to the sums of
+    /// `prizes_at` goes by those before it.
+    fn of(groups: &[Group], places: usize) -> Vec<Self> {
+        let mut groups: Vec<&Group> = groups.iter().filter(|g| g.count > 0).collect();
+        groups.sort_by_key(|g| std::cmp::Reverse(g.count));
+        let alike = |g: &Group| {
+            let all = g.count as f64;
+            let mut ways = vec![0.0];
+            for k in 1..=g.count.min(places - 1) {
+                ways.push(ways[k - 1] + ((all - k as f64 + 1.0) / k as f64).ln());
+            }
+            Alike {
+                stack: g.stack,
+                ways,
+                all,
+            }
+        };
+        groups.into_iter().map(alike).collect()
+    }
+}
+
 /// The prize beyond `floor` of whoever rings at `time`, by how many at the table
 /// rang before.
-fn prizes_at(time: f64, table: usize, groups: &[Group], payouts: &[f64], floor: f64) -> Vec<f64> {
+fn prizes_at(time: f64, table: usize, groups: &[Alike], payouts: &[f64], floor: f64) -> Vec<f64> {
     // the chance that so many elsewhere rang, as far as there are prizes
-    let mut rang = vec![0.0; payouts.len()];
-    rang[0] = 1.0;
+    let mut rang = vec![1.0];
     for g in groups {
-        let (yes, n) = (ring(g.stack, time), g.count as f64);
-        let odds = yes.ln() + g.stack * time;
-        let mut log = -n * g.stack * time;
-        let some: Vec<f64> = (0..rang.len().min(g.count + 1))
+        let odds = ring(g.stack, time).ln() + g.stack * time;
+        let none = -g.all * g.stack * time;
+        let some: Vec<f64> = (g.ways.iter().enumerate())
+            .map(|(k, ways)| (ways + k as f64 * odds + none).exp())
+            .collect();
+        let most = (rang.len() + some.len() - 1).min(payouts.len());
+        rang = (0..most)
             .map(|k| {
-                if k > 0 {
-                    log += ((n - k as f64 + 1.0) / k as f64).ln() + odds;
-                }
-                log.exp()
+                let from = (k + 1).saturating_sub(rang.len());
+                let some = &some[from..some.len().min(k + 1)];
+                let rest = rang[..=k - from].iter().rev();
+                some.iter().zip(rest).map(|(a, b)| a * b).sum()
             })
             .collect();
-        for k in (0..rang.len()).rev() {
-            rang[k] = (0..=k.min(some.len() - 1))
-                .map(|j| some[j] * rang[k - j])
-                .sum();
-        }
     }
     (0..table)
         .map(|k| {
