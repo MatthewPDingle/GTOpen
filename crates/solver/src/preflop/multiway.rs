@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use super::{
     equity::{class_index, NUM_CLASSES},
     pots::Laid,
+    sample_share::Run,
 };
 use crate::evaluator::evaluate7;
 
@@ -64,7 +65,7 @@ pub struct CoupledDeck {
 }
 
 /// Particles `equities` takes side by side.
-const LANES: usize = 8;
+pub(super) const LANES: usize = 8;
 /// Room for a particle's groups, in whole fours.
 const GROUPS: usize = NUM_CLASSES.next_multiple_of(4);
 
@@ -188,6 +189,15 @@ impl CoupledDeck {
     }
 
     pub(super) fn equities_ref<D: AsRef<[f32]>>(&self, opponents: &[D]) -> [f64; NUM_CLASSES] {
+        self.equities_on(Run::ALL, opponents)
+    }
+
+    /// The same on a run of the particles.
+    pub(super) fn equities_on<D: AsRef<[f32]>>(
+        &self,
+        run: Run,
+        opponents: &[D],
+    ) -> [f64; NUM_CLASSES] {
         let mut dists: [&[f32]; 8] = [&[]; 8];
         for (to, from) in dists.iter_mut().zip(opponents) {
             *to = from.as_ref();
@@ -196,14 +206,14 @@ impl CoupledDeck {
         let opponents = &dists[..n.min(8)];
         match n {
             0 => [1.0; NUM_CLASSES],
-            1 => self.sweep::<1, 1>(opponents, rule(QUAD_T1, QUAD_W1)),
-            2 => self.sweep::<2, 1>(opponents, two_opponents),
-            3 => self.sweep::<3, 1>(opponents, rule(QUAD_T2, QUAD_W2)),
-            4 => self.sweep::<4, 1>(opponents, rule(QUAD_T3, QUAD_W3)),
-            5 => self.sweep::<5, 2>(opponents, rule(QUAD_T3, QUAD_W3)),
-            6 => self.sweep::<6, 2>(opponents, rule(QUAD_T4, QUAD_W4)),
-            7 => self.sweep::<7, 2>(opponents, rule(QUAD_T4, QUAD_W4)),
-            8 => self.sweep::<8, 2>(opponents, rule(QUAD_T, QUAD_W)),
+            1 => self.sweep::<1, 1>(run, opponents, rule(QUAD_T1, QUAD_W1)),
+            2 => self.sweep::<2, 1>(run, opponents, two_opponents),
+            3 => self.sweep::<3, 1>(run, opponents, rule(QUAD_T2, QUAD_W2)),
+            4 => self.sweep::<4, 1>(run, opponents, rule(QUAD_T3, QUAD_W3)),
+            5 => self.sweep::<5, 2>(run, opponents, rule(QUAD_T3, QUAD_W3)),
+            6 => self.sweep::<6, 2>(run, opponents, rule(QUAD_T4, QUAD_W4)),
+            7 => self.sweep::<7, 2>(run, opponents, rule(QUAD_T4, QUAD_W4)),
+            8 => self.sweep::<8, 2>(run, opponents, rule(QUAD_T, QUAD_W)),
             _ => panic!("{n} opponents in one pot"),
         }
     }
@@ -244,6 +254,7 @@ impl CoupledDeck {
     #[inline(always)]
     fn sweep<const N: usize, const T: usize>(
         &self,
+        run: Run,
         opponents: &[&[f32]],
         share: impl Fn([f32; N], [f32; N]) -> f32,
     ) -> [f64; NUM_CLASSES] {
@@ -258,7 +269,8 @@ impl CoupledDeck {
         let mut below = [[[Four([0.0; 4]); LANES]; 256]; T];
         let mut cdf = [[0f32; GROUPS + 1]; N];
         let mut shares = [[0f32; 256]; LANES];
-        for block in self.blocks() {
+        let blocks = run.pieces().map(|piece| &self.blocks()[piece]);
+        for block in blocks.into_iter().flatten() {
             // the weight up to each place, all particles at once
             for (table, below) in weights.iter().zip(&mut below) {
                 let mut sum = [Four([0.0; 4]); LANES];
@@ -292,7 +304,7 @@ impl CoupledDeck {
             }
             block.hand_out(&shares, &mut sums);
         }
-        sums.map(|x| x / SAMPLES as f64)
+        sums.map(|x| x / run.samples() as f64)
     }
 
     /// What an opponent's weights add up to: in every particle a 0, then the weight

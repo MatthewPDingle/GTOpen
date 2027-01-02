@@ -204,14 +204,14 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
 To judge a change: solve with `check_every` 10 (50 in the Lab), which records the
 gap at every grid point, and play the rule on what came out.
 
-## How many sample deals a round on a card reads
+## How many sample deals a round reads
 
 In the Preflop Lab, pots of four players and more are priced on 1,024 fixed sample
 deals. (Pots of three, too, in a game from before January 2027, and in the table
 below.) Accuracy checks read all of them, so the gap on screen is exact. A learning
-round on a card reads a share, a different one every round
-(`preflop/gpu/sample_rotation.rs`), and each seat goes through all deals before it
-reads one again. `SampleSteps` (`preflop/sample_steps.rs`) says how many:
+round reads a share, a different one every round. On a card each seat goes through all
+deals before it reads one again (`preflop/gpu/sample_rotation.rs`). `SampleSteps`
+(`preflop/sample_steps.rs`) says how many:
 
 - BY THE GAP. 32 from 0.015 bb on, then 64, 128 (from under 0.006), 256, 512, and all
   under 0.0008. A game for prizes never reads fewer than 64.
@@ -240,6 +240,32 @@ for a third. Starting them at 32 was worse in both tried (20 and 76 seconds inst
 Like the checks it goes by rounds and gaps, never by the clock. To judge a change:
 `large_game_bench` with `BENCH_SAMPLE_STEPS=1`, or `check_trace`, which records how
 many deals each round read; try a mystery bounty as well as a cash game.
+
+ON THE PROCESSOR the steps are the same, but not every pot reads as many
+(`preflop/sample_share.rs`): one that counts reads four times the step's deals, and one
+that hardly ever comes up 8 of them. A round then takes hardly
+longer when it reads more: 256 deals instead of 128 cost 10% in small games and nothing
+in big ones (`BESIDES_ON_PROCESSOR`, for the time left). The
+checks leave out deals of the rarest pots as well, which moved no gap
+near the target by more than 0.000001 bb (eight games of four to eight seats; far from it,
+0.00004 of a gap of 2.3). Seconds to 0.005 bb on an M1 Max that did nothing else, checks included:
+
+| Game | Every deal | Share | Rounds, every deal and share |
+|---|---|---|---|
+| Cash, four seats, 40 bb | 1.7 | 1.1 | 275 and 275 |
+| Cash, five seats, 40 bb, limps | 7.2 | 3.5 | 350 and 350 |
+| Final table, six seats | 11.3 | 5.1 | 200 and 175 |
+| Mystery bounty, six seats, 20 bb | 10.5 | 3.8 | 125 and 125 |
+| Cash, six seats, 100 bb | about 470 (a round 0.60) | 195 (a round 0.19) | 750 with the share |
+
+Time such a thing with the repository's own release profile. A build without link-time
+optimization prices these pots several times slower and makes the share look better than
+it is.
+
+Reading twice or eight times the step's deals in the pots that count instead of four
+times made no clear difference: to 0.001 bb the three smaller games took 750, 975 and 425
+rounds with twice, 775, 950 and 450 with four times, 700, 950 and 475 with eight times,
+and 850, 925 and 400 on every deal.
 
 ## How often a running solve is copied off the card
 
