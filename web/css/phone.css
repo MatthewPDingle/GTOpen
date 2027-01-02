@@ -262,7 +262,7 @@ html:not(.phone) .phone-only { display: none !important; }
 .phone #view-browse.split :is(#phone-hand, #phone-acts) { display: none; }
 
 /* (the room beside the grid of a small phone held sideways is as narrow) */
-@media (max-width: 380px), (min-width: 561px) and (max-width: 740px) and (max-height: 500px) {
+@media (max-width: 380px), (min-width: 561px) and (max-width: 800px) and (max-height: 500px) {
   .phone #view-browse .browse-modes { gap: 4px; padding-inline: 4px; }
   .phone #view-browse .browse-modes .seg button { padding: 0 4px; font-size: 10px; }
   .phone #view-browse.players-4 .browse-modes .seg button { padding: 0 2px; font-size: 9.5px; letter-spacing: 0; }
