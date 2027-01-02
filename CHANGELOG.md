@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.1 - 2027-01-02
+## 1.135.2 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
@@ -10,6 +10,14 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.135.1 - 2027-01-02
+
+- Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
+- Bounty tournaments no longer get stuck short of their target: a solve that stands still reads more deals at once.
+- The time left of these solves follows the steps.
+- Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
 
 ## 1.135.0 - 2027-01-02
 

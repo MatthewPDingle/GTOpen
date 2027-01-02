@@ -735,17 +735,27 @@ fn share_table_len(capacity: usize) -> usize {
     (2 * capacity).next_power_of_two()
 }
 
-/// The coarsest cut `choose` picks by itself. Measured on a 32 GB card
+/// The cut `choose` starts from for a big game. Measured on a 32 GB card
 /// (5.8M and 11.5M nodes, 8 seats): 16 and 24 parts ran as fast as or faster
 /// than 4 to 12, and held far less.
 const FIRST_CHOICE: usize = 16;
+
+/// A smaller game starts from fewer parts, of about this many nodes: every part
+/// costs launches of its own. 410,000 nodes in 4 parts took 6% less time a round
+/// than in 16 on a T4, and 10% less on an RTX 3060, for a quarter more memory.
+const NODES_PER_PART: usize = 120_000;
+
+fn first_choice(nodes: usize) -> usize {
+    let parts = nodes.div_ceil(NODES_PER_PART).min(FIRST_CHOICE);
+    (LADDER.into_iter().find(|&p| p >= parts)).unwrap_or(FIRST_CHOICE)
+}
 
 /// Share of the budget a cut should stay under when a finer one can: a plan
 /// that filled the card to the last few hundred MB spilled into shared
 /// system memory under Windows and ran two to three times slower.
 const ROOMY: f64 = 0.9;
 
-/// The cut for `budget_mb`: from `FIRST_CHOICE` towards finer cuts, the
+/// The cut for `budget_mb`: from `first_choice` towards finer cuts, the
 /// first that affords full 32-sample multiway batches, the heads-up equity
 /// cache and the learned nets within `ROOMY` of the budget; failing that, the
 /// one with the nets, then the largest batches (then the cache, then the
@@ -763,6 +773,7 @@ pub(super) fn choose(
         .and_then(|v| v.parse::<usize>().ok());
     let mut best: Option<(Plan, Fit)> = None;
     let mut least = usize::MAX;
+    let start_parts = first_choice(s.nodes.len());
     for &parts in LADDER.iter() {
         match forced_parts {
             Some(forced) => {
@@ -771,7 +782,7 @@ pub(super) fn choose(
                 }
             }
             None => {
-                if parts < FIRST_CHOICE {
+                if parts < start_parts {
                     continue;
                 }
             }
