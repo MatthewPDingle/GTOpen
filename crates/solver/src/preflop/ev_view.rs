@@ -10,7 +10,10 @@
 //! payouts or a side game a folded seat still gains or pays by who wins the
 //! pot, so there a fold is worth that much more or less.
 
-use super::{leaf3::Leaf3State, CheckpointNeeds, PreflopSolver, KIND_ACTION, NUM_CLASSES, STOPPED};
+use super::{
+    leaf3::Leaf3State, reach::held, CheckpointNeeds, PreflopSolver, KIND_ACTION, NUM_CLASSES,
+    STOPPED,
+};
 
 /// Why a decision has no EVs to show, for the page to say.
 const TRUST_NOTE: &str =
@@ -144,7 +147,7 @@ impl PreflopSolver {
     /// A seven-deuce flop depends on the seat's own range reaching it, so only
     /// that game uses a separate `avg` pass when `hands` are needed.
     pub fn node_evs_for(&self, path: &[usize], need_hands: bool) -> Result<PreflopNodeEvs, String> {
-        let (node, mut reaches) = self.walk(path)?;
+        let (node, reaches) = self.walk(path)?;
         let nd = &self.nodes[node];
         if nd.kind != KIND_ACTION {
             return Err("no decision at the end of this line".into());
@@ -181,12 +184,11 @@ impl PreflopSolver {
                             .iter()
                             .all(|&x| x == 0.0)
                 });
-                let mut r = reaches.to_vec();
                 let values = self
                     .traverse_checkpoint(
                         self.child(node, a),
                         p,
-                        &mut r,
+                        &mut held(&reaches),
                         br_mode,
                         CheckpointNeeds {
                             br: true,
@@ -215,7 +217,7 @@ impl PreflopSolver {
                 self.traverse_checkpoint(
                     node,
                     p,
-                    &mut reaches,
+                    &mut held(&reaches),
                     2,
                     CheckpointNeeds {
                         br: false,
@@ -458,10 +460,10 @@ mod tests {
             let before = s.arena_snapshot();
             let mut priced = 0;
             for (path, node) in decisions(&s) {
-                let (_, mut reaches) = s.walk(&path).unwrap();
+                let (_, reaches) = s.walk(&path).unwrap();
                 let p = s.nodes[node].actor as usize;
                 let mass = s.opponent_mass(p, &reaches);
-                let plain = s.traverse(node, p, &mut reaches, 1, 0);
+                let plain = s.traverse(node, p, &mut held(&reaches), 1, 0);
                 let v = s.node_evs(&path).unwrap();
                 assert_eq!(v.note, None);
                 assert_eq!(bits(&v.actions), bits(&s.action_values(&path).unwrap()));

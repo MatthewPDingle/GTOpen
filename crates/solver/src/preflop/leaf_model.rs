@@ -1520,7 +1520,7 @@ impl PreflopSolver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::preflop::{equity::EquityTable, leafnet::constant_net, PreflopConfig};
+    use crate::preflop::{equity::EquityTable, leafnet::constant_net, reach::held, PreflopConfig};
 
     fn table() -> Arc<EquityTable> {
         static T: std::sync::OnceLock<Arc<EquityTable>> = std::sync::OnceLock::new();
@@ -2144,8 +2144,7 @@ mod tests {
         let settled = s.leaf.as_ref().unwrap().corr.clone();
         assert!(!s.leaf_values_stale());
         // one seat's sweep of the next pass, as STOP leaves it
-        let mut reaches = s.root_reaches();
-        s.traverse(0, 0, &mut reaches, 0, 0);
+        s.traverse(0, 0, &mut held(&s.root_reaches()), 0, 0);
         assert_eq!(s.iteration, 20);
         assert!(
             !s.leaf_values_stale(),

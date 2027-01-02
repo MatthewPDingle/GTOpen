@@ -42,6 +42,7 @@ mod pairwise;
 mod pots;
 pub mod price;
 pub use price::Prices;
+mod reach;
 pub mod removal;
 pub mod rnr;
 pub mod sample_share;
@@ -73,6 +74,7 @@ pub use save::Measured;
 #[cfg(feature = "preflop-research")]
 mod convergence_fixed_units;
 use std::{
+    borrow::Cow,
     cell::UnsafeCell,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -85,6 +87,7 @@ pub use convergence_fixed_units::FixedUnitResearchState;
 use equity::{class_combos, class_prob, EquityTable, NUM_CLASSES};
 use pots::Pots;
 use rayon::prelude::*;
+use reach::{held, Held, Reach};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -2987,7 +2990,7 @@ impl PreflopSolver {
     /// other players' reach mass: chip deltas, or prize-equity changes in bb
     /// equivalents when the game has ICM payouts. With card removal the mass
     /// is each class's own (see removal.rs).
-    fn terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
+    fn terminal_value(&self, node: usize, p: usize, reaches: &[impl Reach], out: &mut [f32]) {
         #[cfg(test)]
         checkpoint_tests::observe_terminal();
         if let Some(tables) = &self.icm {
@@ -3012,7 +3015,7 @@ impl PreflopSolver {
     /// The reach mass of everyone but `p` (their product), per class of `p`
     /// into `prob`: one number, or one per class with card removal. Returns
     /// the plain product.
-    fn others_reach(&self, p: usize, reaches: &[Vec<f32>], prob: &mut [f64; NUM_CLASSES]) -> f64 {
+    fn others_reach(&self, p: usize, reaches: &[impl Reach], prob: &mut [f64; NUM_CLASSES]) -> f64 {
         if self.cfg.card_removal {
             return self.reach_chances(p, reaches, prob);
         }
@@ -3020,7 +3023,7 @@ impl PreflopSolver {
         for (_, reach) in reaches.iter().enumerate().filter(|&(q, _)| q != p) {
             // (the very sum of `chip_terminal_value`: a prize terminal takes
             // what the seat has put in out of that value again)
-            plain *= reach_mass(reach) as f64;
+            plain *= reach.mass() as f64;
         }
         prob.fill(plain);
         plain
@@ -3039,7 +3042,7 @@ impl PreflopSolver {
     /// the other players' reach mass (with card removal: the mass left once
     /// the traverser's class holds its two cards, see removal.rs). For a seat
     /// that has folded, any node will do (`settled`).
-    fn chip_terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
+    fn chip_terminal_value(&self, node: usize, p: usize, reaches: &[impl Reach], out: &mut [f32]) {
         if self.cfg.card_removal {
             self.removal_terminal_value(node, p, reaches, out);
             return;
@@ -3049,12 +3052,12 @@ impl PreflopSolver {
 
     /// Terminal value before the per-hand reach adjustment. Side pots
     /// account for blockers in the showdown share when two players remain.
-    fn plain_terminal_value(&self, node: usize, p: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
+    fn plain_terminal_value(&self, node: usize, p: usize, reaches: &[impl Reach], out: &mut [f32]) {
         let nd = &self.nodes[node];
         let mut prob = 1f64;
         for (q, reach_q) in reaches.iter().enumerate() {
             if q != p {
-                prob *= reach_mass(reach_q) as f64;
+                prob *= reach_q.mass() as f64;
             }
         }
         if prob <= 0.0 {
@@ -3084,13 +3087,10 @@ impl PreflopSolver {
                     return;
                 }
                 // normalized opponent class distributions
-                let mut dists: Vec<Vec<f32>> = Vec::new();
+                let mut dists: Vec<Cow<[f32]>> = Vec::new();
                 for (q, reach_q) in reaches.iter().enumerate() {
-                    if q != p && nd.live & (1 << q) != 0 {
-                        let s = reach_mass(reach_q);
-                        if s > 0.0 {
-                            dists.push(reach_q.iter().map(|&x| x / s).collect());
-                        }
+                    if q != p && nd.live & (1 << q) != 0 && reach_q.mass() > 0.0 {
+                        dists.push(reach_q.dist());
                     }
                 }
                 if let (Some(model), true) = (&self.multiway, nd.live.count_ones() >= 3) {
@@ -3186,7 +3186,7 @@ impl PreflopSolver {
         &self,
         nd: &PNode,
         p: usize,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         prob: f64,
         out: &mut [f32],
     ) {
@@ -3200,12 +3200,9 @@ impl PreflopSolver {
             if mask & (1 << p) == 0 {
                 continue;
             }
-            let opponents: Vec<Vec<f32>> = (0..self.n)
+            let opponents: Vec<Cow<[f32]>> = (0..self.n)
                 .filter(|&q| q != p && mask & (1 << q) != 0)
-                .map(|q| {
-                    let s = reach_mass(&reaches[q]);
-                    reaches[q].iter().map(|&x| x / s).collect()
-                })
+                .map(|q| reaches[q].dist())
                 .collect();
             let shares = if self.cfg.card_removal && nd.live.count_ones() == 2 && mask == nd.live {
                 self.conditioned_showdown_shares(&opponents[0])
@@ -3279,7 +3276,7 @@ impl PreflopSolver {
         &self,
         node: usize,
         p: usize,
-        reaches: &mut [Vec<f32>],
+        reaches: &mut [Held],
         mode: u8,
         depth: u32,
     ) -> Vec<f32> {
@@ -3287,7 +3284,7 @@ impl PreflopSolver {
         self.visit(Pass { p, mode, pots }, node, reaches, depth)
     }
 
-    fn visit(&self, pass: Pass<'_>, node: usize, reaches: &mut [Vec<f32>], depth: u32) -> Vec<f32> {
+    fn visit(&self, pass: Pass<'_>, node: usize, reaches: &mut [Held], depth: u32) -> Vec<f32> {
         let Pass { p, mode, .. } = pass;
         if self.nodes[node].kind != KIND_ACTION || self.settled(&self.nodes[node], p) {
             let mut out = vec![0f32; NUM_CLASSES];
@@ -3321,40 +3318,23 @@ impl PreflopSolver {
             free,
         } = self.play(pass, node);
 
-        // whose reach scales into the children (p at own nodes for the
-        // strat-sum weighting; the actor's otherwise)
-        let scaled = if actor == p { p } else { actor };
-        let vals: Vec<Vec<f32>> = if depth < PAR_DEPTH && na > 1 {
-            let base: &[Vec<f32>] = reaches;
-            (0..na)
-                .into_par_iter()
-                .map(|a| {
-                    if skipped[a] {
-                        return vec![0f32; NUM_CLASSES];
-                    }
-                    let mut r: Vec<Vec<f32>> = base.to_vec();
-                    for h in 0..NUM_CLASSES {
-                        r[scaled][h] = base[scaled][h] * sigma[a * NUM_CLASSES + h];
-                    }
-                    let child = self.children[child_start + a] as usize;
-                    self.visit(pass, child, &mut r, depth + 1)
-                })
-                .collect()
-        } else {
-            let saved = reaches[scaled].clone();
-            let mut vals = Vec::with_capacity(na);
-            for a in 0..na {
-                if skipped[a] {
-                    vals.push(vec![0f32; NUM_CLASSES]);
-                    continue;
-                }
-                for h in 0..NUM_CLASSES {
-                    reaches[scaled][h] = saved[h] * sigma[a * NUM_CLASSES + h];
-                }
-                let child = self.children[child_start + a] as usize;
-                vals.push(self.visit(pass, child, reaches, depth + 1));
+        // the actor goes on with a part of its range
+        let here = reaches[actor].clone();
+        let behind = |a: usize, reaches: &mut [Held]| {
+            if skipped[a] {
+                return vec![0f32; NUM_CLASSES];
             }
-            reaches[scaled].copy_from_slice(&saved);
+            reaches[actor] = here.after(&sigma[a * NUM_CLASSES..][..NUM_CLASSES]);
+            let child = self.children[child_start + a] as usize;
+            self.visit(pass, child, reaches, depth + 1)
+        };
+        let vals: Vec<Vec<f32>> = if depth < PAR_DEPTH && na > 1 {
+            let base: &[Held] = reaches;
+            let actions = (0..na).into_par_iter();
+            actions.map(|a| behind(a, &mut base.to_vec())).collect()
+        } else {
+            let vals = (0..na).map(|a| behind(a, reaches)).collect();
+            reaches[actor] = here;
             vals
         };
 
@@ -3378,6 +3358,7 @@ impl PreflopSolver {
                 out[h] = v;
             }
             if mode == 0 && free && !(depth < PAR_DEPTH && self.stop_requested()) {
+                let own = reaches[p].weights();
                 // SAFETY: this node belongs to exactly one subtree of any
                 // enclosing parallel fan-out (see Arena)
                 unsafe {
@@ -3390,7 +3371,7 @@ impl PreflopSolver {
                                 .add(data_off + a * NUM_CLASSES + h, va[h] - out[h]);
                             self.strat_sum.add(
                                 data_off + a * NUM_CLASSES + h,
-                                reaches[p][h] * sigma[a * NUM_CLASSES + h],
+                                own[h] * sigma[a * NUM_CLASSES + h],
                             );
                         }
                     }
@@ -3451,7 +3432,7 @@ impl PreflopSolver {
     }
 
     /// `terminal_value`, with the pots known in advance at hand.
-    fn price(&self, pass: Pass<'_>, node: usize, reaches: &[Vec<f32>], out: &mut [f32]) {
+    fn price(&self, pass: Pass<'_>, node: usize, reaches: &[impl Reach], out: &mut [f32]) {
         pots::with(pass.pots, node, || {
             self.terminal_value(node, pass.p, reaches, out)
         });
@@ -3465,7 +3446,7 @@ impl PreflopSolver {
         &self,
         pass: Pass<'_>,
         node: usize,
-        reaches: &mut [Vec<f32>],
+        reaches: &mut [Held],
         depth: u32,
     ) -> Option<Arc<Pots>> {
         #[cfg(test)]
@@ -3507,7 +3488,7 @@ impl PreflopSolver {
         &self,
         pass: Pass<'_>,
         node: usize,
-        reaches: &mut [Vec<f32>],
+        reaches: &mut [Held],
         names: &mut [usize; MAX_SEATS],
         pots: &mut Pots,
     ) {
@@ -3520,12 +3501,11 @@ impl PreflopSolver {
             let play = self.play(pass, node);
             let (before, name) = (reaches[actor].clone(), names[actor]);
             for a in (0..nd.actions.len()).filter(|&a| !play.skipped[a]) {
-                for h in 0..NUM_CLASSES {
-                    reaches[actor][h] = before[h] * play.sigma[a * NUM_CLASSES + h];
-                }
+                let after = before.after(&play.sigma[a * NUM_CLASSES..][..NUM_CLASSES]);
                 // where another seat never goes, every terminal is worth 0
-                if actor == pass.p || reaches[actor].iter().any(|&x| x != 0.0) {
-                    names[actor] = pots.meet(&reaches[actor]);
+                if actor == pass.p || after.weights().iter().any(|&x| x != 0.0) {
+                    names[actor] = pots.meet(&after);
+                    reaches[actor] = after;
                     self.ask(pass, self.child(node, a), reaches, names, pots);
                 }
             }
@@ -3542,7 +3522,7 @@ impl PreflopSolver {
         &self,
         node: usize,
         p: usize,
-        reaches: &[Vec<f32>],
+        reaches: &[impl Reach],
         names: &[usize; MAX_SEATS],
         pots: &mut Pots,
     ) {
@@ -3556,7 +3536,7 @@ impl PreflopSolver {
             if mask & me != 0 && others.count_ones() >= fewest {
                 let run = self.share.run(node, chance * prizes.unwrap_or(amount));
                 let seats = (0..self.n).filter(|q| others & (1 << q) != 0);
-                pots.ask(node, run, seats.map(|q| (names[q], &reaches[q][..])));
+                pots.ask(node, run, seats.map(|q| (names[q], &reaches[q])));
             }
         };
         if nd.side_pots.is_empty() {
@@ -3661,7 +3641,7 @@ impl PreflopSolver {
             if self.stop_requested() {
                 return false;
             }
-            let mut reaches = self.root_reaches();
+            let mut reaches = held(&self.root_reaches());
             self.share.open(self.iteration, p);
             self.traverse(0, p, &mut reaches, 0, self.first_depth());
             self.share.close();
@@ -6623,7 +6603,7 @@ impl PreflopSolver {
         &self,
         node: usize,
         p: usize,
-        reaches: &mut [Vec<f32>],
+        reaches: &mut [Held],
         br_mode: u8,
         needs: CheckpointNeeds,
         depth: u32,
@@ -6638,7 +6618,7 @@ impl PreflopSolver {
         &self,
         pass: Pass<'_>,
         node: usize,
-        reaches: &mut [Vec<f32>],
+        reaches: &mut [Held],
         needs: CheckpointNeeds,
         depth: u32,
     ) -> Option<CheckpointValues> {
@@ -6699,57 +6679,26 @@ impl PreflopSolver {
             })
             .collect();
 
-        let vals: Vec<CheckpointValues> = if depth < PAR_DEPTH && na > 1 {
-            let base: &[Vec<f32>] = reaches;
-            (0..na)
-                .into_par_iter()
-                .map(|a| {
-                    let want = child_needs[a];
-                    if !want.br && !want.avg {
-                        return Some(CheckpointValues::default());
-                    }
-                    let mut r = base.to_vec();
-                    for h in 0..NUM_CLASSES {
-                        r[actor][h] = base[actor][h] * sigma[a * NUM_CLASSES + h];
-                    }
-                    self.visit_checkpoint(
-                        pass,
-                        self.children[child_start + a] as usize,
-                        &mut r,
-                        want,
-                        depth + 1,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()?
-        } else {
-            let saved = reaches[actor].clone();
-            let mut vals = Vec::with_capacity(na);
-            for a in 0..na {
-                let want = child_needs[a];
-                if !want.br && !want.avg {
-                    vals.push(CheckpointValues::default());
-                    continue;
-                }
-                for h in 0..NUM_CLASSES {
-                    reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
-                }
-                match self.visit_checkpoint(
-                    pass,
-                    self.children[child_start + a] as usize,
-                    reaches,
-                    want,
-                    depth + 1,
-                ) {
-                    Some(v) => vals.push(v),
-                    None => {
-                        reaches[actor].copy_from_slice(&saved);
-                        return None;
-                    }
-                }
+        let here = reaches[actor].clone();
+        let behind = |a: usize, reaches: &mut [Held]| {
+            let want = child_needs[a];
+            if !want.br && !want.avg {
+                return Some(CheckpointValues::default());
             }
-            reaches[actor].copy_from_slice(&saved);
+            reaches[actor] = here.after(&sigma[a * NUM_CLASSES..][..NUM_CLASSES]);
+            let child = self.children[child_start + a] as usize;
+            self.visit_checkpoint(pass, child, reaches, want, depth + 1)
+        };
+        let vals: Option<Vec<CheckpointValues>> = if depth < PAR_DEPTH && na > 1 {
+            let base: &[Held] = reaches;
+            let actions = (0..na).into_par_iter();
+            actions.map(|a| behind(a, &mut base.to_vec())).collect()
+        } else {
+            let vals = (0..na).map(|a| behind(a, reaches)).collect();
+            reaches[actor] = here;
             vals
         };
+        let vals = vals?;
         if depth < PAR_DEPTH && self.stop_requested() {
             return None;
         }
@@ -6802,7 +6751,7 @@ impl PreflopSolver {
         let pairs: Vec<(f64, f64)> = (0..self.n)
             .into_par_iter()
             .map(|p| {
-                let mut reaches = self.root_reaches();
+                let mut reaches = held(&self.root_reaches());
                 let values = self.traverse_checkpoint(
                     0,
                     p,
@@ -6916,12 +6865,11 @@ impl PreflopSolver {
         let na = nd.actions.len();
         let mut out = Vec::with_capacity(na * NUM_CLASSES);
         for a in 0..na {
-            let mut r = reaches.to_vec();
             let values = self
                 .traverse_checkpoint(
                     self.child(node, a),
                     p,
-                    &mut r,
+                    &mut held(reaches),
                     br_mode,
                     CheckpointNeeds {
                         br: true,

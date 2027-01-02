@@ -26,7 +26,7 @@ use super::{
         rule, two_opponents, CoupledDeck, LANES, QUAD_T, QUAD_T2, QUAD_T3, QUAD_T4, QUAD_W,
         QUAD_W2, QUAD_W3, QUAD_W4, SAMPLES,
     },
-    reach_mass,
+    reach::Reach,
     sample_share::Run,
     MAX_SEATS,
 };
@@ -65,8 +65,8 @@ pub(super) struct Pots {
 
 impl Pots {
     /// A name for the range a seat goes on with.
-    pub(super) fn meet(&mut self, reach: &[f32]) -> usize {
-        self.met.push((reach_mass(reach), None));
+    pub(super) fn meet(&mut self, reach: &impl Reach) -> usize {
+        self.met.push((reach.mass(), None));
         self.met.len() - 1
     }
 
@@ -81,7 +81,7 @@ impl Pots {
         &mut self,
         node: usize,
         run: Run,
-        against: impl Iterator<Item = (usize, &'a [f32])>,
+        against: impl Iterator<Item = (usize, &'a (impl Reach + 'a))>,
     ) {
         let mut pot = Pot {
             node,
@@ -97,7 +97,8 @@ impl Pots {
                     if mass.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
                         return;
                     }
-                    self.ranges.push(from_fn(|h| reach[h] / mass));
+                    let weights = reach.weights();
+                    self.ranges.push(from_fn(|h| weights[h] / mass));
                     *self.met[name].1.insert(self.ranges.len() - 1)
                 }
             };
@@ -410,7 +411,9 @@ pub(super) mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::preflop::{equity::EquityTable, PreflopSolver, KIND_ACTION, PAR_DEPTH};
+    use crate::preflop::{
+        equity::EquityTable, reach::held, reach_mass, PreflopSolver, KIND_ACTION, PAR_DEPTH,
+    };
 
     thread_local! {
         /// Switches `look_ahead` off on this thread.
@@ -448,11 +451,7 @@ pub(super) mod tests {
             let against: Vec<Vec<f32>> = seats(at).map(range).collect();
             names.clear();
             names.extend(against.iter().map(|r| pots.meet(r)));
-            pots.ask(
-                at,
-                run,
-                names.iter().copied().zip(against.iter().map(|r| &r[..])),
-            );
+            pots.ask(at, run, names.iter().copied().zip(&against));
         }
         pots.work_out(&deck, true);
         let pots = Arc::new(pots);
@@ -517,7 +516,7 @@ pub(super) mod tests {
         for mode in [0, 0, 1, 2, 3] {
             for p in (0..s.n).filter(|&p| mode > 0 || !s.seat_static(p)) {
                 // (from PAR_DEPTH on it all stays on this thread)
-                let values = s.traverse(0, p, &mut s.root_reaches(), mode, PAR_DEPTH);
+                let values = s.traverse(0, p, &mut held(&s.root_reaches()), mode, PAR_DEPTH);
                 bits.extend(values.iter().map(|x| x.to_bits()));
             }
             s.iteration += 1;
