@@ -550,6 +550,7 @@ impl Solver {
             .carry_aggressor_through_checks
             .get_or_insert(true);
         config.tree.single_action_rows.get_or_insert(true);
+        config.tree.old_chip_limit.get_or_insert(true);
         let spot = Spot::new_lenient(config)?;
         let small = is_small(&magic);
         if small {

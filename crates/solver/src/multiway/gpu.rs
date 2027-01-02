@@ -3156,11 +3156,21 @@ impl MwGpuSolver {
         self.num_groups().max(1)
     }
 
+    /// Who learns in a round: everybody who is in where this tree begins. A
+    /// branch (`resize`) can begin after a fold, and who folded decides nothing
+    /// in it.
+    fn learners(&self) -> impl DoubleEndedIterator<Item = usize> {
+        let live = self.spot.tree.nodes[0].live;
+        (0..NP).filter(move |p| live & (1 << p) != 0)
+    }
+
     /// Part `k` of traversal p of one iteration. The whole traversal: refresh
     /// the reach of the player updated last, then the CFR up sweep (groups
     /// first, then the root part).
     fn traversal(&self, p: usize, k: usize) -> Result<(), String> {
-        let refresh = ((p + 2) % NP) as i32;
+        let before = self.learners().rfind(|&q| q < p);
+        let last = before.or_else(|| self.learners().next_back());
+        let refresh = last.map_or(-1, |q| q as i32);
         if k == 0 {
             self.down(0, 0, refresh)?;
         }
@@ -3250,16 +3260,17 @@ impl MwGpuSolver {
 
     fn round(&mut self, quit: Option<&dyn Fn() -> bool>) -> Result<bool, String> {
         self.begin_round()?;
-        let parts = self.parts();
+        let of = |p| (0..self.parts()).map(move |part| (p, part));
+        let parts: Vec<(usize, usize)> = self.learners().flat_map(of).collect();
         if self.graphs.is_none() && self.ran > 1 && self.prof.is_none() {
             // The first iteration ran eagerly (module JIT, lazy loading);
-            // capture the parts of the three traversals. Kernels read the
+            // capture the parts of the players' traversals. Kernels read the
             // discounts and the iteration from device memory, so the graphs
             // stay valid.
-            let part = |i| self.record(|| self.traversal(i / parts, i % parts));
-            self.graphs = Some((0..NP * parts).map(part).collect::<Result<_, _>>()?);
+            let part = |&(p, part)| self.record(|| self.traversal(p, part));
+            self.graphs = Some(parts.iter().map(part).collect::<Result<_, _>>()?);
         }
-        for part in 0..NP * parts {
+        for (at, &(p, part)) in parts.iter().enumerate() {
             if self.leave(quit)? {
                 self.iteration -= 1;
                 self.ran -= 1;
@@ -3267,8 +3278,8 @@ impl MwGpuSolver {
                 return Ok(false);
             }
             match &self.graphs {
-                Some(graphs) => graphs[part].launch().map_err(e)?,
-                None => self.traversal(part / parts, part % parts)?,
+                Some(graphs) => graphs[at].launch().map_err(e)?,
+                None => self.traversal(p, part)?,
             }
         }
         self.locks_moved = false;
@@ -4555,6 +4566,32 @@ mod tests {
     #[ignore = "needs a CUDA device"]
     fn gpu_matches_cpu_menu_per_seat() {
         check(menu_per_seat(), Algorithm::Dcfr, 8);
+    }
+
+    /// A branch after a fold, in chips and with payouts: who folded still holds
+    /// cards and decides nothing.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn gpu_matches_cpu_after_a_fold() {
+        let turn = spot("Ks9d4c7h", [40.0, 60.0, 50.0], "75", "a", 0.0);
+        let mut payouts = turn.config.clone();
+        payouts.tree.icm = Some(crate::icm::postflop::PostflopIcm {
+            before_hand: None,
+            payouts: vec![50.0, 30.0, 20.0],
+            behind: None,
+            others: vec![50.0],
+            field_groups: vec![],
+            bounties: None,
+        });
+        for whole in [turn, Arc::new(MwSpot::new(payouts).unwrap())] {
+            let mut whole = MwSolver::new(whole, Storage::F32);
+            (0..20).for_each(|_| whole.iterate());
+            let act = |index| crate::query::PathStep::Action { index };
+            for path in [vec![act(1), act(0)], vec![act(0), act(1), act(0)]] {
+                let after = whole.branch_at(&path).unwrap().spot(None, None).unwrap();
+                check(Arc::new(after), Algorithm::Dcfr, 30);
+            }
+        }
     }
 
     /// The memory figures follow each player's own sizes (no card needed).

@@ -450,7 +450,8 @@ pub(super) trait Changes: Copy {
         put[me] += to - st.street_bet[me];
         let stack_after = config.effective_stack - (put[me] - config.starting_pot / 2.0);
         let opp_stack_after = config.effective_stack - (put[opp] - config.starting_pot / 2.0);
-        let allin = stack_after <= 1e-6 || opp_stack_after <= 1e-6;
+        let none = config.same_bet();
+        let allin = stack_after <= none || opp_stack_after <= none;
         (put, allin, self)
     }
     fn remaining_stack(self, st: &BuildState, config: &TreeConfig) -> f64 {
