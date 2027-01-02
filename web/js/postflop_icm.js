@@ -34,7 +34,7 @@ export function icmFingerprint(icm) {
 }
 
 /** How many players a request's `icm` has outside the hand. */
-const playersElsewhere = icm =>
+export const playersElsewhere = icm =>
   (icm.others || []).length + (icm.field_groups || []).reduce((n, g) => n + g.count, 0);
 
 /** The request's `bounties` from the form's fields: `names` are the players
@@ -46,12 +46,20 @@ export const spotBounties = (state, names, icm) =>
 export const spotBountyFields = (icm, names) =>
   bountiesFromConfig({ positions: names, icm: { ...icm, field: icm?.others || [] } });
 
+const STACK_GROUP = /^(\d+)[x×]([\d.]+(?:e[+-]?\d+)?)$/i;
+
+/** Whether a text is a list of stacks, not one number. */
+export function isStackList(text) {
+  const parts = parseNums(text);
+  return parts.length > 1 || STACK_GROUP.test(parts[0] || '');
+}
+
 /** "35, 22, 144x25" -> { others: [35, 22], field_groups: [{count: 144, stack: 25}] } */
 export function parseStacks(text) {
   const others = [];
   const field_groups = [];
   for (const tok of parseNums(text)) {
-    const m = tok.match(/^(\d+)\s*[x×]\s*([\d.]+(?:e[+-]?\d+)?)$/i);
+    const m = tok.match(STACK_GROUP);
     if (m) {
       const count = Number(m[1]), stack = Number(m[2]);
       if (!(count >= 1) || !(stack > 0) || !Number.isFinite(stack)) throw new Error(`ICM: bad stack group "${tok}"`);

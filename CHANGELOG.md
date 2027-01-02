@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.146.0 - 2027-01-02
+
+- Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all. It matters most near the money, where a player about to bust at another table lets you shove more.
+- A saved game shows the stacks it was built with. It showed only their average before.
+- BUILD GAME is much faster for big tournaments. On a small test machine, a game near the money with eight different stacks at the table took 3 seconds instead of 12. Solving takes as long as before.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 732 this comes from.
+
 ## 1.145.2 - 2027-01-02
 
 - Short stacks in a tournament with three players: the Preflop Lab really plays the next three hands out now, where it estimated them before. Ranges move most in the small blind. With 6, 9 and 4 bb it shoves 67% of its hands when the button folds, not 63%. With 3, 5 and 8 bb it shoves 64%, not 74%. Building such a game takes up to about two seconds longer, and solving is as fast as before.
