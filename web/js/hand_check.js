@@ -120,6 +120,7 @@ function bountyMisfit(hand, game) {
 // a say in (10 bb beside 100 and 12 is not 10 bb beside 56 and 56).
 function tourMisfit(hand, game, offset) {
   if (+game.rake_pct > 0) return 'a tournament hand, the game takes rake';
+  if (game.side_game) return 'a tournament hand, the game has a side game';
   const bb = x => `${x < 10 ? Math.round(x * 10) / 10 : Math.round(x)} bb`;
   // a site's stacks are before the ante, the Preflop Lab's after it
   const mine = i => hand.seats[i].stack - hand.ante, theirs = i => gameStack(game, i + offset);

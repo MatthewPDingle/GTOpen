@@ -359,8 +359,9 @@ export function refreshNote(flop) {
 /**
  * One row per hand: the hand, its score, and its decisions in order with
  * what was said about each (`entries[i].d`, missing where nothing was
- * checked). `running`: a check is on, or the id of the one hand whose flop is
- * being solved. `three` says what a check does with the flops of three players:
+ * checked). `running`: the ids of the hands whose flops a check solves (a Set),
+ * or true for a check that another page started, which does not say them.
+ * `three` says what a check does with the flops of three players:
  * solves them ('on'), leaves them to the button under each hand ('off'), or
  * cannot solve them (null, an older GTOpen program). `waits`: the hand's flop
  * is one CHECK THE REST would solve. Pure: the page and the session list both
@@ -396,7 +397,7 @@ export function rowsOf(doc, results, running = false, three = null) {
     let tag = score?.tag || null, why = score?.why || null;
     // typed in after the session was checked
     if (doc.pre && !pre) { tag = 'not checked yet'; why = 'This hand was typed in after the others were checked. CHECK THE NEW HANDS checks it.'; }
-    const solving = running === true || running === hand.id;
+    const solving = running === true ? !of3 || three === 'on' : !!running && running.has(hand.id);
     if (score && of3 && !flop && !got?.left && three !== 'on' && !solving) {
       tag = 'preflop only';
       why = three ? 'Three players saw this flop, and those are left out of the check. CHECK THIS FLOP under the hand solves this one alone.' : 'Three players saw the flop.';
@@ -628,7 +629,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
 
   const runningHere = () => !!S.run && S.run.name === S.name;
   function rebuild() {
-    S.rows = S.doc ? withMarks(rowsOf(S.doc, S.results, runningHere() && (S.run.one || true), three())) : [];
+    S.rows = S.doc ? withMarks(rowsOf(S.doc, S.results, runningHere() && (S.run.ids || true), three())) : [];
     S.counts = null;
   }
 
@@ -700,7 +701,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       // named by the stakes most of the hands were played at (or as a
       // tournament), and their days
       const bb = usualBb(hands), label = sessionLabel(hands) || 'Hands';
-      const day = daysText(hands.map(h => h.date)) || dayText(new Date().toISOString());
+      const day = daysText(hands.map(h => h.date)) || dayText(new Date().toLocaleString('sv'));   // (today on the user's own clock)
       let name = cleanName(`${label} ${day}`);
       const taken = S.sessions.map(s => s.name);
       for (let k = 2; writtenOver(taken, name); k++) name = cleanName(`${label} ${day} ${k}`);
@@ -1041,7 +1042,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     const name = S.name;
     stopAsked = false;
     tell('');
-    S.run = { name, phase: 'pre', done: 0, total: S.doc.hands.length };
+    S.run = { name, phase: 'pre', done: 0, total: S.doc.hands.length, same: mode === 'rest' };
     render();
     // with hands added to a checked session, the flops of those hands alone
     let only = null;
@@ -1136,7 +1137,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       if (S.name === name) { S.doc = doc; S.results = results; }
       await api.handsRun(name, now.map(j => unpackJob(j, doc.ranges || [], namesLab())),
         canChoose() ? { order: S.opts.order, gpu_only: gpuOnly() } : {});
-      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now() };
+      S.run = { name, phase: 'flop', done: 0, total: now.length, seconds: 0, seen: 0, since: Date.now(), ids: new Set(now.map(j => j.id)) };
       rebuild(); render(); renderSide();
       poll();
     } catch (e) {
@@ -1185,7 +1186,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
     const name = S.name;
     stopAsked = false;
     tell('');
-    S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), one: id };
+    S.run = { name, phase: 'flop', done: 0, total: 1, seconds: 0, seen: 0, since: Date.now(), one: id, ids: new Set([id]), same: true };
     try {
       // (as in `check`: the flop of the check the session has now)
       const { doc, results } = await api.handsGet(name), hand = doc.hands.find(h => h.id === id);
@@ -2212,8 +2213,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
           `<span ${can ? '' : `data-tip="${esc(why)}"`}><button type="button" class="btn sm" data-act="check" ${off} data-tip="Checks every hand again, against the game that is open in the Preflop Lab now.">CHECK AGAIN</button></span>`;
       }
     }
-    // how the flops are solved: shown where a check can be started
-    if (!run && canChoose() && (!doc.pre || waiting || S.game)) {
+    // how the flops are solved: shown where a check can be started, or could be with the flops of three ticked again
+    if (!run && canChoose() && (!doc.pre || waiting || S.game || S.rows.some(r => r.of3 && !r.flop))) {
       const seg = (v, label, tip) => `<button type="button" data-act="order" data-v="${v}" class="${S.opts.order === v ? 'active' : ''}" aria-pressed="${S.opts.order === v}" data-tip="${esc(tip)}">${label}</button>`;
       left += `<span class="mh-opts"><span class="seg" role="group" aria-label="The order the flops are solved in">` +
         seg('quickest', 'QUICKEST FIRST', 'Solves the small flops first, so most hands are checked early and the long solves come last.') +
@@ -2221,7 +2222,8 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
         (S.card ? `<label class="chk" data-tip="Never solves a flop on the processor. A flop too big for the graphics card is left out and marked, and the check stops with a note if the card cannot be used. Without the tick such a flop is solved on the processor, which can take many minutes."><input type="checkbox" data-act="gpuonly" ${S.opts.gpuOnly ? 'checked' : ''}> GPU only</label>` : '') +
         (three() ? `<label class="chk" data-tip="Solves the flops that three players saw too, after all the others. They take longer than a flop of two players. Without the tick each of these hands has its own button, CHECK THIS FLOP. A flop with four or more players is not checked."><input type="checkbox" data-act="three3" ${S.opts.three ? 'checked' : ''}> include 3-way flops</label>` : '') + `</span>`;
     }
-    const g = run || !doc.pre ? S.game : doc.game;
+    // the flops go by the game the hands were walked down, whatever is open in the Lab by now
+    const g = !doc.pre || (run?.phase === 'pre' && !run.same) ? S.game : doc.game;
     const how = `Before the flop every hand is walked down the game open in the Preflop Lab; a hand with fewer players is played from the later seats. A hand that ${three() ? 'two or three' : 'two'} players take to the flop then gets its own flop solve, with the ranges that reach it and the bet sizes really used. What a decision lost is what the best solved action is worth with your cards, less what yours is worth.`;
     const gameLine = g
       ? `${doc.pre && !run ? 'Checked against' : 'Checks against'} the Preflop Lab game: <b>${esc(g.text)}</b>${g.models ? ' <span class="mh-tag" data-tip="A seat of this game plays a player model, so the check is against that table, not against GTO.">player model</span>' : ''}${g.locks ? ' <span class="mh-tag" data-tip="Decisions of this game are locked in the Preflop Lab, so the check is against the game with your locks, not against GTO.">locked decisions</span>' : ''}${roughTag(g.gap)}`
