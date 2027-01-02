@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.7 - 2027-01-02
+
+- Picking a board with the keyboard in Setup goes on from the card you just picked. Before, you lost your place after every card and had to press Tab all the way back to the next one.
+- Escape closes the "display" menu in Browse. Before, the menu stayed open and Browse let go of the hand you had picked.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 703 this is.
+
 ## 1.135.6 - 2027-01-02
 
 - My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
