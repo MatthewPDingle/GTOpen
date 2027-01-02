@@ -14,7 +14,7 @@ fn river(board: &str) -> Value {
     })
 }
 
-/// The saves in the list, each with the board that opens under its name.
+/// The saves in the list by name, each with the board that opens under it.
 fn saves(s: &Server) -> Vec<(String, String)> {
     let list = s.get("saves");
     let open = |save: &Value| {
@@ -23,7 +23,9 @@ fn saves(s: &Server) -> Vec<(String, String)> {
         let board = opened["tree"]["board"].as_str().unwrap().to_string();
         (name, board)
     };
-    list.as_array().unwrap().iter().map(open).collect()
+    let mut all: Vec<_> = list.as_array().unwrap().iter().map(open).collect();
+    all.sort();
+    all
 }
 
 /// Letters outside a to z became dashes, so that two names of one length were

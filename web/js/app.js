@@ -22,7 +22,8 @@ import { createPostflopIcm, icmFingerprint } from './postflop_icm.js';
 import { createPostflopSideGame, sideFingerprint } from './postflop_side_game.js';
 import { extraLabel } from './postflop_ev.js';
 import { initPixelGrids } from './pixel_grid.js';
-import { writtenOver } from './file_name.js';
+import { fileKey, writtenOver } from './file_name.js';
+import { DELETE_SAVES_LEVEL, deleteQuestion, deletedText, saveLine } from './saves_list.js';
 import { initUpdate, initVersion } from './version.js';
 import { initShare, SHARE_LEVEL } from './share.js';
 import { cleanName, cleanPositions, sidesText, tabLabel, withPositions, THREE_SEATS as SEAT_DEFAULTS } from './positions.js';
@@ -124,6 +125,7 @@ const state = {
   built: false,
   solved: false,
   saved: false,         // current solve persisted via save/load (gates discard confirms)
+  savedAs: null,        // { name, players } of the save it is in, while `saved`
   running: false,       // last /api/status was "running" (gates discard confirms)
   stopping: false,      // STOP clicked and the solve has not ended yet
   building: false,      // a BUILD request is in flight
@@ -1856,7 +1858,7 @@ $('run-target').addEventListener('input', () => drawChart(chartHistory));
 // Save / load
 // ---------------------------------------------------------------------------
 
-let savedSolves = []; // [{ name, players }], for the list and the overwrite confirm
+let savedSolves = []; // [{ name, players, bytes, saved }], for the list and the overwrite confirm
 async function refreshSaves() {
   try {
     const now = await api.saves();
@@ -1866,12 +1868,16 @@ async function refreshSaves() {
     savedSolves.forEach((sv, i) => {
       const o = document.createElement('option');
       o.value = String(i);
-      o.textContent = sv.players > 2 ? `${sv.name} · ${sv.players} players` : sv.name;
+      o.textContent = saveLine(sv);
       o.selected = !!picked && sv.name === picked.name && sv.players === picked.players;
       sel.appendChild(o);
     });
+    syncDelete();
   } catch {}
 }
+/** DELETE is there for a save that is picked. */
+function syncDelete() { $('btn-delete').disabled = $('load-select').value === ''; }
+$('load-select').addEventListener('change', syncDelete);
 refreshSaves();
 
 // The server strips filename-hostile characters before writing (main.rs
@@ -1898,14 +1904,15 @@ async function saveSolve() {
   if (!name) return reportError(new Error('enter a save name (letters, digits, - _ . space)'));
   // Saves are separate by player count, so only a save of the
   // loaded spot's kind can be overwritten
-  const there = writtenOver(savedSolves.filter(sv => sv.players === spotPlayers()).map(sv => sv.name), name);
+  const players = spotPlayers();
+  const there = writtenOver(savedSolves.filter(sv => sv.players === players).map(sv => sv.name), name);
   if (there && !confirm(`"${there}" already exists — overwrite it?`)) return;
   const spot = state.builtFingerprint;
   try {
     await whileBusy($('btn-save'), 'saving…', () => api.save(name));
     clearError();
     // (another spot can be built and solved before a big one is written)
-    if (state.builtFingerprint === spot) state.saved = true;
+    if (state.builtFingerprint === spot) { state.saved = true; state.savedAs = { name, players }; }
     toast('saved');
     refreshSaves();
   } catch (e) { reportError(e, saveSolve); }
@@ -1929,6 +1936,7 @@ async function loadPicked() {
   if (!await mayGo('loading a save')) return;
   try {
     await api.load(name, pick.players);
+    state.savedAs = pick;
     await showOpened(pick.players, { saved: true, from: 'the loaded solve' }); // it IS the on-disk copy
     toast('loaded — go to BROWSE');
   } catch (e) {
@@ -1984,6 +1992,26 @@ async function showOpened(players, { saved, from }) {
   if ($('view-browse').classList.contains('active')) browser.refresh();
 }
 $('btn-load').addEventListener('click', loadSolve);
+
+/** Deletes the picked save. The solve that is open stays: it is in memory. */
+async function deleteSave() {
+  const pick = savedSolves[+$('load-select').value];
+  if ($('load-select').value === '' || !pick) return reportError(new Error('pick a save'));
+  const isOpen = () => state.saved && state.savedAs?.players === pick.players && fileKey(state.savedAs.name) === fileKey(pick.name);
+  if (!confirm(deleteQuestion(pick, 'solve', isOpen()))) return;
+  $('load-select').disabled = true; // until it is read again
+  try {
+    const { freed } = await whileBusy($('btn-delete'), 'deleting…', () =>
+      api.deleteSave(pick.name, pick.players).finally(refreshSaves)); // (also when another window was first)
+    clearError();
+    if (isOpen()) state.saved = false;
+    toast(deletedText(pick.name, freed));
+  } catch (e) { reportError(e, deleteSave); }
+  $('load-select').disabled = false;
+  syncDelete();
+}
+$('btn-delete').addEventListener('click', deleteSave);
+serverLevel.then(lv => $('btn-delete').classList.toggle('hidden', lv < DELETE_SAVES_LEVEL));
 
 // ---------------------------------------------------------------------------
 // Browser
@@ -2203,7 +2231,7 @@ const preflopLab = initPreflopLab({
     fillSeg: $('pfl-fillseg'), copyRange: $('pfl-copy-range'), estimate: $('pfl-estimate'),
     modelBox: $('pfl-model'), editor: $('pfl-editor'),
     hero: $('pfl-hero'), applyBtn: $('pfl-apply'), trust: $('pfl-trust'),
-    savedSel: $('pfl-savedsel'), saveGame: $('pfl-savegame'),
+    savedSel: $('pfl-savedsel'), loadGame: $('pfl-loadgame'), deleteGame: $('pfl-deletegame'), saveGame: $('pfl-savegame'),
   },
   toast,
   gotoSetup: () => showTab('setup'),

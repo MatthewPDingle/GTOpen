@@ -270,7 +270,9 @@ export const api = {
   pfScenarioDelete: name => req('POST', '/api/preflop/scenarios/delete', { name }),
   pfSaveGame: (name, expected) => req('POST', '/api/preflop/save', { name, expected }),
   pfLoadGame: (name, expected) => req('POST', '/api/preflop/load', { name, expected }).then(readSeatGame),
-  pfSavedGames: () => req('GET', '/api/preflop/saves'),
+  /** The saved games, the newest first. An older server lists the names alone. */
+  pfSavedGames: async () => (await req('GET', '/api/preflop/saves')).map(g => (typeof g === 'string' ? { name: g } : g)),
+  pfDeleteGame: name => req('POST', '/api/preflop/saves/delete', { name }),
   // keep: false = lock this decision only; 'own' = also keep the locked
   // player's earlier decisions on the line as solved; 'all' = all players'
   // (all an older server knows)
@@ -320,6 +322,7 @@ export const api = {
     setSpotPlayers(n);
     return out;
   },
+  deleteSave: (name, players) => req('POST', '/api/saves/delete', { name, players }),
   /** Current servers list every format. Older ones list HU and three-way separately. */
   async saves() {
     const files = await req('GET', '/api/saves');
