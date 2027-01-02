@@ -1104,7 +1104,8 @@ impl Solver {
                             let m = (0..na)
                                 .map(|a| acfv[a][j])
                                 .fold(f32::NEG_INFINITY, f32::max);
-                            let eps = (m.abs() * 1e-5).max(1e-5);
+                            // (of the chips a hand has there, however rarely)
+                            let eps = (m.abs() * 1e-5).max(1e-5 * valid[j] as f32);
                             let win: Vec<bool> = (0..na).map(|a| m - acfv[a][j] <= eps).collect();
                             let w = win.iter().filter(|&&x| x).count().max(1) as f32;
                             (0..na)
