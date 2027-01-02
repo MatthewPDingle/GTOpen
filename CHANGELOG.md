@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.136.0 - 2027-01-02
+
+- "Other bet sizes" in Browse is solved on the GPU of an Apple silicon Mac when two players are in the spot, as Solve Postflop, reports and My Hands are. Three sizes on a big flop took 67 seconds instead of 182 on an M1 Max. A newer Mac can gain less, because its processor is faster.
+- The answers are the same. Rivers and small turns stay on the processor, which is faster there, and so does what the box starts by itself when you open it.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes with a graphics card or with three players. Thanks to gag0712, whose pull request 698 this comes from.
+
 ## 1.135.8 - 2027-01-02
 
 - The model editor of the Preflop Lab says when "fold vs big raise" is not used: it needs its size in the second box and a number under "fold vs raise". Before, it was dropped without a word, also when you saved the player.

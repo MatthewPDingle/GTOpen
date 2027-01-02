@@ -17,7 +17,7 @@ pub(super) struct Run<'a> {
     pub pot: f64,
     #[cfg(feature = "card")]
     pub spare_mb: f64,
-    #[cfg(feature = "card")]
+    #[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
     pub wanted: bool,
     pub going: &'a dyn Fn() -> bool,
     pub stop: &'a Arc<AtomicBool>,
@@ -37,7 +37,7 @@ impl Run<'_> {
             && download_mb(game) <= self.spare_mb
     }
 
-    /// None on STOP, otherwise whether this solve finished on the card.
+    /// None on STOP, otherwise whether this solve finished on the card or a Mac's GPU.
     pub fn menu(&self, game: &mut Game) -> Result<Option<bool>, String> {
         if self.stopped() {
             return Ok(None);
@@ -52,8 +52,53 @@ impl Run<'_> {
                 }
             }
         }
+        #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+        if let Some(done) = self.macs_gpu(game) {
+            return Ok(done.then_some(true));
+        }
         let done = self.cpu(game)?;
         Ok(done.then_some(false))
+    }
+
+    /// A heads-up solve that somebody asked for on the GPU of a Mac: false on
+    /// STOP. None when the processor has to do it; the solver is as it was then.
+    #[cfg(all(feature = "metal", target_os = "macos", not(feature = "card")))]
+    fn macs_gpu(&self, game: &mut Game) -> Option<bool> {
+        let Game::Two(r) = game else {
+            return None;
+        };
+        if !self.wanted || keeps_to_processor(r) || !crate::metal::tries(&r.solver) {
+            return None;
+        }
+        // (a solve that was stopped just now still holds its memory, and the next
+        // one waits for this one's in the same way)
+        let _card = crate::card::take(self.stop, || {});
+        if self.stopped() {
+            return Some(false);
+        }
+        let s = &mut r.solver;
+        let mut gpu = crate::metal::unwatched(s)?;
+        let done = self
+            .rounds(
+                gpu.iteration,
+                &mut gpu,
+                |g| g.iterate().map(|_| true),
+                |g| g.exploitability(s).map(Some),
+            )
+            .and_then(|done| {
+                if done {
+                    gpu.sync_to_cpu(s)?;
+                    s.accept_locks();
+                }
+                Ok(done)
+            });
+        if let Err(why) = &done {
+            if self.stopped() {
+                return Some(false);
+            }
+            println!("other sizes: {why}; solving on the CPU");
+        }
+        done.ok()
     }
 
     fn cpu(&self, game: &mut Game) -> Result<bool, String> {
@@ -240,6 +285,14 @@ fn download_mb(game: &Game) -> f64 {
     bytes as f64 / 1e6
 }
 
+/// If RAM or SOLVER_COMPRESS requires 16-bit storage, learn the read on the
+/// processor on every build. The answer can still go to the card with those
+/// exact lock distributions.
+#[cfg(any(feature = "card", all(feature = "metal", target_os = "macos")))]
+fn keeps_to_processor(r: &solver::resize::Resized) -> bool {
+    r.solver.storage == solver::Storage::Compressed && r.preparing_model()
+}
+
 /// A river, and short turns where setup costs more than the rounds,
 /// stay on the processor. The two engines have different setup costs.
 #[cfg(feature = "card")]
@@ -247,10 +300,7 @@ fn worthwhile(game: &Game) -> bool {
     use solver::cfr::Algorithm;
     let (algo, street, entries, min) = match game {
         Game::Two(r) => {
-            // If RAM or SOLVER_COMPRESS requires 16-bit storage, learn
-            // the read on the processor on both builds. The answer can
-            // still go to the card with those exact lock distributions.
-            if r.solver.storage == solver::Storage::Compressed && r.preparing_model() {
+            if keeps_to_processor(r) {
                 return false;
             }
             let t = &r.solver.spot.tree;
