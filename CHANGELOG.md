@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.6 - 2027-01-02
+
+- Picking a board with the keyboard goes on from the card you just picked. Before, you were back at the top of the page after every card, some forty presses of Tab from the next one.
+- Escape closes the "display" menu in Browse. Before, the menu stayed open and Browse let go of the hand you had picked.
+
 ## 1.135.5 - 2027-01-02
 
 - My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
