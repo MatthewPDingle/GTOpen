@@ -54,7 +54,7 @@ impl Algorithm {
         }
     }
 
-    /// The same with the published alpha: for solves of more than two players
+    /// The same with the published alpha: for most solves of more than two players
     /// (`Discounts::multiway`), and for one whose play after a number of
     /// iterations is compared between versions.
     pub fn published(self) -> Algorithm {
@@ -114,13 +114,28 @@ impl Discounts {
         self
     }
 
-    /// The two for three and four players, with the published alpha. On seven
-    /// turns of three players the growing one of `for_iteration` took as many
-    /// iterations (655 against 630 to 0.3% of the pot, 1,080 against 1,120 to
-    /// 0.1%), and after a lock it took more (1,205 against 1,090 over 16 locks
-    /// on four turns; 2026-12-28). Four players were not tried.
-    pub fn multiway(algo: Algorithm, board_cards: usize, t: u32, ahead: u32) -> Discounts {
-        let algo = algo.published();
+    /// The two for `players` players, three or four. Three who start on the flop
+    /// take the growing alpha of `for_iteration`: on seven flops 6 and 13% fewer
+    /// iterations to 0.3 and 0.1% of the pot, 14 and 13% fewer when they follow a
+    /// first pass, and 5% fewer to 0.3% after a lock (28 locks; RX 9070 XT,
+    /// 2026-12-28).
+    ///
+    /// The others keep the published one. On seven turns of three players the
+    /// growing one took as many iterations (655 against 630 to 0.3%, 1,080 against
+    /// 1,120 to 0.1%), and after a lock it took more (1,205 against 1,090 over 16
+    /// locks on four turns). On seven turns of four players it took 14, 6 and 11%
+    /// more to 0.5, 0.3 and 0.1%.
+    pub fn multiway(
+        algo: Algorithm,
+        players: usize,
+        board_cards: usize,
+        t: u32,
+        ahead: u32,
+    ) -> Discounts {
+        let algo = match (players, board_cards) {
+            (3, 3) => algo,
+            _ => algo.published(),
+        };
         Self::for_solve(algo, board_cards, t).regrets_ahead(algo, t, ahead)
     }
 
@@ -1817,8 +1832,9 @@ mod discount_tests {
         }
     }
 
-    /// What three players and the data pool's check count on: t^1.5 / (t^1.5 + 1)
-    /// from the first iteration on, everything else as in `Dcfr`.
+    /// What three players from the turn on, four players and the data pool's check
+    /// count on: t^1.5 / (t^1.5 + 1) from the first iteration on, everything else as
+    /// in `Dcfr`.
     #[test]
     fn the_published_pace_keeps_one_alpha() {
         let published = Algorithm::Dcfr.published();
@@ -1831,6 +1847,31 @@ mod discount_tests {
         }
         assert_eq!(Algorithm::parse(published.name()), Ok(published));
         assert_eq!(Algorithm::CfrPlus.published(), Algorithm::CfrPlus);
+    }
+
+    /// Three players on the flop forget their first iterations as two do. From the
+    /// turn on, with four players, and where somebody asks for it the published
+    /// pace stays.
+    #[test]
+    fn three_players_on_the_flop_take_the_pace_of_two() {
+        let (ours, theirs) = (Algorithm::Dcfr, Algorithm::DcfrPublished);
+        for (players, cards, algo) in [
+            (3, 3, ours),
+            (3, 4, theirs),
+            (3, 5, theirs),
+            (4, 3, theirs),
+            (4, 4, theirs),
+        ] {
+            for (t, ahead) in [(5, 0), (21, 0), (21, 80)] {
+                let d = Discounts::multiway(ours, players, cards, t, ahead);
+                let want = Discounts::for_solve(algo, cards, t).regrets_ahead(algo, t, ahead);
+                let all = |d: &Discounts| (d.pos, d.neg, d.strat);
+                assert_eq!(all(&d), all(&want), "{players} players, {cards} cards");
+                let asked = Discounts::multiway(theirs, players, cards, t, ahead);
+                let old = Discounts::for_solve(theirs, cards, t).regrets_ahead(theirs, t, ahead);
+                assert_eq!(all(&asked), all(&old));
+            }
+        }
     }
 
     /// After a first pass the average starts young and the regrets do not.

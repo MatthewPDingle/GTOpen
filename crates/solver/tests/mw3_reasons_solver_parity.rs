@@ -130,7 +130,7 @@ impl Plain {
     fn round(&mut self) {
         let (start, s) = (self.0.spot.weights.clone(), &mut self.0);
         s.iteration += 1;
-        let disc = Discounts::multiway(s.algo, s.spot.board.len(), s.iteration, 0);
+        let disc = Discounts::multiway(s.algo, NP, s.spot.board.len(), s.iteration, 0);
         let mut learn = |p| self.walk(0, &start, Dealt::default(), (p, false, Some(disc)));
         (0..NP).for_each(|p| drop(learn(p)));
     }

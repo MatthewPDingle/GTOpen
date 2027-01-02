@@ -816,7 +816,7 @@ impl Mw4GpuSolver {
         // cancellable walk. On a DCFR -> PCFR+ switch even a partial first
         // seat can have new predictions worth keeping at iteration > 0.
         self.has_prediction = self.params.predictive != 0;
-        let d = Discounts::multiway(self.algo, self.spot.board.len(), next, 0);
+        let d = Discounts::multiway(self.algo, NP, self.spot.board.len(), next, 0);
         for p in 0..NP {
             let step = Step {
                 p: p as u32,

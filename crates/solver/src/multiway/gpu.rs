@@ -3219,7 +3219,7 @@ impl MwGpuSolver {
         self.iteration += 1;
         self.ran += 1;
         let ahead = self.regrets_ahead;
-        let d = Discounts::multiway(self.algo, self.spot.board.len(), self.iteration, ahead);
+        let d = Discounts::multiway(self.algo, NP, self.spot.board.len(), self.iteration, ahead);
         self.stream
             .memcpy_htod(
                 &[d.pos, d.neg, d.strat, f32::from_bits(self.iteration)],
@@ -3574,7 +3574,7 @@ impl MwGpuSolver {
             let k = crate::warm::WARM_CLOCK as f32 / rounds as f32;
             self.scale_averages(k)?;
             self.iteration = crate::warm::WARM_CLOCK;
-            self.regrets_ahead = 0;
+            self.regrets_ahead = crate::warm::warm_ahead_of_three(self.spot.board.len());
             self.reach_current = false;
             self.graphs = None;
             self.eval_graphs = None;

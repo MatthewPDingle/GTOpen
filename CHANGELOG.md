@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.147.0 - 2027-01-02
+
+- Flops with three players need fewer rounds to the same accuracy. On seven flops, 653 rounds instead of 751 to 0.3% of the pot and 1,093 instead of 1,264 to 0.1%. Wide ranges gain most, about a fifth. With narrow ranges, as in a 3-bet pot, it takes about as many as before.
+- How: GTOpen now lets go of what it learned in the first rounds as fast as it has done with two players since 1.86.1. Those rounds are the worst guesses.
+- After a lock it takes about as many rounds as before, and so do turns and rivers. Four players solve as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.146.0 - 2027-01-02
 
 - Preflop Lab, tournaments: you can now enter every stack at the other tables, not only their average. Type them in Their stacks under Advanced tournament settings: `35, 22, 3x18` is five players, three of them with 18 bb. One number is still the average of all. It matters most near the money, where a player about to bust at another table lets you shove more.
