@@ -125,6 +125,10 @@ pub const REFRESH_EVERY: u32 = 5;
 /// which takes as long as ten rounds and more.
 pub const REFRESH_EVERY_APART: u32 = 25;
 
+/// Flops the processor gives the nets at once: enough for `layer.rs`, few enough
+/// that its cores share them evenly.
+pub(super) const AT_ONCE: usize = 12;
+
 /// `rounds`, unless PREFLOP_LEAF_REFRESH asks for something else (research).
 pub(super) fn refresh_interval(rounds: u32) -> u32 {
     std::env::var("PREFLOP_LEAF_REFRESH")
@@ -956,8 +960,9 @@ impl PreflopSolver {
         };
         // reaches of both seats at every learned terminal, under the average strategies
         let mut at: Vec<Option<[Vec<f32>; 2]>> = vec![None; st.nodes.len()];
-        let mut reaches: Vec<Vec<f32>> = self.root_reaches();
-        self.leaf_walk(0, &mut reaches, st, &mut at);
+        self.average_reaches(&st.nodes, |k, reaches| {
+            at[k] = Some(st.seats[k].map(|q| reaches[q as usize].clone()));
+        });
         seconds.walk = lap();
         // inputs of every reached terminal
         struct Leaf {
@@ -1044,10 +1049,8 @@ impl PreflopSolver {
             })
             .collect();
         seconds.inputs = lap();
-        // the net, in batches (each weight row is read once per batch)
-        const BATCH: usize = 32;
         let corrs: Vec<Vec<f32>> = leaves
-            .par_chunks(BATCH)
+            .par_chunks(AT_ONCE)
             .flat_map_iter(|chunk| {
                 let xs: Vec<f32> = chunk.iter().flat_map(|l| l.x.iter().cloned()).collect();
                 let out = st.net.residual_batch(&xs);
@@ -1198,24 +1201,35 @@ impl PreflopSolver {
         Some(shift)
     }
 
-    fn leaf_walk(
+    /// Hands `found` the seats' reaches under the average strategies at each
+    /// of the terminals `wanted`, with its place in there. Those behind a
+    /// decision its player never gets to are left out.
+    ///
+    /// `wanted` is in the order of the nodes, and what is below a decision is
+    /// numbered child after child: only the lines that lead to one of `wanted`
+    /// are walked, a small part of a big game.
+    pub(super) fn average_reaches(
+        &self,
+        wanted: &[u32],
+        mut found: impl FnMut(usize, &[Vec<f32>]),
+    ) {
+        assert!(wanted.is_sorted(), "the terminals are out of order");
+        self.walk_to(0, wanted, 0, &mut self.root_reaches(), &mut found);
+    }
+
+    /// `wanted` lies at or below `node`; the first of it is number `first`.
+    fn walk_to(
         &self,
         node: usize,
+        wanted: &[u32],
+        first: usize,
         reaches: &mut [Vec<f32>],
-        st: &LeafState,
-        at: &mut [Option<[Vec<f32>; 2]>],
+        found: &mut dyn FnMut(usize, &[Vec<f32>]),
     ) {
         let nd = &self.nodes[node];
         if nd.kind != KIND_ACTION {
-            let k = st.slot[node];
-            if k != NO_SLOT {
-                let s = st.seats[k as usize];
-                at[k as usize] = Some([
-                    reaches[s[0] as usize].clone(),
-                    reaches[s[1] as usize].clone(),
-                ]);
-            }
-            return;
+            assert_eq!(wanted, [node as u32], "a terminal of this line");
+            return found(first, reaches);
         }
         let actor = nd.actor as usize;
         if reaches[actor].iter().all(|&v| v <= 0.0) {
@@ -1223,11 +1237,18 @@ impl PreflopSolver {
         }
         let sigma = self.average_strategy(node);
         let saved = reaches[actor].clone();
+        let mut done = 0;
         for a in 0..nd.actions.len() {
-            for h in 0..NUM_CLASSES {
-                reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
+            let next = (a + 1 < nd.actions.len()).then(|| self.child(node, a + 1) as u32);
+            let to = next.map_or(wanted.len(), |next| wanted.partition_point(|&w| w < next));
+            if to > done {
+                for h in 0..NUM_CLASSES {
+                    reaches[actor][h] = saved[h] * sigma[a * NUM_CLASSES + h];
+                }
+                let below = &wanted[done..to];
+                self.walk_to(self.child(node, a), below, first + done, reaches, found);
             }
-            self.leaf_walk(self.child(node, a), reaches, st, at);
+            done = to;
         }
         reaches[actor] = saved;
     }
@@ -1555,6 +1576,51 @@ mod tests {
         assert!(s.share_situation(&path).is_ok());
     }
 
+    /// Every reach at every terminal, with a walk of the whole game.
+    fn reaches_everywhere(
+        s: &PreflopSolver,
+        node: usize,
+        reaches: Vec<Vec<f32>>,
+        out: &mut Vec<(u32, Vec<Vec<f32>>)>,
+    ) {
+        let nd = &s.nodes[node];
+        if nd.kind != KIND_ACTION {
+            return out.push((node as u32, reaches));
+        }
+        let sigma = s.average_strategy(node);
+        for (a, sigma) in sigma.as_chunks::<NUM_CLASSES>().0.iter().enumerate() {
+            let mut below = reaches.clone();
+            let actor = below[nd.actor as usize].iter_mut();
+            actor.zip(sigma).for_each(|(r, s)| *r *= s);
+            reaches_everywhere(s, s.child(node, a), below, out);
+        }
+    }
+
+    #[test]
+    fn the_lines_to_some_terminals_give_the_reaches_of_the_whole_walk() {
+        let mut s = game("balanced", 4);
+        for _ in 0..30 {
+            s.iterate();
+        }
+        let mut all = Vec::new();
+        reaches_everywhere(&s, 0, s.root_reaches(), &mut all);
+        assert!(all.len() > 100, "{}", all.len());
+        for (first, step) in [(0, 1), (2, 3), (5, 17), (all.len() - 1, 1), (all.len(), 1)] {
+            let wanted: Vec<_> = all[first..].iter().step_by(step).collect();
+            let nodes: Vec<u32> = wanted.iter().map(|w| w.0).collect();
+            let mut found = vec![None; nodes.len()];
+            s.average_reaches(&nodes, |k, r| {
+                assert!(found[k].replace(r.to_vec()).is_none(), "{k} twice");
+            });
+            for (found, (node, want)) in found.into_iter().zip(wanted) {
+                match found {
+                    Some(found) => assert_eq!(&found, want, "terminal {node}"),
+                    None => assert!(want.iter().any(|r| r.iter().all(|&x| x == 0.0))),
+                }
+            }
+        }
+    }
+
     /// `game` with blockers (card removal) on.
     fn blockers_game(realization: &str, n: usize) -> PreflopSolver {
         let mut cfg = game(realization, n).cfg.clone();
@@ -1647,7 +1713,9 @@ mod tests {
         assert!(s.refresh_leaf_values().unwrap().priced > 0);
         let mut st = s.leaf.take().unwrap();
         let mut at: Vec<Option<[Vec<f32>; 2]>> = vec![None; st.nodes.len()];
-        s.leaf_walk(0, &mut s.root_reaches(), &st, &mut at);
+        s.average_reaches(&st.nodes, |k, reaches| {
+            at[k] = Some(st.seats[k].map(|q| reaches[q as usize].clone()));
+        });
         let (mut blocked, mut moved, mut leaves) = (0f64, 0f64, 0);
         for (k, pair) in at.into_iter().enumerate() {
             let Some(pair) = pair else { continue };
