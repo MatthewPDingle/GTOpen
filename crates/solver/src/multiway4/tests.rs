@@ -1063,6 +1063,34 @@ fn after(n: usize) -> impl Fn() -> bool + Sync {
     move || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= n
 }
 
+/// Behind an opponent who never comes a decision can have only a fold and an all-in
+/// before it. No card is dealt there on which somebody acts, so it has to ask by itself
+/// whether to stop. The lines of the first street are walked side by side: it was learned
+/// when no other line had an answer yet.
+#[test]
+fn a_stop_from_before_the_round_changes_nothing() {
+    let mut cfg = spot_config("Ks9d4c2h", RANGES, "a", "");
+    cfg.tree.stacks = [12., 18., 32., 32.];
+    cfg.tree.icm = Some(tournament());
+    let mut s = Mw4Solver::new(Arc::new(Mw4Spot::new(cfg).unwrap()), Storage::F32);
+    // After a check the second seat always checks too: its all-in never comes.
+    let freqs = vec![1., 0.];
+    let lock = crate::LockMode::Range { freqs };
+    s.lock_node(&[PathStep::Action { index: 0 }], lock).unwrap();
+    for _ in 0..3 {
+        s.iterate();
+    }
+    let mut saved = [vec![], vec![]];
+    s.save(&mut saved[0]).unwrap();
+    // Whoever asks first waits for the answer, and the others go on.
+    assert!(!s.iterate_until(&|| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        true
+    }));
+    s.save(&mut saved[1]).unwrap();
+    assert!(saved[0] == saved[1]);
+}
+
 #[test]
 fn a_long_round_can_be_left_and_taken_up_again() {
     let bytes = |s: &mut Mw4Solver| {
