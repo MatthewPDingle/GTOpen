@@ -4,7 +4,9 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 
 ## 1.138.1 - 2027-01-02
 
+- Clicking the turn or river card box above the matrix opens the card picker right under it, so you can deal or change the card without moving down to the panel on the right.
 - In Browse Postflop, the 13x13 hand grid, its text and its panel now scale down proportionally to fit the height of the screen when scrolled to the top, with tighter spacing around the rows above it so the bottom rows and action legend stay visible.
+- The equity chart, actions panel, HANDS tiles, FILTERS tab, BLOCKERS list, COMPARE tab and WHY tab on the right fit better on wide screens without scrolling the page.
 - Nothing to restart: refresh the page.
 
 ## 1.138.0 - 2027-01-02

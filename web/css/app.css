@@ -662,6 +662,16 @@ textarea {
 .hist-chip:hover { background: var(--panel2); color: var(--ink); }
 .hist-chip.taken { background: #3c3c3c; color: #fff; }
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
+.hist-seg.hist-card-pick:hover { border-color: var(--accent); }
+#hist-card-pop {
+  position: fixed; z-index: 180;
+  width: min(440px, calc(100vw - 16px));
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  box-shadow: 0 12px 32px rgba(0,0,0,.6);
+}
+#hist-card-pop .pick.on { color: #111; }
 
 /* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
 #history-bar .hist-seg { padding: 3px 5px; }
@@ -1614,6 +1624,51 @@ textarea {
     font-size: clamp(8.5px, 1.25cqw, 10px);
     padding: clamp(1px, 0.25cqw, 2px) clamp(1px, 0.25cqw, 2px) clamp(1px, 0.25cqw, 2px) clamp(2px, 0.45cqw, 4px);
   }
+  /* trim whitespace above HANDS and reduce tile height slightly so two rows fit on screen */
+  #equity-chart { height: 196px; }
+  .eqstat { padding: 4px 7px; }
+  .eqstat-head { margin-bottom: 3px; }
+  #panel-actions { padding: 5px 8px; }
+  #panel-actions h2 { margin-bottom: 4px; padding-bottom: 3px; }
+  #panel-actions .act-tile { min-height: 52px; padding: 5px 8px; }
+  #panel-actions .act-sumbar { margin: 4px 0 0; }
+  #panel-actions .drill-here { margin-top: 5px; }
+  #panel-actions .lock-panel { margin-top: 6px; padding-top: 6px; }
+  #panel-actions .lock-panel:not(.collapsed) .lock-head { margin-bottom: 5px; }
+  #panel-actions .bs-browse { margin-top: 6px; padding-top: 6px; }
+  #panel-hands { padding: 5px 8px; }
+  #panel-hands .hands-tabs { margin-bottom: 5px; padding-bottom: 3px; }
+  #panel-hands .htb-h { min-height: 76px; }
+  #panel-hands .htb-h.short { min-height: 76px; }
+  /* 12-combo offsuit hands have 4 rows: keep them compact so all rows fit */
+  #panel-hands .hand-tiles.cols3:has(> :nth-child(7)) { gap: 3px; }
+  #panel-hands .hand-tiles.cols3:has(> :nth-child(7)) .htb-h.short { min-height: 34px; }
+  #panel-hands .hand-tiles.cols3:has(> :nth-child(7)) .hand-lines { padding: 2px 6px 3px; }
+  #panel-hands .hand-tiles.cols3:has(> :nth-child(7)) .hand-line { line-height: 1.2; }
+  #panel-hands .hand-tile .hth { padding: 2px 6px; }
+  #panel-hands .hand-lines { padding: 3px 6px 4px; }
+  /* FILTERS tab: compact rows so all sections fit without scrolling */
+  #panel-hands .filter-top { margin-bottom: 4px; }
+  #panel-hands .filter-top .btn { padding: 3px 9px; font-size: 11px; }
+  #panel-hands .filter-suits { margin-bottom: 3px; }
+  #panel-hands .suit-btn { padding: 2px 6px; font-size: 11px; }
+  #panel-hands .fsec-title { margin: 5px 0 2px; }
+  #panel-hands .filter-row { padding: 1px 5px; line-height: 1.2; gap: 6px; }
+  #panel-hands .filter-row .fbar { height: 9px; }
+  /* BLOCKERS tab: keep row size, cap the scrolling container to the remaining viewport height */
+  #panel-hands .blocker-body { max-height: clamp(180px, calc(100vh - 690px), 520px); }
+  /* COMPARE tab: compact rows similarly to FILTERS */
+  #panel-hands .cmp-head { margin-bottom: 2px; padding: 0 5px; }
+  #panel-hands .cmp-row { padding: 1px 5px; line-height: 1.2; }
+  #panel-hands .cmp:not(.four) .cmp-row .cb { height: 9px; }
+  /* WHY tab: compact rows similarly to FILTERS and COMPARE, with vertical scrolling */
+  #panel-hands .why-wrap { max-height: clamp(200px, calc(100vh - 660px), 540px); overflow-y: auto; overflow-x: hidden; }
+  #panel-hands .why-head { margin: 1px 2px 4px; }
+  #panel-hands .why-all { height: 13px; margin-bottom: 3px; }
+  #panel-hands .why-sub { margin-bottom: 5px; }
+  #panel-hands .why-row { padding-top: 3px; padding-bottom: 3px; }
+  #panel-hands .why-row .n small { margin-top: 0; }
+  #panel-hands .why-row .t { line-height: 1.2; }
 }
 @media (max-width: 1100px) {
   /* 0, not auto: a hand grid fitted to a wide window would hold it open */

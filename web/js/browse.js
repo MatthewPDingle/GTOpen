@@ -1772,16 +1772,20 @@ export class Browser {
           s.appendChild(chip);
         });
       } else if (h.kind === 'card') {
-        const s = seg(i, isCursor ? 'current' : '');
-        s.dataset.tip = isCursor
-          ? `Pick a card in the panel, or press + or − for the next higher or lower one.${h.card ? ' What was played after it stays.' : ''}`
-          : 'Click to view this point, and pick another card in the panel: what was played after it stays.' +
-            (i === keyCard ? ' The keys + and − put the next higher or lower card here and stay at the decision on screen.' : '');
+        const s = seg(null, isCursor ? 'current hist-card-pick' : 'hist-card-pick');
+        s.dataset.tip = `Click to pick a ${STREETS[h.street].toLowerCase()} card${h.card ? ' (what was played after it stays)' : ''}` +
+          (isCursor || i === keyCard ? ', or press + / − for the next higher or lower one.' : '.');
         head(s, STREETS[h.street], fmt(h.pot), 'pot');
         const row = document.createElement('div');
         row.className = 'hist-cards';
         row.appendChild(h.card ? cardChip(h.card, 'bcard mini') : facedownChip('bcard mini'));
         s.appendChild(row);
+        const used = new Set([...this.view.board.slice(0, initLen), ...(this.view.dead || [])]);
+        for (let j = 0; j < i; j++) if (hist[j].kind === 'card' && hist[j].card) used.add(hist[j].card);
+        s.addEventListener('click', e => {
+          e.stopPropagation();
+          this.toggleHistCardPop(i, s, used, h.card || null);
+        });
       } else {
         const s = seg(i, isCursor ? 'current dim' : 'dim');
         head(s, 'END', null);
@@ -1824,6 +1828,84 @@ export class Browser {
     const overflow = max > 2;
     this.els.histLeft.classList.toggle('hidden', !overflow || el.scrollLeft <= 1);
     this.els.histRight.classList.toggle('hidden', !overflow || el.scrollLeft >= max - 1);
+  }
+
+  /** Close the history-bar card picker popover if it is open. */
+  closeHistCardPop() {
+    if (this._histCardPop) {
+      this._histCardPop.remove();
+      this._histCardPop = null;
+      this._histCardPopAt = null;
+    }
+    if (this._histCardPopOff) {
+      this._histCardPopOff();
+      this._histCardPopOff = null;
+    }
+  }
+
+  /** Open/toggle the 4x13 card picker directly below a TURN or RIVER pill. */
+  toggleHistCardPop(at, anchor, used, current) {
+    if (this._histCardPop && this._histCardPopAt === at) {
+      this.closeHistCardPop();
+      return;
+    }
+    this.closeHistCardPop();
+    const pop = document.createElement('div');
+    pop.id = 'hist-card-pop';
+    pop.className = 'panel deck-picker';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', 'Pick a card');
+    // one row per suit (s/h/d/c), one column per rank (A..2)
+    for (const s of [3, 2, 1, 0]) {
+      for (let r = 12; r >= 0; r--) {
+        const cs = RANKS[r] + SUITS[s];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pick';
+        const glyph = SUIT_GLYPH[SUITS[s]];
+        b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${glyph}</span>`;
+        if (used.has(cs)) {
+          b.classList.add('used');
+          b.disabled = true;
+        } else if (cs === current) {
+          b.classList.add('on');
+        }
+        b.addEventListener('click', e => {
+          e.stopPropagation();
+          if (this._pickerBusy || !this.view) return;
+          this.closeHistCardPop();
+          if (cs === current) return;
+          this._pickerBusy = true;
+          Promise.resolve(this.dealCard(at, cs)).finally(() => { this._pickerBusy = false; });
+        });
+        pop.appendChild(b);
+      }
+    }
+    document.body.appendChild(pop);
+    const rect = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth || 440;
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - pw - 8));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${Math.max(8, rect.bottom + 4)}px`;
+    const onDocClick = e => {
+      if (!pop.contains(e.target) && !anchor.contains(e.target)) this.closeHistCardPop();
+    };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); this.closeHistCardPop(); }
+    };
+    const onDismiss = () => this.closeHistCardPop();
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onDismiss);
+    this.els.history?.addEventListener('scroll', onDismiss);
+    this._histCardPop = pop;
+    this._histCardPopAt = at;
+    this._histCardPopOff = () => {
+      document.removeEventListener('click', onDocClick, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onDismiss);
+      this.els.history?.removeEventListener('scroll', onDismiss);
+    };
   }
 
   // ----- actions panel -----
