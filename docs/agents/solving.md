@@ -168,9 +168,10 @@ in the strip, in the run line in Setup, and as a chip in the Preflop Lab
   to choose, 1.07 and 1.20. Not after a quick first pass or from an earlier answer.
 - IN THE PREFLOP LAB the powers are 2.2 and 1.8, with the turn at round 500. On
   the nine games they were chosen on that is off by 1.17 (1.28 with the powers
-  from after the flop). Since 1.135.1 the nets run ten times as often and a game
-  needs about half the rounds. The powers still fit (2027-01-02): off by 1.20 on
+  from after the flop). Since 2 January 2027 the nets run ten times as often and a
+  game needs about half the rounds. The powers still fit: off by 1.20 on average on
   two games where they say anything, and by 1.17 and 1.06 on the same two before.
+  (On the processor. What the next section measured on cards was before that too.)
   A game with six seats is hardly nearer at round 150 than at 100, so a new game
   says nothing before its third check, at round 250: from the second one the
   guesses were 2 to 4 times too long.
