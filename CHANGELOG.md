@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.1 - 2027-01-02
+
+- Preflop Lab, games with a straddle: when everyone folds to the big blind, a player model made from hands with a straddle now plays the range it measured there. Until now GTOpen worked one out from the overall numbers, which folded far too often and had hardly any mixed hands.
+- The models that come with GTOpen were made from hands without a straddle. They have no such range, and they play as before.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the ranges it was given, so after that pick the model again on the big blind, and solve the game again.
+
 ## 1.148.0 - 2027-01-02
 
 - Preflop Lab: a player model made from your own hands can now react to everything about a spot, not only to who raised and how big. That adds how many players limped or called, the stacks before anyone has raised, 3-bet or 4-bet, and whether the player raised before or only called.

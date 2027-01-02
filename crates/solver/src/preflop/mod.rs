@@ -4622,8 +4622,14 @@ impl PreflopSolver {
             .transpose()?;
         // In unstraddled histories BB's unopened "policy" is only a free-check
         // placeholder. Facing a live straddle it is a paid decision. Generate
-        // that unsupported entry from aggregate stats instead of copying 100% calls.
-        let paid_bb_entry = self.cfg.has_straddle() && seat + 1 == self.n;
+        // that unsupported entry from aggregate stats instead of copying 100%
+        // calls. A model of straddled hands measured the decision and keeps it.
+        let paid_bb_entry = self.cfg.has_straddle()
+            && seat + 1 == self.n
+            && !stats
+                .dataset
+                .as_ref()
+                .is_some_and(|d| d.knows_straddles(&self.cfg));
         if self.iteration == 0 {
             return Err("solve the unlocked game first — profiles distort that equilibrium".into());
         }
