@@ -27,8 +27,10 @@ assert.deepEqual(says({ ...start, gpu: true, iteration: 12, iters_per_sec: 9 }),
 // it did not get it after all
 const note = 'Solving on the CPU: the tree needs 5496 MB of GPU memory, 4100 MB may be used';
 assert.deepEqual(says({ ...start, gpu_note: note }), ['CPU · iter 0', `△ ${note}`]);
-// three players with "Solve on CPU": known from the first round on
+// three players with "Solve on CPU": known at once, and from an older server from the first round on
 const three = { ...flop, hands: [200, 200, 200] };
+assert.deepEqual(says({ ...start, tree: three, cpu: true }), ['CPU · iter 0', 'computing on CPU']);
+assert.deepEqual(says({ ...start, tree: three, cpu: false }), ['iter 0', 'starting GPU…']);
 assert.deepEqual(says({ ...start, tree: three, iteration: 3, iters_per_sec: 4.2 }), ['CPU · iter 3', 'computing on CPU']);
 // four players have their engine before they start
 assert.deepEqual(says({ ...start, tree: { ...flop, hands: [9, 9, 9, 9] } }), ['CPU · iter 0', 'computing on CPU']);

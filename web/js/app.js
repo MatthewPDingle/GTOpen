@@ -844,9 +844,10 @@ function computeText(st) {
   return ''; // built/loaded, not solved: the estimate line already covers it
 }
 /** A solve before its first round that the GPU may take: nobody can say yet
- *  where it runs. Four players have their engine before they start. */
+ *  where it runs. Four players have their engine before they start, and so have
+ *  three with "Solve on CPU" (`cpu`). */
 function gpuStarting(st) {
-  return st.state === 'running' && !st.gpu && !st.gpu_note && !!st.tree?.gpu_available &&
+  return st.state === 'running' && !st.gpu && !st.cpu && !st.gpu_note && !!st.tree?.gpu_available &&
     st.tree.hands?.length !== 4 && !(st.iters_per_sec > 0);
 }
 

@@ -148,7 +148,7 @@ starting_pot, stacks[3], sizes[3 streets]{bet, raise} or seat_sizes[3 seats][3
 streets]{bet, raise}, rake_pct, rake_cap, max_raises, allin_threshold (a
 percent), add_allin, seats[3]?, icm?, side_gains?}`;
 `/api/mw/solve` (adds `engine`: `auto|gpu|cpu`, `algorithm`), `stop`, `status`
-(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`), `node {path, strategy_only?}`, `exploit {path, exploiter}`,
+(echoes `spot_request`, `solves`, `locks_moved`, `shown_pct`; `cpu`: `engine` was `cpu`), `node {path, strategy_only?}`, `exploit {path, exploiter}`,
 node locking (`/api/mw/lock`, `unlock`, `locks`, `locks/list`, `locks/clear`, `locks/history`,
 `locks/undo`, `locks/redo` — matching the heads-up request/reply shapes, rejecting mutations
 with `409 Conflict` while a solve runs; supported on CPU and CUDA F32/Q16/SmallNumbers while
