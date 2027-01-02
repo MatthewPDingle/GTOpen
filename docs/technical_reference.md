@@ -399,12 +399,12 @@ The prize depends on the winner's cards, so there is no `gains` table and the IC
   - *Payoffs.* Folds and showdowns price the chips as in any cash spot, and `seven_deuce.rs` then adds the prize hand by hand: a 7-2 gains `gain` for every hand it wins the pot from, any hand loses `pay` to every 7-2 that wins the pot from it. A split pot pays nobody. Every place that prices a hand goes through it: CFR, best response, the values in Browse, exploit play, the reports and WHY.
   - *In Browse* a fold is worth 0.00, as [in every spot](#postflop-icm). Giving up the pot gives the other player's 7-2 its prize too, so every hand's EV is measured from the chips it has put in plus `pay` times how often the other player holds 7-2 beside it. EQR is not shown.
   - *Accuracy.* The two values no longer add up to the pot, so the gap is each player's own best response against what it gets now, as with rake.
-  - *GPU.* `seven_deuce_terminals` (`gpu/seven_deuce.cu`) runs after the kernels that price folds and showdowns. It is compiled only for a spot where a range holds 7-2. It adds up in a fixed order, so a solve repeats to the last digit.
+  - *GPU.* `seven_deuce_terminals` (`gpu/seven_deuce.cu`) runs after the kernels that price folds and showdowns. It is compiled only for a spot where a range holds 7-2. It adds up in a fixed order, so a solve repeats to the last digit. On a Mac's GPU the kernels that price folds and showdowns add it themselves ([metal.md](metal.md)).
   - *Limits.* Not with `icm`. A 7-2 spot is not shared with the pool, and a re-solve does not start from a solve with another prize.
 - **After the flop, three players.** The three-player solver does not have the prize: such a flop is solved without it. The export says so (`side_note`) and the Setup/Solve Postflop page shows it. My Hands solves its flops of three players without it too, and says so under the opened hand.
 - **Saves.** `GTOPREFLOPF`, as the other side games. A program from before server level 42 refuses the format, one from level 42 to 44 does not know the kind and refuses the file; the page asks for level 45 before it builds such a game. After the flop a spot with the prize saves as `GTOSOLVE6`, which programs from before level 46 refuse, or [small](#small-saves) as `GTOSOLVEX`.
 
-Tests: `crates/solver/tests/seven_deuce.rs`, `gpu_seven_deuce_matches_cpu`, `preflop::side_game_tests::seven_deuce_*`, `preflop::seven_deuce::tests`, the seven-deuce cases of the GPU suites (`icm_tests`, `removal_tests`, `leaf_tests`, `leaf3_tests`) and `node tools/test_preflop_side_game.mjs`.
+Tests: `crates/solver/tests/seven_deuce.rs`, `gpu_seven_deuce_matches_cpu`, `seven_deuce_*` in `crates/solver/tests/metal.rs` (a Mac's GPU), `preflop::side_game_tests::seven_deuce_*`, `preflop::seven_deuce::tests`, the seven-deuce cases of the GPU suites (`icm_tests`, `removal_tests`, `leaf_tests`, `leaf3_tests`) and `node tools/test_preflop_side_game.mjs`.
 
 ### Tests
 

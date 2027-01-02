@@ -5,12 +5,16 @@
 
 #![cfg(all(feature = "metal", target_os = "macos"))]
 
-use std::sync::Arc;
+use std::{cmp::Ordering, sync::Arc};
 
 use solver::{
+    cards::card_to_string,
+    evaluator::evaluate7,
+    game::HandInfo,
     metal::MetalSolver,
+    seven_deuce::SevenDeucePrize,
     store::Store,
-    tree::{parse_sizes, StreetSizing, TreeConfig},
+    tree::{parse_sizes, StreetSizing, TreeConfig, KIND_ACTION, KIND_TERM_FOLD},
     Algorithm, LockMode, NodeView, PathStep, Solver, Spot, SpotConfig, Storage,
 };
 
@@ -86,7 +90,6 @@ fn range(v: &NodeView, p: usize) -> (f64, Vec<f64>) {
 /// The same game, the same rounds, on both engines: accuracy, root EVs and
 /// root play. Returns both gaps.
 fn compare(name: &str, cfg: SpotConfig, iso: bool, algo: Algorithm, rounds: u32) -> [f64; 2] {
-    let pot = cfg.tree.starting_pot;
     let spot = Arc::new(Spot::new(cfg).unwrap());
     let make = || {
         let mut s = Solver::new(spot.clone());
@@ -94,7 +97,13 @@ fn compare(name: &str, cfg: SpotConfig, iso: bool, algo: Algorithm, rounds: u32)
         s.algo = algo;
         s
     };
+    compare_solvers(name, make, rounds)
+}
+
+fn compare_solvers(name: &str, make: impl Fn() -> Solver, rounds: u32) -> [f64; 2] {
     let (mut cpu, mut host) = (make(), make());
+    let (iso, algo) = (cpu.use_isomorphism, cpu.algo);
+    let pot = cpu.spot.tree.config.starting_pot;
     for _ in 0..rounds {
         cpu.iterate();
     }
@@ -139,6 +148,30 @@ fn river_turn_and_flop_match_the_cpu() {
     }
 }
 
+/// `rounds` on each engine: every regret and every sum is the CPU's.
+fn same_rounds(name: &str, make: impl Fn() -> Solver, rounds: u32) {
+    let values = |s: &Store| match s {
+        Store::F32(b) => b.as_slice().to_vec(),
+        _ => unreachable!(),
+    };
+    let (mut cpu, mut host) = (make(), make());
+    for _ in 0..rounds {
+        cpu.iterate();
+    }
+    play(&mut host, rounds);
+    for p in 0..2 {
+        for (a, b, what) in [
+            (&cpu.regrets[p], &host.regrets[p], "regret"),
+            (&cpu.strat[p], &host.strat[p], "sum"),
+        ] {
+            let (a, b) = (values(a), values(b));
+            let top = a.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let off = (a.iter().zip(&b)).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+            assert!(off <= 1e-6 * top, "{name} {what}: {off} of {top}");
+        }
+    }
+}
+
 /// The first rounds: every regret and every sum is the CPU's. Later ones
 /// part. A hand with nothing to choose between has regrets of exactly zero in
 /// the CPU's 64-bit sums and up to 0.00003 chips in the GPU's 32-bit ones, so
@@ -146,30 +179,14 @@ fn river_turn_and_flop_match_the_cpu() {
 /// decision in 14,000 or fewer after the first round, enough for the second.
 #[test]
 fn first_rounds_are_the_cpus() {
-    let values = |s: &Store| match s {
-        Store::F32(b) => b.as_slice().to_vec(),
-        _ => unreachable!(),
-    };
     for (board, rounds) in [("KsQs2d7h4c", 2), ("KsQs2d7h", 2), ("KsQs2d", 1)] {
-        let mut cpu = solver(config(board, OOP, IP, 200.0));
-        cpu.use_isomorphism = false;
-        let mut host = Solver::new(cpu.spot.clone());
-        host.use_isomorphism = false;
-        for _ in 0..rounds {
-            cpu.iterate();
-        }
-        play(&mut host, rounds);
-        for p in 0..2 {
-            for (a, b, what) in [
-                (&cpu.regrets[p], &host.regrets[p], "regret"),
-                (&cpu.strat[p], &host.strat[p], "sum"),
-            ] {
-                let (a, b) = (values(a), values(b));
-                let top = a.iter().fold(0f32, |m, v| m.max(v.abs()));
-                let off = (a.iter().zip(&b)).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
-                assert!(off <= 1e-6 * top, "{board} {what}: {off} of {top}");
-            }
-        }
+        let spot = solver(config(board, OOP, IP, 200.0)).spot;
+        let make = || {
+            let mut s = Solver::new(spot.clone());
+            s.use_isomorphism = false;
+            s
+        };
+        same_rounds(board, make, rounds);
     }
 }
 
@@ -293,6 +310,233 @@ fn a_side_game_matches_the_cpu() {
     assert!(e < 1.0);
 }
 
+/// Ranges with 7-2 in them, and with hands that share its cards.
+const SEVENS: [&str; 2] = [
+    "TT,99,77,22,AKs,JTs,A7s,K2s,72o:0.6,72s",
+    "QQ,JJ,88,AKs,T9s,76s,A2o,72o,72s:0.5",
+];
+
+/// A pot of 60 with the seven-deuce prize: `gain` for who wins it with 7-2, and
+/// what the other player pays of that.
+fn sevens(board: &str, ranges: [&str; 2], gain: f64, pay: f64, suited: bool) -> SpotConfig {
+    let mut cfg = config(board, ranges[0], ranges[1], 200.0);
+    cfg.tree.seven_deuce = Some(SevenDeucePrize { gain, pay, suited });
+    cfg
+}
+
+fn is_seven_deuce(a: u8, b: u8) -> bool {
+    a.max(b) / 4 == 5 && a.min(b) / 4 == 0
+}
+
+/// The seven-deuce prize goes with the winner's cards. The first round is the
+/// CPU's, whoever holds 7-2 and whether it wins, ties or meets a better one.
+/// The second is not where 7-2 only meets 7-2: many of these hands have nothing
+/// to choose between (`first_rounds_are_the_cpus`).
+#[test]
+fn seven_deuce_first_round_is_the_cpus() {
+    let [oop, ip] = SEVENS;
+    let none = "QQ,JJ,88,AKs,T9s,76s,A2o";
+    for (board, ranges, gain, pay, suited) in [
+        ("KsQs2d7h4c", SEVENS, 150.0, 30.0, true),
+        ("KsQs9s5h4c", ["72"; 2], 150.0, 30.0, true),
+        ("KsQs2d7h", [oop, none], 90.0, 0.0, true),
+        ("KsQs5d7h", [none, ip], 30.0, 30.0, true),
+        ("KsQs5s", SEVENS, 30.0, 30.0, false),
+        ("7c7d7h", SEVENS, 150.0, 30.0, true),
+    ] {
+        let spot = solver(sevens(board, ranges, gain, pay, suited)).spot;
+        for (iso, locked) in [(false, false), (true, false), (true, true)] {
+            let make = || {
+                let mut s = Solver::new(spot.clone());
+                s.use_isomorphism = iso;
+                if locked {
+                    let freqs = vec![0.3, 0.7];
+                    s.lock_node(&[], LockMode::Range { freqs }, "bets".into())
+                        .unwrap();
+                }
+                s
+            };
+            let name = format!("{board}, suits folded: {iso}, locked: {locked}");
+            same_rounds(&name, make, 1);
+        }
+    }
+}
+
+/// Whole solves with the prize, and what it changes: 7-2 bets.
+#[test]
+fn seven_deuce_matches_the_cpu() {
+    let river = sevens("KsQs2d7h4c", SEVENS, 150.0, 30.0, true);
+    let turn = sevens("KsQs5d8h", SEVENS, 150.0, 30.0, true);
+    for iso in [false, true] {
+        compare("7-2, river", river.clone(), iso, Algorithm::Dcfr, 400);
+        compare("7-2, turn", turn.clone(), iso, Algorithm::Dcfr, 300);
+    }
+    let mut flop = sevens("KsQs2d", SEVENS, 30.0, 30.0, false);
+    flop.tree.effective_stack = 90.0;
+    (flop.tree.rake_pct, flop.tree.rake_cap) = (0.05, 3.0);
+    let [_, e] = compare("offsuit 7-2, raked flop", flop, true, Algorithm::Dcfr, 200);
+    assert!(e < 0.6);
+
+    let spot = solver(turn.clone()).spot;
+    let locked = || {
+        let mut s = Solver::new(spot.clone());
+        let freqs = vec![0.3, 0.7];
+        s.lock_node(&[], LockMode::Range { freqs }, "bets".into())
+            .unwrap();
+        s
+    };
+    compare_solvers("7-2, locked turn", locked, 300);
+
+    // what the first player's 7-2 makes of the pot, and how often it bets
+    let of_seven_deuce = |cfg: SpotConfig| {
+        let mut s = solver(cfg);
+        play(&mut s, 300);
+        let mut v = s.node_view(&[]).unwrap();
+        v.players[0].hands.retain(|h| is_seven_deuce(h.c1, h.c2));
+        let (ev, plays) = range(&v, 0);
+        (ev, plays[1])
+    };
+    let with = of_seven_deuce(turn.clone());
+    let mut without = turn;
+    without.tree.seven_deuce = None;
+    let without = of_seven_deuce(without);
+    println!(
+        "7-2 makes {:.1} and bets {:.2}, without the prize {:.1} and {:.2}",
+        with.0, with.1, without.0, without.1
+    );
+    assert!(with.0 > without.0 + 15.0 && with.1 > without.1 + 0.5);
+}
+
+/// Nothing is random with the prize either, and one that nobody can win leaves
+/// a solve as it was.
+#[test]
+fn seven_deuce_repeats_and_leaves_other_spots_alone() {
+    let solve = |ranges: [&str; 2], prize: bool| {
+        let mut cfg = sevens("KsQs2d7h", ranges, 150.0, 30.0, true);
+        if !prize {
+            cfg.tree.seven_deuce = None;
+        }
+        let mut s = solver(cfg);
+        play(&mut s, 60);
+        (bits(&s), MetalSolver::new(&s).unwrap().bytes())
+    };
+    let with = solve(SEVENS, true);
+    assert!(with == solve(SEVENS, true));
+    assert!(with.0 != solve(SEVENS, false).0);
+    assert!(solve([OOP, IP], true) == solve([OOP, IP], false));
+}
+
+/// What each hand of player `p` has from node `at` on, with its best play or its
+/// average one, against `reach`, the other player's hands there. Every pair of
+/// hands is priced on its own.
+fn counted(s: &Solver, at: u32, p: usize, best: bool, reach: &[f64]) -> Vec<f64> {
+    let (spot, node) = (&*s.spot, &s.spot.tree.nodes[at as usize]);
+    let (mine, theirs) = (&spot.hands[p], &spot.hands[1 - p]);
+    let acts = node.player as usize == p;
+    if node.kind == KIND_ACTION {
+        let play = s.average_strategy(at, node);
+        let first = node.children_start as usize;
+        let children = &spot.tree.children[first..][..node.num_children as usize];
+        let mut out = vec![if acts && best { f64::MIN } else { 0.0 }; mine.len()];
+        for (&child, play) in children
+            .iter()
+            .zip(play.chunks(play.len() / children.len()))
+        {
+            let reach: Vec<f64> = match acts {
+                true => reach.to_vec(),
+                false => reach.iter().zip(play).map(|(r, &s)| r * s as f64).collect(),
+            };
+            for (i, v) in counted(s, child, p, best, &reach).into_iter().enumerate() {
+                out[i] = match (acts, best) {
+                    (false, _) => out[i] + v,
+                    (true, true) => out[i].max(v),
+                    (true, false) => out[i] + v * play[i] as f64,
+                };
+            }
+        }
+        return out;
+    }
+    let prize = spot.config.tree.seven_deuce.unwrap();
+    let wins_it =
+        |h: &HandInfo| is_seven_deuce(h.c1, h.c2) && (prize.suited || h.c1 % 4 != h.c2 % 4);
+    let strength = |h: &HandInfo| evaluate7(&[&spot.board[..], &[h.c1, h.c2]].concat());
+    let (win, lose, tie) = spot.showdown_payoffs(at, node, p);
+    let fold = (node.kind == KIND_TERM_FOLD).then(|| spot.fold_payoff(at, node, p));
+    let pays = |a: &HandInfo, b: &HandInfo| {
+        let better = match fold {
+            Some(_) if acts => Ordering::Less,
+            Some(_) => Ordering::Greater,
+            None => strength(a).cmp(&strength(b)),
+        };
+        let (chips, more) = match better {
+            Ordering::Greater => (win, if wins_it(a) { prize.gain } else { 0.0 }),
+            Ordering::Less => (lose, if wins_it(b) { -prize.pay } else { 0.0 }),
+            Ordering::Equal => (tie, 0.0),
+        };
+        fold.unwrap_or(chips) as f64 + more
+    };
+    let against = |a: &HandInfo| {
+        let others = theirs
+            .iter()
+            .zip(reach)
+            .filter(|(b, _)| a.mask & b.mask == 0);
+        others.map(|(b, r)| r * pays(a, b)).sum()
+    };
+    mine.iter().map(against).collect()
+}
+
+/// Random rivers against a count that knows nothing of either engine.
+#[test]
+fn seven_deuce_on_random_rivers_is_a_count_of_every_pair() {
+    let mut dice = 72u64;
+    let mut below = |n: usize| {
+        dice = (dice.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407);
+        (dice >> 33) as usize % n
+    };
+    for game in 0..24 {
+        let mut deck: Vec<String> = (0..52).map(card_to_string).collect();
+        match game % 3 {
+            // flushes, or full houses and quads
+            0 => deck.retain(|c| c.ends_with(['s', 'h'])),
+            1 => deck.retain(|c| c.starts_with(['7', '2', '5', 'K'])),
+            _ => {}
+        }
+        let board: String = (0..5).map(|_| deck.remove(below(deck.len()))).collect();
+        let ranges = [(); 2].map(|_| {
+            let mut hands = ["72o", "72s", "72o:0.3,72s:0.8", "72"][below(4)].to_string();
+            for more in ["22,77:0.4", "AA,KK", "A7s,K2s:0.7", "76o,85s", "T9s,A2o"] {
+                if below(2) == 0 {
+                    hands += &format!(",{more}");
+                }
+            }
+            hands
+        });
+        let gain = [5.0, 40.0, 300.0][below(3)];
+        let pay = gain * [0.0, 0.2, 1.0][below(3)];
+        let mut cfg = sevens(&board, [&ranges[0], &ranges[1]], gain, pay, below(2) == 0);
+        if below(2) == 0 {
+            (cfg.tree.rake_pct, cfg.tree.rake_cap) = (0.05, 3.0);
+        }
+        let mut s = solver(cfg);
+        let mut gpu = MetalSolver::new(&s).unwrap();
+        for _ in 0..1 + below(12) {
+            gpu.iterate().unwrap();
+        }
+        let own = gpu.exploitability(&s).unwrap();
+        gpu.sync_to_cpu(&mut s).unwrap();
+        let mut gap = 0.0;
+        for p in 0..2 {
+            let reach: Vec<f64> = s.spot.weights[1 - p].iter().map(|&w| w as f64).collect();
+            let [best, average] = [true, false].map(|best| counted(&s, 0, p, best, &reach));
+            for (i, &w) in s.spot.weights[p].iter().enumerate() {
+                gap += w as f64 * (best[i] - average[i]) / 2.0 / s.pair_weight_sum();
+            }
+        }
+        println!("{game}: {board}, {ranges:?}, {gain} and {pay}: {own:.6} and {gap:.6}");
+        assert!((own - gap).abs() < 1e-6 * (60.0 + gain), "{own} and {gap}");
+    }
+}
+
 /// The app keeps its solves in 16-bit numbers on the host.
 #[test]
 fn compressed_host_store() {
@@ -337,19 +581,20 @@ fn a_decision_with_one_action_needs_no_storage() {
     }
 }
 
+fn bits(s: &Solver) -> Vec<u32> {
+    (s.regrets.iter().chain(&s.strat))
+        .flat_map(|s| match s {
+            Store::F32(b) => b.as_slice().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            _ => unreachable!(),
+        })
+        .collect()
+}
+
 /// Nothing is random, and a solve goes on from the host's copy exactly where
 /// it was; a warm start is taken over with its clock.
 #[test]
 fn rounds_repeat_and_resume_exactly() {
     let spot = solver(config("KsQs2d7h", OOP, IP, 200.0)).spot;
-    let bits = |s: &Solver| -> Vec<u32> {
-        (s.regrets.iter().chain(&s.strat))
-            .flat_map(|s| match s {
-                Store::F32(b) => b.as_slice().iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
-                _ => unreachable!(),
-            })
-            .collect()
-    };
     let mut whole = Solver::new(spot.clone());
     play(&mut whole, 60);
     let mut parts = Solver::new(spot.clone());
@@ -481,11 +726,16 @@ fn player_models_hold() {
 
 /// What "other bet sizes" solves (`solver::resize`): a tree that begins in the
 /// middle of a street, with either player to act, bets that are not even, and
-/// the solve's locks behind it.
+/// the solve's locks behind it, with the seven-deuce prize and without.
 #[test]
 fn a_solve_from_a_decision_on_matches_the_cpu() {
+    from_a_decision_on(config("KsQs2d", OOP, IP, 200.0));
+    from_a_decision_on(sevens("KsQs2d", SEVENS, 150.0, 30.0, true));
+}
+
+fn from_a_decision_on(cfg: SpotConfig) {
     let act = |index| PathStep::Action { index };
-    let mut whole = solver(config("KsQs2d", OOP, IP, 200.0));
+    let mut whole = solver(cfg);
     for _ in 0..60 {
         whole.iterate();
     }
@@ -570,16 +820,4 @@ fn refuses_what_it_does_not_cover() {
 
     let s = fresh();
     assert!(MetalSolver::with_budget(&s, 1_000_000).is_err());
-
-    // the seven-deuce prize, unless nobody can win it: that is the plain spot
-    for (hands, taken) in [("72s", false), ("A2s", true)] {
-        let mut cfg = config("KsQs2d7h", OOP, IP, 200.0);
-        cfg.range_ip = format!("{IP},{hands}");
-        cfg.tree.seven_deuce = Some(solver::seven_deuce::SevenDeucePrize {
-            gain: 30.0,
-            pay: 30.0,
-            suited: true,
-        });
-        assert_eq!(MetalSolver::new(&solver(cfg)).is_ok(), taken, "{hands}");
-    }
 }

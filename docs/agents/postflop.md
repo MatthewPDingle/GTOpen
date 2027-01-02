@@ -133,12 +133,13 @@ winner's cards, so it is not a payoff table: call `Spot::fold_values` and
 `Spot::showdown_values` (`crates/solver/src/seven_deuce.rs`), never
 `fold_cfv`/`showdown_cfv` directly, wherever a terminal's value for a hand is
 wanted, or the prize is lost there. On the card `GpuSolver::add_prize` runs
-after the terminal kernels of a sweep. WHY adds it pair by pair
+after the terminal kernels of a sweep; on a Mac's GPU those kernels add it
+(`PRIZE` in `metal/kernels.metal`). WHY adds it pair by pair
 (`HandPrize::pair`), and `Solver::display_ev` takes off what a fold pays the
 other player's 7-2 (`Spot::prize_given_up`), hand by hand. Every page path
 that fills Setup from a spot calls `postflopSide.set(spot)`. Tests: `crates/solver/tests/seven_deuce.rs`,
-`tests/reasons.rs`, `gpu_seven_deuce_matches_cpu` and
-`node tools/test_preflop_side_game.mjs`.
+`tests/reasons.rs`, `gpu_seven_deuce_matches_cpu`, on a Mac `seven_deuce_*` in
+`tests/metal.rs`, and `node tools/test_preflop_side_game.mjs`.
 
 ## Three players
 

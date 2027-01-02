@@ -9,12 +9,11 @@ a few people to run it on their own Macs.
 - Two-player postflop: Solve Postflop, "Other bet sizes" in Browse, reports, size
   comparisons, My Hands and the hidden solve of WHY.
   Node locks, player models, rake, ICM, bounties, side games, suit symmetry,
-  DCFR and CFR+.
-- Not covered, and solved on the CPU: the seven-deuce prize where somebody can
-  win it, PCFR+, least-exploitable locks, "trust the read" below 100%, the
-  Preflop Lab, three and four players, SIZES in My Hands, shared solves, and
-  trees that do not fit in memory (there is no small-number layout as for CUDA).
-  My Hands' "GPU only" still asks for an NVIDIA card.
+  DCFR and CFR+, and since January 2027 the seven-deuce prize.
+- Not covered, and solved on the CPU: PCFR+, least-exploitable locks, "trust the
+  read" below 100%, the Preflop Lab, three and four players, SIZES in My Hands,
+  shared solves, and trees that do not fit in memory (there is no small-number
+  layout as for CUDA). My Hands' "GPU only" still asks for an NVIDIA card.
 - The server picks the engine by the size of the tree, `WORTHWHILE` in
   `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges).
 - Needs an M1 or newer and macOS 13. On any other Mac the build solves on the
@@ -32,6 +31,14 @@ only on an older one. Arenas are 32-bit numbers in memory shared by CPU and GPU,
 next to the CPU solver's own copy. A round is cut into command buffers of
 bounded work, so that macOS neither stops them nor freezes the screen. The
 server's side is `crates/server/src/metal.rs`.
+
+The seven-deuce prize goes with the winner's cards. The kernels of folds and
+showdowns add it, as they have what each hand beats already, and a spot where
+nobody can win it runs them without that (`PRIZE` in `kernels.metal`).
+`PrizeTables` says which 7-2s of the other player beat a hand on each river. The
+tests hold it to the CPU's and, on random rivers, to a count of every pair of
+hands.
+
 Whether a tree fits, in both copies, is asked before each solve: a flop with
 6 GB of GPU buffers takes about 8 GB in all. A solve may take 80% of what macOS
 can still give GTOpen (`sysmem.rs`), as on the CPU. The CPU's copy counts only as far
@@ -82,6 +89,12 @@ A solve on the GPU takes 0.02 to 0.04 s more to start on a river or a turn,
 0.2 s on the flop of 150 chips and 0.7 s on the bench flop, which holds 5.9 GB of
 GPU buffers beside the CPU solver's copy. After the same rounds the GPU was as
 close to equilibrium as the CPU, or a little closer, in all eight spots.
+
+With the seven-deuce prize (`metal_bench --prize 30`, 2027-01-03, three pairs) a
+round of the two flops takes 4 to 5% longer than without it, and one of the two
+bigger turns as long. The CPU takes 37 to 59% longer with it. So the GPU is 1.4
+and 1.9 times as fast as the faster CPU on those turns and 4.8 and 4.3 times on
+the flops.
 
 On 2026-12-26 the same Mac gained more, up to 5.1 times on the flop of 150
 chips. Since then the GPU's rounds became 3 to 9% shorter from the small turn up,
