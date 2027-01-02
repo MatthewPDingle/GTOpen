@@ -2,13 +2,23 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.134.3 - 2027-01-01
+## 1.135.1 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
 - A smaller error stays in such pots, mostly because a split pot between three players still counts as part of a win. Cash games and winner-take-all payouts play as before.
+- Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.135.0 - 2027-01-02
+
+- Browse Postflop has a new switch in front of your locks: LOCKS ON / OFF. Solve, lock something and press RE-SOLVE. OFF then shows the play from before your locks, on every line, so you can see how the other player adjusts. It is instant: nothing is solved again and your locks stay. Hold L for a quick look.
+- While it is ON, the percentages on the actions and the EVs beside the equity graph show the old number before the new one, like "48.8% → 83.7%".
+- OFF is always the play without any lock or player model, however many you add after it. It works with two, three and four players, and a save keeps it.
+- The old play takes up to half as much memory again as the solve, in main memory only. When there is no room for it, the solve runs as before and the switch says why OFF is greyed.
+- A save that holds the old play does not open in an older GTOpen.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
 
 ## 1.134.2 - 2027-01-01
 

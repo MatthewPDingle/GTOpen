@@ -148,6 +148,8 @@ not on the others: they may have changed since, and nobody would see it.
   range" follows the line. ← and → belong to a hand grid while it shows its
   ring (class `keys`: after Tab, ↑, ↓, Space or Enter on it). A click on a
   hand puts the focus there too, but then they go along the line.
+- L in Browse works only while it is down (`hold`): a quick look at the play
+  from before the locks ([LOCKS ON / OFF](#locks-on--off)).
 - A key pressed while a decision is read means the one after it, so it waits
   until that is on screen (`busy`, `ready`). ← → and Backspace go at once: the
   line is known. Another spot or a failed read drops what waits (`forget`).
@@ -357,6 +359,34 @@ goes on underneath. The rules are in `web/js/live_solve.js`
   `done`, else the answer would be the one without it.
 - Looking changes nothing in the solve, to the last bit, with locks too:
   `browse_live_tests.rs` and `live_tests` in `multiway_api.rs`.
+
+## LOCKS ON / OFF
+
+After a lock and another solve, OFF shows each decision as it was before the
+locks (`crates/solver/src/without_locks.rs`, `web/js/without_locks.js`).
+
+- A solve with locks writes over the answer it goes on from. So when it starts
+  (`keep_play`), and that answer is one without any lock or player model, its
+  play is put aside. It stays the same however many locks follow. A solve
+  without locks drops it: it is that play.
+- It takes a quarter of the memory of a solve in full numbers and half of one in
+  16 bits, never on the card. It is counted like all other memory
+  (`kept_bytes`). Without room the solve starts anyway, and `without_locks` in
+  the status says `no_room`; else `kept`, with the accuracy it had.
+- A look swaps it into the solver, reads as always and swaps it back
+  (`without_locks`), so everything that reads the averages works for it. What
+  needs regrets does not: EXPLOIT, WHY, best size, solving further, Practice
+  and the reports are about the solve and are greyed while the page shows OFF.
+- Both plays of a decision come in one reply (`also_without_locks`), so the
+  switch asks for nothing. Where one takes over two seconds to read
+  (`QUICK`), the page gets it only once OFF is pressed.
+- `browser.view` is the play on screen, `solved` and `before` are the two. With
+  ON the action tiles and the EVs beside the equity graph show old → new
+  (`compared`), but not while a lock waits for its solve.
+- Nothing may move when it flips: no line of text over the grid, and the tiles
+  keep their height. A lock edit, a new solve and other bet sizes go back to ON.
+- Tests: `node tools/test_without_locks.mjs`, `cargo test --release -p solver
+  --test without_locks`, `cargo test --release -p server without_locks`.
 
 ## The "find best size" box
 

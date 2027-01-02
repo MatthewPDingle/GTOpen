@@ -31,6 +31,9 @@ warm start brought along; SPEED shows it when the solve is over
 (`node tools/test_solve_speed.mjs`). `/api/node` answers
 while a solve runs, and `shown_pct` in the status says how accurate what it
 reads is ([Browse while a solve runs](browse-and-page.md#browse-while-a-solve-runs)).
+With `also_without_locks: "if_quick"` or `"yes"` it also has the same decision
+before the locks, as `without_locks`, and `/api/hand_runouts` reads that play with
+`without_locks: true` ([LOCKS ON / OFF](browse-and-page.md#locks-on--off)).
 
 ## Bet sizes
 
@@ -387,6 +390,10 @@ holds the whole solve.
   says `regret_sizes`). One size for all hands that play alike, as in the fork's
   files, looks as good from 0.3% of the pot, but an accurate solve then gets up
   to 5 times worse before it gets better. Check a change here from 0.05% too.
+- The play from before the locks (`without_locks.rs`) is packed behind all that,
+  like the play of the solve, and the header's `without_locks` says so. Four
+  players have it in the same field, as the 16-bit numbers it is. A full save
+  does not hold it. Without room for it a save opens all the same, less that play.
 - The first line of a small save ends in a letter
   ([list](../technical_reference.md#save-lines)). Full saves go on counting.
 - With "trust the read" below 100% the play of the free villain (`rnr.rs`) is a

@@ -168,6 +168,7 @@ assert.deepEqual(await api.status(), replies['/api/mw/status']);
       positions: null,
       player: 1,
       mode: 'exploit',
+      locksOff: false,
       path: [],
       exploit: null,
       _exploitLoading: false,

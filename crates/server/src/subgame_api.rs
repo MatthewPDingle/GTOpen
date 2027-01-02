@@ -19,12 +19,13 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use solver::{
     subgame::{Engine, Look, Measurement, Subgame, Undo},
+    without_locks::KeepsPlay,
     PathStep, Solver,
 };
 
 use crate::{
-    bad_request, browse_lock, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual, panic_msg,
-    resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
+    bad_request, browse_lock, keep_play, lock_unpoisoned, mem_cap_beside_mb, mem_cap_is_manual,
+    panic_msg, resize, session_solver, share, why, ApiError, AppState, HistoryPoint, TrustSweep,
 };
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
@@ -306,13 +307,15 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
     app.why.forget_aside();
     app.resize.forget();
     let mut s = lock_unpoisoned(&session.solver);
+    let without_locks = keep_play(&app, &mut s);
     let mut room = (mem_cap_beside_mb() * 1e6) as u64;
     if mem_cap_is_manual() {
         let st = lock_unpoisoned(&app.status);
         let retained = lock_unpoisoned(&st.subgame.undo)
             .as_ref()
             .map_or(0, |p| p.blocks.bytes());
-        room = room.saturating_sub(s.arena_bytes() + s.spot.tree_bytes() + retained);
+        room =
+            room.saturating_sub(s.arena_bytes() + s.kept_bytes() + s.spot.tree_bytes() + retained);
     }
     let sub = Subgame::new(&mut s, &req.path, room).map_err(bad_request)?;
     let info = Info {
@@ -335,6 +338,7 @@ fn launch(app: Arc<AppState>, req: Request) -> Result<Info, ApiError> {
     {
         let mut st = lock_unpoisoned(&app.status);
         st.refining = true;
+        st.without_locks = without_locks;
         let job = &mut st.subgame;
         job.started = Some(started);
         job.owner = Arc::downgrade(&solver);

@@ -215,6 +215,11 @@ pub struct Solver {
     /// A lock was set, changed or removed since the last solve step: what the
     /// averages hold answers another game (`warm.rs`).
     pub(crate) locks_moved: bool,
+    /// The last solve step played locks (`took_in_locks`).
+    pub(crate) solved_with_locks: bool,
+    /// The play of the last solve without locks, while this one has some
+    /// (`without_locks.rs`).
+    pub(crate) unlocked: Option<Box<crate::without_locks::Kept<crate::without_locks::Play>>>,
     /// The regrets of this unsolved solver come from another solve
     /// (`carry_regrets`); `begin_carried` starts the clock to match.
     pub(crate) carried: bool,
@@ -225,7 +230,7 @@ pub struct Solver {
     /// Exploit suit symmetries by traversing one chance branch per orbit.
     pub use_isomorphism: bool,
     /// Non-representative branches hold stale data until symmetrize() runs.
-    sym_dirty: bool,
+    pub(crate) sym_dirty: bool,
     #[cfg(test)]
     traversal_visits: Option<std::sync::atomic::AtomicUsize>,
 }
@@ -267,17 +272,24 @@ fn new_store(spot: &Spot, storage: Storage, p: usize, signed: bool) -> Store {
     }
 }
 
+/// Where the numbers of player `p`'s decisions are: node, offset, length.
+pub(crate) fn blocks(
+    spot: &Spot,
+    p: usize,
+) -> impl ParallelIterator<Item = (u32, u64, usize)> + '_ {
+    let nodes = spot.tree.nodes.par_iter().enumerate();
+    nodes
+        .filter(move |(_, n)| n.has_data() && n.player as usize == p)
+        .map(move |(i, n)| {
+            let len = n.num_children as usize * spot.hands[p].len();
+            (i as u32, n.data_offset, len)
+        })
+}
+
 /// What `store`, an array of player `p`, holds, kept in `storage`.
 fn converted(spot: &Spot, store: &Store, storage: Storage, p: usize, signed: bool) -> Store {
     let new = new_store(spot, storage, p, signed);
-    let nodes = spot.tree.nodes.par_iter().enumerate();
-    let blocks = nodes
-        .filter(|(_, n)| n.has_data() && n.player as usize == p)
-        .map(|(i, n)| {
-            let len = n.num_children as usize * spot.hands[p].len();
-            (i as u32, n.data_offset, len)
-        });
-    new.take_over(store, blocks);
+    new.take_over(store, blocks(spot, p));
     new
 }
 
@@ -378,6 +390,8 @@ impl Solver {
             regret_epoch: [0; 2],
             kept: Default::default(),
             locks_moved: false,
+            solved_with_locks: false,
+            unlocked: None,
             carried: false,
             regrets_ahead: 0,
             use_isomorphism: true,
@@ -422,6 +436,8 @@ impl Solver {
             regret_epoch: self.regret_epoch,
             kept: self.kept,
             locks_moved: self.locks_moved,
+            solved_with_locks: self.solved_with_locks,
+            unlocked: None,
             carried: self.carried,
             regrets_ahead: self.regrets_ahead,
             use_isomorphism: self.use_isomorphism,
@@ -601,7 +617,7 @@ impl Solver {
             self.prepare_fits();
         }
         self.sym_dirty = true;
-        self.locks_moved = false;
+        self.took_in_locks();
         self.iteration += 1;
         let disc = Discounts::for_solve(self.algo, self.spot.board.len(), self.iteration)
             .regrets_ahead(self.algo, self.iteration, self.regrets_ahead);

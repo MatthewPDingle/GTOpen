@@ -20,6 +20,7 @@ use super::{
     profile::check_model,
     solver::{Dealt, MwSolver},
     tree::{KIND_ACTION, KIND_CHANCE, NP},
+    without_locks::Play,
 };
 use crate::{
     cards::card_from_str,
@@ -29,6 +30,7 @@ use crate::{
     query::{PathStep, PlayerModel},
     store::Storage,
     tree::SENTINEL,
+    without_locks::{pack_play, unpack_play, KeepsPlay, Kept, SavedPlay},
 };
 
 const MAGIC: &str = "GTOMW1";
@@ -54,6 +56,9 @@ const MAGIC_SIDE_GAME_SMALL: &str = "GTOMWS";
 const MAGIC_SMALL_MODELS: &str = "GTOMWT";
 /// ... and those where the players have different sizes (`MAGIC_SIZES`).
 const MAGIC_SMALL_SIZES: &str = "GTOMWM";
+/// ... and those with the play from before the locks behind that of the solve
+/// (`crate::without_locks`), whatever else they have.
+const MAGIC_SMALL_UNLOCKED: &str = "GTOMWU";
 
 /// What a save holds behind its header.
 #[derive(Clone, Copy, PartialEq)]
@@ -69,7 +74,9 @@ fn kind(magic: &str) -> Option<Kind> {
     match magic.trim_end() {
         MAGIC | MAGIC_ICM | MAGIC_SIDE_GAME | MAGIC_LOCKS | MAGIC_SIZES => Some(Kind::Full),
         MAGIC_SMALL | MAGIC_SIDE_GAME_SMALL => Some(Kind::Small { traces: false }),
-        MAGIC_SMALL_MODELS | MAGIC_SMALL_SIZES => Some(Kind::Small { traces: true }),
+        MAGIC_SMALL_MODELS | MAGIC_SMALL_SIZES | MAGIC_SMALL_UNLOCKED => {
+            Some(Kind::Small { traces: true })
+        }
         _ => None,
     }
 }
@@ -178,6 +185,9 @@ pub struct MwSaveHeader {
     /// the fork say it of groups of hands (`pack::Holds`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     regret_sizes: Option<bool>,
+    /// Where the play without the locks is, if it is in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without_locks: Option<SavedPlay>,
     #[serde(default, skip_serializing)]
     rules: Option<ForkRules>,
 }
@@ -381,6 +391,8 @@ fn header(s: &MwSolver, exploit_pct_pot: Option<f64>, packed: Option<ModelLocks>
         reads: reads.iter().any(Option::is_some).then_some(reads),
         shape: None,
         regret_sizes: None,
+        // (a full save holds no kept play)
+        without_locks: SavedPlay::of(s).filter(|at| !at.is_kept()),
         rules: None,
     }
 }
@@ -406,12 +418,16 @@ pub fn save_small(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> 
     let mut w = BufWriter::new(w);
     let models = ModelLocks::of(s);
     let play = models.as_ref().map(|m| ModelPlay::new(s, m));
+    let without_locks = SavedPlay::of(s);
+    let kept = (s.unlocked.as_ref()).filter(|_| without_locks.is_some_and(SavedPlay::is_kept));
     let hdr = MwSaveHeader {
         shape: Some(shape(&s.spot)),
         regret_sizes: Some(true),
+        without_locks,
         ..header(s, exploit_pct_pot, models)
     };
     let magic = match s.spot.config.tree.shared_sizing() {
+        _ if kept.is_some() => MAGIC_SMALL_UNLOCKED,
         Some(_) => MAGIC_SMALL_MODELS,
         None => MAGIC_SMALL_SIZES,
     };
@@ -420,6 +436,9 @@ pub fn save_small(s: &MwSolver, exploit_pct_pot: Option<f64>, w: impl Write) -> 
         play.save(&mut w)?;
     }
     pack::write(s, s.algo, s.iteration, true, &mut w)?;
+    if let Some(kept) = kept {
+        pack_play(s, |node| kept.play.at(s, node), &mut w)?;
+    }
     w.flush().map_err(|e| e.to_string())
 }
 
@@ -492,7 +511,8 @@ pub fn check(
     validate_lock_labels(&spot, &hdr.locks, &hdr.lock_labels)
         .map_err(|e| format!("bad lock_labels section: {e}"))?;
     if kind != Kind::Full {
-        pack::check(&mut r, 1 + hdr.models.is_some() as usize)?;
+        let kept = hdr.without_locks.is_some_and(SavedPlay::is_kept);
+        pack::check(&mut r, 1 + hdr.models.is_some() as usize + kept as usize)?;
         return Ok((hdr, spot));
     }
     let at = r.stream_position().map_err(io)?;
@@ -547,12 +567,23 @@ pub fn load(r: impl Read, storage: Storage) -> Result<(MwSolver, MwSaveHeader), 
 }
 
 /// Loads a saved 3-way solve, enforcing an optional tree-node limit.
-/// Lock matrices and labels are moved from the returned header into the
-/// returned [`MwSolver`] to avoid duplicating large lock buffers in memory.
 pub fn load_with_limit(
     r: impl Read,
     storage: Storage,
     max_nodes: Option<usize>,
+) -> Result<(MwSolver, MwSaveHeader), String> {
+    load_with_room(r, storage, max_nodes, |_| true)
+}
+
+/// `load_with_limit`, where a play without locks that is in the file is left
+/// out unless `room` has so many bytes for it.
+/// Lock matrices and labels are moved from the returned header into the
+/// returned [`MwSolver`] to avoid duplicating large lock buffers in memory.
+pub fn load_with_room(
+    r: impl Read,
+    storage: Storage,
+    max_nodes: Option<usize>,
+    room: impl FnOnce(u64) -> bool,
 ) -> Result<(MwSolver, MwSaveHeader), String> {
     let mut r = BufReader::new(r);
     let (kind, mut hdr) = read_head(&mut r)?;
@@ -621,6 +652,9 @@ pub fn load_with_limit(
     if s.locks_moved {
         hdr.exploit_pct_pot = None;
     }
+    // (nothing but the locks is read yet: those of models are locks too)
+    let locked = !s.locks.is_empty() || hdr.models.is_some();
+    s.solved_with_locks = locked && hdr.without_locks != Some(SavedPlay::Averages);
     if let Kind::Small { traces } = kind {
         if let Some(models) = hdr.models.take() {
             let mut play = ModelPlay::new(&s, &models).load(&mut r)?;
@@ -639,7 +673,16 @@ pub fn load_with_limit(
             sizes: hdr.regret_sizes.unwrap_or(false),
         };
         pack::read(&s, s.algo, s.iteration, holds, &mut r)?;
-        pack::at_end(&mut r)?;
+        match hdr.without_locks {
+            Some(SavedPlay::Kept { .. }) if !room(s.play_bytes()) => {}
+            Some(SavedPlay::Kept { pct }) => {
+                let play = Play::blank(&s);
+                unpack_play(&s, |node| play.at(&s, node), &mut r)?;
+                pack::at_end(&mut r)?;
+                s.unlocked = Some(Box::new(Kept { play, pct }));
+            }
+            _ => pack::at_end(&mut r)?,
+        }
         s.mark_sym_dirty();
         return Ok((s, hdr));
     }

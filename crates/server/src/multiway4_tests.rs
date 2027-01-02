@@ -13,7 +13,7 @@ use std::{
 };
 use tower::ServiceExt;
 
-fn routes(app: &Arc<AppState>, max_nodes: usize, mb: f64) -> Router {
+pub(super) fn routes(app: &Arc<AppState>, max_nodes: usize, mb: f64) -> Router {
     Router::new()
         .route("/api/spot", post(build_spot))
         .route("/api/load", post(load_solve))
@@ -26,7 +26,7 @@ fn routes(app: &Arc<AppState>, max_nodes: usize, mb: f64) -> Router {
         .with_state(app.clone())
 }
 
-fn river() -> Value {
+pub(super) fn river() -> Value {
     json!({
         "board":"Ks9d4c2h8d", "dead":"3s",
         "ranges":["AA,76s","QQ,JTs","JJ,87s","TT,65s"],
@@ -37,7 +37,7 @@ fn river() -> Value {
     })
 }
 
-fn actions(indices: &[usize]) -> Vec<Value> {
+pub(super) fn actions(indices: &[usize]) -> Vec<Value> {
     indices
         .iter()
         .map(|i| json!({"type":"action","index":i}))
@@ -63,11 +63,11 @@ async fn call(router: &Router, path: &str, body: Option<Value>, status: StatusCo
     }
 }
 
-async fn read(r: &Router, path: &str) -> Value {
+pub(super) async fn read(r: &Router, path: &str) -> Value {
     call(r, path, None, StatusCode::OK).await
 }
 
-async fn send(r: &Router, path: &str, data: Value) -> Value {
+pub(super) async fn send(r: &Router, path: &str, data: Value) -> Value {
     call(r, path, Some(data), StatusCode::OK).await
 }
 
@@ -92,7 +92,7 @@ async fn wait_for(r: &Router, done: impl Fn(&Value) -> bool) -> Value {
     }
 }
 
-async fn close() {
+pub(super) async fn close() {
     tokio::task::spawn_blocking(|| {
         multiway4_api::drop_session();
         multiway_api::drop_session();
@@ -101,7 +101,7 @@ async fn close() {
     .unwrap();
 }
 
-struct Files(Vec<PathBuf>);
+pub(super) struct Files(pub(super) Vec<PathBuf>);
 impl Drop for Files {
     fn drop(&mut self) {
         for p in &self.0 {
@@ -990,13 +990,13 @@ async fn save_and_load_are_bounded_atomic_and_keep_live_session_on_bad_payload()
     close().await;
 }
 
-fn hu() -> Value {
+pub(super) fn hu() -> Value {
     let menu = json!({"bet":"50","raise":"","donk":""});
     json!({"board":"Ks9d4c2h8d", "range_oop":"AA,76s","range_ip":"QQ,JTs",
         "starting_pot":20.0,"effective_stack":30.0,"oop":vec![menu.clone();3],"ip":vec![menu;3]})
 }
 
-fn three() -> Value {
+pub(super) fn three() -> Value {
     let mut v = river();
     v.as_object_mut().unwrap().remove("dead");
     for k in ["ranges", "stacks", "seats"] {
