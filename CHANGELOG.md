@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.138.1 - 2027-01-02
+
+- When the Preflop Lab looks ahead in a tournament and three or more players go out in one hand, it now plays out the next hands for the last two players at the table, or counts no more hands if only one is left. This could change the price of both calling and folding.
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
