@@ -52,7 +52,7 @@ import {
   POTS, PARTS, FLOPS, STREETS, LOSSES, NOTES,
 } from './hand_filter.js';
 import { TAGS, NOTE_MAX, markOf, changed, isMarked, markWords } from './hand_mark.js';
-import { timeLeft } from './time_left.js';
+import { solveLeft, timeLeft } from './time_left.js';
 
 /** Said where a hand typed in has no ending. */
 const NO_END_TYPED = 'You did not say who won this hand. CHANGE THIS HAND adds it.';
@@ -253,6 +253,34 @@ export function secondsLeft(run) {
   if (!run || !(run.done > (run.left || 0)) || !(run.seconds > 0)) return null;
   if (run.work > 0) return run.seconds * (1 - Math.min(run.work, 1)) / run.work;
   return (run.total - run.done) * run.seconds / run.done;
+}
+
+/** What the server says of the flop on the solver, for the run the page follows
+ *  (`run`, as it was): `slow` it takes a while, so it has something to say on the
+ *  way, `flopPct` how close it is by now and `flopLeft` the seconds it still
+ *  takes. Once such a flop is solved the server is silent: its hand is only being
+ *  read then, which takes seconds. */
+export function flopBits(run, st) {
+  const slow = st.flop_left >= 10 || (run?.slow === true && run.hand === st.hand);
+  return { slow, flopPct: st.flop_pct ?? null, flopLeft: st.flop_left ?? (slow && st.flop_pct == null ? 0 : null) };
+}
+
+/** The same as `secondsLeft` with what the flop on the solver says of itself
+ *  (`flopLeft`): the last one's own time is all there is, and with more to come
+ *  it takes at least that long. */
+export function checkLeft(run) {
+  const all = secondsLeft(run), own = run?.flopLeft;
+  if (own == null) return all;
+  if (run.done + 1 >= run.total) return Math.max(own, 1);
+  return all == null ? null : Math.max(all, own);
+}
+
+/** How the flop on the solver is doing, for one that takes a while: "0.82% so
+ *  far", and how long it still takes while that of the whole check is not known. */
+export function flopText(run) {
+  if (!run?.slow || run.flopPct == null) return '';
+  const own = checkLeft(run) == null ? solveLeft({ state: 'running', left_secs: run.flopLeft }) : '';
+  return `${run.flopPct.toFixed(2)}% so far${own && `, ${own} for this flop`}`;
 }
 
 /** How full the progress bar of a check is, 0 to 1: the share of the flops
@@ -1176,7 +1204,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       let st;
       try { st = await api.handsStatus(); } catch { poll(); return; }
       if (st.running && st.name === run.name) {
-        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
+        Object.assign(run, flopBits(run, st), { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
         if (run.sizing) run.seen = 0;
         run.marks = run.sizing ? [] : notePace(run.marks, st.done - run.left, st.seconds);
         // the list fills in while the flops are solved (the worker saves every few hands)
@@ -1205,7 +1233,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   // left out so far, the share of the work done
   const runBits = st => ({ sizing: st.phase === 'sizing', left: st.left || 0, work: st.work || 0 });
   function attach(st) {
-    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now(), ...runBits(st) };
+    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now(), ...runBits(st), ...flopBits(null, st) };
     if (S.run.sizing) S.run.seen = 0;
     poll();
   }
@@ -2138,11 +2166,12 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
         const bits = [
           `<b>Solving flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}</b>`,
           now && now.board.length >= 3 ? `<span class="nw">${cards(now.cards)} on ${cards(now.board.slice(0, 3))}</span>` : '',
+          flopText(run) && `<span data-tip="How close the solve of this flop is by now: what a perfect opponent could still win from it, in % of the pot.">${esc(flopText(run))}</span>`,
           // the server's clock moves when a flop ends: until the first one has, the page counts
           paceHtml(run),
-          bySize && timeLeft(secondsLeft(run))
-            ? `<span data-tip="The quickest flops are solved first, so the ones still to come take longer each. The time left goes by their size, not their number.">${esc(timeLeft(secondsLeft(run)))}</span>`
-            : esc(timeLeft(secondsLeft(run))),
+          bySize && timeLeft(checkLeft(run))
+            ? `<span data-tip="The quickest flops are solved first, so the ones still to come take longer each. The time left goes by their size, not their number.">${esc(timeLeft(checkLeft(run)))}</span>`
+            : esc(timeLeft(checkLeft(run))),
           run.left ? `<span data-tip="Too big for the graphics card, so not solved: GPU only is ticked. Their rows say so.">${many(run.left)} left out</span>` : '',
         ];
         what = bits.filter(Boolean).join(' · ');

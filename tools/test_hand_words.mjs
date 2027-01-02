@@ -216,7 +216,7 @@ assert.equal(timeline(byId('9003')).length, 1);
 
 // ----- the page's rows: each decision the check priced sits on the user's action it is about -----
 {
-  const { rowsOf, summaryOf, cleanName, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, barShare, notePace, recentPace, noEnd } = await import('../web/js/my_hands.js');
+  const { rowsOf, summaryOf, cleanName, daysText, dayText, whenText, dateKey, leftOutText, newHands, knownFrom, repeatsText, fillEnds, endsText, paceText, ranText, busyText, readOpts, readFold, secondsLeft, flopBits, checkLeft, flopText, barShare, notePace, recentPace, noEnd } = await import('../web/js/my_hands.js');
   const dec = (street, loss) => ({ street, loss, chosen: 0, actions: [{ kind: 'fold', label: 'Fold' }, { kind: 'call', label: 'Call' }], freqs: [0.5, 0.5], evs: [0, loss], mine: [0, 1], held: 1 });
   const h = byId('9001');
   const doc = {
@@ -297,6 +297,38 @@ assert.equal(timeline(byId('9003')).length, 1);
   assert.equal(secondsLeft({ done: 5, total: 10, seconds: 100, work: 0.1 }), 900, 'half the flops, a tenth of the work');
   assert.equal(secondsLeft({ done: 10, total: 10, seconds: 100, work: 1 }), 0);
   assert.equal(secondsLeft({ done: 3, left: 3, total: 10, seconds: 40, work: 0.1 }), null, 'three left out as too big, and the first one still being solved');
+  // the flop on the solver says about when it will be done
+  assert.equal(checkLeft({ done: 5, total: 10, seconds: 100 }), 100, 'an older server says nothing');
+  assert.equal(checkLeft({ done: 0, total: 1, seconds: 0, flopLeft: 190 }), 190);
+  assert.equal(checkLeft({ done: 9, total: 10, seconds: 90, flopLeft: 300 }), 300, 'the last one is a big one');
+  assert.equal(checkLeft({ done: 9, total: 10, seconds: 9000, flopLeft: 0 }), 1, 'not the quarter of an hour the others took each');
+  assert.equal(checkLeft({ done: 5, total: 10, seconds: 100, flopLeft: 40 }), 100);
+  assert.equal(checkLeft({ done: 5, total: 10, seconds: 100, flopLeft: 400 }), 400);
+  assert.equal(checkLeft({ done: 0, total: 10, seconds: 0, flopLeft: 40 }), null, 'nine more, and nobody knows how long');
+  assert.equal(checkLeft(null), null);
+  // as the server says it, one look after the other
+  const told = (run, hand, pct, left) => ({ hand, ...flopBits(run, { hand, flop_pct: pct, flop_left: left }) });
+  let at = told(null, 'a', null, null);
+  assert.deepEqual(at, { hand: 'a', slow: false, flopPct: null, flopLeft: null });
+  at = told(at, 'a', 4, null);
+  assert.equal(at.slow, false, 'one check says nothing yet');
+  at = told(at, 'a', 2, 30);
+  assert.deepEqual(at, { hand: 'a', slow: true, flopPct: 2, flopLeft: 30 });
+  at = told(at, 'a', 0.4, 3);
+  assert.deepEqual(at, { hand: 'a', slow: true, flopPct: 0.4, flopLeft: 3 });
+  assert.equal(told(at, 'a', 6, null).flopLeft, null, 'the card gave up, and the processor began again');
+  at = told(at, 'a', null, null);
+  assert.deepEqual(at, { hand: 'a', slow: true, flopPct: null, flopLeft: 0 }, 'solved, and being read');
+  assert.deepEqual(told(at, 'b', null, null), { hand: 'b', slow: false, flopPct: null, flopLeft: null });
+  assert.deepEqual(flopBits({ hand: 'a' }, { hand: 'a' }), { slow: false, flopPct: null, flopLeft: null }, 'an older server');
+  const slow = { done: 0, total: 10, slow: true, flopPct: 0.823, flopLeft: 190 };
+  assert.equal(flopText(slow), '0.82% so far, about 3 min left for this flop');
+  assert.equal(flopText({ ...slow, total: 1 }), '0.82% so far', 'the time left of the check is that of its one flop');
+  assert.equal(flopText({ ...slow, done: 5, seconds: 100 }), '0.82% so far');
+  assert.equal(flopText({ ...slow, flopPct: 2, flopLeft: null }), '2.00% so far');
+  assert.equal(flopText({ ...slow, flopPct: null, flopLeft: null }), '', 'no check yet, or an older server');
+  assert.equal(flopText({ ...slow, slow: false }), '', 'a quick one');
+  assert.equal(flopText(null), '');
   // the bar goes by the number of flops, whatever their size
   assert.equal(barShare({ done: 216, total: 1395, seconds: 300, work: 0.026 }), 216 / 1395);
   assert.equal(barShare({ done: 5, total: 10 }), 0.5);

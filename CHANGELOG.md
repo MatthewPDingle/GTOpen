@@ -2,6 +2,12 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.139.0 - 2027-01-02
+
+- My Hands: while a flop is solved that takes a while, the line beside STOP says how close it is by now and about how long it still takes, "0.82% so far · about 3 min left". With one hand to check, or on the last flop of many, nothing said that before. Flops of three players take minutes each.
+- It is a guess from how the solve has gone so far, like the one beside a solve on Setup, and it shows from the second accuracy check on. A flop that takes seconds says nothing.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.

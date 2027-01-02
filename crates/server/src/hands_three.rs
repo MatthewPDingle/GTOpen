@@ -270,7 +270,7 @@ pub(super) fn solve<'a>(check: &Check<'a>, mut flop: Flop3<'a>) -> Result<Flop3<
         rounds: check.max_iterations,
         target: target(check),
     };
-    let done = solve_to(check, flop.needs, flop.solver, ready, goal)?;
+    let done = solve_to(check, flop.needs, flop.solver, ready, goal, check.seen)?;
     Ok(Flop3 {
         solver: done.solver,
         ready: Ready::default(),
@@ -280,7 +280,7 @@ pub(super) fn solve<'a>(check: &Check<'a>, mut flop: Flop3<'a>) -> Result<Flop3<
     })
 }
 
-fn target(check: &Check) -> f64 {
+pub(super) fn target(check: &Check) -> f64 {
     check.target.max(TARGET)
 }
 
@@ -300,20 +300,22 @@ struct Done {
 
 /// Solve on from where `solver` stands, on the graphics card if there is one.
 /// It takes the solver and gives back the solved one: in between, only the
-/// card holds the numbers, which are too many to have twice.
+/// card holds the numbers, which are too many to have twice. `seen` hears each
+/// accuracy check: the round and how close it is (% of the pot).
 fn solve_to(
     check: &Check,
     needs: Needs,
     solver: MwSolver,
     ready: Ready,
     goal: Goal,
+    seen: &dyn Fn(u32, f64),
 ) -> Result<Done, JobErr> {
     #[cfg(not(feature = "card"))]
     let _ = ready;
     #[cfg(feature = "card")]
     let solver = if gpu_enabled() {
         let (spot, fresh) = (solver.spot.clone(), solver.iteration == 0);
-        let (why, left) = match on_card(check, needs, solver, ready, goal) {
+        let (why, left) = match on_card(check, needs, solver, ready, goal, seen) {
             OnCard::Done(done) => return Ok(done),
             OnCard::Stopped => return Err(JobErr::Stopped),
             OnCard::Failed(why, left) => (why, left),
@@ -351,7 +353,7 @@ fn solve_to(
     if check.gpu_only {
         return Err(card_verdict(needs.card_mb, card_mb(), "it is switched off"));
     }
-    on_processor(check, solver, goal)
+    on_processor(check, solver, goal, seen)
 }
 
 /// Whether an AMD card got three players wrong, in small numbers or in all, and
@@ -362,7 +364,12 @@ fn for_two_only() -> bool {
     refused().is_none() && (refused_three().is_some() || small_three_refused().is_some())
 }
 
-fn on_processor(check: &Check, mut solver: MwSolver, goal: Goal) -> Result<Done, JobErr> {
+fn on_processor(
+    check: &Check,
+    mut solver: MwSolver,
+    goal: Goal,
+    seen: &dyn Fn(u32, f64),
+) -> Result<Done, JobErr> {
     // a round of a big flop takes many seconds: STOP does not wait for its end
     let stopped = || check.stop.load(Ordering::Relaxed);
     let base = solver.iteration;
@@ -373,11 +380,12 @@ fn on_processor(check: &Check, mut solver: MwSolver, goal: Goal) -> Result<Done,
         }
         let last = solver.iteration - base >= goal.rounds;
         if plan.due(solver.iteration) || last {
-            let Some(seen) = solver.progress_until(0.0, &stopped) else {
+            let Some(now) = solver.progress_until(0.0, &stopped) else {
                 return Err(JobErr::Stopped);
             };
-            let pct = seen.exploit_pct_pot;
+            let pct = now.exploit_pct_pot;
             plan.measured(solver.iteration, pct);
+            seen(solver.iteration, pct);
             if pct <= goal.target || last {
                 return Ok(Done {
                     rounds: solver.iteration - base,
@@ -399,7 +407,14 @@ enum OnCard {
 }
 
 #[cfg(feature = "card")]
-fn on_card(check: &Check, needs: Needs, solver: MwSolver, ready: Ready, goal: Goal) -> OnCard {
+fn on_card(
+    check: &Check,
+    needs: Needs,
+    solver: MwSolver,
+    ready: Ready,
+    goal: Goal,
+    seen: &dyn Fn(u32, f64),
+) -> OnCard {
     use solver::multiway::gpu::{MwGpuOptions, MwGpuSolver, SmallNumbers};
     if let Err(why) = solver::gpu::ensure_cuda() {
         return OnCard::Failed(why, Some(solver));
@@ -440,11 +455,12 @@ fn on_card(check: &Check, needs: Needs, solver: MwSolver, ready: Ready, goal: Go
             if !plan.due(card.iteration) && !last {
                 continue;
             }
-            let Some(seen) = card.progress_until(0.0, Some(&stopped))? else {
+            let Some(now) = card.progress_until(0.0, Some(&stopped))? else {
                 return Ok(None);
             };
-            let pct = seen.exploit_pct_pot;
+            let pct = now.exploit_pct_pot;
             plan.measured(card.iteration, pct);
+            seen(card.iteration, pct);
             if pct <= goal.target || last {
                 return Ok(Some(Done {
                     solver: card.to_cpu()?,
@@ -559,7 +575,9 @@ pub(super) fn read(check: &Check, job: &Job3, flop: Flop3) -> Result<serde_json:
                 .play_sometimes(&path, chosen)
                 .map_err(JobErr::Failed)?;
             // another hand's flop may be on the card: this one takes its turn
-            let solve_on = || solve_to(check, needs, solver, Ready::default(), aside_goal);
+            let quiet = |_, _| {};
+            let ready = Ready::default();
+            let solve_on = || solve_to(check, needs, solver, ready, aside_goal, &quiet);
             let done = match check.batch {
                 Some((_, card)) => card.alone(solve_on),
                 None => solve_on(),
@@ -668,6 +686,7 @@ mod tests {
             cap_mb: 4000.0,
             gpu_only: false,
             share: &share,
+            seen: &|_, _| {},
             batch: None,
         };
         let flop = solve(&check, set_up(&check, &job)?)?;

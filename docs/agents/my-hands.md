@@ -254,7 +254,11 @@ UI"): the module asks `/api/hands/status` every 5 s on any tab (`watch`) and
 follows a check it did not start (`attach`), the top bar's status pill shows
 `busyText` ("checking hands · flop 13 of 2,104"; `handsBusy` in app.js, a
 click opens the tab), the run line has STOP, the hand on the solver, the pace
-and the time left, and the session list marks the busy session. Two GTOpen
+and the time left, and the session list marks the busy session. A flop that
+takes a while (three players: minutes) also says how close it is by now and how
+long it still takes (`FlopClock` in `hands.rs` with the guess of `time_left.rs`,
+`flop_pct` and `flop_left` in the status since server level 96, `flopBits`,
+`flopText` and `checkLeft` on the page). Two GTOpen
 programs can run from one folder (Pan has one on port 3737 for the phone and
 one from the Start Menu, and looked at the one that was not checking): they
 share `saves/hands/` but not their state, so the program that runs a check
