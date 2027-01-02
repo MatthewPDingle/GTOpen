@@ -326,6 +326,8 @@ pub(crate) struct IcmTables {
     pub group_equity: Vec<f64>,
     /// Symmetrized heads-up equity, `bal[j * 169 + h]` = class h vs class j.
     pub(crate) bal: Vec<f32>,
+    /// Relative number of legal deals for each pair of classes, with blockers on.
+    deals: Option<&'static [f32]>,
 }
 
 /// One way a hand can end: the stacks after it (by index into the priced
@@ -854,6 +856,7 @@ impl IcmTables {
             groups,
             group_equity,
             bal,
+            deals: s.cfg.card_removal.then(removal::weights_by_opponent),
         }
     }
 
@@ -930,6 +933,7 @@ impl IcmTables {
             groups: Vec::new(),
             group_equity: Vec::new(),
             bal: pair_equities(s),
+            deals: s.cfg.card_removal.then(removal::weights_by_opponent),
         }
     }
 
@@ -1320,16 +1324,7 @@ impl PreflopSolver {
         if nnz_a == 0 || nnz_b == 0 {
             return 0.0;
         }
-        let sum = |x: &[f32], y: &[f32]| -> f64 {
-            let mut total = 0f32;
-            for (j, &dy) in y.iter().enumerate() {
-                if dy == 0.0 {
-                    continue;
-                }
-                total += dy * dot(&tables.bal[j * NUM_CLASSES..(j + 1) * NUM_CLASSES], x);
-            }
-            total as f64
-        };
+        let sum = |x: &[f32], y: &[f32]| pair_average(x, y, &tables.bal, tables.deals);
         if nnz_a < nnz_b {
             (1.0 - sum(b, a)).clamp(0.0, 1.0)
         } else {
@@ -1504,7 +1499,7 @@ impl PreflopSolver {
                 if let Some(split) = &term.split {
                     let extra = split[p] as f64;
                     if extra != 0.0 {
-                        base += Self::icm_split_odds(nd.live, &mut ranges) * extra;
+                        base += Self::icm_split_odds(tables, nd.live, &mut ranges) * extra;
                     }
                 }
                 for (x, prob) in out.iter_mut().zip(prob) {
@@ -1590,7 +1585,7 @@ impl PreflopSolver {
 
     /// Chance that the two players still in split the pot, range against
     /// range (0 when either has no hand left).
-    fn icm_split_odds(live: u32, ranges: &mut LazyRanges<'_>) -> f64 {
+    fn icm_split_odds(tables: &IcmTables, live: u32, ranges: &mut LazyRanges<'_>) -> f64 {
         let mut seats = [0usize; 2];
         let mut count = 0usize;
         for q in 0..9 {
@@ -1613,15 +1608,7 @@ impl PreflopSolver {
         }
         // TieTable is symmetric, so iterate rows over whichever range has fewer nonzeros.
         let (outer, inner) = if nnz_a < nnz_b { (a, b) } else { (b, a) };
-        let ties = &TieTable::standard().t;
-        let mut total = 0f32;
-        for (j, &d) in outer.iter().enumerate() {
-            if d == 0.0 {
-                continue;
-            }
-            total += d * dot(&ties[j * NUM_CLASSES..(j + 1) * NUM_CLASSES], inner);
-        }
-        total as f64
+        pair_average(inner, outer, &TieTable::standard().t, tables.deals)
     }
 
     /// Add what each hand's split pots are worth beyond half a win and half
@@ -1808,6 +1795,32 @@ fn icm_v(
     } else {
         0.0
     }
+}
+
+/// Average equity or split rate of two nonempty, normalized ranges. With
+/// blockers the two hands must fit together. Divide once for the whole pair,
+/// not once per class: holding AA leaves one AA but all six KK. This is the
+/// conditional price, not the chance of reaching the terminal.
+fn pair_average(inner: &[f32], outer: &[f32], table: &[f32], deals: Option<&[f32]>) -> f64 {
+    if let Some(w) = deals {
+        let (all, value) = super::pairwise::conditioned_share(outer, w, table);
+        let sum = |row: &[f64]| {
+            inner
+                .iter()
+                .zip(row)
+                .map(|(&x, y)| x as f64 * y)
+                .sum::<f64>()
+        };
+        // Every pair of classes has at least one legal deal.
+        return sum(&value) / sum(&all);
+    }
+    let mut total = 0f32;
+    for (j, &d) in outer.iter().enumerate() {
+        if d != 0.0 {
+            total += d * dot(&table[j * NUM_CLASSES..(j + 1) * NUM_CLASSES], inner);
+        }
+    }
+    total as f64
 }
 
 /// Dot product in eight independent lanes, so it vectorizes.

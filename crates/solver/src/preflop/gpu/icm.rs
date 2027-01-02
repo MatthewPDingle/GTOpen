@@ -101,10 +101,9 @@ pub(super) struct IcmGpu {
     /// Those each seat is in with something to gain or lose by a split.
     d_split_terms: CudaSlice<u32>,
     d_split: CudaSlice<f32>,
-    /// Heads-up chances, the chance of a split, the blockers' weights and the
-    /// last two multiplied, in rows of `ROW` by the class that is summed over.
+    /// With blockers, project both the weighted chances and the legal deals.
+    blockers: bool,
     d_bal: CudaSlice<f32>,
-    d_ties: CudaSlice<f32>,
     d_deals: CudaSlice<f32>,
     d_tied: CudaSlice<f32>,
 }
@@ -566,7 +565,9 @@ impl IcmGpu {
         let pairs = t.pairs_asked() * (3 + 3 * (1 + 2)) * 4 + (s.n + 1) * 2 * RANGES * 2 * 4;
         let table = NUM_CLASSES * ROW * 4;
         let splits = if t.has_splits() {
-            terms * 4 * (s.n + 2) + 3 * table
+            terms * 4 * (s.n + 2) + 2 * table
+        } else if s.cfg.card_removal {
+            table
         } else {
             0
         };
@@ -575,8 +576,13 @@ impl IcmGpu {
 
     /// Room for the inner sums of the plan's first ranges and the places of
     /// them, if it is there and leaves 256 MB of the `spare` bytes.
-    fn room(stream: &Arc<CudaStream>, plan: &PairPlan, spare: usize) -> Option<CudaSlice<f32>> {
-        let sums = plan.firsts.len() * NUM_CLASSES;
+    fn room(
+        stream: &Arc<CudaStream>,
+        plan: &PairPlan,
+        spare: usize,
+        blockers: bool,
+    ) -> Option<CudaSlice<f32>> {
+        let sums = plan.firsts.len() * NUM_CLASSES * (1 + usize::from(blockers));
         let places = 3 * plan.seconds.len() + 2 * RANGES * (plan.seats + 1);
         if sums == 0 || (sums + places) * 4 > spare.checked_sub(256 << 20)? {
             return None;
@@ -614,7 +620,6 @@ impl IcmGpu {
             &self.d_odds,
             &self.d_split,
             &self.d_bal,
-            &self.d_ties,
             &self.d_deals,
             &self.d_tied,
         ];
@@ -673,18 +678,18 @@ impl IcmGpu {
             "ICM steps table exceeded the 4 MB budget in IcmGpu::bytes"
         );
         let (way_start, values) = pack_values(s, &flat);
-        // Tables of 169 x 169 that only a game with split terms reads.
-        let (mut ties, mut deals, mut tied) = (vec![0f32], vec![0f32], vec![0f32]);
-        if !flat.split_terms.is_empty() {
-            let (n, chance) = (NUM_CLASSES, &crate::preflop::equity::TieTable::standard().t);
-            let weights = s
-                .cfg
-                .card_removal
-                .then(crate::preflop::removal::weights_by_opponent);
-            let deal = |j: usize, h: usize| weights.map_or(1.0, |w| w[j * n + h]);
-            ties = padded(|h, j| chance[j * n + h]);
+        let blockers = s.cfg.card_removal;
+        let weights = blockers.then(crate::preflop::removal::weights_by_opponent);
+        let deal = |j: usize, h: usize| weights.map_or(1.0, |w| w[j * NUM_CLASSES + h]);
+        let mut deals = Vec::new();
+        let mut tied = Vec::new();
+        if blockers || !flat.split_terms.is_empty() {
             deals = padded(deal);
-            tied = padded(|j, h| chance[j * n + h] * deal(j, h));
+        }
+        if !flat.split_terms.is_empty() {
+            // Both tables are symmetric: the live and folded seats can share them.
+            let chance = &crate::preflop::equity::TieTable::standard().t;
+            tied = padded(|j, h| chance[j * NUM_CLASSES + h] * deal(j, h));
         }
         let (mut sums, mut lists, mut split_terms) = (None, Lists::default(), Vec::new());
         let (mut pair_start, mut pairs, mut tie) = (
@@ -697,7 +702,7 @@ impl IcmGpu {
         for range in ranges {
             let plan = PairPlan::new(s, &flat, sources, range.clone());
             if let Some(spare) = spare {
-                sums = Self::room(stream, &plan, spare);
+                sums = Self::room(stream, &plan, spare, blockers);
             }
             most_pairs = most_pairs.max(plan.seconds.len());
             let splits = |p: usize| {
@@ -768,8 +773,8 @@ impl IcmGpu {
             split_count: flat.split_terms.len() as u32,
             d_split_terms: upload(&split_terms)?,
             d_split: upload_f(&flat.split)?,
-            d_bal: upload_f(&padded(|h, j| flat.bal[j * NUM_CLASSES + h]))?,
-            d_ties: upload_f(&ties)?,
+            blockers,
+            d_bal: upload_f(&padded(|h, j| flat.bal[j * NUM_CLASSES + h] * deal(j, h)))?,
             d_deals: upload_f(&deals)?,
             d_tied: upload_f(&tied)?,
             f_prepare: module.load_function("pf_icm_prepare").map_err(e)?,
@@ -920,10 +925,9 @@ impl PreflopGpu {
 
     #[cfg(test)]
     pub(super) fn icm_rows(&self) -> usize {
-        self.icm
-            .as_ref()
-            .and_then(|i| i.kept.as_ref())
-            .map_or(0, |(_, sums)| sums.len() / NUM_CLASSES)
+        let Some(icm) = &self.icm else { return 0 };
+        let stride = NUM_CLASSES * (1 + usize::from(icm.blockers));
+        icm.kept.as_ref().map_or(0, |(_, sums)| sums.len() / stride)
     }
 
     /// Work out the odds of a part's ranges against each other. Checks and the
@@ -951,6 +955,7 @@ impl PreflopGpu {
         let keys = icm.d_keys.slice(span.clone());
         let from = icm.d_from.slice(span.start..span.end + 1);
         let seconds = icm.d_seconds.slice(part.seconds.clone());
+        let blockers = i32::from(icm.blockers);
         let mut kept = (icm.kept.as_mut()).map(|(slots, sums)| (slots.slice(span.clone()), sums));
         unsafe {
             let mut project = self.stream.launch_builder(&icm.f_project);
@@ -961,7 +966,9 @@ impl PreflopGpu {
                 .arg(&icm.d_list)
                 .arg(&seconds)
                 .arg(&icm.d_bal)
-                .arg(&icm.d_ties);
+                .arg(&icm.d_tied)
+                .arg(&icm.d_deals)
+                .arg(&blockers);
             if let Some((slots, sums)) = &mut kept {
                 project.arg(&*slots).arg(&mut **sums);
             }
@@ -1126,9 +1133,21 @@ mod same_bits {
                 true => &TieTable::standard().t,
                 false => &self.flat.bal,
             };
+            let total = if self.s.cfg.card_removal {
+                let w = weights_by_opponent();
+                let weighted: Vec<_> = table.iter().zip(w).map(|(x, d)| x * d).collect();
+                Self::project(&first, &second, &weighted) / Self::project(&first, &second, w)
+            } else {
+                Self::project(&first, &second, table)
+            };
+            self.known.insert((split, a, b), total);
+            total
+        }
+
+        fn project(first: &[f32], second: &[f32], table: &[f32]) -> f32 {
             let inner = |j: usize| {
                 let row = &table[j * NUM_CLASSES..][..NUM_CLASSES];
-                let all = row.iter().zip(&first);
+                let all = row.iter().zip(first);
                 all.fold(0f32, |sum, (x, d)| x.mul_add(*d, sum))
             };
             // four warps, a class for each thread and another for the first 41
@@ -1136,16 +1155,14 @@ mod same_bits {
             for j in 128..NUM_CLASSES {
                 x[j - 128] = second[j].mul_add(inner(j), x[j - 128]);
             }
-            let total = x.chunks(32).fold(0f32, |total, warp| {
+            x.chunks(32).fold(0f32, |total, warp| {
                 let mut x = warp.to_vec();
                 while x.len() > 1 {
                     let (low, high) = x.split_at(x.len() / 2);
                     x = low.iter().zip(high).map(|(a, b)| a + b).collect();
                 }
                 total + x[0]
-            });
-            self.known.insert((split, a, b), total);
-            total
+            })
         }
 
         /// How often seat `a` beats seat `b` at the node.

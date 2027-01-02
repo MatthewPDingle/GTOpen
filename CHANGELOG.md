@@ -2,6 +2,10 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.137.2 - 2027-01-02
+
+- With blockers on, the Preflop Lab now counts which hands two opponents can hold together when pricing their wins and splits. For example, if one has aces and the other calls with aces or kings, there is only one pair of aces left but all six pairs of kings. Counting them equally made a split too likely and could undervalue folding in a tournament.
+
 ## 1.137.1 - 2027-01-02
 
 - Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.
