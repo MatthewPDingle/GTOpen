@@ -2,11 +2,19 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.1 - 2027-01-02
+## 1.135.2 - 2027-01-02
 
 - Browse, two players: the note OLD SOLVE says that the numbers on screen are from before your last lock change. It now stays until you have solved again. It used to go when you refreshed the page or loaded a save, and a second window never had it, so old numbers looked like the answer to your lock. With three and four players it was right already.
 - For the same time LOCKS ON / OFF is greyed and no old number stands beside a new one, also after a refresh: what your lock changed is not known yet.
 - This arrives the next time GTOpen is restarted (it rebuilds itself).
+
+## 1.135.1 - 2027-01-02
+
+- Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
+- Bounty tournaments no longer get stuck short of their target: a solve that stands still reads more deals at once.
+- The time left of these solves follows the steps.
+- Big games on a graphics card that is short of memory are solved in parts sooner, and in fewer parts, which is 15 to 20% faster.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to Thomas-MMJ, whose pull request 678 this comes from.
 
 ## 1.135.0 - 2027-01-02
 

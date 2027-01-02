@@ -663,14 +663,19 @@ fn the_cut_shrinks_what_the_card_holds_and_budgets_decide_the_rest() {
         s.nodes.len()
     );
     assert_eq!(large, large_tree_need_mb(&s) + large_policy_need_mb(&s));
+    assert_eq!(
+        [1, 480_000, 480_001, 1_440_000, 1_440_001, 9_000_000].map(first_choice),
+        [2, 4, 6, 12, 16, 16]
+    );
     // room to spare: the first choice of cut, with full batches and the cache
     let (plan, fit) = choose(&s, &lists, 100_000).unwrap();
-    assert_eq!((plan.parts, fit.batch, fit.eq_cache), (16, 32, true));
+    let coarsest = first_choice(s.nodes.len());
+    assert_eq!((plan.parts, fit.batch, fit.eq_cache), (coarsest, 32, true));
     // a budget that cut would nearly fill: a finer one that leaves room, still with all of it
     let tight = (fit.need_bytes as f64 / 1e6 / 0.95) as u64;
     let (finer, fit) = choose(&s, &lists, tight).unwrap();
     assert!(
-        finer.parts > 16 && (fit.batch, fit.eq_cache) == (32, true),
+        finer.parts > coarsest && (fit.batch, fit.eq_cache) == (32, true),
         "{} parts, {fit:?}",
         finer.parts
     );
