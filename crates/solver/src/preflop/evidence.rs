@@ -193,7 +193,7 @@ fn sizing_evidence(
     };
     let row = d.resolve(cfg, seat).ok();
     let paid_bb_entry =
-        cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
+        d.straddle_is_new(cfg) && seat + 1 == cfg.posts.len() && policy_key == "unopened";
     let original = row.and_then(|r| {
         if policy_key == "unopened" {
             if paid_bb_entry {
@@ -273,10 +273,13 @@ fn format_limits(d: &dataset::DatasetModel, cfg: &PreflopConfig) -> Vec<String> 
     if cfg.splash != 0.0 {
         out.push("Splash pot: source hands have none; transfer is unvalidated.".into());
     }
-    if cfg.utg_straddle {
-        out.push("Live UTG straddle: histories are unstraddled; hand policies and sizes are transferred estimates.".into());
-    } else if cfg.has_straddle() {
-        out.push("Live straddle: histories are unstraddled; hand policies and sizes are transferred estimates.".into());
+    if d.straddle_is_new(cfg) {
+        let straddle = if cfg.utg_straddle {
+            "Live UTG straddle"
+        } else {
+            "Live straddle"
+        };
+        out.push(format!("{straddle}: histories are unstraddled; hand policies and sizes are transferred estimates."));
     }
     if let Some(sb) = d.small_blind_bb {
         let posts: Vec<f64> = cfg
@@ -346,7 +349,7 @@ fn fixed(
     let limits = format_limits(d, cfg);
     let row = d.resolve(cfg, seat).ok();
     let paid_bb_entry =
-        cfg.has_straddle() && seat + 1 == cfg.posts.len() && policy_key == "unopened";
+        d.straddle_is_new(cfg) && seat + 1 == cfg.posts.len() && policy_key == "unopened";
     if paid_bb_entry {
         result.details.push("BB's unstraddled unopened placeholder is a free check, not evidence for calling a straddle. Newly generated entry ranges use aggregate stats; stored policies retain their chosen probabilities.".into());
     }

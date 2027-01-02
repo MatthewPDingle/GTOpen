@@ -296,3 +296,50 @@ fn historical_models_keep_physical_roles_and_distinguish_paid_calls_from_checks(
         .unwrap();
     assert!((utg_view.strategy.as_ref().unwrap()[check * 169] - 0.8).abs() < 1e-6);
 }
+
+#[test]
+fn a_model_measured_with_a_straddle_keeps_its_big_blind_range() {
+    use solver::preflop::{archetypes, evidence::generated_evidence, BucketPolicy};
+    let mut s = PreflopSolver::new(config(4), eq()).unwrap();
+    s.iterate();
+    let opening = |role: i32| {
+        // every hand a mix of its own, so that no other range can pass for it
+        let call: Vec<f32> = (0..169).map(|h| 0.2 + h as f32 / 1000.).collect();
+        let (call, raise) = match role {
+            -2 => (call, 0.3),        // the big blind pays to go on
+            1 => (vec![1.; 169], 0.), // the straddler has nothing to decide
+            _ => (vec![0.1; 169], 0.2),
+        };
+        BucketPolicy {
+            call,
+            raise: vec![raise; 169],
+            jam: vec![0.; 169],
+            raise_size: "min".into(),
+            raise_sizes: vec![],
+            raise_multiples: vec![],
+        }
+    };
+    let rows: Vec<_> = [1, 0, -1, -2]
+        .into_iter()
+        .map(|role| {
+            serde_json::json!({"players":4,"role":role,"open_raise":30.,"open_limp":28.,
+                "iso_raise":20.,"limp_behind":30.,"opening":opening(role)})
+        })
+        .collect();
+    let mut stats = archetypes()[3].1.clone();
+    stats.dataset = Some(
+        serde_json::from_value(serde_json::json!({"site":"Fixture","min_players":4,
+            "max_players":4,"ante":false,"small_blind_bb":0.5,"scope":"fixture",
+            "empirical_opening":true,"rows":rows}))
+        .unwrap(),
+    );
+    let (bb, implied) = s.generate_profile(3, &stats, "measured").unwrap();
+    let played = bb.buckets[0].as_ref().unwrap();
+    assert_eq!(played.call, opening(-2).call);
+    assert_eq!(played.raise, opening(-2).raise);
+    // and nothing says that the hands behind it had no straddle
+    assert!(!implied.context_note.unwrap().contains("straddle:"));
+    let evidence = &generated_evidence(&s.cfg, 3, &bb)["unopened"];
+    assert_eq!(evidence.kind, "measured");
+    assert!(!evidence.details.iter().any(|x| x.contains("straddle")));
+}

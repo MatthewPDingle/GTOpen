@@ -146,7 +146,7 @@ fn a_change_of_what_hands_are_worth_gets_a_number() {
 }
 
 /// The save of `s` at `path` without the number of its values, as GTOpen wrote
-/// it before 1.148.1.
+/// it before 1.148.2.
 fn forget_values(path: &str) {
     let bytes = std::fs::read(path).unwrap();
     let text = br#","values":1"#;
