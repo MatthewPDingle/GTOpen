@@ -4591,6 +4591,7 @@ async fn pf_session_info(
             "publication": st.publication(),
             "seats": seats,
             "locks": s.point_locks_view(),
+            "locks_mark": s.point_locks_mark(),
             "lock_state": st.locks,
             "hero": s.hero,
             "table_frozen": s.table_frozen(),

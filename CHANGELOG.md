@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.135.2 - 2027-01-02
+
+- My Hands notices when you locked a decision in the Preflop Lab after a session was checked. CHECK THE NEW HANDS then checked only the new hands against the game with the lock and left the others as they were, so the totals added up two different games. Now it checks them all again, as it does for other raise sizes or another rake.
+- A session checked against a game with locks says so: "locked decisions" stands beside the game's name, as "player model" does.
+- A session that was checked against a game with a lock before this version is checked in full once more the next time you add hands to it.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to gag0712, whose pull request 689 this comes from.
+
 ## 1.135.1 - 2027-01-02
 
 - Preflop Lab: games with pots of three or more players solve faster on a graphics card, most of them two to four times (measured on a rented test computer), and the answers are as accurate as before. While a solve is far from its target it reads only a few of the 1,024 sample deals, and it reads more of them in small steps as it gets closer. Until now it went from 64 straight to all of them.
