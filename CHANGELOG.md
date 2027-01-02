@@ -8,7 +8,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
 - The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
 - For whoever builds a model: docs/spot_rule.md has the format.
-- This arrives the next time GTOpen is restarted (it rebuilds itself).
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the model it was given, so pick your model again on each seat and solve again.
+
+## 1.146.2 - 2027-01-02
+
+- Tournament games near the money with many players at other tables: a player who is left with almost nothing, under about a hundredth of a big blind, now gets the right prize. It was too low before, by as much as the smallest prize paid. Games with stacks typed to two decimals were right already. It mattered most for a player in the blinds typed as just over the blind, such as 1.001 bb. If you have such a game, build and solve it again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Building and solving take as long as before.
 
 ## 1.146.1 - 2027-01-02
 
