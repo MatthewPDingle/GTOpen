@@ -237,7 +237,15 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
 
   // DEAL under "After the flop": what is picked there.
   async function startFlop() {
-    const at = afterFlop();
+    let at = afterFlop();
+    if (!at.line) {
+      // the open spot is the one that is open now: another window or a phone
+      // may have opened another one since the picks were drawn
+      S.solve = await readSolve();
+      at = afterFlop();
+      const why = at.line ? S.solve.why : at.why;   // (without an open spot the pick goes to a line of the Lab)
+      if (why) { drawPick(); return toast(why, true); }
+    }
     if (!at.fresh) return startSolve();
     if (!at.line) return startFlops({ title: `${at.names[1]} vs ${at.names[0]}, new flops`, names: at.names, spot: { ...S.solve.spot, board: '' } });
     try {
@@ -330,17 +338,27 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
     start();
   }
 
-  async function dealGame(form, names) {
+  // `from`: the game in the round's title, and the rules its first hand came with
+  async function dealGame(form, from) {
+    const { names } = from;
     const deal = await api.practicePreflop({ seat: form.pseat && names.includes(form.pseat) ? names.indexOf(form.pseat) : null, spot: form.pspot, close: form.pclose });
+    const rules = JSON.stringify(deal.config);
+    if ((from.rules ??= rules) !== rules) throw new Error('Another game was opened in the Preflop Lab since this round began. End it and start a new one.');
     return { src: 'pre', deal, was: null, turns: [{ lead: preflopHand(deal), d: deal.decision }], grade: '' };
   }
-  function startGame() {
-    const form = { ...S.form }, { names, text } = S.game;
+  // DEAL under "Before the flop": from the game that is open now, as above.
+  async function openGame() {
+    S.game = await readGame();
+    if (S.game.why) { drawPick(); return toast(S.game.why, true); }
+    startGame();
+  }
+  function startGame(from = { ...S.game }) {
+    const form = { ...S.form }, { names, text } = from;
     const spot = SPOTS.find(s => s[0] === form.pspot)[1];
     const who = names.includes(form.pseat) ? form.pseat : '';
     begin({
       kind: 'pre', title: form.pspot === 'any' ? 'Before the flop' : spot, who, sub: `${text}${who ? ` · you play ${who}` : ''}`,
-      deal: () => dealGame(form, names), again: startGame, more: 'DEAL MORE',
+      deal: () => dealGame(form, from), again: () => startGame(from), more: 'DEAL MORE',
     });
     dealMore();
   }
@@ -773,7 +791,7 @@ export function initPractice({ el, toast, openInMyHands, openLine, openFlop, siz
     leak: (_, v) => startLeak(S.leaks[+v]),
     mix: () => startLeak(null),
     all: () => { S.allLeaks = !S.allLeaks; draw(); },
-    deal: startFlop, predeal: startGame,
+    deal: startFlop, predeal: openGame,
     act: (_, v) => answer(+v),
     odds: () => { S.odds = !S.odds; draw(); },
     skip: next, go: goOn, again: tryAgain, end: finish,

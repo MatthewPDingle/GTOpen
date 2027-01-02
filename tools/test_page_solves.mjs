@@ -448,6 +448,65 @@ async function round(pick) {
   open = SPOT;
 }
 
+// ----- another spot is opened while the picks are on screen: DEAL takes the one that is open now -----
+{
+  const r = await round(async x => {
+    assert.match(x.says(), /The open spot, BTN vs BB/);
+    open = ELSE;   // in another window, or on a phone
+  });
+  assert.match(r.says(), /^CO vs SB A♥ K♦ 5♠ You play CO · hand 1/);
+  await r.answer('BET');
+  await r.press('browse');
+  assert.deepEqual([r.shown, r.said], [['0'], []], 'its hands are of the spot in its title');
+  open = SPOT;
+}
+
+// ----- no spot is open any more, while a game in the Preflop Lab has lines: it does not turn into one of those -----
+{
+  game = table(['CO', 'BTN', 'SB', 'BB'], 100); level = 68;
+  const status = routes['/api/status'];
+  const el = new El('div'), said = [];
+  document.body.append(el);
+  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine() {}, openFlop() {}, sizes: () => ({ oop: [], ip: [] }), goTab() {} });
+  await app.show();
+  await until('the open solve and the lines are offered', () => el.querySelector('[data-p="deal"]') && /BTN opens, BB calls/.test(words(el)));
+  routes['/api/status'] = () => ({ state: 'idle' });
+  await el.querySelector('[data-p="deal"]').click();
+  await wait(30);
+  assert.match(said.join(), /^No solve is open/);
+  assert.equal(el.querySelector('[data-p="act"]'), null);
+  assert.deepEqual(flops.rounds, []);
+  routes['/api/status'] = status;
+  game = null; level = 40;
+}
+
+// ----- the same with the game in the Preflop Lab, and a round of it takes no hand of another game -----
+{
+  const six = table(['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'], 100), eight = table(['UTG', 'UTG1', 'LJ', 'HJ', 'CO', 'BTN', 'SB', 'BB'], 200);
+  game = six;
+  localStorage.setItem('gtopen-practice-form', JSON.stringify({ pseat: 'CO' }));
+  const el = new El('div'), said = [];
+  document.body.append(el);
+  const app = initPractice({ el, toast: t => said.push(t), openInMyHands() {}, openLine() {}, goTab() {} });
+  const press = async what => { await el.querySelector(`[data-p="${what}"]`).click(); await wait(30); };
+  await app.show();
+  await until('the game is offered', () => /6 seats, 100 bb/.test(words(el)));
+  game = eight;
+  await press('predeal');
+  assert.match(words(el), /8 seats, 200 bb · you play CO/);
+  assert.match(words(el), /YOUR MOVE A♥ K♥ CO/, 'the seat the hands are dealt to is the one in the title');
+  game = six;
+  await press('skip');
+  assert.match(words(el), /8 seats, 200 bb.*Another game was opened in the Preflop Lab since this round began/);
+  assert.equal(el.querySelector('[data-p="act"]'), null);
+  game = eight;
+  await press('go');   // (TRY AGAIN)
+  assert.ok(el.querySelector('[data-p="act"]'), 'and goes on once its own is open again');
+  assert.deepEqual(said, []);
+  localStorage.removeItem('gtopen-practice-form');
+  game = null;
+}
+
 // ----- the round is ended while a hand is being dealt: the missed ones are dealt again at once -----
 {
   const r = await round();
