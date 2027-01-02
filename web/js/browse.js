@@ -1344,7 +1344,7 @@ export class Browser {
     if (!still) this.cancelPrefetch();
     const canCache = !still && live.st?.state !== 'running';
     const cacheKey = canCache ? this.nodeCacheKey(fetchPath, sizes) : null;
-    const hit = cacheKey ? this._nodeCache.get(cacheKey) : null;
+    const hit = cacheKey ? this._nodeCache?.get(cacheKey) : null;
     const useHit = !!hit && (sizes || !this.locksOff || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) || !!hit.view.without_locks);
     const inFlight = !useHit && canCache && cacheKey && this._prefetchInFlight?.key === cacheKey
       && (sizes || !this.locksOff || !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) || this._prefetchInFlight.before === 'yes')
@@ -1657,7 +1657,7 @@ export class Browser {
       if (seen.has(key)) return;
       seen.add(key);
       const cacheKey = this.nodeCacheKey(path, null);
-      if (!cacheKey || this._nodeCache.has(cacheKey)) return;
+      if (!cacheKey || this._nodeCache?.has(cacheKey)) return;
       paths.push({ path, key: cacheKey });
     };
     // 1. Actions from the decision currently on screen.
@@ -1699,7 +1699,7 @@ export class Browser {
     const before = !(this.serverLevel >= WITHOUT_LOCKS_LEVEL) ? null : this.locksOff ? 'yes' : 'if_quick';
     for (const item of queue) {
       if (gen !== this._prefetchGen || this.loadingNode || this.sizes || this.live.st?.state === 'running') return;
-      if (this._nodeCache.has(item.key)) continue;
+      if (this._nodeCache?.has(item.key)) continue;
       const promise = api.node(item.path, { before });
       const flight = this._prefetchInFlight = { key: item.key, before, promise };
       try {
