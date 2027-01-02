@@ -809,36 +809,46 @@ fn build_river_table(
 // Terminal node evaluation
 // ---------------------------------------------------------------------------
 
-/// Reach the opponent holds: in all, and with each card.
+/// Reach the opponent holds: in all, and with each card. At `K` endings side
+/// by side, which takes hardly longer than one (`river.rs`).
 ///
 /// Cards are 0 to 51. The 64 slots only let the compiler see that a card
 /// masked with 63 is inside, so the loops below need no bounds checks.
-struct Held {
-    all: f64,
-    with: [f64; 64],
+struct Held<const K: usize> {
+    all: [f64; K],
+    with: [[f64; K]; 64],
 }
 
-impl Held {
-    fn new() -> Held {
+#[inline(always)]
+fn add_to<const K: usize>(sum: &mut [f64; K], x: [f64; K]) {
+    for k in 0..K {
+        sum[k] += x[k];
+    }
+}
+
+impl<const K: usize> Held<K> {
+    fn new() -> Self {
         Held {
-            all: 0.0,
-            with: [0.0; 64],
+            all: [0.0; K],
+            with: [[0.0; K]; 64],
         }
     }
 
     #[inline(always)]
-    fn add(&mut self, c1: Card, c2: Card, reach: f32) {
-        let r = reach as f64;
-        self.all += r;
-        self.with[(c1 & 63) as usize] += r;
-        self.with[(c2 & 63) as usize] += r;
+    fn add(&mut self, c1: Card, c2: Card, reach: [f32; K]) {
+        let r = reach.map(f64::from);
+        add_to(&mut self.all, r);
+        add_to(&mut self.with[(c1 & 63) as usize], r);
+        add_to(&mut self.with[(c2 & 63) as usize], r);
     }
 
     /// Reach left once a hand blocks both its cards. The same combo is taken
     /// off twice; callers add it back where they counted it.
     #[inline(always)]
-    fn beside(&self, c1: Card, c2: Card) -> f64 {
-        self.all - self.with[(c1 & 63) as usize] - self.with[(c2 & 63) as usize]
+    fn beside(&self, c1: Card, c2: Card) -> [f64; K] {
+        let one = &self.with[(c1 & 63) as usize];
+        let two = &self.with[(c2 & 63) as usize];
+        std::array::from_fn(|k| self.all[k] - one[k] - two[k])
     }
 }
 
@@ -852,21 +862,40 @@ pub fn fold_cfv(
     amount: f32,
     out: &mut [f32],
 ) {
-    let mut held = Held::new();
+    folds::<1>(
+        hands_me,
+        hands_opp,
+        reach_opp.as_chunks().0,
+        same_combo_me,
+        [amount],
+        out.as_chunks_mut().0,
+    )
+}
+
+/// `fold_cfv` at `K` endings, every hand's numbers for them side by side.
+pub(crate) fn folds<const K: usize>(
+    hands_me: &[HandInfo],
+    hands_opp: &[HandInfo],
+    reach_opp: &[[f32; K]],
+    same_combo_me: &[u32],
+    amounts: [f32; K],
+    out: &mut [[f32; K]],
+) {
+    let mut held = Held::<K>::new();
     // Hands come in runs that share their first card (combo order). Its sum
     // stays in a register over the run: through memory, every hand would wait
     // for the one before it.
-    let (mut first, mut sum) = (0u8, 0f64);
-    for (h, &r) in hands_opp.iter().zip(&reach_opp[..hands_opp.len()]) {
+    let (mut first, mut sum) = (0u8, [0f64; K]);
+    for (h, r) in hands_opp.iter().zip(&reach_opp[..hands_opp.len()]) {
         if h.c1 != first {
             held.with[(first & 63) as usize] = sum;
             first = h.c1;
             sum = held.with[(first & 63) as usize];
         }
-        let r = r as f64;
-        held.all += r;
-        sum += r;
-        held.with[(h.c2 & 63) as usize] += r;
+        let r = r.map(f64::from);
+        add_to(&mut held.all, r);
+        add_to(&mut sum, r);
+        add_to(&mut held.with[(h.c2 & 63) as usize], r);
     }
     held.with[(first & 63) as usize] = sum;
     let n = hands_me.len();
@@ -875,11 +904,14 @@ pub fn fold_cfv(
         let same_r = if same != SENTINEL {
             reach_opp[same as usize]
         } else {
-            0.0
+            [0.0; K]
         };
-        // Restore the double-blocked combo before narrowing.
-        let valid = held.beside(h.c1, h.c2) + same_r as f64;
-        *out = (amount as f64 * valid) as f32;
+        let beside = held.beside(h.c1, h.c2);
+        for k in 0..K {
+            // Restore the double-blocked combo before narrowing.
+            let valid = beside[k] + same_r[k] as f64;
+            out[k] = (amounts[k] as f64 * valid) as f32;
+        }
     }
 }
 
@@ -898,14 +930,14 @@ pub fn showdown_cfv(
     tie: f32,
     out: &mut [f32],
 ) {
-    price(
+    price::<_, 1>(
         &eval.sorted[me],
         &eval.sorted[1 - me],
         [hands_me, hands_opp],
-        reach_opp,
+        reach_opp.as_chunks().0,
         same_combo_me,
-        [win, lose, tie],
-        out,
+        [win, lose, tie].map(|x| [x]),
+        out.as_chunks_mut().0,
     )
 }
 
@@ -943,15 +975,17 @@ impl Ranked for RiverHand {
 }
 
 impl Spot {
-    pub(crate) fn price_showdown(
+    /// `showdown_cfv` at `K` endings on one board, every hand's numbers for
+    /// them side by side. `pays`: for a win, a loss and a split pot.
+    pub(crate) fn price_showdowns<const K: usize>(
         &self,
         dealt: &Dealt,
-        eval: &RiverBoardEval,
         p: usize,
-        reach: &[f32],
-        pays: [f32; 3],
-        out: &mut [f32],
+        reach: &[[f32; K]],
+        pays: [[f32; K]; 3],
+        out: &mut [[f32; K]],
     ) {
+        let eval = self.river.get(dealt);
         let hands = [self.hands[p].as_slice(), self.hands[1 - p].as_slice()];
         if let Some(slot) = self.river.sweeps.get(self.river.key(dealt)) {
             let table = slot.get_or_init(|| eval.prepare(&self.hands));
@@ -978,41 +1012,42 @@ impl Spot {
     }
 }
 
-fn price<H: Ranked>(
+fn price<H: Ranked, const K: usize>(
     mine: &[H],
     opps: &[H],
     hands: [&[HandInfo]; 2],
-    reach: &[f32],
+    reach: &[[f32; K]],
     same: &[u32],
-    pays: [f32; 3],
-    out: &mut [f32],
+    pays: [[f32; K]; 3],
+    out: &mut [[f32; K]],
 ) {
-    let sweep = if pays[2] == 0.0 {
-        showdown::<false, H>
+    let sweep = if pays[2] == [0.0; K] {
+        showdown::<false, H, K>
     } else {
-        showdown::<true, H>
+        showdown::<true, H, K>
     };
-    sweep(mine, opps, hands, reach, same, pays.map(f64::from), out);
+    let pays = pays.map(|pays| pays.map(f64::from));
+    sweep(mine, opps, hands, reach, same, pays, out);
 }
 
 /// Both paths sum in the same order. Only the location of the rank
 /// boundaries differs. Split pots with zero pay need no tie calculation.
-fn showdown<const TIES: bool, H: Ranked>(
+fn showdown<const TIES: bool, H: Ranked, const K: usize>(
     mine: &[H],
     opps: &[H],
     [hands_me, hands_opp]: [&[HandInfo]; 2],
-    reach_opp: &[f32],
+    reach_opp: &[[f32; K]],
     same_combo_me: &[u32],
-    [win, lose, tie]: [f64; 3],
-    out: &mut [f32],
+    [win, lose, tie]: [[f64; K]; 3],
+    out: &mut [[f32; K]],
 ) {
     // Pass 1 (ascending): strictly weaker opponent reach for each of my hands,
     // in the order of `mine`. Run on to the strongest hand, the same sums are
     // the opponent's whole reach.
     // Keep both sweeps in f64 until the tie mass and payoff are complete.
-    let mut lower = [std::mem::MaybeUninit::<f64>::uninit(); NUM_COMBOS];
+    let mut lower = [std::mem::MaybeUninit::<[f64; K]>::uninit(); NUM_COMBOS];
     let lower = &mut lower[..mine.len()];
-    let mut all = Held::new();
+    let mut all = Held::<K>::new();
     let mut j = 0;
     for (h, slot) in mine.iter().zip(&mut *lower) {
         while h.beats(opps, j) {
@@ -1031,9 +1066,9 @@ fn showdown<const TIES: bool, H: Ranked>(
     }
 
     // Pass 2 (descending): strictly stronger opponent reach, then finalize.
-    let mut above = Held::new();
+    let mut above = Held::<K>::new();
     let mut j = opps.len();
-    for (h, &lo) in mine.iter().zip(&*lower).rev() {
+    for (h, lo) in mine.iter().zip(&*lower).rev() {
         while h.loses_to(opps, j) {
             j -= 1;
             let (i, a, b) = opps[j].hand(hands_opp);
@@ -1042,19 +1077,22 @@ fn showdown<const TIES: bool, H: Ranked>(
         let (i, a, b) = h.hand(hands_me);
         let higher = above.beside(a, b);
         // SAFETY: pass 1 wrote every value
-        let lo = unsafe { lo.assume_init() };
-        let mut value = win * lo + lose * higher;
+        let lo = unsafe { lo.assume_init_ref() };
+        let mut value: [f64; K] = std::array::from_fn(|k| win[k] * lo[k] + lose[k] * higher[k]);
         if TIES {
             let same = same_combo_me[i];
             let same_r = if same != SENTINEL {
                 reach_opp[same as usize]
             } else {
-                0.0
+                [0.0; K]
             };
-            let valid = all.beside(a, b) + same_r as f64;
-            value += tie * (valid - lo - higher);
+            let all = all.beside(a, b);
+            for k in 0..K {
+                let valid = all[k] + same_r[k] as f64;
+                value[k] += tie[k] * (valid - lo[k] - higher[k]);
+            }
         }
-        out[i] = value as f32;
+        out[i] = value.map(|x| x as f32);
     }
 }
 
@@ -1299,14 +1337,14 @@ mod terminal_tests {
                         let which = format!("showdown, {board} {card} {p} {tie}");
                         assert_eq!(bits(&got), bits(&want), "{which}");
                         got.fill(0.0);
-                        price(
+                        price::<_, 1>(
                             &table[p],
                             &table[1 - p],
                             [me, opp],
-                            &reach,
+                            reach.as_chunks().0,
                             same,
-                            [win, lose, tie],
-                            &mut got,
+                            [win, lose, tie].map(|x| [x]),
+                            got.as_chunks_mut().0,
                         );
                         assert_eq!(bits(&got), bits(&want), "cached {which}");
                     }

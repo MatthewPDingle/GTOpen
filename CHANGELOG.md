@@ -2,6 +2,13 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.148.3 - 2027-01-02
+
+- Two players after the flop, without a graphics card: a solve takes less work of the processor, about a third less on a river and a quarter less on a turn or a flop, with the same answers to the last digit. My Hands, Practice and reports without a card gain the most, because they solve such spots all the time.
+- How: below a decision on the river all hands are compared in the same order, whatever was bet. GTOpen now goes through them once for four ways to end the hand, and no longer once for each.
+- Nothing changes on a graphics card, with three or four players, or in the Preflop Lab.
+- This arrives the next time GTOpen is restarted (it rebuilds itself).
+
 ## 1.148.2 - 2027-01-02
 
 - Flops with three players take a little less time to the same accuracy. On 37 random flops, 5% fewer rounds in all to 0.3% of the pot and 9% fewer to 0.2%. A round takes as long as before. Wide ranges gain most. With narrow ranges, as in a 3-bet pot, the gain is small, and a few flops take up to 16% more rounds.

@@ -123,7 +123,11 @@ less than the player's own stack.
   of the card: [GTOpen on an AMD card](amd-cards.md).
 - **Terminal evaluation**: O(n) sorted showdown sweep with exact card-removal
   (blocker) accounting via per-card prefix sums; precomputed 7-card strengths
-  for every river runout.
+  for every river runout. On the processor, a round and an accuracy check of two
+  players that come to a river first take the opponent through all of it and then
+  price its endings four at a time, one sweep for four (`river.rs`): the same
+  values to the last bit. A river of more than 500 nodes goes decision by
+  decision until what is left is smaller, because all of it is in memory at once.
 - **Exploitability**: true best-response traversal both ways, reported as % of
   pot — a best-response measure for the configured game; locks change the game being evaluated.
 - **Parallelism**: rayon across chance branches; arenas use disjoint unsafe

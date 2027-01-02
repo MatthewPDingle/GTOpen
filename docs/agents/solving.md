@@ -335,6 +335,13 @@ hands by hand.
   the spot: 4 for a small turn, 16 for the others, all of them for a flop. On a
   5950X with 16 threads (31 Dec 2026) turns took 11 to 26% less time than with a
   limit of 8; 32 threads were no faster than 16.
+- With two players every walk that comes to a river prices its endings four at a
+  time (`river.rs`). A new kind of walk can do the same: `Solver::way` takes the
+  opponent through the river, `Way::pays` prices what comes out, and the walk then
+  asks for the endings in the order of the tree. What an ending pays is still
+  written once, in `game.rs` and `seven_deuce.rs`. The test
+  `a_solve_is_the_same_however_its_rivers_are_taken` holds it to the walk decision
+  by decision, which bigger rivers still take.
 
 `multiway_bench` on an M1 Max with the spots in `bench/multiway/`, billions of
 cycles before and after: `river_srp.json`, 100 rounds, 84 and 0.9;
