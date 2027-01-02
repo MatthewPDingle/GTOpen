@@ -2,19 +2,28 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.138.2 - 2027-01-02
+## 1.138.3 - 2027-01-02
 
 - Clicking a new or alternate action in Browse's history bar highlights it right away while the next decision loads, instead of waiting on the server.
 - Browse remembers recently visited decisions and prepares nearby next and alternate actions in the background once a solve is finished, so stepping or switching back (such as check to bet) feels instant.
 - On three-player spots when viewing ranges, Browse now shows the next player's range and strategy immediately and fills in EVs and equities right after.
 - Nothing to restart: refresh the page.
 
-## 1.138.1 - 2027-01-02
+## 1.138.2 - 2027-01-02
 
 - Clicking the turn or river card box above the matrix opens the card picker right under it, so you can deal or change the card without moving down to the panel on the right.
 - In Browse Postflop, the 13x13 hand grid, its text and its panel now scale down proportionally to fit the height of the screen when scrolled to the top, with tighter spacing around the rows above it so the bottom rows and action legend stay visible.
 - The equity chart, actions panel, HANDS tiles, FILTERS tab, BLOCKERS list, COMPARE tab and WHY tab on the right fit better on wide screens without scrolling the page.
 - Nothing to restart: refresh the page.
+
+## 1.138.1 - 2027-01-02
+
+- Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
+- This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
+- A smaller error stays in such pots, mostly because a split pot between three players still counts as part of a win. Cash games and winner-take-all payouts play as before.
+- Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
+- Tournament games you saved open as before. Solve them again to get the new play.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
 
 ## 1.138.0 - 2027-01-02
 
