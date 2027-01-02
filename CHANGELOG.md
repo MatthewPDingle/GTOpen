@@ -8,7 +8,7 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - For example, a player who called a raise and now faces a 3-bet folds more than the player who raised. Until now both played the same range.
 - The line under a seat's range says what it was moved for. None of the models that come with GTOpen has this, and they play as before.
 - For whoever builds a model: docs/spot_rule.md has the format.
-- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the model it was given, so pick your model again on each seat and solve again.
+- This arrives the next time GTOpen is restarted (it rebuilds itself). A seat keeps the ranges it was given, so after that pick the model again on each seat that plays it, and solve the game again.
 
 ## 1.147.1 - 2027-01-02
 
