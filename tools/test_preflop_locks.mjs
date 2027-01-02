@@ -541,14 +541,14 @@ async function lab(t, intercept = () => {}) {
     toast: (text,bad) => { if (bad) errors.push(text); } });
   const button = name => els.lockPanel.querySelectorAll('button').find(n => n.textContent === name);
   const adopted = () => until('adopted root',() => button('LOCK RANGE') && !els.lockPanel.inert);
-  const load = async () => { els.savedSel.value = 'baseline'; await els.savedSel.fire('change'); };
+  const load = async () => { els.savedSel.value = 'baseline'; await els.savedSel.fire('change'); await els.loadGame.click(); };
   return {game, page, els, prompts, errors, writes, button, adopted, load};
 }
 
 // Exercise the page wiring too. Delay a real navigation between the click
 // on the strip and the arrival of the new matrix, then replace the session.
 test('Preflop Lab guards a pending node, rebuild, load and a staged stack change', async t => {
-  const {game, els, prompts, errors, writes, button, adopted} = await lab(t);
+  const {game, els, prompts, errors, writes, button, adopted, load} = await lab(t);
   game.delay = true;
   await adopted();
   assert.match(els.stale.textContent,/OLD SOLVE/);
@@ -565,8 +565,7 @@ test('Preflop Lab guards a pending node, rebuild, load and a staged stack change
   assert.ok(!els.grid.querySelector('.picked'));
   await old.click();
   await els.build.click();
-  els.savedSel.value = 'baseline';
-  await els.savedSel.fire('change');
+  await load();
   assert.match(prompts[0],/Building.*node lock/);
   assert.match(prompts[1],/Loading.*node lock/);
   assert.deepEqual(writes,[]);
@@ -577,8 +576,7 @@ test('Preflop Lab guards a pending node, rebuild, load and a staged stack change
   assert.equal(writes[0][1].expected,'game.3');
   const removed = els.locks.querySelector('.lb-x');
   game.yes = true;
-  els.savedSel.value = 'baseline';
-  await els.savedSel.fire('change');
+  await load();
   await until('new session',() => els.locks.classList.contains('hidden') && button('Freeze') && !els.lockPanel.inert);
   await removed.click();
   await old.click();

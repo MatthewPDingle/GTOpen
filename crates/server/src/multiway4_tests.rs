@@ -20,7 +20,7 @@ pub(super) fn routes(app: &Arc<AppState>, max_nodes: usize, mb: f64) -> Router {
         .route("/api/save", post(save_solve))
         .route("/api/solve", post(start_solve))
         .route("/api/status", get(get_status))
-        .route("/api/saves", get(list_saves))
+        .route("/api/saves", get(saves::solves))
         .merge(multiway_api::routes())
         .merge(multiway4_api::routes_with_limits(max_nodes, mb))
         .with_state(app.clone())
@@ -77,6 +77,12 @@ async fn bad(r: &Router, path: &str, data: Value) -> String {
         .as_str()
         .unwrap()
         .into()
+}
+
+async fn listed(r: &Router, name: &str, players: u8) -> bool {
+    let list = read(r, "/api/saves").await;
+    let mut saves = list.as_array().unwrap().iter();
+    saves.any(|s| s["name"] == name && s["players"] == players)
 }
 
 async fn wait_for(r: &Router, done: impl Fn(&Value) -> bool) -> Value {
@@ -935,11 +941,7 @@ async fn save_and_load_are_bounded_atomic_and_keep_live_session_on_bad_payload()
     let bytes = std::fs::read(&file).unwrap();
     assert!(bytes.starts_with(b"GTO4PF01"));
     assert!(!tmp.exists());
-    assert!(read(&r, "/api/saves")
-        .await
-        .as_array()
-        .unwrap()
-        .contains(&json!({"name":name,"players":4})));
+    assert!(listed(&r, &name, 4).await);
     send(&r, "/api/mw4/spot", river()).await;
     let restored = send(&r, "/api/mw4/load", save.clone()).await;
     assert_eq!(restored["algorithm"], "pcfr+");
@@ -1050,12 +1052,8 @@ async fn one_live_postflop_session_across_all_build_and_load_routes() {
     assert_eq!(read(&r, "/api/mw/status").await["state"], "running");
     send(&r, "/api/mw4/load", save.clone()).await;
     only(&r, 4).await;
-    let list = read(&r, "/api/saves").await;
     for n in 2..=4 {
-        assert!(list
-            .as_array()
-            .unwrap()
-            .contains(&json!({"name":name,"players":n})));
+        assert!(listed(&r, &name, n).await);
     }
     send(&r, "/api/mw4/solve", long.clone()).await;
     send(&r, "/api/mw/load", save.clone()).await;

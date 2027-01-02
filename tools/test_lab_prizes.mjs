@@ -72,7 +72,7 @@ const box = panel.querySelectorAll('input').find(e => e.type === 'checkbox');
 const prizes = async on => { box.checked = on; await box.fire('change'); };
 const stage = id => set(panel.querySelector('select'), id);
 const rate = panel.querySelectorAll('input').find(e => e.placeholder === '0.4');
-const load = async name => { await set(els.savedSel, name); await wait(20); };
+const load = async name => { await set(els.savedSel, name); await els.loadGame.click(); await wait(20); };
 /** BUILD GAME, and what it sent of the two: the rate and the net. */
 const build = async () => {
   built.length = 0;
