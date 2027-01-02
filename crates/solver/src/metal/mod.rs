@@ -1,4 +1,5 @@
-//! Heads-up postflop solving on an Apple silicon GPU (feature `metal`).
+//! Postflop solving on an Apple silicon GPU (feature `metal`): two players here,
+//! three in `three`.
 //!
 //! The same level-synchronous CFR as the CUDA engine, on the same plan
 //! (`gpu/plan.rs`), with a smaller host side: 32-bit arenas in memory the CPU
@@ -16,6 +17,7 @@ pub(crate) use device::untouched_bytes;
 #[allow(dead_code, clippy::needless_range_loop)]
 #[path = "../gpu/plan.rs"]
 pub(crate) mod plan;
+pub mod three;
 
 use std::{
     sync::Mutex,
@@ -34,6 +36,8 @@ use crate::{
     store::Store,
     tree::{KIND_ACTION, NO_DATA},
 };
+
+const SOURCE: &str = include_str!("kernels.metal");
 
 /// Threads that share one node. A multiple of the 32 lanes of an Apple
 /// simdgroup; `Device::kernel` rounds it to what the pipeline reports.
@@ -212,7 +216,7 @@ struct Level {
 /// None without an Apple silicon GPU.
 pub fn budget() -> Option<u64> {
     static WORKING_SET: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    let most = (*WORKING_SET.get_or_init(|| Device::open().ok().map(|d| d.working_set())))?;
+    let most = (*WORKING_SET.get_or_init(|| Device::open(SOURCE).ok().map(|d| d.working_set())))?;
     let free = crate::sysmem::avail_mem_beside_mb();
     Some(free.map_or(most, |mb| most.min((mb * SHARE * 1024.0 * 1024.0) as u64)))
 }
@@ -222,13 +226,18 @@ pub fn budget() -> Option<u64> {
 /// into them, in the same memory. The count of rounds does not tell: a solve
 /// that starts anew after a lock has its arenas there already, and so has a new
 /// solver that got the memory of the one before it, cleared.
-pub fn copy_to_come(solver: &Solver) -> u64 {
-    let arenas = solver.regrets.iter().chain(&solver.strat);
+pub fn copy_to_come(regrets: &[Store], strat: &[Store]) -> u64 {
+    let arenas = regrets.iter().chain(strat);
     arenas.map(Store::untouched_bytes).sum()
 }
 
 /// When the last solver here was dropped.
 static GONE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// A solver has just been dropped.
+fn gone() {
+    *GONE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+}
 
 /// How long macOS may count a dropped solver's memory as used: 1.5 seconds
 /// were seen with 3 GB.
@@ -252,12 +261,16 @@ fn room_for(
 }
 
 /// GPU memory a solve that needs `need` bytes may take: what is free now
-/// (`budget`), or in a moment (`room_for`), less what the CPU's copy will still
-/// take of it.
-pub fn room_to_solve(solver: &Solver, need: u64) -> Option<u64> {
-    let copy = copy_to_come(solver);
+/// (`budget`), or in a moment (`room_for`), less the `copy` bytes that the CPU's
+/// copy will still take of it.
+fn room_beside(copy: u64, need: u64) -> Option<u64> {
     let gone = *GONE.lock().unwrap_or_else(|p| p.into_inner());
     Some(room_for(need + copy, gone, budget)?.saturating_sub(copy))
+}
+
+/// `room_beside` the numbers of a solver that is made.
+pub fn room_to_solve(regrets: &[Store], strat: &[Store], need: u64) -> Option<u64> {
+    room_beside(copy_to_come(regrets, strat), need)
 }
 
 /// Whether a tree is big enough for the GPU to be the faster engine.
@@ -325,7 +338,9 @@ impl MetalSolver {
 
     /// The solver of a solve in the app: as `new`, within `room_to_solve`.
     pub fn for_solve(solver: &Solver) -> Result<MetalSolver, String> {
-        MetalSolver::within(solver, |need| room_to_solve(solver, need))
+        MetalSolver::within(solver, |need| {
+            room_to_solve(&solver.regrets, &solver.strat, need)
+        })
     }
 
     /// The bytes of GPU buffers a solve of this tree holds (`bytes`). This lays
@@ -351,7 +366,7 @@ impl MetalSolver {
         if let Some(why) = MetalSolver::unsupported(solver) {
             return Err(why.into());
         }
-        let device = Device::open()?;
+        let device = Device::open(SOURCE)?;
         let spot = &*solver.spot;
         let plan = GpuPlan::build_with(spot, solver.use_isomorphism, &PlanOptions::default());
         let bytes = buffer_bytes(&plan, solver);
@@ -778,7 +793,7 @@ fn river_bytes(plan: &GpuPlan) -> u64 {
 
 impl Drop for MetalSolver {
     fn drop(&mut self) {
-        *GONE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
+        gone();
     }
 }
 
@@ -883,7 +898,7 @@ mod tests {
         assert!(s.arena_bytes() > 1 << 20);
         // the first thing a GPU's solver does with them (`read_arena`)
         assert!(s.regrets.iter().chain(&s.strat).all(Store::is_blank));
-        assert_eq!(copy_to_come(&s), 0);
+        assert_eq!(copy_to_come(&s.regrets, &s.strat), 0);
         for _ in 0..=crate::warm::WARM_CLOCK {
             s.iterate();
         }
@@ -891,7 +906,7 @@ mod tests {
         s.lock_node(&[], freeze, "root".into()).unwrap();
         s.restart_after_locks(s.iteration);
         assert_eq!(s.iteration, crate::warm::WARM_CLOCK);
-        assert_eq!(copy_to_come(&s), 0);
+        assert_eq!(copy_to_come(&s.regrets, &s.strat), 0);
     }
 
     #[test]

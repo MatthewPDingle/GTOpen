@@ -1,7 +1,9 @@
-//! Two-player postflop solves on an Apple silicon GPU (`solver::metal`), for
-//! builds with the `metal` feature: Solve Postflop, OTHER BET SIZES, reports,
-//! size comparisons, My Hands and WHY. Preflop, more than two players and
-//! SHARE SOLVES stay on the CPU.
+//! Postflop solves on an Apple silicon GPU (`solver::metal`), for builds with the
+//! `metal` feature. With two players: Solve Postflop, OTHER BET SIZES, reports,
+//! size comparisons, My Hands and WHY. With three: Solve Postflop, OTHER BET SIZES,
+//! reports and My Hands, which run them where the card's are (`multiway_api`,
+//! `resize`, `three_reports`, `hands_three`). Preflop, four players and SHARE SOLVES
+//! stay on the CPU.
 //!
 //! Whether a solve goes to the GPU is decided here, by the size of its tree
 //! and the memory free at the time; `SOLVER_GPU=0` keeps every solve on the
@@ -17,7 +19,9 @@ use std::{
 
 use solver::{
     check_plan::{CheckPlan, CopyPace},
-    metal::{budget, not_covered, room_to_solve, worthwhile, MetalSolver},
+    metal::{budget, not_covered, room_to_solve, three, worthwhile, MetalSolver},
+    multiway::{MwSize, MwSpot},
+    store::Storage,
     Solver,
 };
 
@@ -26,7 +30,7 @@ use crate::{
     restart_for_locks, solve_in_full, AppState, HistoryPoint, SolveRequest, TreeInfo,
 };
 
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     std::env::var("SOLVER_GPU").as_deref() != Ok("0")
 }
 
@@ -54,7 +58,9 @@ pub(crate) fn plan(solver: &Solver, info: TreeInfo) -> TreeInfo {
     if !enabled() || !worthwhile(spot) || not_covered(spot).is_some() {
         return info;
     }
-    plan_in(solver, info, |need| room_to_solve(solver, need))
+    plan_in(solver, info, |need| {
+        room_to_solve(&solver.regrets, &solver.strat, need)
+    })
 }
 
 /// `plan` with the `room` for a solve, given how many bytes it needs. What a
@@ -80,6 +86,34 @@ pub(crate) fn plan_in(
         info.gpu_min_mb = info.vram_mb;
     }
     info
+}
+
+/// Whether a solve of three players tries the GPU: this Mac has one, and small
+/// trees are the CPU's.
+pub(crate) fn tries_three(spot: &MwSpot) -> bool {
+    enabled() && budget().is_some() && three::worthwhile(spot)
+}
+
+/// Whether the GPU may have room for a spot of three players of this size
+/// (`MwSpot::measure`). `takes_three` says it for sure, of a spot that is built.
+pub(crate) fn may_take_three(size: &MwSize) -> bool {
+    enabled() && three::may_fit(size)
+}
+
+/// Whether the GPU solves this spot of three players now: it is worth it, and
+/// there is room for it beside the CPU's copy.
+pub(crate) fn takes_three(spot: &MwSpot) -> bool {
+    tries_three(spot) && three::fits(spot, spot.arena_bytes(Storage::Compressed))
+}
+
+/// GPU memory (MB) a solve of three players takes, when the GPU covers it, and
+/// what it may use now beside the CPU's copy of `copy` bytes.
+pub(crate) fn plan_three_mb(spot: &MwSpot, copy: u64) -> Option<(f64, u64)> {
+    if !tries_three(spot) {
+        return None;
+    }
+    let room = budget()?.saturating_sub(copy);
+    Some((three::estimate(spot) as f64 / 1e6, room / 1_000_000))
 }
 
 /// Run a solve on the GPU. False when the CPU has to run it, or the rest of

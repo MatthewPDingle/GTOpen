@@ -1,5 +1,6 @@
 //! Solves on an Apple silicon GPU through the server: which go there, what
-//! they leave, and how locks, trust and STOP reach a running one.
+//! they leave, and how locks, trust and STOP reach a running one. (Solve Postflop
+//! with three players: metal_three_tests.rs.)
 use super::{card_lock_tests::*, *};
 use solver::warm::WARM_CLOCK;
 
@@ -231,4 +232,44 @@ fn reports_solve_on_the_gpu() {
         assert!(b.exploit_pct <= 0.5, "{}", b.exploit_pct);
         assert!(b.adapt_exploit_pct.is_none_or(|e| e <= 0.5));
     }
+}
+
+/// A flop of a three-player report, and one that is stopped.
+#[test]
+fn a_three_player_report_solves_on_the_gpu() {
+    let spot = serde_json::json!({
+        "board": "", "ranges": ["AA,QQ,99,AKs,KQs,QJs", "JJ,TT,88,AQs,KJs,JTs", "KK,TT,77,AJs,KTs,T9s"],
+        "starting_pot": 9.0, "stacks": [20.0, 24.0, 20.0], "max_raises": 1,
+        "sizes": [{"bet": "50", "raise": ""}, {"bet": "50", "raise": ""}, {"bet": "a", "raise": ""}],
+    });
+    let spot: multiway_api::MwSpotRequest = serde_json::from_value(spot).unwrap();
+    let (stop, two) = (AtomicBool::new(false), request("KsQs2d"));
+    let job = BoardJob {
+        stop: &stop,
+        spot: &two,
+        villain: None,
+        max_iterations: 400,
+        target: 0.5,
+        storage: StoragePolicy::Fixed(Storage::Compressed),
+        cap_mb: 4000.0,
+        lines_dir: None,
+        why: false,
+        share: None,
+        batch: None,
+    };
+    let set_up =
+        || three_reports::set_up(&job, &spot, "KsQs2d").unwrap_or_else(|_| panic!("no tree"));
+    let played = three_reports::play(&job, set_up()).unwrap_or_else(|_| panic!("no solve"));
+    let b = three_reports::read(&job, "KsQs2d", played).unwrap_or_else(|_| panic!("no answer"));
+    assert_eq!(b.engine, "gpu");
+    assert!(
+        b.exploit_pct <= 0.5 && b.iterations < 400,
+        "{}",
+        b.exploit_pct
+    );
+    assert!(b.n_lines > 0 && b.players.len() == 3);
+    let ready = set_up();
+    stop.store(true, Ordering::Relaxed);
+    let end = three_reports::play(&job, ready);
+    assert!(matches!(end, Err(BoardErr::Stopped)));
 }

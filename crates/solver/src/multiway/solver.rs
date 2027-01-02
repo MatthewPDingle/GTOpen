@@ -208,6 +208,26 @@ pub struct MwProgress {
     pub elapsed_secs: f64,
 }
 
+impl MwProgress {
+    pub(crate) fn new(
+        iteration: u32,
+        evs: [f64; NP],
+        gaps: [f64; NP],
+        pot: f64,
+        elapsed_secs: f64,
+    ) -> MwProgress {
+        let mean = gaps.iter().sum::<f64>() / NP as f64;
+        MwProgress {
+            iteration,
+            gaps,
+            evs,
+            exploit_chips: mean,
+            exploit_pct_pot: mean / pot * 100.0,
+            elapsed_secs,
+        }
+    }
+}
+
 /// What a player's hands play in a read-only traversal.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EvalMode {
@@ -1276,15 +1296,8 @@ impl MwSolver {
         quit: &(dyn Fn() -> bool + Sync),
     ) -> Option<MwProgress> {
         let (evs, gaps) = self.exploitability_until(quit)?;
-        let mean = gaps.iter().sum::<f64>() / NP as f64;
-        Some(MwProgress {
-            iteration: self.iteration,
-            gaps,
-            evs,
-            exploit_chips: mean,
-            exploit_pct_pot: mean / self.spot.tree.config.starting_pot * 100.0,
-            elapsed_secs: elapsed,
-        })
+        let pot = self.spot.tree.config.starting_pot;
+        Some(MwProgress::new(self.iteration, evs, gaps, pot, elapsed))
     }
 
     pub fn run(
@@ -1620,7 +1633,7 @@ impl MwSolver {
 
 /// How many cards can come at a chance node once three hands are out: 52
 /// less the board and six hole cards, 43 for the turn and 42 for the river.
-pub(super) fn possible_cards(node: &MwNode) -> f32 {
+pub(crate) fn possible_cards(node: &MwNode) -> f32 {
     (44 - node.street as i32) as f32
 }
 

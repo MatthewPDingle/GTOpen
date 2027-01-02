@@ -10,13 +10,21 @@ a few people to run it on their own Macs.
   comparisons, My Hands and the hidden solve of WHY.
   Node locks, player models, rake, ICM, bounties, side games, suit symmetry,
   DCFR and CFR+.
+- Three-player postflop, since January 2027: Solve Postflop, "Other bet sizes",
+  reports and My Hands. Unequal stacks and side pots, rake, ICM, bounties, side
+  games, a menu per seat, node locks, player models, a flop solved on after a
+  lock, suit symmetry, DCFR and CFR+.
 - Not covered, and solved on the CPU: the seven-deuce prize where somebody can
   win it, PCFR+, least-exploitable locks, "trust the read" below 100%, the
-  Preflop Lab, three and four players, SIZES in My Hands, shared solves, and
-  trees that do not fit in memory (there is no small-number layout as for CUDA).
-  My Hands' "GPU only" still asks for an NVIDIA card.
+  Preflop Lab, four players, SIZES in My Hands, shared solves, and trees that do
+  not fit in memory (there is no small-number layout as for CUDA). With three
+  players also ranges too wide for the memory next to the GPU's cores: on a turn
+  all three may hold any two cards when they play for chips, and for prizes 65%
+  of all hands each still fit and 80% do not. My Hands' "GPU only" still asks for
+  an NVIDIA card.
 - The server picks the engine by the size of the tree, `WORTHWHILE` in
-  `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges).
+  `crates/solver/src/metal/mod.rs` (nodes times the hands of both ranges) and in
+  `metal/three/mod.rs` (entries a round walks). Most rivers stay on the CPU.
 - Needs an M1 or newer and macOS 13. On any other Mac the build solves on the
   CPU and says nothing of it. Tested on an M1 Max with 64 GB, and on the virtual
   M1 with 7 GB that GitHub lends (2026-12-29). Reports from other Macs are
@@ -45,6 +53,49 @@ BUILD TREE says on the page whether the tree will fit (`plan` in the server's
 it needs, since the quick estimate counts every suit and a flop in one suit
 needs a quarter of it, and waits in the same way.
 
+## Three players
+
+`crates/solver/src/metal/three/` has a plan of its own (`plan.rs`): lists of
+work per level, over the cards the CPU engine walks. A round goes through them
+once per player: the reaches of the player who learned last, all leaves of the
+one who learns now, then the values from there up.
+
+Folds and showdowns are nearly all the work. The CPU walks the hands from weak
+to strong and keeps running sums. On the GPU no hand may wait for the one
+before, so the kernels (`leaves.metal`) add up an opponent's hands by card,
+weakest first, and tables per river (`showdowns.rs`) say where each hand of the
+player finds what it beats and ties with. All sums stay in the 32 KB next to the
+cores. The wider the ranges, the fewer leaves fit there at a time (4, 2 or 1),
+and when not even one does the solve is refused before it starts.
+
+A leaf has one of four kernels: `mass` (nothing depends on the player's hand),
+`heads_up` (one opponent left), `one_pot`, and `payoff_table` for everything
+else a showdown of three can pay. The last costs more than twice the one before.
+
+Prizes also depend on which of the two opponents has the better hand, and a
+player who has folded walks the rest of the hand too. That is added in one or
+two more kernels, `side_in_order` and `all_in_order` (`orders.metal`, with
+tables of their own in `orders.rs`): over the pairs of the opponents' hands that
+both beat the player's hand, over those that both lose to it, or over all once
+the player has folded. All such pairs are worked out once, then what shares a
+card with the hand is taken off. A round takes about 1.7 times as long as for
+chips.
+
+- The work goes out in command buffers of about 7 ms, eight at a time, and STOP
+  is asked between them. A round that is given up leaves every decision as it
+  was or as the whole round leaves it.
+- Memory: 18 to 19 bytes an entry, 8 of them for what the solve learns and the
+  rest for a round's reaches and values. The one-suit flop below takes 2.9 GB,
+  the rainbow one 9.7 GB, beside the CPU solver's copy. `estimate` tells it
+  before anything is made, within 5%.
+- My Hands picks the widest bet menu that fits (`Gpu::Mac` in the server's
+  `hands_three.rs`). An M1 Max is as quick at a flop of three as the limits for a
+  graphics card assume, so there the memory decides.
+- A new way to pay a leaf goes into `Pay::of`, or into `Pay::by_order` when it
+  depends on the opponents' order. `leaves_are_worth_what_the_cpu_says` and
+  `prizes_are_worth_what_the_cpu_says` hold every leaf of a tree, at random
+  reaches, against the CPU's 64-bit sums.
+
 ## Accuracy
 
 `tests/metal.rs` runs both engines for the same rounds and uses the tolerances
@@ -56,6 +107,13 @@ every 10 rounds until 0.3% of the pot, the totals were 1530 rounds (CPU, f32),
 1520 (CPU, 16-bit) and 1520 (Metal). That count is of 2026-12-25, before the
 schedule of 1.86.1, which both engines follow, and with fast math on; the
 kernels now have it off.
+
+Three players (`tests/metal_three.rs`): every leaf is within 0.0000004 of the
+weight times the chips in play, and the first round of a solve within one part
+in 100,000. After as many rounds both engines are as close to equilibrium: a
+river after 300 rounds 0.037% of the pot on either, a turn with side pots and
+rake after 200 rounds 0.029% (CPU) and 0.031%, a paired turn after 240 rounds
+0.046 to 0.049% and 0.047%.
 
 ## Speed
 
@@ -95,6 +153,26 @@ not been measured on a whole one. GitHub's virtual M1 (3 processor cores, 7 GB,
 times faster in the app than its processor, to the same accuracy, and did not
 swap. `SOLVER_GPU=0` is there for comparing.
 
+Three players, the same M1 Max, 2027-01-02, one pair with little else running (the
+CPU's solves had 6 to 9 of its 10 cores), milliseconds a round and for an accuracy
+check. The app's solves on the CPU are the 16-bit ones.
+
+| Spot | Nodes | Entries a round | CPU, 16-bit | CPU, f32 | Metal | Metal against the faster one | Check, CPU | Check, Metal |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| river | 187 | 0.06 M | 0.39 | 0.38 | 0.41 | level | 0.7 | 0.9 |
+| `turn-tiny`: few hands, short stacks | 1,657 | 0.14 M | 2.6 | 2.5 | 0.82 | 3.1 times | 2.5 | 1.5 |
+| `turn-small`: few hands | 7,417 | 0.85 M | 3.3 | 3.2 | 1.4 | 2.3 | 3.8 | 2.0 |
+| `turn-side`: side pots | 45,259 | 12.6 M | 48 | 37 | 11 | 3.4 | 83 | 11 |
+| `turn` | 64,603 | 18.5 M | 44 | 42 | 13 | 3.3 | 118 | 13 |
+| `turn-big`: two bet sizes | 269,698 | 79.6 M | 161 | 155 | 50 | 3.1 | 601 | 46 |
+| `flop-small`: one suit, one bet size | 1,837,427 | 153 M | 429 | | 104 | 4.1 | 1,225 | 98 |
+| `flop`: rainbow, one bet size | 1,837,427 | 532 M | 1,167 | 1,144 | 339 | 3.4 | 3,645 | 299 |
+| `turn-prizes`: `turn-side` for tournament prizes | 45,259 | 12.6 M | 50 | 50 | 18 | 2.8 | 99 | 18 |
+| `flop-prizes`: `flop-small` for tournament prizes | 1,837,427 | 153 M | 602 | 581 | 177 | 3.3 | 1,784 | 162 |
+
+A solve takes 0.1 to 0.2 s more to start on a turn and 1 to 2 s on a flop.
+`tools/metal_bench.sh 3 3` measures it again.
+
 ## Tests
 
 GitHub checks with every pull request that the engine compiles for a Mac. The
@@ -104,5 +182,7 @@ take that check in `Device::open` out for the try, and expect a queue.
 
 ```sh
 cargo test --release -p solver --features metal --test metal -- --test-threads=1
-cargo test --release -p server --features metal -- metal_tests card_lock_tests --test-threads=1
+cargo test --release -p solver --features metal --test metal_three -- --test-threads=1
+cargo test --release -p solver --features metal --lib metal::three
+cargo test --release -p server --features metal -- metal_ card_lock_tests --test-threads=1
 ```

@@ -415,6 +415,18 @@ impl MwIcm {
         self.tables[&kind(node)][p].0
     }
 
+    /// By player whether some showdown pays by the opponents' order too: when
+    /// both beat that player or the player has folded, and when both lose to it.
+    #[cfg(all(feature = "metal", target_os = "macos"))]
+    pub(crate) fn by_order(&self) -> [[bool; 2]; NP] {
+        std::array::from_fn(|p| {
+            [0, 2].map(|i| {
+                let mut orders = self.tables.values().map(|t| t[p].1);
+                orders.any(|o| o[i] != 0.0 || o[i + 1] != 0.0)
+            })
+        })
+    }
+
     /// Player p's corrections for the opponents' order, added to the table
     /// value where it holds the second opponent (r) winning: [q beats r, q
     /// ties r] when both beat p, then the same when both lose to p. With p
