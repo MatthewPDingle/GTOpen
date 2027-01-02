@@ -2,11 +2,26 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.5 - 2027-01-02
+## 1.135.7 - 2027-01-02
 
 - Preflop Lab: games with learned flop values solve about twice as fast on a graphics card (an eight-handed 200bb limped game reaches 0.005 bb in about 5m 19s instead of over 10m on an RTX 3060, and a five-handed 100bb game reaches a third of the gap by round 1,000), because the card now refreshes those values every 10 rounds instead of every 50 while keeping CPU fallback solves at 50.
 - Preflop Lab: accuracy checks on big games run about 2.6 times faster on a graphics card by sharing multiway tables across seats and evaluating live seats together in one pass.
 - Preflop Lab: shared per-round sample windows and faster table-building kernels cut wasted GPU work while keeping results the same.
+
+## 1.135.6 - 2027-01-02
+
+- My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
+- Flops with three players are still solved without the prize. The opened hand now says so.
+- For a session you checked against such a game, press CHECK AGAIN.
+- Preflop Lab, "trust the read" below 100% in a seven-deuce game: what the prize costs a player at a flop now goes by the hands that player really plays. Until now it went by the player model's hands, also where the player adapts. The EVs were off by about 0.01 bb; the play hardly changes. Only solves on the processor had this, and it needs a restart of GTOpen (it rebuilds itself).
+- Thanks to gag0712, whose pull requests 691 and 692 these come from.
+
+## 1.135.5 - 2027-01-02
+
+- My Hands: when a check stops with an error while you look at another session, the message now names the session it is about, and that session still says it when you open it the next time. It used to show as if it were about the one on screen.
+- A session that you deleted on another page (a phone, or a second window) is called that. My Hands said "This needs the newer GTOpen program: close GTOpen, start it again", which changed nothing, and the session stayed in the list. Now it goes from the list. A hand you were typing in for it is kept, and SAVE puts it into a new session.
+- The time a flop takes is the average of those that were solved. Flops left out as too big for the graphics card were counted too, so a check looked faster than it was.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 688 this comes from.
 
 ## 1.135.4 - 2027-01-02
 

@@ -156,6 +156,12 @@ const [river, turn, fold, limped, tourney] = hands;
   assert.deepEqual(job.steps.at(-1), { kind: 'action', who: 0, action: 'fold' });
   assert.equal(job.steps.filter(s => s.kind === 'card').length, 2);
 
+  // the money of a side game goes along, and so does the prize for 7-2
+  for (const extra of [{ side_gains: [[2.5, -0.5], [-0.25, 1.5]] }, { seven_deuce: { gain: 25, pay: 5, suited: false } }]) {
+    const more = flopJob(river, { ...exp, ...extra }, { held: pre.end.held });
+    assert.deepEqual(more, { ...job, spot: { ...job.spot, ...extra } });
+  }
+
   // cards the range does not hold are added at a small weight
   const out = flopJob(river, exp, { held: [0, 0, 0, 0.4, 0, 0.001], offset: 0 });
   assert.equal(out.added, true);
@@ -502,6 +508,10 @@ const [river, turn, fold, limped, tourney] = hands;
 
 // ----- notes on a table that is not the game's -----
 assert.deepEqual(gameNotes(river, { stack: 100, ante: 0 }), []);
+// the solver for three players has no seven-deuce prize: said of a flop that was solved for three
+assert.deepEqual(gameNotes(river, { stack: 100, ante: 0, sevenDeuce: true }), []);
+assert.match(gameNotes(river, { stack: 100, ante: 0, sevenDeuce: true }, true)[0], /leaves out the seven-deuce prize/);
+assert.deepEqual(gameNotes(river, { stack: 100, ante: 0 }, true), []);
 assert.deepEqual(gameNotes(river, { stack: 100, ante: 0.1 }), ['played without an ante, the game has 0.1 bb']);
 assert.deepEqual(gameNotes({ ...river, seats: river.seats.map(s => ({ ...s, stack: 40 })) }, { stack: 100, ante: 0 }), ['you had 40 bb, the game is solved at 100 bb']);
 
