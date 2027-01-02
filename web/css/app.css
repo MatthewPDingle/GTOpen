@@ -615,7 +615,7 @@ textarea {
 .browse-top.has-locks { position: sticky; top: 77px; background: var(--bg); }
 
 /* action history bar */
-#history-wrap { display: flex; align-items: stretch; gap: 3px; padding: 2px 0 2px; }
+#history-wrap { position: relative; display: flex; align-items: stretch; gap: 3px; padding: 2px 0 2px; }
 #history-bar {
   flex: 1; min-width: 0;
   display: flex; gap: 4px; align-items: stretch;
@@ -661,6 +661,17 @@ textarea {
 .hist-chip:hover { background: var(--panel2); color: var(--ink); }
 .hist-chip.taken { background: #3c3c3c; color: #fff; }
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
+/* a TURN or RIVER box opens the deck right under it, over the grid; it scrolls with the page */
+.hist-seg.hist-deal, .hist-seg.hist-deal .bcard { cursor: pointer; }
+.hist-seg.hist-deal:not(.current):is(:hover, .open) { border-color: var(--ink-dim); }
+#hist-deck {
+  position: absolute; top: calc(100% + 2px); z-index: 44; width: min(440px, 100%);
+  left: clamp(0px, var(--at), 100% - min(440px, 100%));
+  padding: 7px; background: #2a2a2a; border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 10px 26px rgba(0,0,0,.55);
+}
+#hist-deck .deck-picker { margin: 0; }
+#hist-deck .pick { min-height: 29px; }
+.hist-deck-foot { display: flex; gap: 6px; margin-top: 7px; }
 
 /* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
 .browse-modes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
@@ -1446,18 +1457,6 @@ textarea {
   #hands-content .hand-line:not(.hv-main, .hl-head) { font-size: 11px; column-gap: 4px; }
   #hands-content .hl-f { min-width: 36px; }
   #hands-content .hl-ev { min-width: 30px; }
-  /* the popup has room for three in a row when they waste none (`fitTiles` in
-     tip_place.js puts two in a row when that is not enough) */
-  #hand-pop .hand-tiles.cols3 { grid-template-columns: 1fr 1fr 1fr; }
-  #hand-pop .hand-tiles.cols3 .hand-tile .hth { padding: 2px 3px; }
-  #hand-pop .hand-tiles.cols3 .hand-lines { padding: 1px 3px 2px; }
-  #hand-pop .hand-tiles.cols3 .htb-h.short .hand-line:not(.hv-main), #hand-pop .hand-tiles.cols3 .hth .hl-head { gap: 3px; }
-  #hand-pop .hand-tiles.cols3 .hth .hl-head { margin-left: 4px; }
-  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-f { min-width: 30px; }
-  #hand-pop .hand-tiles.cols3 .htb-h.short .hl-ev, #hand-pop .hand-tiles.cols3 .hth .hl-head .hl-ev { min-width: 24px; }
-  /* WHY: the words of a reason under its number, not in a narrow column beside it */
-  #hand-pop .why-pop .pr { grid-template-columns: 96px 44px 1fr; row-gap: 1px; }
-  #hand-pop .why-pop .pr .w { grid-column: 1 / -1; }
 }
 
 .summary-row {
@@ -1601,18 +1600,9 @@ textarea {
   #view-browse .matrix { grid-template-columns: repeat(13, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  #view-browse .browse-top { gap: 7px; }
-  #view-browse .browse-top.has-locks { position: relative; top: auto; }
-  #view-browse #seg-mode button { padding-inline: 10px; }
   /* a cell is under 30 px on a phone: sizes that leave the name and the number each its own line */
-  :is(#view-browse, #range-matrix) .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
-  :is(#view-browse, #range-matrix) .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
-  #view-browse .filter-cols { grid-template-columns: minmax(0, 1fr); }
-  #view-browse.players-4 .eqchart-wrap { flex-direction: column; }
-  #view-browse.players-4 #equity-chart { width: 100%; flex: none; height: 190px; }
-  #view-browse.players-4 .eqchart-stats { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #view-browse.players-4 .cmp-row { padding-inline: 0; font-size: 10px; }
-  #view-browse.players-4 .cmp-head { padding-inline: 0; }
+  #range-matrix .cell .tag { font-size: clamp(9px, 2.6vw, 13px); padding: 1px 2px; }
+  #range-matrix .cell .sub { font-size: clamp(7px, 2.1vw, 11px); padding: 1px; }
 }
 
 /* Blockers tab */
@@ -1713,10 +1703,7 @@ button.lb-go:hover { background: var(--panel2); }
   font-size: 9px; letter-spacing: .12em; white-space: nowrap;
   color: var(--accent); border: 1px solid var(--accent); background: var(--panel);
 }
-@media (max-width: 760px) {
-  .lb-seg button { padding: 7px 14px; }
-  .locks-off #actions-title::after { right: 0; top: -17px; } /* no room behind the title */
-}
+@media (max-width: 760px) { .lb-seg button { padding: 7px 14px; } }
 .lb-next { display: inline-flex; align-items: center; gap: 6px; }
 /* the next step after a lock change: the button that brings the solve up to date */
 .btn.due, .seg button.due { border-color: #f5c542; color: #f5c542; }
@@ -3710,25 +3697,11 @@ button.lh-step:hover { border-color: var(--accent); }
 }
 
 /* ------------------------------ a phone ------------------------------- */
-/* The bar at the top is short rows (the name, the solve and its status, then
-   the tabs on one line that slides), and My Hands is laid out for one hand and a thumb:
-   the button first, the sessions on a line that slides, every hand two
-   lines, the opened hand on the upright table (hand_table.js 'tall').
-   The live hand's own screen is .lh, above. */
+/* My Hands is laid out for one hand and a thumb: the button first, the
+   sessions on a line that slides, every hand two lines, the opened hand on the
+   upright table (hand_table.js 'tall'). The live hand's own screen is .lh,
+   above. The bar at the top and Browse are in phone.css. */
 @media (max-width: 760px) {
-  #topbar { padding: 9px 12px 0; gap: 8px 10px; }
-  .wordmark { font-size: 17px; }
-  .wordmark em, .app-version { display: none; }
-  /* the switch goes beside the name, the solve and its status under it */
-  #hdr-right { display: contents; }
-  #share-item { margin-left: auto; }
-  #solve-controls, #status-pill { order: 2; }
-  #status-pill { padding: 4px 11px; font-size: 10.5px; }
-  #tabs { order: 3; flex: 1 0 100%; flex-wrap: nowrap; gap: 18px; margin: 0 -12px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; width: calc(100% + 24px); }
-  #tabs::-webkit-scrollbar { display: none; }
-  .tab { flex: none; padding: 8px 0 9px; font-size: 11px; letter-spacing: .05em; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
-  .tab.active { background: none; border-bottom-color: var(--accent); }
-
   .mh { padding: 8px; gap: 8px; }
   .mh-side { padding: 12px; gap: 0; }
   .mh-side > h2:first-child { display: none; }

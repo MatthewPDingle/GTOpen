@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.140.0 - 2027-01-02
+## 1.142.0 - 2027-01-02
 
 - ODDS in My Hands and Practice, for tournament hands: how often a call has to win, how often a bluff has to work and how much of your range has to go on count the prizes now, bounties too. The line beside each number has the sum in chips and what the prizes add: "29% in chips, +7% for the prizes" means the call has to win 36% of the time. Until now ODDS had the sum in chips alone.
 - Side games the same way: winning the pot also decides what you win or pay in the side game, and ODDS counts that.
@@ -10,6 +10,23 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The pot odds Practice shows before you answer follow the same sums.
 - Hands you checked before show the sums in chips, as until now. Press ODDS under the opened hand to add the rest. It solves that hand's flop again.
 - This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 726 this comes from.
+
+## 1.141.0 - 2027-01-02
+
+- Browse on a phone is one screen now. The line, the hand grid, the hand you tapped and the action buttons are all in sight, and nothing scrolls.
+- Tap a hand and its numbers show right under the grid: how often it takes each action, its EV, its equity and each combo. Tap them for all the details and for WHY.
+- Tap an action to go on. When the turn or river comes, the cards open by themselves. Tap a box of the line to go back.
+- Everything else is behind the "⋯" button: equity graph, filters, Why, Compare, blockers, runouts, node locking, the bet size tools and Drill here.
+- The bar at the top is one short row on every tab. Tap the name of the tab for the other tabs. In Browse the dot at the right opens the solve: its progress, SOLVE and STOP.
+- Held sideways the grid is on the left and the rest beside it.
+- On a computer and on a tablet the page is as before. Refresh the page to get this.
+
+## 1.140.0 - 2027-01-02
+
+- Browse: click TURN or RIVER in the line at the top and the cards open right there. Pick another one and you stay at the same decision, on the new card. Before, the click took you back to the deal and the cards were in the panel on the right.
+- Under the cards are two buttons: TURN REPORT or RIVER REPORT, and one that goes to the point just before the card, as the click did until now.
+- Esc, a second click or a click anywhere else closes it. The deck in the panel now marks the card of your line too.
+- Refresh the page to get this. Thanks to Thomas-MMJ, whose pull request 719 the idea comes from.
 
 ## 1.139.0 - 2027-01-02
 

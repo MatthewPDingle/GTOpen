@@ -173,6 +173,12 @@ not on the others: they may have changed since, and nobody would see it.
   the board and the dead cards of four players are passed over: the server
   refuses them, and after a refused step Browse is back at the first decision
   without its line. A suit twin is a card like any other.
+- A click on a TURN or RIVER box of the line opens the deck right under it
+  (`toggleDeck`, the owner's choice, 2027-01-02), over the grid and scrolling with
+  the page, and goes nowhere by itself. The deck in the panel at the deal is the
+  same one (`fillDeck`). Under it stand what only the deal has: the TURN or RIVER
+  REPORT and the way there. While it is open the keys are off and the numbers of
+  a solve that goes on wait (`handsFull`); any drawing of the line closes it.
 - While the next decision is read, `path` is that one's already and `viewPath`
   is still the one on screen. What a button beside the grid does goes by
   `viewPath`, or a second click takes the wrong step.
@@ -184,8 +190,8 @@ Preflop Lab cell tip) are placed by `web/js/tip_place.js`
 (`node tools/test_tip_place.mjs`): inside the grid's own panel, so never over
 the panel beside it; never on the hovered hand; on a side that covers no hand
 of the range when there is one (`.cell.empty` is free space), else on the
-usual side (Browse right, Lab below) unless another covers two hands less. On a
-phone a long one (WHY) may go on past the panel's end, and over the bars at the
+usual side (Browse right, Lab below) unless another covers two hands less. In a
+narrow window a long one (WHY) may go on past the panel's end, and over the bars at the
 top last.
 
 ## Tips and a finger
@@ -206,7 +212,8 @@ after a tap; they are not taken for a hover.
   picks nothing and opens the tip.
 - Browse: a tap on a hand picks it and opens its popup, and the same hand again
   closes it (`watchFinger` in `browse.js`). With the lock box open the taps only
-  pick: the popup would lie over the hands that come next.
+  pick: the popup would lie over the hands that come next. A phone has no popup:
+  the hand's numbers stand under the grid (see "The phone's page").
 - A press on a hand draws its bars anew. A browser ends a tap whose element is
   gone, so `.cell .bars` takes no pointer events.
 
@@ -234,6 +241,38 @@ in `app.css` (1600px); a wider rule needs that number raised, and the test
 says so. Normal phones keep `width=device-width`; desktop browsers ignore the
 tag. When the screen changes under an open page (the phone is unfolded), the
 tag names the fitting scale once so the browser zooms out to the whole page.
+
+## The phone's page
+
+`viewport.js` puts the class `phone` on `<html>` before the page is first drawn:
+in a window up to 760 px wide, or up to 960 px wide and 500 px high (a phone
+held sideways), and never on a tablet. `GTOpenViewport.onPhone(fn)` tells a
+module now and whenever that changes, `html[data-tab]` names the open tab, and
+`css/phone.css` has the rules. In any other window nothing of it shows or
+changes anything (`.phone-only`, and every rule names `.phone`;
+`node tools/test_phone_browse.mjs`).
+
+- The bar (`js/phone_bar.js`) is one row on every tab: the open tab's name, which
+  opens the list of the six with SHARE SOLVES, the version and the note to
+  restart. In Browse the board and the pot take the rest of the row, and SOLVE,
+  STOP, the state and the spot open from the dot at the right.
+- Browse is one screen that does not scroll (the owner's pick from three
+  layouts, 2027-01-02): the line, the grid edge to edge, the tapped hand, the
+  actions. `js/phone_browse.js` fills the places that only a phone has after
+  `browse.js` painted (`this.phone?.draw()`), and shows the rest of the desktop
+  page, the same elements, as sheets behind the three dots. A new part of Browse
+  needs a line in `TOOLS` there, or a phone never shows it.
+- A sheet that changes the grid (`SPLIT`: filters, Why, Compare, locks) stands
+  under the whole grid, the others lie over it. A tap on a hand picks it for a
+  lock only while the lock sheet is open.
+- A tap on an action goes on. Showing one action alone, which a tap on a tile
+  does on the desktop page, is in Filters.
+- At the deal the cards open from the line by themselves, once.
+- Where the screen is too low for a square grid the grid gets lower, never the
+  buttons: look at 320 x 568, 360 x 640, 390 x 664 and 844 x 330, with six
+  actions, with four players and with the OLD SOLVE note.
+- The other tabs have the bar only. Their rules for narrow windows are in
+  `app.css`.
 
 ## Phones and small windows
 

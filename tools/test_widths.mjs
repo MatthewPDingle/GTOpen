@@ -58,19 +58,18 @@ only('#view-browse .browse-grid', 'grid-template-columns', 'minmax(0, 1fr)', [32
 only('#view-browse .matrix', 'grid-template-columns', 'repeat(13, minmax(0, 1fr))', [320, 1100], [1101, ...WIDE]);
 // the name of a hand and its number each have a line in a cell of 27 px, in Setup's range too
 for (const part of ['.tag', '.sub']) {
-  assert.match(says(390, `:is(#view-browse, #range-matrix) .cell ${part}`, 'font-size'), /^clamp\(\dpx, 2\.\dvw/);
-  assert.equal(says(768, `:is(#view-browse, #range-matrix) .cell ${part}`, 'font-size'), undefined);
+  assert.match(says(390, `#range-matrix .cell ${part}`, 'font-size'), /^clamp\(\dpx, 2\.\dvw/);
+  assert.equal(says(768, `#range-matrix .cell ${part}`, 'font-size'), undefined);
 }
 // a finger on a hand: the bars are drawn anew under it, and must not end the tap
 only('.cell .bars', 'pointer-events', 'none', [320, 1920]);
 // the display menu opens to the side that has room, as "copy range" does
 only('.view-menu.flip', 'left', '0', [320, 1920]);
 assert.match(readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8'), /toRoom\(viewMenu\)/);
-// under the grid: the words of WHY below the bar, FILTERS in one column and its suits in two lines
+// the words of WHY below the bar, and the suits of FILTERS in two lines
 only('.why-row .t', 'grid-column', '1 / -1', PHONES, [481, ...WIDE]);
 only('.why-pop .pc', 'gap', '5px', [320, 374], [390, ...WIDE]);
 only('.filter-suits', 'flex-wrap', 'wrap', PHONES);
-only('#view-browse .filter-cols', 'grid-template-columns', 'minmax(0, 1fr)', PHONES, [768, ...WIDE]);
 // three players in COMPARE (four have rules of their own)
 only('.cmp.multi:not(.four) .cmp-row', 'gap', '0 6px', PHONES, [481, ...WIDE]);
 // BLOCKERS: "Bet 7.92 (33%)" takes two lines, and the arrow of the sorted column is still there

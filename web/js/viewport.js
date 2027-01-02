@@ -12,8 +12,11 @@
 // foldable's cover screen), and every desktop browser, which ignores the
 // viewport tag whatever it says.
 //
+// A normal phone, and a window as narrow as one, gets the phone's page:
+// html.phone, with its rules in css/phone.css.
+//
 // This is a plain script, not a module, and index.html loads it in <head>:
-// the width has to be set before the page is first drawn.
+// both have to be known before the page is first drawn.
 // Test: node tools/test_viewport.mjs
 (function (root) {
   // Just above the widest narrow-window rule in app.css (max-width: 1600px),
@@ -23,6 +26,9 @@
   // tablet (Android's own line between phones and tablets).
   var TABLET_MIN = 600;
   var PHONE = 'width=device-width, initial-scale=1.0';
+  // The windows that get the phone's page: as narrow as a phone, or as low as
+  // one held sideways.
+  var PHONE_PAGE = '(max-width: 760px), (max-width: 960px) and (max-height: 500px)';
 
   /** True when a screen of this size (CSS pixels) gets the desktop page. */
   function wantsDesktopPage(screenW, screenH) {
@@ -72,15 +78,38 @@
       meta.setAttribute('content', content);
     }
   }
-  function onScreenChange() { apply(true); }
+  function onScreenChange() { apply(true); applyPhone(); }
+
+  // Who wants to know when the phone's page comes and goes.
+  var watchers = [], phone = false;
+  var narrow = root.matchMedia ? root.matchMedia(PHONE_PAGE) : null;
+
+  function applyPhone() {
+    // (a tablet's window is narrow until the browser has read the new tag)
+    var on = !!narrow && narrow.matches && shown !== true;
+    if (on === phone) return;
+    phone = on;
+    root.document.documentElement.classList.toggle('phone', on);
+    watchers.forEach(function (fn) { fn(on); });
+  }
+
+  /** Calls `fn(true)` while the phone's page is on and `fn(false)` while it is
+   *  not: now, and whenever that changes. */
+  function onPhone(fn) {
+    watchers.push(fn);
+    fn(phone);
+  }
 
   root.GTOpenViewport = {
-    DESKTOP_WIDTH: DESKTOP_WIDTH, TABLET_MIN: TABLET_MIN,
+    DESKTOP_WIDTH: DESKTOP_WIDTH, TABLET_MIN: TABLET_MIN, PHONE_PAGE: PHONE_PAGE,
     wantsDesktopPage: wantsDesktopPage, viewportContent: viewportContent, fitScale: fitScale,
+    onPhone: onPhone,
   };
 
   if (root.document) {
     apply(false);
+    applyPhone();
+    if (narrow) narrow.addEventListener('change', applyPhone);
     // Folding and unfolding change the screen's size.
     root.addEventListener('resize', onScreenChange);
     if (root.screen && root.screen.orientation && root.screen.orientation.addEventListener) {

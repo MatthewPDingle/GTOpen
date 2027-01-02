@@ -16,7 +16,6 @@ import { GAINS, WHY_COLORS, WHY_REST, WHY_PENDING, WHY_COST, gainsKey, keyHtml,
 import { WAY_COLORS, amount, readSplit, splitStory, splitRows, splitCombos, splitTip, wayRows, wayWord, waysKey,
          lastLine, lockNote, oftenText, unsolvedNote } from './why_three.js';
 import { AGAINST_LEVEL, whoChart, chartHtml } from './why_against.js';
-import { PHONE } from './live_page.js';
 import { hasContextualBetting, rootBettingEvidence } from './postflop_context.js';
 import { rangeStats, compareRows } from './range_compare.js';
 import { evMode, evTip, NO_EQR } from './postflop_ev.js';
@@ -27,6 +26,8 @@ import { lockSwitch, switchTips, wasText, WITHOUT_LOCKS_LEVEL } from './without_
 import { classify, suitTags, MADE_LABELS, MADE_ORDER, DRAW_LABELS, DRAW_ORDER,
          EQS_LABELS, EQA_LABELS } from './classify.js';
 
+/** SOLVE at the top of the page, pressed from a note or a row about the locks. */
+const solveAgain = () => document.getElementById('btn-solve-top')?.click();
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // Strategy color palette.
@@ -191,6 +192,7 @@ export class Browser {
     this.nothingOpen = hooks.nothingOpen; // is there nothing to browse?
     this.recheck = hooks.recheck;         // ask the server again what it holds
     this.waiting = false;  // opened with nothing to read: app.js reads as soon as there is
+    this.phone = null;     // the phone's page (phone_browse.js) while it is on: `draw` after each part is painted
     this.path = [];        // the node currently VIEWED (a prefix of `line`)
     this.line = [];        // the full navigated line (cursor can sit anywhere on it)
     this.lineHistory = null; // cached node history for the whole line (ribbon source)
@@ -310,7 +312,11 @@ export class Browser {
         this.els.history.scrollBy({ left: -step(), behavior: 'smooth' }));
       this.els.histRight.addEventListener('click', () =>
         this.els.history.scrollBy({ left: step(), behavior: 'smooth' }));
-      this.els.history.addEventListener('scroll', () => this.updateHistNav());
+      this.els.history.addEventListener('scroll', () => {
+        // (the line slid to its decision and the deck opened after that: no reason to close it)
+        if (this.deckPop && this.els.history.scrollLeft !== this.deckPop.slid) this.closeDeck();
+        this.updateHistNav();
+      });
       this.els.history.addEventListener('wheel', e => {
         // let a vertical wheel scroll the ribbon horizontally
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
@@ -337,7 +343,9 @@ export class Browser {
       press: key => this.pressKey(key),
       hold: (key, down) => this.holdKey(key, down),
     });
-    // Ctrl+Z = undo a lock, Escape = unpin
+    // the deck under a box of the line closes on a click anywhere else
+    document.addEventListener('click', e => { if (!e.target.closest?.('#hist-deck, .hist-deal')) this.closeDeck(); }, true);
+    // Ctrl+Z = undo a lock, Escape = close the deck, else unpin
     document.addEventListener('keydown', e => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
       if (!this.onScreen() || typing || !this.view) return;
@@ -346,6 +354,8 @@ export class Browser {
       if (mod && (key === 'Z' || key === 'Y')) {
         e.preventDefault();
         this.stepLockHistory(key === 'Y' || e.shiftKey ? 'redo' : 'undo');
+      } else if (e.key === 'Escape' && this.deckPop) {
+        this.closeDeck();
       } else if (e.key === 'Escape' && (this.selectedCell || this.lockSel.size)) {
         this.selectedCell = null;
         this.lockSel.clear();
@@ -383,6 +393,7 @@ export class Browser {
           this.dragPick = this.canPickHands() ? { add: !was } : null;
         });
         cell.addEventListener('mouseenter', e => {
+          if (this.phone) return; // the tapped hand is the one it shows
           if (this.dragPick && (e.buttons & 1)) this.pickCell(i, j, this.dragPick.add);
           this.hoverCell = [i, j];
           this.renderHandsPanel(); // flips FILTERS/BLOCKERS to HANDS while hovering
@@ -392,6 +403,7 @@ export class Browser {
         // keyboard: focus shows the same hand the pointer would (the ring
         // round it is the grid's `keys` class, set below)
         cell.addEventListener('focus', () => {
+          if (this.phone) return;
           this.hoverCell = [i, j];
           this.renderHandsPanel();
           this.drawEquityChart();
@@ -500,6 +512,7 @@ export class Browser {
       this.staleNote.className = 'stale-note';
       this.staleNote.setAttribute('role', 'status');
       this.staleNote.style.display = 'none';
+      this.staleNote.addEventListener('click', e => { if (e.target.closest('button')) solveAgain(); });
       this.els.matrix.before(this.staleNote);
       // the same line while a solve is running (see followSolve)
       this.liveNoteEl = document.createElement('div');
@@ -838,14 +851,19 @@ export class Browser {
       again.type = 'button';
       again.className = 'btn sm' + (solve.drift ? ' ghost' : ' due');
       again.textContent = solve.label;
-      again.dataset.tip = solve.drift
-        ? 'Setup no longer matches the tree you locked, so solving builds a new tree and drops these locks. To keep them, put Setup back the way it was.'
-        : `The solve on screen is from before your last lock change. Solve again with the locks in place, so ${this.multiway ? 'all players' : 'both players'} adjust around them.`;
-      again.addEventListener('click', () => document.getElementById('btn-solve-top')?.click());
+      again.dataset.tip = this.solveAgainTip(solve.drift);
+      again.addEventListener('click', solveAgain);
       next.appendChild(again);
     }
     bar.appendChild(next);
     this.onLocksBar?.();
+  }
+
+  /** The tip of the button that solves again with the locks. */
+  solveAgainTip(drift) {
+    return drift
+      ? 'Setup no longer matches the tree you locked, so solving builds a new tree and drops these locks. To keep them, put Setup back the way it was.'
+      : `The solve on screen is from before your last lock change. Solve again with the locks in place, so ${this.multiway ? 'all players' : 'both players'} adjust around them.`;
   }
 
   /** How many locks there are; a player model that is on is one. */
@@ -985,7 +1003,10 @@ export class Browser {
       text = `This is how it was solved before your last lock change. Press <b>${solve.label}</b> to solve with the locks, ` +
         'or <b>EXPLOIT</b> to see the best reply now.';
     }
-    note.innerHTML = `<b class="sn-tag">${solve.running ? 'SOLVING' : 'OLD SOLVE'}</b><span>${text}</span>`;
+    // (the desktop page has this button in the LOCKS row, close by)
+    const again = solve.running || solve.refining ? ''
+      : `<button type="button" class="btn sm ${solve.drift ? 'ghost' : 'due'} phone-only" data-tip="${this.solveAgainTip(solve.drift)}">${solve.label}</button>`;
+    note.innerHTML = `<b class="sn-tag">${solve.running ? 'SOLVING' : 'OLD SOLVE'}</b><span>${text}</span>${again}`;
   }
 
   /** Drop a player model's locks when this page does not know which model made them. */
@@ -1222,10 +1243,10 @@ export class Browser {
   }
 
   /** In the middle of something a repaint would break: a button held down, a
-   *  decision on its way, or a box being typed in or a control the keyboard is
-   *  on in one of the parts that are drawn anew. */
+   *  decision on its way, an open deck, or a box being typed in or a control the
+   *  keyboard is on in one of the parts that are drawn anew. */
   handsFull() {
-    if (this.loadingNode || this._pickerBusy || this.dragPick || this._pressed) return true;
+    if (this.loadingNode || this._pickerBusy || this.deckPop || this.dragPick || this._pressed) return true;
     const at = document.activeElement;
     return [this.els.actionList, this.els.cardPicker, this.els.handsContent, this.els.history]
       .some(el => el?.contains?.(at)) && at.matches(':focus-visible');
@@ -1472,10 +1493,7 @@ export class Browser {
       dot.style.marginLeft = '8px';
       dot.setAttribute('aria-label', 'Why some EVs are missing here');
       dot.setAttribute('data-tip-click', '');
-      dot.dataset.tip = (this.view.ev_skipped === 'all'
-        ? 'No EVs at this point: '
-        : 'EVs for the player to act only at this point: ') +
-        'this spot is too big to work the rest out while you browse. They are all there from the next street on.';
+      dot.dataset.tip = this.evSkippedTip();
       this.els.pot.appendChild(dot);
     }
     this.renderEmptyState();
@@ -1483,6 +1501,12 @@ export class Browser {
     kept?.();
     this.clearPendingAfterSolve();
     this.walk?.ready();
+  }
+
+  /** Why a three-player spot has no EVs here. */
+  evSkippedTip() {
+    return (this.view.ev_skipped === 'all' ? 'No EVs at this point: ' : 'EVs for the player to act only at this point: ') +
+      'this spot is too big to work the rest out while you browse. They are all there from the next street on.';
   }
 
   /** Look up the hands of `view` by combo, and sort them for the FILTERS tab
@@ -1632,7 +1656,7 @@ export class Browser {
     // other bet sizes were solved on the cards before them: the solve again
     const left = this.sizes && at < this.sizes.path.length;
     if (left) this.leaveSizes();
-    if (this.line.length <= at) return this.navigate([...this.path.slice(0, at), { type: 'card', card }]);
+    if (this.line.length <= at) return this.navigate([...this.line.slice(0, at), { type: 'card', card }]);
     ({ line: this.line, history: this.lineHistory } = otherCard(this.line, this.lineHistory, at, card));
     const same = !left && this.path.length > at; // (they had other actions)
     this.path = this.line.slice(0, Math.max(this.path.length, at + 1));
@@ -1671,6 +1695,7 @@ export class Browser {
   renderHistory() {
     const el = this.els.history;
     if (!el) return;
+    this.closeDeck();
     el.innerHTML = '';
     // Leading PREFLOP segments from the study setup (read-only — they describe
     // the line that produced this spot, not nodes in the solved postflop tree).
@@ -1772,11 +1797,11 @@ export class Browser {
           s.appendChild(chip);
         });
       } else if (h.kind === 'card') {
-        const s = seg(i, isCursor ? 'current' : '');
-        s.dataset.tip = isCursor
-          ? `Pick a card in the panel, or press + or − for the next higher or lower one.${h.card ? ' What was played after it stays.' : ''}`
-          : 'Click to view this point, and pick another card in the panel: what was played after it stays.' +
-            (i === keyCard ? ' The keys + and − put the next higher or lower card here and stay at the decision on screen.' : '');
+        const s = seg(null, `hist-deal${isCursor ? ' current' : ''}`);
+        s.dataset.tip = `Click to pick ${h.card ? 'another' : 'a'} ${STREETS[h.street].toLowerCase()} card.` +
+          (h.card ? ' What was played after it stays.' : '') +
+          (i === keyCard ? ' The keys + and − put the next higher or lower card here.' : '');
+        s.addEventListener('click', () => this.toggleDeck(s, i, h.street));
         head(s, STREETS[h.street], fmt(h.pot), 'pot');
         const row = document.createElement('div');
         row.className = 'hist-cards';
@@ -1816,6 +1841,108 @@ export class Browser {
     this.updateHistNav();
   }
 
+  /** A card for each of the deck, to deal at step `at` of the line: a row for
+   *  each suit, from the ace down. The ones that cannot come are greyed. */
+  fillDeck(el, at, canCome) {
+    el.innerHTML = '';
+    for (const s of [3, 2, 1, 0]) {
+      for (let r = 12; r >= 0; r--) {
+        const card = RANKS[r] + SUITS[s];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pick';
+        b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${SUIT_GLYPH[SUITS[s]]}</span>`;
+        if (!canCome(card)) { b.classList.add('used'); b.disabled = true; }
+        else if (this.line[at]?.card === card) b.classList.add('on', `cbg-${SUITS[s]}`);
+        b.addEventListener('click', () => {
+          // one pick per fetch: a second card step on the same path is
+          // rejected by the server, and refresh()'s recovery would drop the
+          // whole navigated line
+          if (this._pickerBusy || !this.view) return;
+          this._pickerBusy = true;
+          el.querySelectorAll('button').forEach(x => { x.disabled = true; });
+          this.path = (this.viewPath || this.path).slice(); // (a step clicked just before may still be on its way)
+          Promise.resolve(this.dealCard(at, card)).finally(() => { this._pickerBusy = false; });
+        });
+        el.appendChild(b);
+      }
+    }
+  }
+
+  /** The deck right under a TURN or RIVER box of the line (the owner's choice,
+   *  2027-01-02), so a card is changed from any decision. Another click on the
+   *  box closes it. What only the deal itself has is a button away. */
+  toggleDeck(box, at, street) {
+    const close = this.deckPop?.at === at;
+    this.closeDeck();
+    if (close) return;
+    this.hideHandPop();
+    const name = ['flop', 'turn', 'river'][street];
+    const pop = document.createElement('div'), deck = document.createElement('div');
+    pop.id = 'hist-deck';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', `Pick a ${name} card`);
+    deck.className = 'deck-picker';
+    const before = this.line.slice(0, at);
+    const out = [...this.rootBoard().match(/../g), ...(this.view.dead || []), ...before.map(step => step.card)];
+    this.fillDeck(deck, at, card => !out.includes(card));
+    deck.addEventListener('click', () => this.closeDeck());
+    pop.append(deck);
+    const here = at === this.path.length;
+    if (!here || this.phone) { // (at the deal itself the panel has the report, but a phone has no panel)
+      const foot = document.createElement('div');
+      foot.className = 'hist-deck-foot';
+      if (!this.sizes) foot.append(this.streetReportButton(before, street, 'btn xs'));
+      if (!here) {
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'btn ghost xs';
+        go.textContent = `BEFORE THE ${name.toUpperCase()}`;
+        go.dataset.tip = `Goes to the point just before the ${name} card and shows the hands that get there.`;
+        go.addEventListener('click', () => this.viewDepth(at));
+        foot.append(go);
+      }
+      pop.append(foot);
+    }
+    const wrap = this.els.history.parentElement;
+    pop.style.setProperty('--at', `${box.getBoundingClientRect().left - wrap.getBoundingClientRect().left}px`);
+    wrap.append(pop);
+    box.classList.add('open');
+    this.deckPop = { at, pop, box, tip: box.dataset.tip, slid: this.els.history.scrollLeft };
+    box.dataset.tip = ''; // (it would lie over the deck)
+  }
+
+  closeDeck() {
+    if (!this.deckPop) return;
+    const { pop, box, tip } = this.deckPop;
+    this.deckPop = null;
+    pop.remove();
+    box.classList.remove('open');
+    box.dataset.tip = tip;
+  }
+
+  /** Opens the turn or river report (`street` 1 or 2) of the cards that come
+   *  after `path`. It reads the loaded solve. */
+  streetReportButton(path, street, cls) {
+    const name = street === 1 ? 'turn' : 'river', at = path.slice(); // (the decision on screen, also while the next one is read)
+    const rep = document.createElement('button');
+    rep.type = 'button';
+    rep.className = cls;
+    rep.textContent = `${name.toUpperCase()} REPORT`;
+    rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${name} card: which hands bet which cards and with what size, hand grids per kind of card${this.threeWay ? ' and who keeps barreling. Read from this solve; a big one takes a little while' : ', who keeps barreling, and why. Read from this solve in a few seconds'}.`;
+    rep.addEventListener('click', () => this.onStreetReport?.(at));
+    if (this.np === 4 || this.solveInfo?.().running) {
+      rep.disabled = true;
+      // (a report of a solve that goes on meanwhile is thrown away at its end)
+      rep.dataset.tip = this.np === 4 ? `The ${name} report is for two and three players only for now.`
+        : `A solve is running. The ${name} report is read from a finished one, so it waits until the solve stops or finishes.`;
+    } else if (this.threeWay && (this.serverLevel ?? 0) < THREE_STREET_LEVEL) {
+      rep.disabled = true;
+      rep.dataset.tip = `Restart GTOpen to get the ${name} report for three players: the GTOpen that is running is older than this page.`;
+    }
+    return rep;
+  }
+
   /** Show the ribbon scroll arrows only when (and on the side) it overflows. */
   updateHistNav() {
     const el = this.els.history;
@@ -1829,6 +1956,7 @@ export class Browser {
   // ----- actions panel -----
 
   renderActions() {
+    this.phone?.draw();
     const el = this.els.actionList;
     if (this.locksOff && this.view === this.before) {
       for (const part of el.children) part.inert = !part.matches('.act-tiles, .act-sumbar');
@@ -1861,60 +1989,26 @@ export class Browser {
       picker.classList.remove('hidden');
       picker.innerHTML = '';
       const avail = new Set(this.view.available_cards);
-      // one row per suit (s/h/d/c), one column per rank (A..2)
-      for (const s of [3, 2, 1, 0]) {
-        for (let r = 12; r >= 0; r--) {
-          const cs = RANKS[r] + SUITS[s];
-          const b = document.createElement('button');
-          b.className = 'pick';
-          const glyph = SUIT_GLYPH[SUITS[s]];
-          b.innerHTML = `${RANKS[r]}<span class="suit-${SUITS[s]}">${glyph}</span>`;
-          if (!avail.has(cs)) {
-            b.classList.add('used');
-            if (this.np === 4) b.disabled = true;
-          }
-          b.addEventListener('click', () => {
-            // one pick per fetch: a second card step on the same path is
-            // rejected by the server, and refresh()'s recovery would drop the
-            // whole navigated line
-            if (this._pickerBusy || !this.view) return;
-            this._pickerBusy = true;
-            picker.querySelectorAll('button').forEach(x => { x.disabled = true; });
-            this.path = (this.viewPath || this.path).slice(); // (a step clicked just before may still be on its way)
-            Promise.resolve(this.dealCard(this.path.length, cs)).finally(() => { this._pickerBusy = false; });
-          });
-          picker.appendChild(b);
-        }
-      }
+      this.fillDeck(picker, (this.viewPath || this.path).length, card => avail.has(card));
       // the turn or river report: this decision on every card, in REPORTS
-      const street = this.view.street === 1 ? 'turn' : 'river';
-      const rep = document.createElement('button');
-      rep.className = 'btn primary';
+      const rep = this.streetReportButton(this.viewPath || this.path, this.view.street, 'btn primary');
       rep.style.marginTop = '12px';
-      rep.textContent = `${street.toUpperCase()} REPORT`;
-      rep.dataset.tip = `Opens POSTFLOP REPORTS with a report of every ${street} card: which hands bet which cards and with what size, hand grids per kind of card${this.threeWay ? ' and who keeps barreling. Read from this solve; a big one takes a little while' : ', who keeps barreling, and why. Read from this solve in a few seconds'}.`;
-      const path = (this.viewPath || this.path).slice(); // the decision on screen, also while the next one is read
-      rep.addEventListener('click', () => this.onStreetReport?.(path));
-      if (this.np === 4 || this.solveInfo?.().running) {
-        rep.disabled = true;
-        // (a report of a solve that goes on meanwhile is thrown away at its end)
-        rep.dataset.tip = this.np === 4 ? `The ${street} report is for two and three players only for now.`
-          : `A solve is running. The ${street} report is read from a finished one, so it waits until the solve stops or finishes.`;
-      } else if (this.threeWay && (this.serverLevel ?? 0) < THREE_STREET_LEVEL) {
-        rep.disabled = true;
-        rep.dataset.tip = `Restart GTOpen to get the ${street} report for three players: the GTOpen that is running is older than this page.`;
-      }
       if (!this.sizes) el.appendChild(rep); // it reads the loaded solve
     } else {
       this.els.actionsTitle.textContent = 'Terminal';
       const banner = document.createElement('div');
       banner.className = 'terminal-banner';
-      const left = this.everyPlayer().filter(p => this.isLive(p)).map(p => this.posLabel(p));
-      banner.textContent = this.view.node_type === 'terminal_fold'
-        ? (this.multiway ? `everyone else folded — ${left[0] || 'one player'} takes the pot` : 'fold — hand over')
-        : (this.multiway ? `showdown — ${joinNames(left)}` : 'showdown');
+      banner.textContent = this.endWords();
       el.appendChild(banner);
     }
+  }
+
+  /** How the hand ended, where nobody acts any more. */
+  endWords() {
+    const left = this.everyPlayer().filter(p => this.isLive(p)).map(p => this.posLabel(p));
+    return this.view.node_type === 'terminal_fold'
+      ? (this.multiway ? `everyone else folded — ${left[0] || 'one player'} takes the pot` : 'fold — hand over')
+      : (this.multiway ? `showdown — ${joinNames(left)}` : 'showdown');
   }
 
   /** How often the player to act takes each action in `view`, and with how many
@@ -2012,6 +2106,7 @@ export class Browser {
 
   /** Only the tiles again: the lock box under them keeps what is typed in it. */
   renderTiles() {
+    this.phone?.draw();
     const row = this.els.actionList?.querySelector('.act-tiles');
     if (!row || this.view.node_type !== 'action') return;
     const [tiles, bar] = this.actionTiles();
@@ -2055,7 +2150,8 @@ export class Browser {
   /** True when a click in the grid picks hands for the lock box: the grid
    *  shows the hands of the player whose decision this is. */
   canPickHands() {
-    return !!this.view && !this.sizes && !this.locksOff && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player;
+    return !!this.view && !this.sizes && !this.locksOff && this.threeWayLocksSupported() && this.view.node_type === 'action' && this.player === this.view.player
+      && this.phone?.picks !== false; // (on a phone only while the lock box is open)
   }
 
   /** The acting player's combos in a grid cell, as [{ name, hi }], skipping
@@ -2614,6 +2710,7 @@ export class Browser {
   /** Hover preview: while the pointer is on a filter row the grid shows that
    *  group's combos only (colours and numbers), the other hands dimmed. */
   setFilterPreview(pv) {
+    if (this.phone) return; // a finger does not point: the row it taps is on or off
     const same = (pv?.type === this.filterPreview?.type) && (pv?.key === this.filterPreview?.key);
     this.filterPreview = pv;
     if (!same && this.view) this.renderMatrix();
@@ -3224,12 +3321,9 @@ export class Browser {
   /** The one-hand popup in WHY: what the bet gains and costs this hand, for
    *  its combos together and then combo by combo. */
   whyPopHtml(i, j) {
-    const hs = this.whyCellHands(i, j);
-    if (!hs.length) return '';
-    const why = this.why, v = why.verbs;
-    const agg = this.whyStory(hs);
-    if (!agg.any) return '';
-    agg.fold = this.whyFolds(hs);
+    const split = this.whySplit(i, j);
+    if (!split) return '';
+    const { hs, agg, rows, type, net } = split, v = this.why.verbs;
     const name = cellInfo(i, j).label;
     const head = type => `<div class="why-pop"><div class="ph"><b>${name}${type ? ` · ${type}` : ''}</b>` +
       `<span><b>${v.does} ${Math.round(agg.bet * 100)}%</b> · ${v.doing} compared with ${v.basing}</span></div>`;
@@ -3237,21 +3331,7 @@ export class Browser {
     if (this.threeWay) {
       return head('') + this.whyWayRows(agg) + `<div class="pf">${esc(lastLine(agg, name, v, !!this.view.locked))}</div>` + list + `</div>`;
     }
-    const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
-    const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
-    const ownOf = h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))];
-    // a reason that is only some combos' says so (Q8s on a spade flop: only
-    // Q♠8♠, the flush, is called by worse)
-    const rows = popRows(agg, { own, sort, base: v.base, river: why.river, told: why.told, hands: hs });
     const body = this.whyPartRows(rows);
-    // the kind of bet: the hand's, or when its combos make different kinds,
-    // the kind most of them make and then the others by name
-    const kinds = agg.bet > MIXES ? comboKinds(hs, { base: v.base, size: v.size, river: why.river, told: why.told, ownOf }) : null;
-    const type = agg.bet <= MIXES ? ''
-      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river, told: why.told, base: v.base, size: v.size }), v)
-      : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
-          : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
-    const net = netOf(agg.parts).net;
     return head(type) +
       (body || `<div class="pf">Nothing to gain or lose either way.</div>`) +
       (body ? `<div class="pr pr-net"><span class="l">${v.act} − ${v.base}</span><span class="v">${this.whyNum(net)}</span></div>` : '') +
@@ -3259,11 +3339,49 @@ export class Browser {
       (body ? this.whyChartHtml(i, j, hs, rows) : '') + list + `</div>`;
   }
 
+  /** What a hand's popup in WHY is made of: its bets in WHY (`hs`), their story
+   *  together (`agg`) and, with two players, the reasons (`rows`), the kind of
+   *  bet (`type`, markup) and what the bet gains over the check (`net`). Null
+   *  for a hand without reasons. */
+  whySplit(i, j) {
+    const hs = this.whyCellHands(i, j);
+    if (!hs.length) return null;
+    const why = this.why, v = why.verbs;
+    const agg = this.whyStory(hs);
+    if (!agg.any) return null;
+    agg.fold = this.whyFolds(hs);
+    if (this.threeWay) return { hs, agg, rows: wayRows(agg, why.nameOf).map(r => ({ label: esc(r.label), amount: r.gain })), type: '', net: agg.net };
+    const groups = new Set(hs.map(h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))]));
+    const own = groups.size === 1 ? [...groups][0] : null, sort = sortOfGroups(groups);
+    const ownOf = h => why.own[why.byCombo.get(comboIndex(h.c1, h.c2))];
+    // a reason that is only some combos' says so (Q8s on a spade flop: only
+    // Q♠8♠, the flush, is called by worse)
+    const rows = popRows(agg, { own, sort, base: v.base, river: why.river, told: why.told, hands: hs });
+    // the kind of bet: the hand's, or when its combos make different kinds,
+    // the kind most of them make and then the others by name
+    const kinds = agg.bet > MIXES ? comboKinds(hs, { base: v.base, size: v.size, river: why.river, told: why.told, ownOf }) : null;
+    const type = agg.bet <= MIXES ? ''
+      : !kinds ? typeLabel(betType(agg.parts, { sort, river: why.river, told: why.told, base: v.base, size: v.size }), v)
+      : typeLabel(kinds.main.type, v) + ` <span class="ex">(${kinds.others.length > 2 ? 'the other combos differ'
+          : kinds.others.map(k => `${this.whySubsetHtml(k.sub)}: ${typeLabel(k.type, v).toLowerCase()}`).join('; ')})</span>`;
+    return { hs, agg, rows, type, net: netOf(agg.parts).net };
+  }
+
+  /** A hand's reasons for a phone's sheet, whatever the grid shows. While they
+   *  are worked out the progress, and where there are none the words for that. */
+  whyHandHtml(i, j) {
+    const note = text => `<div class="dim why-msg">${esc(text)}</div>`;
+    if (!this.whyShows()) return note(this.whyWaitNote());
+    this.ensureWhy();
+    if (!this.whyReady()) return `<div class="why-msg">${this.whyProgressHtml()}</div>`;
+    return this.whyPopHtml(i, j) || note('No reasons for this hand: it does not get here.');
+  }
+
   /** The popup of a hand has the small chart of the other player's range
    *  (why_against.js): two players, a server that knows the question, and
    *  not a phone, whose screen the popup would fill. */
   whyChartOn() {
-    return !this.threeWay && (this.serverLevel ?? 0) >= AGAINST_LEVEL && !matchMedia(PHONE).matches;
+    return !this.threeWay && (this.serverLevel ?? 0) >= AGAINST_LEVEL && !this.phone;
   }
 
   /** The chart under the lines of a hand's popup: which of the other player's
@@ -4015,6 +4133,7 @@ export class Browser {
   }
 
   renderHandsPanel() {
+    this.phone?.draw();
     const content = this.els.handsContent;
     const label = this.els.handsLabel;
     if (!content) return;
@@ -4080,7 +4199,12 @@ export class Browser {
       content.innerHTML = '<div class="dim" style="padding:10px 4px;font-size:11px">not in range</div>';
       return;
     }
-    if (eff === 'hands' && this.mode === 'why' && this.whyShows() && this.whyReady()) {
+    if (eff === 'hands' && this.phone) {
+      // the sheet of the tapped hand: its reasons, or its numbers and each combo
+      content.innerHTML = this.phone.wantsWhy ? this.whyHandHtml(i, j)
+        : this.summaryHtml(d.cand.filter(x => x[3]), d.isActor, d.colors, d.acts) + this.handTilesHtml(d);
+      this.wireWhyRetry(content);
+    } else if (eff === 'hands' && this.mode === 'why' && this.whyShows() && this.whyReady()) {
       // in the WHY view the combos show their reasons, one by one
       content.innerHTML = this.whyCombosHtml(i, j) || this.handTilesHtml(d);
     } else if (eff === 'hands') {
@@ -4163,7 +4287,7 @@ export class Browser {
   // ----- grid-hover popup: the HANDS view in miniature -----
 
   showHandPop(i, j, cellEl) {
-    if (!this.view) return;
+    if (!this.view || this.phone) return; // a phone has the hand's numbers under the grid
     if (!this.handPop) {
       this.handPop = document.createElement('div');
       this.handPop.id = 'hand-pop';
@@ -4478,13 +4602,19 @@ export class Browser {
     });
   }
 
+  /** The pot that EQR is a share of (null: no EQR with payouts or a side game)
+   *  and the tip of a range's numbers. */
+  eqrTerms() {
+    const ev = valueTip(this);
+    return ev ? { pot: null, tip: `${ev} ${NO_EQR}` } : { pot: this.view.pot,
+      tip: 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.' };
+  }
+
   renderEqStats() {
+    this.phone?.draw();
     const el = this.els.eqStats;
     if (!el) return;
-    const ev = valueTip(this);
-    const pot = ev ? null : this.view.pot;
-    const tip = ev ? `${ev} ${NO_EQR}`
-      : 'EQR = equity realization: EV as a fraction of (equity × pot). Under 100% this range under-realizes its equity.';
+    const { pot, tip } = this.eqrTerms();
     const np = this.np, before = this.compared();
     el.classList.toggle('multi', np > 2);
     el.innerHTML = this.everyPlayer().map(p => {
@@ -4995,7 +5125,7 @@ function playWeight(hand, players, reach = hand.reach) {
 
 const percent = share => `${(share * 100).toFixed(1)}%`;
 
-function fmt(x) {
+export function fmt(x) {
   if (x == null || Number.isNaN(x)) return '—';
   if (Math.abs(x) < 0.005) x = 0; // avoid "-0.00"
   const a = Math.abs(x);
