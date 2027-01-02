@@ -35,6 +35,9 @@
 //! the whole pot, and otherwise the seat loses what it put in. This captures
 //! the risk premium on the preflop pot but not on the chips still behind.
 //!
+//! With `IcmConfig.hands_ahead` every outcome also counts what the next hands
+//! change, above all who posts the next blinds (icm/ahead.rs).
+//!
 //! With `IcmConfig.bounties` every outcome also counts the bounties taken in
 //! it and a share, by chips, of the ones left (icm/bounty.rs), and the same
 //! two-player all-in split-pot correction accounts for the bounties nobody
@@ -61,13 +64,18 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    equity::{TieTable, NUM_CLASSES},
+    equity::{class_prob, TieTable, NUM_CLASSES},
     multiway::CoupledDeck,
     pots, reach_mass, removal, PNode, PreflopConfig, PreflopSolver, KIND_FOLD_WIN, KIND_POT_SHARE,
 };
 pub use crate::icm::bounty::Bounties;
 use crate::{
-    icm::{icm_after_hand, malmuth_harville_groups, state_count, Group},
+    icm::{
+        ahead::{Ahead, Coming},
+        icm_after_hand, malmuth_harville_groups,
+        race::{Abreast, Race, ABREAST},
+        state_count, Group,
+    },
     side_game::Gains,
 };
 
@@ -99,9 +107,18 @@ pub struct IcmConfig {
     /// Without it (every game from before it) they count at `stack_off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_off_3p: Option<f64>,
+    /// How many of the next hands are played before the prizes are shared out
+    /// (icm/ahead.rs), so that a short stack counts the blinds it is about to
+    /// post. 0 (every game from before it) prices the stacks as they are.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub hands_ahead: usize,
     /// Bounties of a knockout tournament, in the payouts' unit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bounties: Option<Bounties>,
+}
+
+fn is_none(hands: &usize) -> bool {
+    *hands == 0
 }
 
 pub(crate) fn default_stack_off() -> f64 {
@@ -196,6 +213,9 @@ impl IcmConfig {
         if cfg.rake_pct != 0.0 {
             return Err("ICM games have no rake: set rake_pct to 0".into());
         }
+        if self.hands_ahead > 0 {
+            self.validate_ahead(cfg, n)?;
+        }
         let pool = match &self.bounties {
             Some(b) => {
                 b.validate(n)?;
@@ -208,7 +228,51 @@ impl IcmConfig {
         }
         Ok(())
     }
+
+    fn validate_ahead(&self, cfg: &PreflopConfig, n: usize) -> Result<(), String> {
+        if self.hands_ahead > MOST_AHEAD {
+            return Err(format!("ICM hands_ahead can be {MOST_AHEAD} at most"));
+        }
+        if n < 3 || self.bounties.is_some() {
+            return Err("ICM hands_ahead needs three players or more and no bounties".into());
+        }
+        let blinds = cfg.posts[n - 2..].iter().all(|&x| x > 0.0);
+        if !blinds || cfg.utg_straddle || cfg.straddle.is_some() {
+            return Err("ICM hands_ahead needs a small and a big blind and no straddle".into());
+        }
+        Ok(())
+    }
+
+    /// What the next hands add to the prizes, for the stacks before this one.
+    fn ahead(&self, s: &PreflopSolver, start: &[f64], scale: f64, bal: &[f32]) -> Option<Ahead> {
+        let groups = self.groups();
+        let dealt: Vec<f32> = (0..NUM_CLASSES).map(class_prob).collect();
+        (self.hands_ahead > 0).then(|| {
+            let field = self.players(s.n) - s.n;
+            let race = (field >= MANY_ELSEWHERE)
+                .then(|| Race::new(s.n, start.iter().sum(), &groups, &self.payouts));
+            Ahead::new(
+                start,
+                &Coming {
+                    hands: self.hands_ahead,
+                    small: s.cfg.posts[s.n - 2],
+                    big: s.cfg.posts[s.n - 1],
+                    ante: s.cfg.ante,
+                    big_ante: s.cfg.bb_ante,
+                    equity: bal,
+                    dealt: &dealt,
+                    scale,
+                    price: &|before, after| {
+                        equities_after(before, after, &groups, &self.payouts, race.as_ref())
+                    },
+                },
+            )
+        })
+    }
 }
+
+/// The most hands a game can look ahead.
+const MOST_AHEAD: usize = 9;
 
 /// One terminal's money: its pots and every way they can fall.
 struct Term {
@@ -378,19 +442,21 @@ fn enumerate(pots: &[(f64, u32)], k: usize, cur: &mut Vec<u8>, out: &mut Vec<Vec
     }
 }
 
-/// Endings that [`prizes`] goes through side by side.
-const ABREAST: usize = 8;
-type Abreast = [f64; ABREAST];
+/// With this many players at other tables the hands ahead are priced by
+/// [`Race`], which is then much quicker.
+const MANY_ELSEWHERE: usize = 12;
 
 /// Every seat's prize equity after each of `endings` (stacks), one ending after
 /// another: what `icm_after_hand` gives for each, to the last bit. Hands that
 /// leave as many players in take the same steps, tens of thousands of them with
-/// a field at other tables, so they go through them side by side.
+/// a field at other tables, so they go through them side by side. With a `race`
+/// it gives the same but for rounding.
 fn equities_after(
     start: &[f64],
     endings: &[Vec<f64>],
     groups: &[Group],
     payouts: &[f64],
+    race: Option<&Race>,
 ) -> Vec<f64> {
     let n = start.len();
     let field: usize = groups.iter().map(|g| g.count).sum();
@@ -415,7 +481,10 @@ fn equities_after(
                     row[l] = endings[e][i];
                 }
             }
-            let prizes = prizes(&stacks, groups, payouts);
+            let prizes = match race {
+                Some(race) => race.prizes(&stacks),
+                None => prizes(&stacks, groups, payouts),
+            };
             // Who is out has a place behind all the others: the reference
             // settles that, with nothing paid to anyone before.
             let mut behind = vec![0.0; left];
@@ -628,7 +697,8 @@ impl IcmTables {
             .collect();
         let groups = icm.groups();
         let players = icm.players(n);
-        let maybe_splits = icm.bounties.is_some() || !payouts_affine(&icm.payouts, players);
+        let maybe_splits =
+            icm.bounties.is_some() || icm.hands_ahead > 0 || !payouts_affine(&icm.payouts, players);
         let prizes: f64 = icm.payouts.iter().take(players).sum();
         let chips = start.iter().sum::<f64>()
             + groups.iter().map(|g| g.stack * g.count as f64).sum::<f64>();
@@ -737,10 +807,19 @@ impl IcmTables {
             stack_off_refs.push(off_refs);
             split_refs.push(split);
         }
-        let equities = equities_after(&start, &endings.stacks, &groups, &icm.payouts);
+        let equities = equities_after(&start, &endings.stacks, &groups, &icm.payouts, None);
+        let bal = pair_equities(s);
+        let ahead = icm.ahead(s, &start, scale, &bal);
+        let later: Vec<f64> = ahead.map_or_else(Vec::new, |ahead| {
+            let stacks = endings.stacks.par_iter();
+            stacks
+                .flat_map_iter(|stacks| ahead.change(stacks))
+                .collect()
+        });
         let change = |end: &Ending, i: usize| -> f64 {
             let bounty = end.bounty.get(i).copied().unwrap_or(0.0);
-            (equities[end.stacks * n + i] + bounty - start_equity[i]) * scale
+            let later = later.get(end.stacks * n + i).copied().unwrap_or(0.0);
+            (equities[end.stacks * n + i] + bounty - start_equity[i]) * scale + later
         };
         let price = |end: &Ending| -> Vec<f32> { (0..n).map(|i| change(end, i) as f32).collect() };
         for (t, term) in terms.iter_mut().enumerate() {
@@ -774,7 +853,7 @@ impl IcmTables {
             start_equity,
             groups,
             group_equity,
-            bal: pair_equities(s),
+            bal,
         }
     }
 
@@ -1841,7 +1920,7 @@ mod same_bits {
                         after
                     })
                     .collect();
-                let all = equities_after(&start, &endings, field, payouts);
+                let all = equities_after(&start, &endings, field, payouts, None);
                 for (after, got) in endings.iter().zip(all.chunks(n)) {
                     let alone = icm_after_hand(&start, after, field, payouts).0;
                     for (a, b) in alone.iter().zip(got) {
@@ -1859,6 +1938,27 @@ mod same_bits {
             }
         }
         assert!(compared > 20_000);
+    }
+
+    #[test]
+    fn a_race_prices_endings_too() {
+        let start = [8.0, 3.0, 12.0, 3.0];
+        let field = [Group {
+            stack: 20.0,
+            count: 30,
+        }];
+        let payouts: Vec<f64> = (0..32).map(|k| 100.0 * 0.9f64.powi(k)).collect();
+        let endings = [
+            vec![9.5, 2.0, 11.5, 3.0],
+            vec![11.0, 0.0, 12.0, 3.0],
+            vec![8.0, 0.0, 18.0, 0.0],
+        ];
+        let race = Race::new(4, 26.0, &field, &payouts);
+        let want = equities_after(&start, &endings, &field, &payouts, None);
+        let got = equities_after(&start, &endings, &field, &payouts, Some(&race));
+        for (got, want) in got.iter().zip(&want) {
+            assert!((got - want).abs() <= 1e-6 * want, "{got} for {want}");
+        }
     }
 
     #[test]
