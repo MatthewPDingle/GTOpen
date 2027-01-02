@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { El, reply, until, wait, words } from './mini_dom.mjs';
 import { cardFromString } from '../web/js/cards.js';
 import { reportTimestamp } from '../web/js/report_labels.js';
+import { THREE_WHY_LEVEL } from '../web/js/hand_panel.js';
 
 let other = [];   // rejections nobody caught
 process.on('unhandledRejection', e => other.push(e));
@@ -650,7 +651,7 @@ async function round(pick) {
   game = null; level = 40;
 }
 
-// ----- an open solve of three players: its own routes and its own board, no WHY; a line of the Preflop Lab stays for two -----
+// ----- an open solve of three players: its own routes and its own board; a line of the Preflop Lab stays for two -----
 {
   const { setSpotPlayers } = await import('../web/js/api.js');
   const THREE = { board: 'Ks9d4c7h2s', ranges: ['AA', 'QQ', 'JJ'], starting_pot: 30, stacks: [60, 60, 60], sizes: [], seats: ['SB', 'BB', 'BTN'] };
@@ -664,20 +665,37 @@ async function round(pick) {
       sent.push(['deal', b]);
       return {
         solve: '3-a-1', hero: 1, cards: held, positions: THREE.seats, stacks: THREE.stacks, start: 30, path: [act(0)], history: [step(0)],
-        decision: { street: 2, board: all, pot: 30, path: [act(0)], actions: [CHECK, bet(15)], freqs: [0.5, 0.5], mine: [1, 0], held: 1, evs: [3, 2], unpriced: false, eq: 0.3, ends: [false, false], folds: [null, 0.2] },
+        decision: { street: 2, board: all, pot: 30, players: 3, path: [act(0)], actions: [CHECK, bet(15)], freqs: [0.5, 0.5], mine: [1, 0], held: 1, evs: [3, 2], unpriced: false, eq: 0.3, ends: [false, false], folds: [null, 0.2] },
       };
     },
     '/api/mw/practice/act': b => {
       sent.push(['act', b]);
       return { path: [act(0), act(0), act(0)], history: [step(0), step(1), step(2)], board: all, end: { kind: 'showdown', won: [30, 0, 0], ranks: ['Pair', 'Pair', 'Pair'] } };
     },
+    '/api/mw/practice/why': b => {
+      sent.push(['why', b]);
+      const way = (often, ev) => ({ often, ev, base_ev: 3, gain: often * (ev - 3), raised: 0, ahead: 0, ties: 0, folds_better: 0, kinds: [] });
+      return { why: null, whys: [{ base: 0, target: 1, groups: [{ folds: [0, 2], stays: [] }, { folds: [0], stays: [2] }], hands: [{ combo: 'QsQc', c1: 43, c2: 40, reach: 1, freq: 0, base_freq: 1, gain: -1, groups: [way(0.5, 15), way(0.5, -11)] }] }] };
+    },
   });
   const deals = () => sent.filter(x => x[0] === 'deal').length;
   setSpotPlayers(3);
+
+  // WHY after the answer is asked of the same solve, for the user's own cards: what SB and BTN do after a bet
+  level = THREE_WHY_LEVEL;
+  const w = await round();
+  await w.answer('CHECK');
+  await until('WHY came', () => /compared with your check/.test(w.says()));
+  assert.deepEqual(sent.filter(x => x[0] === 'why'), [['why', { solve: '3-a-1', path: [act(0)], cards: 'QsQc', chosen: 0 }]]);
+  assert.match(w.says(), /Bet 15 \(50%\) compared with your check .*Both fold 50%.*Heads-up with BTN 50%.*Checking is better\./);
+  await until('its next hand is dealt ahead', () => deals() === 2);
+  await w.press('end');
+  sent.length = 0;
+
   level = 71;
   const r = await round(async x => {
     assert.match(x.says(), /The open spot, SB vs BB vs BTN/);
-    assert.match(x.says(), /the solve plays the other two\. With three players every hand is on the board of the open solve, and the answers have no WHY\./);
+    assert.match(x.says(), /the solve plays the other two\. With three players every hand is on the board of the open solve\./);
     assert.doesNotMatch(x.says(), /ALWAYS NEW|EITHER/);
     assert.deepEqual(x.el.querySelectorAll('[data-k="seat3"]').map(words), ['SB', 'BB', 'BTN', 'ANY']);
     await x.el.querySelectorAll('[data-k="seat3"]')[1].click();
@@ -690,7 +708,7 @@ async function round(pick) {
   assert.match(r.says(), /BTN checks\. SB wins 30 bb\. SB had A♠ A♣.*; BTN had J♥ J♦/);
   await until('the next hand is dealt ahead', () => deals() === 2);
   await wait(60);
-  assert.deepEqual([asked, dealt], [[], []], 'no WHY with three players, and nothing is asked of a two-player solve');
+  assert.deepEqual([asked, dealt, sent.filter(x => x[0] === 'why')], [[], [], []], 'an older program has no WHY with three players, and nothing is asked of a two-player solve');
   await r.press('browse');
   assert.deepEqual(r.shown, ['0']);
 

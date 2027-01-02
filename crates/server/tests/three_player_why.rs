@@ -96,7 +96,7 @@ fn why_over_http() {
     let mut other = q.clone();
     other["target"] = json!(0);
     let (_, why) = s.refused("why", other);
-    assert!(why.contains("must be a bet or a raise"), "{why}");
+    assert!(why.contains("must be the louder of the two"), "{why}");
     // (against an all-in there is nothing to raise with)
     let (_, why) = s.refused("why", ask(&s, &[1, 2]));
     assert!(why.contains("no bet or raise"), "{why}");

@@ -2,6 +2,16 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.144.0 - 2027-01-02
+
+- My Hands: WHY works on flops that three players saw. At each of your decisions after the flop, under the table, your play is compared with the others the solve has: a bet with a check, a raise with a call or a fold, a call with a fold. It goes by what the other two do after it: both fold, one of them stays in, or both do. For each you see how often it happens, what the two plays make then in big blinds, how often you are ahead and what the others mostly have. Where your play lost chips, the best one comes first.
+- Practice shows the same after your answer when you play against a three-player solve. On a big flop it can take some seconds the first time. You can go on without waiting for it.
+- After a call with a player still to act behind you, WHY shows how often that player folds or stays in, and what your call makes then. When nobody acts behind you it shows what you are up against; the price of the call is in ODDS, as before.
+- A play the solve makes less than 5% of the time is left out, because what comes after it was never solved. The hand says so. If you made such a play yourself, My Hands solves on for it and does explain it.
+- Three-player hands you checked before: open one and press WHY under it. That solves the flop again, which takes as long as it did the first time.
+- On the first street of the very biggest spots Practice has no WHY, the same as Browse.
+- This needs the new server part: restart GTOpen (it rebuilds itself). Thanks to gag0712, whose pull request 720 this comes from.
+
 ## 1.143.1 - 2027-01-02
 
 - ODDS in tournament hands says why EQR can be over 100% with no betting left: when you often split the pot, half of it is worth more than half of winning it all. The numbers are as before. Refresh the page to get this.

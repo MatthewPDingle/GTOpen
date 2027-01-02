@@ -224,7 +224,15 @@ takes another where that seat has no decision left to ask about (`deal_any`).
   suit twins never disagree about the button. In an `unpriced` decision the user
   gets no cards the solve hardly ever brings there (`HELD`). The title names
   the last bet and what the player behind it did (`drillTitle`).
-- No WHY: it splits a bet against one opponent (see [why.md](why.md)).
+- WHY (`/api/mw/practice/why`, server level `THREE_WHY_LEVEL`; `{solve, path,
+  cards, chosen}`, the reply `{why: null, whys}` in My Hands' shape) comes after
+  the answer as with two players, by what the two others do
+  ([why.md](why.md#three-players)). It asks for Browse's splits of the whole
+  range and shows the user's hand of each (`of_answer`): the hands of a round
+  come back to the same few first decisions, whose splits are then remembered.
+  The solver is let go of every tenth of a second, so the next deal does not
+  wait for it. An `unpriced` decision has no WHY, nor has an answer the solve
+  hardly makes; the page says so.
 - Tests: `cargo test --release -p solver --lib multiway::deal_tests`,
   `cargo test --release -p server --test three_player_practice`,
   `node tools/test_practice.mjs`.
