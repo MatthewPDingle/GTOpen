@@ -377,7 +377,9 @@ const TIPS = {
     ? 'The line has the pot odds in chips and what the prizes add to them. Tournament players call that the risk premium: chips you lose are worth more than chips you win. A bounty you can win takes it down.'
     : 'The line has the pot odds in chips and what the side game makes of them: winning the pot also decides what you win or pay in it.'),
   paid: mode => `Counted with ${mode.adds} here: by what the chips cost when they are lost and what the pot is worth when it is won. The line has the sum in chips as well.`,
-  eqrPaid: mode => `Equity realization, counted with ${mode.adds}. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that this play turns into what the pot is worth, by the solve’s play from here on. With no betting left it is about 100%, less rake in a game that takes it.`,
+  eqrPaid: mode => `Equity realization, counted with ${mode.adds}. The betting still to come changes what your equity is worth: you can be bet off the best hand, and you can win more when you hit. EQR is the share of your equity that this play turns into what the pot is worth, by the solve’s play from here on. ${mode.adds === 'the prizes'
+    ? 'With no betting left it is about 100%, unless you often split the pot: getting half of it is worth more than half of winning it all. Where the winner takes a bounty too it can be worth less.'
+    : 'With no betting left it is about 100%, less rake in a game that takes it. Where you often split the pot it can be over or under that, because a split is not half a win in the side game.'}`,
   netPaid: 'What you get less what you need, as a share of what the pot is worth, is what the call earns more than the fold. The same difference as in the list above.',
 };
 
@@ -452,9 +454,15 @@ export function oddsOf(hand, k, d, spot) {
       rows.push({ key: 'eq', label: 'Equity', value: pct(c.eq), fill: c.eq, mark: c.odds, over: null, paid, tip: more ? TIPS.eqMore : TIPS.eq,
         text: `${held} against what ${they} ${m.raise ? 'raises' : 'bets'} with${more ? ` and what ${beside} ${m.others.length > 2 ? 'have' : 'has'}` : ''}, if no more chips went in` });
     }
+    // between two players no betting is left on the river, or when the call puts the last chips in
+    const done = !more && (m.street === 2 || m.call >= m.room - 0.005);
     if (c.eqr != null && paid) {
+      // Equity counts a tie as half, but half the pot is not worth half of
+      // winning it. With no betting left and no rake that is all that moves
+      // EQR off 100%, and the row says so.
+      const split = done && !(+spot?.rake_pct > 0) ? Math.round(c.eqr * 100) - 100 : 0;
       rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds, paid, tip: TIPS.eqrPaid(mode),
-        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot’s worth is what the call gets you` });
+        text: `${pct(c.eq)} equity × ${pct(c.eqr)} = ${pct(c.got)} of the pot’s worth${split ? `, as a split is worth ${split > 0 ? 'more' : 'less'} than half` : ' is what the call gets you'}` });
     } else if (c.eqr != null) {
       // On the river, or when the call puts the last chips in, no betting is
       // left that could change what the equity is worth: what is missing from
@@ -463,7 +471,7 @@ export function oddsOf(hand, k, d, spot) {
       // one who is all-in for less leaves a side pot, which the equity against
       // both does not price)
       const last = m.street === 2 && !m.behind, sidePot = more && last && m.sidePot;
-      const closed = more ? last && !sidePot : m.street === 2 || m.call >= m.room - 0.005;
+      const closed = done || (more && last && !sidePot);
       const raked = closed && +spot?.rake_pct > 0 && Math.round(c.eqr * 100) < 100;
       rows.push({ key: 'eqr', label: 'EQR', value: pct(c.eqr), fill: Math.max(0, Math.min(1, c.got)), mark: c.odds, over: c.got >= c.odds,
         tip: raked ? TIPS.eqrRake((1 - c.eqr) * c.total, c.total) : closed ? TIPS.eqrClosed : sidePot ? TIPS.eqrSide : more ? TIPS.eqrMore : TIPS.eqr,
