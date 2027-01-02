@@ -24,7 +24,7 @@ assert.deepEqual(labCandidates([older], { ...req, starting_pot: 6 }), []);
 assert.deepEqual(labCandidates([older], { ...req, effective_stack: 100 }), []);
 assert.deepEqual(labCandidates([older], { ranges: ['AA', 'KK', 'QQ'], starting_pot: 5.5 }), []);
 assert.deepEqual(labCandidates([older, three], req3), [three]);
-// solves from before 1.135.6 hold the cents SETUP showed then
+// solves from before 1.137.1 hold the cents SETUP showed then
 assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8, stacks: [97.5, 97.5, 40.13] }), [three]);
 assert.deepEqual(labCandidates([three], { ...req3, starting_pot: 8.005 }), []);
 // SETUP shows chips without the noise of adding them up

@@ -28,6 +28,7 @@ fn icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConfig {
         field_groups: vec![],
         stack_off: 1.0,
         stack_off_3p: None,
+        hands_ahead: 0,
         bounties: None,
     });
     c
@@ -75,6 +76,9 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
             0.0,
         ),
     ];
+    // Prizes in step with the chips, and still no straight line: the next hands.
+    let mut ahead = icm(short.clone(), &[100.0], &[]);
+    ahead.icm.as_mut().unwrap().hands_ahead = 2;
     let mut games = vec![
         icm(short, &[50.0, 30.0, 20.0], &[]),
         icm(four, &[40.0, 25.0, 15.0, 10.0, 10.0], &[12.0]),
@@ -85,6 +89,7 @@ pub(super) fn configs() -> Vec<PreflopConfig> {
         ),
     ];
     games.extend(knockouts);
+    games.push(ahead);
     games
 }
 

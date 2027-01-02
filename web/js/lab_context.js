@@ -20,7 +20,7 @@ export function labCandidates(spots, req) {
   if (Array.isArray(req.ranges)) {
     // The same pot and chips behind can come from different antes, with
     // different starting stacks for a simultaneous elimination. Solves from
-    // before 1.135.6 hold the pot and stacks in cents, and no starting stacks.
+    // before 1.137.1 hold the pot and stacks in cents, and no starting stacks.
     const order = JSON.stringify(req.icm?.before_hand);
     const fits = (sent, built) => num(sent) === num(built) || (!order && cents(sent) === +built);
     const same = sp => fits(sp.pot_bb, req.starting_pot) &&

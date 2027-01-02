@@ -479,6 +479,70 @@ fn player_models_hold() {
     assert!(e_gpu < e_cpu + 0.1);
 }
 
+/// What "other bet sizes" solves (`solver::resize`): a tree that begins in the
+/// middle of a street, with either player to act, bets that are not even, and
+/// the solve's locks behind it.
+#[test]
+fn a_solve_from_a_decision_on_matches_the_cpu() {
+    let act = |index| PathStep::Action { index };
+    let mut whole = solver(config("KsQs2d", OOP, IP, 200.0));
+    for _ in 0..60 {
+        whole.iterate();
+    }
+    // the first player's answer to a bet after a check
+    let freqs = vec![0.5, 0.4, 0.1];
+    whole
+        .lock_node(
+            &[act(0), act(1)],
+            LockMode::Range { freqs },
+            "folds half".into(),
+        )
+        .unwrap();
+    whole.restart_after_locks(60);
+    for _ in 0..60 {
+        whole.iterate();
+    }
+    whole.ensure_symmetric();
+    for (line, sizes, locks) in [
+        (vec![0], None, 1),
+        (vec![0], Some("50, 120"), 1),
+        (vec![1], Some("90"), 0),
+        (vec![1], None, 0),
+        (vec![1, 2], None, 0),
+        (vec![0, 1, 2], None, 0),
+    ] {
+        let path: Vec<PathStep> = line.iter().map(|&i| act(i)).collect();
+        let branch = match whole.branch_at(&path) {
+            Ok(b) => Arc::new(b),
+            Err(e) => panic!("{line:?}: {e}"),
+        };
+        let sizes = sizes.map(|t| parse_sizes(t).unwrap());
+        let make = || {
+            let spot = branch.spot(sizes.as_deref(), None).unwrap();
+            branch.solver(spot, Storage::Compressed)
+        };
+        let (mut cpu, mut gpu) = (make(), make());
+        assert_eq!(cpu.solver.locks.len(), locks, "{line:?}");
+        for _ in 0..200 {
+            cpu.solver.iterate();
+        }
+        play(&mut gpu.solver, 200);
+        cpu.solver.ensure_symmetric();
+        gpu.solver.ensure_symmetric();
+        let gaps = [&cpu, &gpu].map(|s| s.gap() / branch.pot * 100.0);
+        let [a, b] = [&cpu, &gpu].map(|s| s.worth().unwrap().ev);
+        let ev = (0..2).map(|p| (a[p] - b[p]).abs() / branch.pot * 100.0);
+        let ev = ev.fold(0.0, f64::max);
+        let [x, y] = [&cpu, &gpu].map(|s| s.plays().unwrap().1);
+        println!(
+            "{line:?} {sizes:?}: gaps cpu, metal {gaps:.4?}%, EVs apart {ev:.4}%, \
+             play {x:.3?} {y:.3?}"
+        );
+        assert!(gaps[1] < gaps[0] + 0.1, "{line:?}: {gaps:?}");
+        assert!(ev < 0.05 + gaps[0] + gaps[1], "{line:?}: EVs {ev}% apart");
+    }
+}
+
 /// What the kernels do not know is refused, never solved as something else.
 #[test]
 fn refuses_what_it_does_not_cover() {

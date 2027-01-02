@@ -2,6 +2,7 @@
 // pays the change in Malmuth–Harville prize equity, in bb equivalents.
 
 import { holdRakeBoxes, releaseRakeBoxes } from './icm_rake.js';
+import { SHORT_STACK } from './preflop_ahead.js';
 import { NET_3P_PRIZES_LEVEL } from './preflop_leafnet.js';
 import {
   BOUNTY_KINDS, PRESET_START_BOUNTY, bountiesConfig, bountiesFromConfig, knockoutText, paidPlaces, showBountyRate, usualBounty,
@@ -139,7 +140,8 @@ export function createIcmControls(els, positionsFor, changed, seatStacks = null,
   about.setAttribute('data-tip-click', '');
   about.dataset.tip = 'Hands are valued in prize money instead of chips (ICM), so busting costs more than '
     + 'doubling up wins. Results still read in big blinds, and there is no rake. Pick how far along the '
-    + 'tournament is under Stage.';
+    + `tournament is under Stage. When somebody has ${SHORT_STACK} bb or less, the next three hands count too: `
+    + 'the closer your big blind, the more hands you should shove now. (Not with bounties or straddles.)';
   onRow.append(on, about);
   details.append(onRow);
   const stage = document.createElement('select');
