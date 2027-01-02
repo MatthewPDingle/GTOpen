@@ -8,6 +8,12 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - The answers are the same. Rivers and small turns stay on the processor, which is faster there, and so does what the box starts by itself when you open it.
 - This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes with a graphics card or with three players.
 
+## 1.135.7 - 2027-01-02
+
+- Picking a board with the keyboard in Setup goes on from the card you just picked. Before, you lost your place after every card and had to press Tab all the way back to the next one.
+- Escape closes the "display" menu in Browse. Before, the menu stayed open and Browse let go of the hand you had picked.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 703 this is.
+
 ## 1.135.6 - 2027-01-02
 
 - My Hands counts the seven-deuce prize after the flop. When you check hands against a seven-deuce game of the Preflop Lab, flops between two players were solved as if there were no prize. So 7-2 itself got the wrong answer: on K94 the big blind was told to always fold it to a bet, and with the prize it nearly always raises. Other hands hardly change. OPEN IN BROWSE takes the prize along too.
