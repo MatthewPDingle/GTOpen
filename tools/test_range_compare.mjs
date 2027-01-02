@@ -49,6 +49,7 @@ for (const [eq, key] of [[1, 'eqa_90'], [0.9, 'eqa_90'], [0.8999, 'eqa_80'], [0.
   Browser.prototype.renderEqStats.call({
     els: { eqStats: el }, view: { pot: 6, players: hands.map(h => ({ hands: h })) }, np: 2,
     everyPlayer: () => [0, 1], posLabel: p => ['BB', 'BTN'][p], compared: () => null,
+    eqrTerms: Browser.prototype.eqrTerms,
   });
   const s = rangeStats(hands[0], 6);
   assert.ok(el.innerHTML.includes(`${(s.eq * 100).toFixed(1)}%`), 'the card shows the equity');
@@ -67,6 +68,7 @@ for (const [eq, key] of [[1, 'eqa_90'], [0.9, 'eqa_90'], [0.8999, 'eqa_80'], [0.
   const b = {
     els: { eqStats: el }, view: { pot: 10, players: hands.map(h => ({ hands: h })) }, np: 2,
     currentSpot: () => ({ icm: { payouts: [50, 50] } }), everyPlayer: () => [0, 1], posLabel: p => ['BB', 'BTN'][p], compared: () => null,
+    eqrTerms: Browser.prototype.eqrTerms,
   };
   Browser.prototype.renderEqStats.call(b);
   assert.match(el.innerHTML, /ICM EV in big blind equivalents/);

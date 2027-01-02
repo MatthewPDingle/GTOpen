@@ -11,18 +11,24 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@125,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/phone.css">
 </head>
 <body>
 <div id="app">
   <header id="topbar">
+    <!-- the bar of a phone (css/phone.css, js/phone_bar.js): the open tab, which opens the list of them, then what Browse shows -->
+    <button id="phone-tab" class="phone-only" type="button" aria-expanded="false" aria-controls="tabs"></button>
+    <span id="phone-board" class="phone-only" role="img"></span>
+    <span id="phone-pot" class="phone-only" data-tip="What is in the pot at this decision."></span>
+    <button id="phone-solve" class="phone-only" type="button" aria-expanded="false" aria-controls="hdr-right" aria-label="The solve: how it stands, SOLVE and STOP"><i></i></button>
     <div class="wordmark"><span>GTO</span>pen<em>open-source solver</em></div>
     <nav id="tabs">
-      <button class="tab active" data-tab="preflop">0 · PREFLOP LAB</button>
-      <button class="tab" data-tab="setup">1 · SETUP/SOLVE POSTFLOP</button>
-      <button class="tab" data-tab="browse">2 · BROWSE POSTFLOP</button>
-      <button class="tab" data-tab="reports">3 · POSTFLOP REPORTS</button>
-      <button class="tab" data-tab="hands">4 · MY HANDS</button>
-      <button class="tab" data-tab="practice">5 · PRACTICE</button>
+      <button class="tab active" data-tab="preflop" data-short="Preflop Lab">0 · PREFLOP LAB</button>
+      <button class="tab" data-tab="setup" data-short="Setup">1 · SETUP/SOLVE POSTFLOP</button>
+      <button class="tab" data-tab="browse" data-short="Browse">2 · BROWSE POSTFLOP</button>
+      <button class="tab" data-tab="reports" data-short="Reports">3 · POSTFLOP REPORTS</button>
+      <button class="tab" data-tab="hands" data-short="My Hands">4 · MY HANDS</button>
+      <button class="tab" data-tab="practice" data-short="Practice">5 · PRACTICE</button>
     </nav>
     <div id="hdr-right">
       <div id="solve-controls" class="hidden">
@@ -298,6 +304,7 @@
           <button type="button" class="view-menu-btn" aria-haspopup="true" aria-expanded="false" data-tip="Copies the hands at this decision as text, for Setup's range box or another program: every hand that gets here, those that take one action, or how often each hand takes it.">⧉ copy range ▾</button>
           <div class="view-menu copy-menu hidden"></div>
         </div>
+        <button id="phone-more" class="phone-only" type="button" aria-label="More for this decision" aria-haspopup="dialog">⋯</button>
       </div>
       <div id="villain-locks"></div>
       <div id="browse-pot" class="mono dim"></div>
@@ -309,6 +316,9 @@
         <div id="matrix-legend" class="legend" tabindex="0" data-tip="Hover a hand for its combo breakdown in HANDS; click to pin it."></div>
       </section>
       <div class="browse-right">
+        <!-- on a phone all of this opens over the page, one thing at a time (js/phone_browse.js) -->
+        <header id="phone-head" class="phone-only"></header>
+        <div id="phone-tools" class="phone-only"></div>
         <section class="panel" id="panel-eqchart" tabindex="0" data-tip="Hands sorted weakest to strongest (x = % of range, y = equity vs the opponent's range). A line hugging the top-right has the nut advantage. Hover the chart for the hand at each percentile.">
           <div class="eqchart-wrap">
             <canvas id="equity-chart" width="620" height="232"></canvas>
@@ -349,6 +359,10 @@
         </section>
       </div>
     </div>
+    <!-- a phone's screen goes on under the grid: the hand that was tapped, and the actions -->
+    <section id="phone-hand" class="phone-only" aria-live="polite"><div id="phone-hand-now"></div></section>
+    <section id="phone-acts" class="phone-only" aria-label="Actions"></section>
+    <div id="phone-shade" class="phone-only"></div>
   </main>
 
   <!-- ============================= REPORTS ============================== -->

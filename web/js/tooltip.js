@@ -30,14 +30,15 @@ let finger = false;    // the last press or hover was a finger's
 // A control whose only job is its tip.
 const TIP_ONLY = '.info-dot, [data-tip-click]';
 // What a tap is for already, so it opens no tip there. A hand that a tap picks
-// for a lock has the role of a button; the range editors are painted on. What
+// for a lock has the role of a button; the range editors are painted on; a row
+// of the filters sets its filter (the tab's own tip says what it does). What
 // the keyboard reaches (`tabindex="0"`) is a row that opens or the chart of a
 // report, unless it has a tip: then it is a number or a word that the keyboard
 // stops at for that tip alone. (The boxes of the line over a grid go to their
 // decision, and stand in a bar with such a tip. The Preflop Lab's status line
 // takes the keyboard for the tips of the numbers in it, and does nothing.)
 const TAP_DOES = 'a[href], button, input, select, textarea, label, summary, [role="button"], [tabindex="0"]:not([data-tip]):not(#pfl-status), ' +
-  '#rep-canvas, .hist-seg:not(.hist-preflop):not(.pfl-straddle-post), [data-act], .matrix.editor, #pfl-paint';
+  '#rep-canvas, .filter-row, .hist-seg:not(.hist-preflop):not(.pfl-straddle-post), [data-act], .matrix.editor, #pfl-paint';
 /** Does a tap on `n` open the tip of `t`, the element around it that has one? */
 export const tapOpens = (n, t) => {
   if (!t) return false;
