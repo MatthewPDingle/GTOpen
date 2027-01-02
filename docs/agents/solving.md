@@ -522,6 +522,39 @@ Re-solves and edited spots go on from the last answer (same file, `warm.rs`):
   time, or why nothing was prepared. An empty `CUDA_CACHE_PATH` is a PC after an
   update.
 
+## Random games for the GPUs
+
+`tests/random_postflop.rs` (two players) and `random_three.rs` make up spots by
+number and give each to the processor and to the GPU. From the same strategies one
+round has to do the same sums on both, and both have to measure the same accuracy.
+The spots mix what the other tests try one by one: locks, player models, the trust
+dial, solving on from a spot, prizes, side games, side pots, rake, suits alike,
+both storages and every way a card has to save memory.
+
+```sh
+cargo test --release -p solver --features gpu --test random_three -- --ignored --nocapture
+```
+
+- `rocm` for AMD cards, `metal` for a Mac (two players). Run them by hand after a
+  change to that engine: a kernel, a plan, a table the host sends to the card. The
+  300 games take two to five minutes, `SOLVER_RANDOM=1000` plays more. Fewer find
+  little: a rare mistake shows in one game of 300.
+  A new option of a spot belongs into their `spot`, or nobody throws it.
+- They come on top of the other GPU tests and replace none. Not covered: a lock, an
+  edit or a restart while the card solves, the quick first pass, four players and
+  the Preflop Lab.
+- A game that goes wrong is printed with its number and its settings, and
+  `SOLVER_RANDOM_FROM=number SOLVER_RANDOM=1` plays it alone.
+- Side games and the prize for 7-2 are thrown with dice of their own, so a number
+  is still the game it was before there were any. `SOLVER_RANDOM_SIDE_GAMES=1` and
+  `SOLVER_RANDOM_PRIZES=1` give one to every game without payouts.
+- Two numbers may differ without a fault. A hand with nothing to choose between
+  has regrets of exactly zero in one engine and of next to nothing in the other,
+  and so plays another way; whoever learns after it is not compared (`same_round`).
+  And a hand that holds a card of the board has numbers that nothing reads.
+- Where a card keeps its numbers in steps, the processor starts from what the card
+  has of them: what is too little for a step is gone, and such a hand plays evenly.
+
 ## AMD cards
 
 - The card engines (`gpu/` for two players after the flop, `multiway/gpu.rs`
