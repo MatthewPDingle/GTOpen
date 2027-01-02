@@ -104,7 +104,8 @@ export function graded(d, i) {
     loss: off ? null : lossOf(d.evs, d.freqs, i, playedOf(d), d.actions),
     rough: same && !!d.rough, aside: same && !!d.aside,
   };
-  if (!same) delete out.why;
+  // (three players: `why` is null, and only a hand checked before WHY was kept has none)
+  if (!same && !d.players) delete out.why;
   if (!same && d.sizes?.rows) out.sizes = { ...d.sizes, you: placeOf(d.sizes, d.actions[i]) };
   if (Array.isArray(d.whys)) out.whys = d.whys.filter(w => w.base === i || w.target === i);
   return out;

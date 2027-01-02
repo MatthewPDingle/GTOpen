@@ -5,19 +5,30 @@
 //! It is worked out in turns as in `why.rs`, with the solver unlocked in
 //! between, and the newest request wins. There is no private copy of the
 //! solve here: a line the range hardly takes is refused in words.
+//!
+//! Practice asks for the same splits and shows one hand of them
+//! (`of_answer`): a round comes back to the same few decisions of the first
+//! street, and they are remembered. My Hands splits for one hand alone
+//! (hands_three.rs) and keeps it in the same shape (`of_hand`).
 
 use std::{
     sync::{atomic::AtomicU64, LazyLock, Weak},
     time::{Duration, Instant},
 };
 
-use solver::multiway::{reasons::MwReasonsView, MwSolver, NP};
+use solver::{
+    multiway::{query::walk, reasons::MwReasonsView, MwSolver, NP},
+    query::ActionView,
+    reasons::PLAYED,
+};
 
 use super::*;
 use crate::why::{conflict, MOVED, SOLVING, SUPERSEDED};
 
-/// Finished splits kept for a return to the same decision.
-const CACHE: usize = 8;
+/// Finished splits kept for a return to the same decision: enough for a round
+/// of practice, whose hands all come back to the first street's few with their
+/// own later ones in between. One is a megabyte at most.
+const CACHE: usize = 32;
 /// How long the solver is held at a time, about.
 const TURN: Duration = Duration::from_millis(100);
 
@@ -89,7 +100,7 @@ pub(crate) async fn why_view(
         *progress = Progress::default();
         WHY.newest.fetch_add(1, Ordering::SeqCst) + 1
     };
-    let view = tokio::task::spawn_blocking(move || split(me, &solver, req))
+    let view = tokio::task::spawn_blocking(move || split(Some(me), &solver, req))
         .await
         .map_err(|e| bad_request(e.to_string()))??;
     Ok(Json(&*view).into_response())
@@ -117,8 +128,73 @@ impl Drop for Ended {
     }
 }
 
+/// The kind of every hand on the board at the decision at `path`: the labels
+/// the page sends as `groups`.
+pub(crate) fn kinds(s: &MwSolver, path: &[PathStep]) -> Result<[Vec<u16>; NP], String> {
+    let dealt = walk(s, path)?.2;
+    let board = [&s.spot.board[..], dealt.as_slice()].concat();
+    let kind = |p: usize| {
+        let hands = s.spot.hands[p].iter().map(|h| {
+            let (made, draw) = solver::report::classify(&board, h.c1, h.c2);
+            solver::reasons::story_group(made, draw)
+        });
+        hands.collect()
+    };
+    Ok(std::array::from_fn(kind))
+}
+
+/// `chosen` with every other choice that has solved play behind it (a fold
+/// needs none), as [base, target]: the louder of two comes later in the tree.
+pub(crate) fn against_others(
+    actions: &[ActionView],
+    freqs: &[f64],
+    chosen: usize,
+) -> Vec<[usize; 2]> {
+    let solved = |a: usize| actions[a].kind == "fold" || freqs[a] >= PLAYED as f64;
+    let others = (0..actions.len()).filter(|&a| a != chosen && solved(a));
+    others.map(|a| [chosen.min(a), chosen.max(a)]).collect()
+}
+
+/// A split with one of its hands alone, as a decision keeps it (`whys`); none
+/// for a hand that goes with no holdings of the others.
+pub(crate) fn of_hand(view: &MwReasonsView, hand: usize) -> Option<serde_json::Value> {
+    let hand = &view.hands[hand];
+    hand.gain?;
+    Some(serde_json::json!({
+        "base": view.base, "target": view.target, "groups": view.groups, "hands": [hand],
+    }))
+}
+
+/// WHY for an answer in practice: `hand`'s part of each of these splits
+/// ([base, target]) at `path`.
+pub(crate) async fn of_answer(
+    solver: Arc<Mutex<MwSolver>>,
+    path: Vec<PathStep>,
+    splits: Vec<[usize; 2]>,
+    groups: [Vec<u16>; NP],
+    hand: usize,
+) -> Result<Vec<serde_json::Value>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for [base, target] in splits {
+            let req = WhyRequest {
+                path: path.clone(),
+                base: Some(base),
+                target: Some(target),
+                groups: groups.clone(),
+            };
+            out.extend(of_hand(&*split(None, &solver, req)?, hand));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| bad_request(e.to_string()))?
+}
+
+/// `me`: the request's id where a newer one ends it, none for one that is
+/// always finished.
 fn split(
-    me: u64,
+    me: Option<u64>,
     solver: &Arc<Mutex<MwSolver>>,
     req: WhyRequest,
 ) -> Result<Arc<MwReasonsView>, ApiError> {
@@ -139,15 +215,24 @@ fn split(
         let plan = s
             .reasons_plan(&req.path, req.base, req.target)
             .map_err(bad_request)?;
+        let streets = ["flop", "turn", "river"];
+        if !plan.quick {
+            return Err(bad_request(format!(
+                "This spot is too big to work out WHY on the {}. Pick a decision on a later street.",
+                streets[s.spot.tree.root_street as usize]
+            )));
+        }
         let actions = [plan.base, plan.target];
-        for index in actions {
+        let what = s.range_play(&req.path).map_err(bad_request)?.2;
+        // (nothing is played behind a fold)
+        for index in actions.into_iter().filter(|&a| what[a].kind != "fold") {
             let line = [&req.path[..], &[PathStep::Action { index }]].concat();
             if let Some(rare) = s.rare_step(&line).map_err(bad_request)? {
                 return Err(bad_request(format!(
                     "Nothing after \"{}\" on the {} is solved: {} takes it {} of the time. \
                      With three players WHY cannot explain what comes after it yet.",
                     rare.action,
-                    ["flop", "turn", "river"][rare.street as usize],
+                    streets[rare.street as usize],
                     s.seat_name(rare.player as usize),
                     crate::why::how_seldom(rare.share)
                 )));
@@ -163,18 +248,19 @@ fn split(
         };
         (plan, key, acc)
     };
-    let kept = |cache: &[(Key, Arc<MwReasonsView>)]| {
-        let hit = cache.iter().find(|(k, _)| k.same(&key));
-        hit.map(|(_, view)| view.clone())
-    };
-    if let Some(view) = kept(&lock_unpoisoned(&WHY.cache)) {
-        return Ok(view);
+    {
+        // (the one asked for last goes last: practice comes back to a few)
+        let mut cache = lock_unpoisoned(&WHY.cache);
+        if let Some(at) = cache.iter().position(|(k, _)| k.same(&key)) {
+            cache[at..].rotate_left(1);
+            return Ok(cache[cache.len() - 1].1.clone());
+        }
     }
 
-    let newest = || WHY.newest.load(Ordering::SeqCst) == me;
+    let newest = || me.is_none_or(|me| WHY.newest.load(Ordering::SeqCst) == me);
     let set = |done| {
         let mut progress = lock_unpoisoned(&WHY.progress);
-        if newest() {
+        if me.is_some() && newest() {
             *progress = Progress {
                 running: true,
                 done,
@@ -182,7 +268,7 @@ fn split(
             };
         }
     };
-    let _ended = Ended(me);
+    let _ended = me.map(Ended);
     let (mut done, mut turn) = (0, 1);
     let view = loop {
         if !newest() {

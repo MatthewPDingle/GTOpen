@@ -236,7 +236,7 @@ export const api = {
   practiceDeal: (body, n = 2) => req('POST', postflop('practice/deal', n), body),
   // a hand goes on in the kind of solve it was dealt from
   practiceAct: body => req('POST', postflop('practice/act', body.cards.length), body),
-  practiceWhy: body => req('POST', '/api/practice/why', body),
+  practiceWhy: ({ hero, cards, ...body }) => req('POST', postflop('practice/why', cards.length), { ...body, cards: cards[hero] }),
   practicePreflop: body => req('POST', '/api/practice/preflop', body),
   /** The two-player flops of the Preflop Lab's game, and rounds with a new flop
    *  every hand: start one, end it, open a hand's flop in Browse (server level 67). */
