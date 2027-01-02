@@ -33,6 +33,7 @@ import { folderView } from './range_folder.js';
 import { initPreflopTrust } from './preflop_trust.js';
 import { createLeafNet, NEW_GAME_MODEL, valueTip } from './preflop_leafnet.js';
 import { blockersConfig, blockersTag } from './preflop_blockers.js';
+import { nextHandsTag, withNextHands } from './preflop_ahead.js';
 import { anteBy, anteConfig, anteOf, usesBbAnte } from './preflop_ante.js';
 import { createSplashBox, usesSplash } from './preflop_splash.js';
 import { createSideGame, usesSevenDeuce, usesSideGame } from './preflop_side_game.js';
@@ -511,6 +512,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const builtCfg = JSON.parse(S.builtCfg || '{}');
     // flops three players see, priced by the three-player net
     const three = value === 'leafnet' && !!builtCfg.leaf_net_3p;
+    const ahead = nextHandsTag(builtCfg);
     modelStrip.replaceChildren(
       statusChip(legacy ? 'older flop values' : VALUE_LABEL[value],
         legacy
@@ -521,6 +523,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
         : statusChip(MULTIWAY_LABEL[S.multiwayModel] || S.multiwayModel,
           MULTIWAY_TIP[S.multiwayModel] || '')] : []),
       statusChip(...blockersTag(builtCfg)),
+      ...(ahead ? [statusChip(...ahead)] : []),
     );
   }
 
@@ -971,7 +974,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     // no effect, so the game is the plain no-rake one (an old program need not
     // refuse a save that plays exactly the same game).
     const rakeType = effectiveRakeType(els.rakeType.value, rakePct, !!icmControls.config().icm);
-    return {
+    return withNextHands({
       positions,
       stack: +els.stack.value || 100,
       posts,
@@ -993,7 +996,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       rake_cap: +els.rakeCap.value || 0,
       ...rakeTypeConfig(rakeType),
       ...model(),
-    };
+    }, serverLevel);
   }
   // the value model and, for learned flop values, its net
   function model() {
@@ -1155,7 +1158,8 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
     const t0 = performance.now();
     // ms per million nodes of this machine's last build (none on a cold cache:
     // the first build also computes the equity tables)
-    const rate = +localStorage.getItem(BUILD_RATE_STORE) || 0;
+    const byNodes = !cfg.icm?.hands_ahead; // (the next hands take a few seconds however small the tree)
+    const rate = byNodes ? +localStorage.getItem(BUILD_RATE_STORE) || 0 : 0;
     const expectedMs = !eqCold && rate > 0 && expected > 0 ? rate * expected / 1e6 : 0;
     progressPulse(el => `building · ${eqCold ? 'equity cache' : 'allocating'} · ` +
       `${expected ? `${expected.toLocaleString()} nodes · ` : ''}${Math.round(el / 1000)} s` +
@@ -1167,7 +1171,7 @@ export function initPreflopLab({ els, onExport, onExport3, toast, gotoSetup }) {
       renderModelStrip();
       icmControls.showSummary(info.icm, cfg.positions);
       try {
-        if (!eqCold && expected > 0) {
+        if (!eqCold && expected > 0 && byNodes) {
           const took = performance.now() - t0;
           localStorage.setItem(BUILD_RATE_STORE, String(took / expected * 1e6));
         }

@@ -26,6 +26,7 @@ fn with_icm(mut c: PreflopConfig, payouts: &[f64], field: &[f64]) -> PreflopConf
         field_groups: vec![],
         stack_off: 1.0,
         stack_off_3p: None,
+        hands_ahead: 0,
         bounties: None,
     });
     c
@@ -1524,4 +1525,93 @@ fn the_third_player_in_calls_often_enough() {
             s.cfg.stacks
         );
     }
+}
+
+/// Two games alike but for the hands ahead: first to act with a short stack,
+/// the next big blind shoves more.
+#[test]
+fn who_is_about_to_post_shoves_more() {
+    let game = cfg(serde_json::json!({
+        "positions": ["CO", "BTN", "SB", "BB"], "posts": [0.0, 0.0, 0.5, 1.0],
+        "stack": 12.0, "stacks": [4.0, 12.0, 12.0, 11.0], "bb_ante": 1.0,
+        "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+        "realization": "balanced"
+    }));
+    let solve = |hands: usize| {
+        let mut c = with_icm(game.clone(), &[50.0, 30.0, 20.0], &[]);
+        c.icm.as_mut().unwrap().hands_ahead = hands;
+        let mut s = PreflopSolver::new(c, table()).unwrap();
+        for _ in 0..60 {
+            s.iterate();
+        }
+        s
+    };
+    let shoves = |s: &PreflopSolver| {
+        let fold = s.nodes[0]
+            .actions
+            .iter()
+            .position(|a| a.kind == "fold")
+            .unwrap();
+        let sigma = s.average_strategy(0);
+        let folds = &sigma[fold * NUM_CLASSES..][..NUM_CLASSES];
+        1.0 - (0..NUM_CLASSES)
+            .map(|h| class_prob(h) * folds[h])
+            .sum::<f32>()
+    };
+    let (plain, ahead) = (solve(0), solve(3));
+    let (a, b) = (shoves(&plain), shoves(&ahead));
+    assert!(
+        b > a + 0.1,
+        "shoves {a} of its hands, and {b} looking ahead"
+    );
+    // The prizes are all there still, whatever comes next: to a twentieth of what
+    // the hand changes, where no more than two are all in (the sums are rougher
+    // with three).
+    let terms = &ahead.icm.as_ref().unwrap().terms;
+    for term in terms.iter().filter(|t| t.pots[0].1.count_ones() < 3) {
+        for (_, change) in &term.outcomes {
+            let most = change.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+            let over = change.iter().sum::<f32>();
+            assert!(over.abs() < 0.05 * most + 0.01, "{change:?}");
+        }
+    }
+    // and a save keeps it
+    let path = std::env::temp_dir().join(format!("gtopen-ahead-{}.gtop", std::process::id()));
+    let path = path.to_str().unwrap();
+    ahead.save_game(path).unwrap();
+    let loaded = PreflopSolver::load_game(path, table()).unwrap();
+    std::fs::remove_file(path).ok();
+    assert_eq!(loaded.cfg.icm, ahead.cfg.icm);
+    assert_eq!(shoves(&loaded), b);
+}
+
+/// Without the setting a game is written as it always was, and the games the
+/// hands ahead do not know are refused.
+#[test]
+fn hands_ahead_are_checked() {
+    let game = |posts: [f64; 3]| {
+        cfg(serde_json::json!({
+            "positions": ["BTN", "SB", "BB"], "posts": posts, "stack": 10.0, "ante": 0.2,
+            "open_raises": [], "raise_mults": [], "max_raises": 1, "add_allin": true,
+            "realization": "raw"
+        }))
+    };
+    let plain = with_icm(game([0.0, 0.5, 1.0]), &[50.0, 30.0], &[]);
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("hands_ahead"));
+    let refused = |mut c: PreflopConfig, hands: usize| {
+        c.icm.as_mut().unwrap().hands_ahead = hands;
+        PreflopSolver::new(c, table()).err()
+    };
+    assert_eq!(refused(plain.clone(), 1), None);
+    assert!(refused(plain.clone(), 10).unwrap().contains("at most"));
+    let knockout = with_bounties(plain.clone(), &[1.0, 1.0, 1.0], 0.0, 1.0);
+    assert!(refused(knockout, 3).unwrap().contains("no bounties"));
+    let mut straddled = plain;
+    straddled.posts[0] = 2.0;
+    straddled.utg_straddle = true;
+    assert!(refused(straddled, 3).unwrap().contains("no straddle"));
+    let no_blinds = with_icm(game([0.0, 0.0, 0.0]), &[50.0, 30.0], &[]);
+    assert!(refused(no_blinds, 3).unwrap().contains("big blind"));
 }

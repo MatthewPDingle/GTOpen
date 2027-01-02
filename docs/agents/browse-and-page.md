@@ -490,6 +490,9 @@ call the box's number the exploitability of the game.
   stopping plan. A failed card run can finish on the processor. STOP also
   leaves the queue for the card. The row's `gpu` is true when the card
   finished every pass.
+- On a Mac its GPU solves these for two players (`Run::macs_gpu`), by the limits
+  of every other solve there ([metal.md](../metal.md)). What the page starts by
+  itself stays on the processor, as with a card.
 - WITH A PLAYER MODEL the solve's own sizes are solved here first, the same way
   as the menus (`own_again`), and the rows are held against that. A model takes
   its play from the solve under it, and two close solves of one turn, or one in

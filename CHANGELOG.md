@@ -2,7 +2,7 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
-## 1.135.9 - 2027-01-02
+## 1.137.2 - 2027-01-02
 
 - Preflop Lab, tournament games: all-ins with three or more players and different stacks are now worth closer to what they really pay. When you lost the main pot and a side pot, GTOpen counted too often that the short stack had won the main pot. In truth one player often beats you both, the short stack is out first, and you get the better prize.
 - This mostly changes the last player to act, after a shove and a call. In our largest example (button 10 bb, small blind 4, big blind 9, prizes 50, 30 and 20) the big blind now calls with 30% of hands instead of 18%. Counting every way the three hands can be dealt gives 31%.
@@ -10,6 +10,26 @@ What changed in GTOpen, newest first, in plain words. The version you are runnin
 - Solves take as long as before without a graphics card. With one, tournament games with different stacks take a few percent longer at most.
 - Tournament games you saved open as before. Solve them again to get the new play.
 - This arrives the next time GTOpen is restarted (it rebuilds itself). Thanks to iseeulie, who found the error and sent the examples (pull request 680).
+
+## 1.137.1 - 2027-01-02
+
+- Practice: DEAL deals from the spot or game that is open at that moment. If you had opened another one in a second window or on a phone while the Practice page was on screen, the round was named after the old one and its seats, and the hands came from the new one.
+- A round from the Preflop Lab says so when another game is opened in the middle of it, as a round from a solve already did. Before, it went on with hands of the other game.
+- Nothing to restart: refresh the page. Thanks to gag0712, whose pull request 695 this comes from.
+
+## 1.137.0 - 2027-01-02
+
+- Preflop Lab: tournament games now count the blinds to come. When somebody at the table has 12 bb or less, a new game plays the next three hands before it shares out the prizes. Before, 6 bb were worth the same to the player about to post the big blind as to the one who had just posted it.
+- So a short stack shoves more hands right before its blinds. An example with nine players left: first to act with 6 bb, when everyone else has 12, it shoves 21% of hands now and 14% before.
+- It switches on by itself. The tag "next 3 hands counted" under 4 · MODEL says when a game has it, and its tooltip says what it does. Games with bounties or a straddle do not have it yet, and saved games keep what they were solved with.
+- BUILD GAME takes a few seconds longer for such a game. The solve takes about as long as before.
+- This needs the new server part: restart GTOpen (it rebuilds itself).
+
+## 1.136.0 - 2027-01-02
+
+- "Other bet sizes" in Browse is solved on the GPU of an Apple silicon Mac when two players are in the spot, as Solve Postflop, reports and My Hands are. Three sizes on a big flop took 67 seconds instead of 182 on an M1 Max. A newer Mac can gain less, because its processor is faster.
+- The answers are the same. Rivers and small turns stay on the processor, which is faster there, and so does what the box starts by itself when you open it.
+- This is in the copy you build from GitHub with `./start.sh`, and arrives the next time you start it. Nothing changes with a graphics card or with three players. Thanks to gag0712, whose pull request 698 this comes from.
 
 ## 1.135.8 - 2027-01-02
 
