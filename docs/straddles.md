@@ -96,11 +96,13 @@ identities, profile indices and postflop position remain fixed. Scenarios store
 `GTOPREFLOP3` so an older binary cannot rebuild them in the wrong action order;
 existing unstraddled saves retain their format and remain readable.
 
-History models were measured without straddles. Transfers must be labeled as
-extrapolated; the contextual re-raise model already rejects straddled formats.
-No new straddle-specific player model is being trained by this feature.
-Newly generated BB entry ranges use aggregate stats, because the source's
-unopened BB free-check placeholder is not a paid calling range. Existing saved
+The history models that come with GTOpen were measured without straddles.
+Transfers must be labeled as extrapolated; the contextual re-raise model already
+rejects straddled formats. Newly generated BB entry ranges use aggregate stats,
+because the source's unopened BB free-check placeholder is not a paid calling
+range. A model measured with a straddle says so by its BB row: an `opening` that
+does not call with every hand is the BB's real first-in range, and is used as it
+is, without the label. Existing saved
 or manually painted profiles retain their chosen probabilities; regenerate
 them explicitly when transferring a model to a straddled game. Solver seats
 solve the actual configured straddled tree.
