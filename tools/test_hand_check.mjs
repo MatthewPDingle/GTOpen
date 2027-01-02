@@ -380,6 +380,7 @@ const [river, turn, fold, limped, tourney] = hands;
   // four players in the six-seat game; a cash game with rake
   assert.deepEqual(gameFit(gg, { ...six, stack: 12 }), { ok: true, offset: 2 });
   assert.equal(gameFit(full, { ...six, rake_pct: 0.05 }).why, 'a tournament hand, the game takes rake');
+  assert.equal(gameFit(full, { ...six, side_game: { kind: 'seven_deuce', amount: 1 } }).why, 'a tournament hand, the game has a side game');
   // the note on another depth is a cash hand's: here every seat was compared
   assert.deepEqual(gameNotes(full, { stack: 60, ante: 0.12, payouts: true }), []);
   // checked for chips when the game has no payouts

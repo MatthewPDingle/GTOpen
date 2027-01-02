@@ -223,6 +223,22 @@ const doneT = (ids, waiting = 0) => ({
   assert.match(result(), /^[+−]\d/, 'and on the page');
 }
 
+// ----- a file without dates: its session is named after today on the user's own clock -----
+{
+  db.clear();
+  const { els } = await page(false);
+  const text = readFileSync(new URL('./fixtures/hands_sample.txt', import.meta.url), 'utf8').replace(/ - 2026\/[^\n]*/g, '');
+  assert.ok(readHistory(text).hands.every(h => !h.date));
+  process.env.TZ = 'Asia/Seoul';   // half past six in the evening in London is the next day there
+  const day = globalThis.Date;
+  globalThis.Date = class extends day { constructor(...a) { super(...(a.length ? a : [day.UTC(2026, 11, 25, 18, 36)])); } };
+  els.drop.fire('drop', { dataTransfer: { files: [{ name: 'table1.txt', arrayBuffer: async () => new TextEncoder().encode(text).buffer }] } });
+  await until('it is read in', () => db.size);
+  globalThis.Date = day;
+  assert.match([...db.keys()][0], / 26 Dec 2026$/);
+  await wait(60);
+}
+
 // ----- a second file is dropped while the first one is still being read in: two sessions, no hand lost -----
 {
   db.clear();
@@ -456,6 +472,39 @@ const doneT = (ids, waiting = 0) => ({
   assert.deepEqual(db.get('B').doc.hands.slice(-2).map(h => h.id), ['before', 'meanwhile'], 'the hands added on the phone are kept');
   shares = false; running = null;
   await until('the check has ended', () => !pc.app.busy());
+}
+
+// ----- a check that leaves out the flops of three, with another game open in the Lab, and then with none -----
+{
+  const session = '/api/preflop/session', lab = [config, routes[session]];
+  const own = doneT(['t1']).doc, two = doneB().doc, id = B[0].id;
+  db.clear(); ran = null;
+  db.set('T', { doc: { ...own, hands: [B[0], ...own.hands], pre: { ...own.pre, [id]: two.pre[id] }, jobs: { [id]: two.jobs[id] }, ranges: ['AA'] }, results: {} });
+  localStorage.setItem('gtopen-hands-opts', '{"three":false}');
+  config = { ...config, stack: 40 };
+  const pc = await page(), at = sel => pc.els.main.querySelector(sel), row = id => words(at(`.mh-row[data-id="${id}"]`));
+  await pc.open('T');
+  at('[data-act="rest"]').click();
+  await until('the rest is being solved', () => ran);
+  await wait(60);
+  assert.deepEqual(ran.jobs.map(j => j.id), [id]);
+  assert.match(row(id), /flop being solved/);
+  assert.match(row('t1'), /preflop only/, 'nobody solves this one');
+  assert.match(pc.text(), /Checks against the Preflop Lab game: 6 seats, 100 bb/, 'not the one that is open there now');
+  solveAll('T');
+  await until('the check has ended', () => !pc.app.busy());
+
+  // opened again with no game there: the tick is still on the page, to take them in
+  routes[session] = undefined;
+  const later = await page(), on = sel => later.els.main.querySelector(sel);
+  await later.open('T');
+  await until('the page knows', () => on('[data-act="check"]')?.disabled);
+  assert.ok(!on('[data-act="rest"]'));
+  const tick = on('[data-act="three3"]');
+  tick.checked = true; tick.click();
+  assert.match(words(on('[data-act="rest"]')), /CHECK THE REST · 1 HAND/);
+  localStorage.removeItem('gtopen-hands-opts');
+  [config, routes[session]] = lab;
 }
 
 // ----- a hand is typed in on the phone while the PC checks that session -----

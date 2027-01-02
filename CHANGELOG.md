@@ -2,6 +2,14 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.147.0 - 2027-01-02
+
+- My Hands: when "include 3-way flops" is not ticked, a hand whose flop three players saw no longer says "flop being solved" during a check that leaves it out.
+- The tick for 3-way flops stays on the page when no solved game is open in the Preflop Lab. You can tick it then and press CHECK THE REST.
+- While CHECK THE REST or CHECK THIS FLOP runs, the line beside it names the game your hands are checked against. It named the game open in the Preflop Lab, which can be another one.
+- A tournament hand is not checked against a game with a side game (stand-up, squid, 7-2 and the like) any more, and says why.
+- Hands from a file without dates: the session is named after today on your own clock. Depending on where you live it could be the day before.
+
 ## 1.146.1 - 2027-01-02
 
 - Preflop Lab without a graphics card: GTOpen works out what the flops are worth a little faster, with the same answers. Solving a cash game takes 2 to 3% less time on the PC we measured. Tournament games take as long as before there.

@@ -144,8 +144,10 @@ multiway::played`), server level 50 (`THREE_LEVEL`).
   the button CHECK THIS FLOP (`threeButton`, `solveOne`) works without asking
   the Preflop Lab again. A session checked before this has no such jobs:
   `addThree` builds them from the game open in the Lab, which has to be the
-  session's own (`isGameOf`), and says so when it is not. `rowsOf` takes the
-  choice as its fourth argument; `waits` marks a hand CHECK THE REST would solve.
+  session's own (`isGameOf`), and says so when it is not. `rowsOf` takes the hands
+  whose flops a check solves as its third argument (their ids, or true for a check
+  another page started) and the choice as its fourth; `waits` marks a hand CHECK
+  THE REST would solve.
 - WHAT IS READ is as with two: the mix, what each action is worth to the user's
   two cards (their best reply afterwards against the others' solved play), the
   loss, the equity against BOTH ranges and how often both fold to a bet.
@@ -200,7 +202,7 @@ a game's `bb_ante` is compared as each player's share of it.
 
 TOURNAMENT HANDS (issue 216; made-up file tools/fixtures/hands_tournament.txt):
 the reader gives such a hand `tour` (the tournament's number), and
-`tourMisfit` in `gameFit` decides: the game takes no rake, and the stacks
+`tourMisfit` in `gameFit` decides: the game takes no rake, it has no side game, and the stacks
 that could be won or lost are within `FAR_DEPTH` (a quarter) of the game's,
 the user's against the biggest other one and against every player who called
 or raised before the flop. A site's stacks are before the ante, the Lab's

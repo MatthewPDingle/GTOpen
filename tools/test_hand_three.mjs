@@ -197,8 +197,12 @@ const result = (extra = {}) => ({ ok: true, players: 3, menu: 0, decisions: [flo
   assert.equal(off.waits, false);
   assert.equal(summaryOf(doc(), rowsOf(doc(), {}, false, 'off')).waiting, 0);
   // the button solves this one: it says so, another hand's run does not
-  assert.equal(row(doc(), {}, 'h3', 'off').tag, 'flop being solved');
-  assert.equal(row(doc(), {}, 'h9', 'off').tag, 'preflop only');
+  const only = id => new Set([id]);
+  assert.equal(row(doc(), {}, only('h3'), 'off').tag, 'flop being solved');
+  assert.equal(row(doc(), {}, only('h9'), 'off').tag, 'preflop only');
+  assert.equal(row(doc(), {}, only('h9'), 'on').tag, 'flop not solved yet');
+  // nor does a check another page started that leaves such flops out
+  assert.equal(row(doc(), {}, true, 'off').tag, 'preflop only');
 
   // a session checked before flops of three were solved has no job for it
   const before = doc({}, { h3: '3 players saw the flop' });
