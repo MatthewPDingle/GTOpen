@@ -601,21 +601,22 @@ textarea {
 /* ------------------------------- browse ------------------------------- */
 
 /* a page with nothing open says what to do, in place of its empty parts */
+#view-browse { padding-top: 3px; padding-bottom: 0; }
 #browse-empty { padding: 16px; }
 .tab-empty > p { max-width: 620px; font-size: 13px; line-height: 1.5; color: var(--ink-dim); }
 .tab-empty > .btn { margin-top: 12px; }
 #view-browse.no-solve > :not(#browse-empty, h1) { display: none; }
 
 .browse-top {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding: 4px 0 6px;
+  display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap;
+  padding: 2px 0 3px;
   position: relative; z-index: 40; /* the trust the read box drops down from it */
 }
 /* with locks on it, the line stays in view while the page scrolls */
 .browse-top.has-locks { position: sticky; top: 77px; background: var(--bg); }
 
 /* action history bar */
-#history-wrap { display: flex; align-items: stretch; gap: 3px; padding: 2px 0 2px; }
+#history-wrap { display: flex; align-items: stretch; gap: 3px; padding: 1px 0; }
 #history-bar {
   flex: 1; min-width: 0;
   display: flex; gap: 4px; align-items: stretch;
@@ -663,7 +664,12 @@ textarea {
 .hist-cards { display: flex; gap: 3px; align-items: center; flex: 1; }
 
 /* it wraps: a window on half a screen, or a phone, has no room for all of it in one line */
-.browse-modes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+#history-bar .hist-seg { padding: 3px 5px; }
+#history-bar .hist-head { margin-bottom: 2px; }
+#history-bar .hist-chip { padding: 1px 5px; margin-bottom: 0; }
+.browse-modes { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+#view-browse .seg button { padding: 4px 11px; }
+#view-browse .view-menu-btn { padding: 4px 10px; }
 .seg-cap {
   font-family: var(--font-disp); font-size: 10px; font-weight: 700;
   letter-spacing: .14em; color: var(--ink-dim); margin-right: -4px;
@@ -709,10 +715,10 @@ textarea {
 .copy-menu .vm-count { margin-left: auto; padding-left: 18px; font-family: var(--font-data); font-size: 11px; color: var(--ink-dim); }
 .vm-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
-.browse-grid { display: grid; grid-template-columns: minmax(560px, 1.4fr) minmax(360px, 1fr); gap: 5px; align-items: start; }
+.browse-grid { display: grid; grid-template-columns: var(--browse-mat-col, minmax(560px, 1.4fr)) minmax(360px, 1fr); gap: 5px; align-items: start; }
 .matrix-panel { padding: 5px; }
 
-.legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 7px; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 5px; }
 .legend .key {
   display: flex; align-items: center; gap: 6px;
   font-family: var(--font-data); font-size: 11px; color: var(--ink-dim);
@@ -1594,6 +1600,21 @@ textarea {
 #view-browse.players-4 .lock-head { flex-wrap: wrap; }
 #view-browse.players-4 .lb-chip { max-width: 100%; }
 #view-browse.players-4 .lb-go { overflow-wrap: anywhere; }
+@media (min-width: 1101px) {
+  #browse-matrix { container-type: inline-size; }
+  #browse-matrix .cell .tag {
+    font-size: clamp(10.5px, 1.8cqw, 14px);
+    padding: clamp(1px, 0.35cqw, 3px) clamp(2px, 0.55cqw, 5px);
+  }
+  #browse-matrix .cell .sub {
+    font-size: clamp(8.5px, 1.4cqw, 11px);
+    padding: clamp(1px, 0.25cqw, 2px) clamp(2px, 0.55cqw, 5px);
+  }
+  #browse-matrix.why .cell .sub {
+    font-size: clamp(8.5px, 1.25cqw, 10px);
+    padding: clamp(1px, 0.25cqw, 2px) clamp(1px, 0.25cqw, 2px) clamp(1px, 0.25cqw, 2px) clamp(2px, 0.45cqw, 4px);
+  }
+}
 @media (max-width: 1100px) {
   /* 0, not auto: a hand grid fitted to a wide window would hold it open */
   #view-browse .browse-grid { grid-template-columns: minmax(0, 1fr); }

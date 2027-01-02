@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.138.1 - 2027-01-02
+
+- In Browse Postflop, the 13x13 hand grid, its text and its panel now scale down proportionally to fit the height of the screen when scrolled to the top, with tighter spacing around the rows above it so the bottom rows and action legend stay visible.
+- Nothing to restart: refresh the page.
+
 ## 1.138.0 - 2027-01-02
 
 - The lists of saved solves (SETUP) and saved games (Preflop Lab) say how much of the disk each save takes and from which day it is, the newest first. A big flop or a game with many players can take hundreds of MB.
