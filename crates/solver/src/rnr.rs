@@ -40,7 +40,7 @@ use crate::{
     query::PROFILE_LABEL,
     scratch::Buf,
     store::Store,
-    tree::{KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
+    tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN},
 };
 
 /// The free villain's own arenas (same layout as the villain's main ones).
@@ -330,6 +330,16 @@ impl Solver {
                     |s, c, rp, ro, d, o| s.cfr_mix(c, p, rp, ro, d, disc, trust, o),
                 );
             }
+            KIND_ACTION if self.river_at_once(node_idx) => {
+                let way = self.way(node_idx, p, reach_o2, true, |at, node, sigma| {
+                    self.both_villains(node, sigma, |sigma, free| {
+                        self.current_strategy(at, node, sigma, free)
+                    })
+                });
+                let way = way.with_reaches(|reach| mixed(reach, nh_o, trust));
+                let river = way.pays(spot, p, &dealt);
+                self.river_cfr(node_idx, p, reach_p, &river, disc, false, out);
+            }
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let cs = node.children_start as usize;
@@ -353,7 +363,6 @@ impl Solver {
                 if node.player as usize == p {
                     // the hero's own node: exactly cfr()'s traverser branch
                     let nh = spot.hands[p].len();
-                    let locked = self.lock_view(node_idx, false).is_some();
                     let mut sigma = Buf::for_overwrite(na * nh);
                     self.current_strategy(node_idx, node, &mut sigma, false);
                     let mut vals = Buf::zeroed(na * nh);
@@ -374,23 +383,7 @@ impl Solver {
                             &mut vals[a * nh..(a + 1) * nh],
                         );
                     }
-                    if !self.fits.is_empty() {
-                        if let Some(fit) = self.fits.get(&node_idx) {
-                            fit.apply(&sigma, reach_p, &mut vals, na, nh);
-                        }
-                    }
-                    for a in 0..na {
-                        let sig = &sigma[a * nh..(a + 1) * nh];
-                        let val = &vals[a * nh..(a + 1) * nh];
-                        for i in 0..nh {
-                            out[i] += sig[i] * val[i];
-                        }
-                    }
-                    if !locked {
-                        self.update_node(
-                            node_idx, node, p, &sigma, &vals, out, reach_p, disc, false,
-                        );
-                    }
+                    self.learn(node_idx, p, &sigma, &mut vals, out, reach_p, disc, false);
                 } else {
                     // villain node: the read plays any lock (else his main
                     // regrets), the free villain ignores profile locks and
@@ -464,6 +457,20 @@ impl Solver {
                     s.eval_mix_into(c, p, ro, d, best, trust, o)
                 });
             }
+            KIND_ACTION if self.river_at_once(node_idx) => {
+                let way = self.way(node_idx, p, reach_o2, false, |at, node, sigma| {
+                    self.both_villains(node, sigma, |sigma, free| {
+                        self.average_strategy_view(at, node, sigma, free)
+                    })
+                });
+                let way = way.with_reaches(|reach| mixed(reach, nh_o, trust));
+                let river = way.pays(spot, p, &dealt);
+                if best {
+                    self.river_br(node_idx, p, &river, false, None, out);
+                } else {
+                    self.river_avg(node_idx, p, &river, false, out);
+                }
+            }
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 let cs = node.children_start as usize;
@@ -483,52 +490,15 @@ impl Solver {
                     );
                     return;
                 }
-                let mut vals = Buf::for_overwrite(nh);
                 if node.player as usize == p {
-                    // a lock or a running fit is a constraint, as in br_into
-                    let constrained = self.locks.contains_key(&node_idx)
-                        || (!self.fits.is_empty() && self.fits.contains_key(&node_idx));
-                    if best && !constrained {
-                        for a in 0..na {
-                            vals.fill(0.0);
-                            self.eval_mix_into(
-                                spot.tree.children[cs + a],
-                                p,
-                                reach_o2,
-                                dealt,
-                                best,
-                                trust,
-                                &mut vals,
-                            );
-                            if a == 0 {
-                                out.copy_from_slice(&vals);
-                            } else {
-                                for i in 0..nh {
-                                    if vals[i] > out[i] {
-                                        out[i] = vals[i];
-                                    }
-                                }
-                            }
-                        }
+                    let below = |child: u32, vals: &mut [f32]| {
+                        vals.fill(0.0);
+                        self.eval_mix_into(child, p, reach_o2, dealt, best, trust, vals)
+                    };
+                    if best {
+                        self.best_at(node_idx, p, false, None, out, below);
                     } else {
-                        let mut sigma = Buf::for_overwrite(na * nh);
-                        self.average_strategy_into(node_idx, node, &mut sigma);
-                        for a in 0..na {
-                            vals.fill(0.0);
-                            self.eval_mix_into(
-                                spot.tree.children[cs + a],
-                                p,
-                                reach_o2,
-                                dealt,
-                                best,
-                                trust,
-                                &mut vals,
-                            );
-                            let sig = &sigma[a * nh..(a + 1) * nh];
-                            for i in 0..nh {
-                                out[i] += sig[i] * vals[i];
-                            }
-                        }
+                        self.average_at(node_idx, p, false, out, below);
                     }
                 } else {
                     let mut sig_read = Buf::for_overwrite(na * nh_o);
@@ -536,6 +506,7 @@ impl Solver {
                     self.average_strategy_view(node_idx, node, &mut sig_read, false);
                     self.average_strategy_view(node_idx, node, &mut sig_free, true);
                     let mut buf = Buf::for_overwrite(2 * nh_o);
+                    let mut vals = Buf::for_overwrite(nh);
                     for a in 0..na {
                         for j in 0..nh_o {
                             buf[j] = reach_o2[j] * sig_read[a * nh_o + j];
@@ -558,6 +529,21 @@ impl Solver {
                 }
             }
             _ => unreachable!(),
+        }
+    }
+
+    /// What the read and the free villain play at `node`, for each action the
+    /// one after the other, as their reaches are stacked. `one` writes down the
+    /// strategy of either, `true`: the free one's.
+    fn both_villains(&self, node: &Node, sigma: &mut [f32], one: impl Fn(&mut [f32], bool)) {
+        let nh = self.spot.hands[node.player as usize].len();
+        let mut alone = Buf::for_overwrite(sigma.len() / 2);
+        for free in [false, true] {
+            one(&mut alone, free);
+            let to = sigma.chunks_mut(nh).skip(usize::from(free)).step_by(2);
+            for (to, from) in to.zip(alone.chunks(nh)) {
+                to.copy_from_slice(from);
+            }
         }
     }
 

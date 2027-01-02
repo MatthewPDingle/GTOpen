@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     game::{Dealt, Spot},
+    river::{self, River},
     scratch::{Buf, Sweep},
     store::{Storage, Store},
     tree::{Node, KIND_ACTION, KIND_CHANCE, KIND_TERM_FOLD, KIND_TERM_SHOWDOWN, SENTINEL},
@@ -243,6 +244,8 @@ pub struct Solver {
     pub(crate) regrets_ahead: u32,
     /// Exploit suit symmetries by traversing one chance branch per orbit.
     pub use_isomorphism: bool,
+    /// How many nodes of a river go at once (`river::MOST`; tests try others).
+    pub(crate) river_most: u32,
     /// Non-representative branches hold stale data until symmetrize() runs.
     pub(crate) sym_dirty: bool,
     #[cfg(test)]
@@ -409,6 +412,7 @@ impl Solver {
             carried: false,
             regrets_ahead: 0,
             use_isomorphism: true,
+            river_most: river::MOST,
             sym_dirty: false,
             #[cfg(test)]
             traversal_visits: None,
@@ -455,6 +459,7 @@ impl Solver {
             carried: self.carried,
             regrets_ahead: self.regrets_ahead,
             use_isomorphism: self.use_isomorphism,
+            river_most: self.river_most,
             sym_dirty: self.sym_dirty,
             #[cfg(test)]
             traversal_visits: None,
@@ -1006,6 +1011,13 @@ impl Solver {
                     |s, c, rp, ro, d, o| s.cfr(c, p, rp, ro, d, disc, free, o),
                 );
             }
+            KIND_ACTION if self.river_at_once(node_idx) => {
+                let way = self.way(node_idx, p, reach_o, true, |at, node, sigma| {
+                    self.current_strategy(at, node, sigma, free)
+                });
+                let river = way.pays(spot, p, &dealt);
+                self.river_cfr(node_idx, p, reach_p, &river, disc, free, out);
+            }
             KIND_ACTION => {
                 let na = node.num_children as usize;
                 if na == 1
@@ -1082,21 +1094,7 @@ impl Solver {
                 }
                 // Always reduce siblings in action order.
                 if own {
-                    if !self.fits.is_empty() {
-                        if let Some(fit) = self.fits.get(&node_idx) {
-                            fit.apply(sigma, reach_p, vals, na, nh);
-                        }
-                    }
-                    for a in 0..na {
-                        let sig = &sigma[a * nh..(a + 1) * nh];
-                        let val = &vals[a * nh..(a + 1) * nh];
-                        for i in 0..nh {
-                            out[i] += sig[i] * val[i];
-                        }
-                    }
-                    if self.lock_view(node_idx, free).is_none() {
-                        self.update_node(node_idx, node, p, sigma, vals, out, reach_p, disc, free);
-                    }
+                    self.learn(node_idx, p, sigma, vals, out, reach_p, disc, free);
                 } else {
                     for child in vals.chunks_exact(nh) {
                         for i in 0..nh {
@@ -1106,6 +1104,86 @@ impl Solver {
                 }
             }
             _ => unreachable!(),
+        }
+    }
+
+    /// `cfr` below a decision on the river, whose endings are worked out. `out`
+    /// is written over.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn river_cfr(
+        &self,
+        node_idx: u32,
+        p: usize,
+        reach_p: &[f32],
+        river: &River,
+        disc: &Discounts,
+        free: bool,
+        out: &mut [f32],
+    ) {
+        let node = self.node(node_idx);
+        if node.kind != KIND_ACTION {
+            return river.ending(out);
+        }
+        let children = self.spot.tree.children_of(node);
+        if node.player as usize != p {
+            return river.theirs(children, out, |child, out| {
+                self.river_cfr(child, p, reach_p, river, disc, free, out)
+            });
+        }
+        let nh = self.spot.hands[p].len();
+        let n = children.len() * nh;
+        let mut scratch = Buf::for_overwrite(2 * n + nh);
+        let (sigma, rest) = scratch.split_at_mut(n);
+        let (vals, next) = rest.split_at_mut(n);
+        self.current_strategy(node_idx, node, sigma, free);
+        for (a, (&child, val)) in children.iter().zip(vals.chunks_mut(nh)).enumerate() {
+            // An ending pays by the opponent's reach alone.
+            if self.node(child).kind != KIND_ACTION {
+                river.ending(val);
+                continue;
+            }
+            let sig = &sigma[a * nh..][..nh];
+            for i in 0..nh {
+                next[i] = reach_p[i] * sig[i];
+            }
+            self.river_cfr(child, p, next, river, disc, free, val);
+        }
+        self.learn(node_idx, p, sigma, vals, out, reach_p, disc, free);
+    }
+
+    /// The end of a visit to a decision of the traverser `p`, where the hands
+    /// play `sigma` and each action is worth `vals` to them: `out` is written
+    /// over with what they are worth, and the decision learns from it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn learn(
+        &self,
+        node_idx: u32,
+        p: usize,
+        sigma: &[f32],
+        vals: &mut [f32],
+        out: &mut [f32],
+        reach_p: &[f32],
+        disc: &Discounts,
+        free: bool,
+    ) {
+        let node = self.node(node_idx);
+        let nh = self.spot.hands[p].len();
+        let na = node.num_children as usize;
+        if !self.fits.is_empty() {
+            if let Some(fit) = self.fits.get(&node_idx) {
+                fit.apply(sigma, reach_p, vals, na, nh);
+            }
+        }
+        out.fill(0.0);
+        for a in 0..na {
+            let sig = &sigma[a * nh..(a + 1) * nh];
+            let val = &vals[a * nh..(a + 1) * nh];
+            for i in 0..nh {
+                out[i] += sig[i] * val[i];
+            }
+        }
+        if self.lock_view(node_idx, free).is_none() {
+            self.update_node(node_idx, node, p, sigma, vals, out, reach_p, disc, free);
         }
     }
 

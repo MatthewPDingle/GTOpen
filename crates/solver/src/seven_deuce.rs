@@ -11,16 +11,18 @@
 //!
 //! [`Spot::fold_values`] and [`Spot::showdown_values`] do both steps, and
 //! every walk over the tree prices its terminals with them, except WHY's
-//! hand against hand one ([`HandPrize::pair`]). The card's version is
-//! `gpu/seven_deuce.cu`. The game before the flop has its own
-//! (`preflop/seven_deuce.rs`), which knows flops only by a rule.
+//! hand against hand one ([`HandPrize::pair`]) and the one that takes a river's
+//! endings side by side (`river.rs`), which adds the prize to each of them
+//! ([`Spot::add_prize`]). The card's version is `gpu/seven_deuce.cu`. The game
+//! before the flop has its own (`preflop/seven_deuce.rs`), which knows flops
+//! only by a rule.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     cards::rank,
     game::{fold_cfv, Dealt, HandInfo, RiverBoardEval, Spot},
-    tree::{Node, SENTINEL},
+    tree::{Node, KIND_TERM_FOLD, SENTINEL},
 };
 
 /// The prize as a flop between two players has it, in bb.
@@ -167,9 +169,7 @@ impl Spot {
             self.fold_payoff(node_idx, node, p),
             out,
         );
-        if let Some(prize) = &self.prize {
-            self.prize_at_fold(prize, 1 - node.player as usize, p, reach_o, out);
-        }
+        self.add_prize(node, &Dealt::default(), p, reach_o, out);
     }
 
     /// Counterfactual values of player `p` at a showdown. `out` must be
@@ -183,11 +183,28 @@ impl Spot {
         reach_o: &[f32],
         out: &mut [f32],
     ) {
-        let eval = self.river.get(dealt);
         let (win, lose, tie) = self.showdown_payoffs(node_idx, node, p);
-        self.price_showdown(dealt, eval, p, reach_o, [win, lose, tie], out);
-        if let Some(prize) = &self.prize {
-            self.prize_at_showdown(prize, eval, p, reach_o, out);
+        let pays = [win, lose, tie].map(|x| [x]);
+        self.price_showdowns::<1>(dealt, p, reach_o.as_chunks().0, pays, out.as_chunks_mut().0);
+        self.add_prize(node, dealt, p, reach_o, out);
+    }
+
+    /// Add the prize to player `p`'s values at the end `node`, which do not
+    /// count it. `dealt` completes the board of a showdown.
+    pub(crate) fn add_prize(
+        &self,
+        node: &Node,
+        dealt: &Dealt,
+        p: usize,
+        reach_o: &[f32],
+        out: &mut [f32],
+    ) {
+        match &self.prize {
+            Some(prize) if node.kind == KIND_TERM_FOLD => {
+                self.prize_at_fold(prize, 1 - node.player as usize, p, reach_o, out);
+            }
+            Some(prize) => self.prize_at_showdown(prize, self.river.get(dealt), p, reach_o, out),
+            None => {}
         }
     }
 
