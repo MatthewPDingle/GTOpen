@@ -256,6 +256,36 @@ await $('pfe-gen').click();
 assert.equal(generated.at(-1).stats.fold_to_4bet, 63);
 assert.deepEqual(generated.at(-1).stats.dataset, dataset);
 
+// ----- an empty box shows the number it stands for, and none where the answer goes by the size -----
+await $('pfe-close').click();
+await newModel();
+const type = async (id, value) => { $(id).value = value; await $(id).fire('input'); };
+const derived = id => $(id).closest('label').querySelector('.pfe-derived')?.hidden === false;
+await type('pfe-vpip', '24');
+await type('pfe-fvr', '');
+await type('pfe-fsq', '');
+assert.match($('pfe-fvr').placeholder, /84\.4/, '100 - 0.65 x 24');
+assert.ok(derived('pfe-fvr') && derived('pfe-fsq'));
+assert.ok(!$('pfe-fvrb').placeholder, 'they fold more to a big raise, how much more goes by the size');
+assert.doesNotMatch($('pfe-buckets').querySelector('[data-b="2"]').dataset.tip, /every open size/);
+await type('pfe-fsq', '80');
+assert.ok(!derived('pfe-fsq'), 'a typed number is not a derived one');
+
+// ----- a number for big raises counts with its size, and beside one for the others: the box says what is missing -----
+const needs = $('pfe-fvrb-needs'), bands = async () => { await $('pfe-gen').click(); return generated.at(-1).stats.cont_vs_raise_bands; };
+assert.ok(needs.hidden);
+await type('pfe-fvrb', '90');
+assert.deepEqual([needs.hidden, words(needs), await bands()], [false, 'not used without its size', null]);
+await type('pfe-fvrthr', '5');
+assert.deepEqual([needs.hidden, words(needs), await bands()], [false, 'not used without \u201cfold vs raise\u201d', null]);
+await type('pfe-fvr', '85');
+assert.deepEqual([needs.hidden, await bands()], [true, [[4.99, 15], [999, 10]]]);
+await type('pfe-fvr', '');
+assert.deepEqual([needs.hidden, await bands()], [false, null]);
+await type('pfe-fvrb', '');
+assert.ok(needs.hidden, 'empty again: they react to the size like most do');
+await $('pfe-close').click();
+
 assert.deepEqual(lost, []);
 console.log('model editor: ok');
 process.exit(0);
