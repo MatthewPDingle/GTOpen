@@ -255,6 +255,44 @@ export function secondsLeft(run) {
   return (run.total - run.done) * run.seconds / run.done;
 }
 
+/** What the server says of the flop on the solver, for the run the page follows
+ *  (`run`, as it was): `slow` it takes a while, so it has something to say on the
+ *  way, `flopPct` how close it is by now, `flopGoal` how close it is to get and
+ *  `flopLeft` the seconds it still takes. Once such a flop is solved the server
+ *  is silent: its hand is being read then. */
+export function flopBits(run, st) {
+  const slow = st.flop_left >= 10 || (run?.slow === true && run.hand === st.hand);
+  return { slow, flopPct: st.flop_pct ?? null, flopGoal: st.flop_goal ?? null, flopLeft: st.flop_left ?? (slow && st.flop_pct == null ? 0 : null) };
+}
+
+/** The same as `secondsLeft` with what the flop on the solver says of itself
+ *  (`flopLeft`): the last one's own time is all there is, and with more to come
+ *  it takes at least that long. */
+export function checkLeft(run) {
+  const all = secondsLeft(run), own = run?.flopLeft;
+  if (own == null) return all;
+  if (isLast(run)) return Math.max(own, 1);
+  return all == null ? null : Math.max(all, own);
+}
+const isLast = run => run.done + 1 >= run.total;
+
+/** The time left in words, and its tip: of the whole check, or of the flop on
+ *  the solver while nobody can say more. */
+export function leftText(run) {
+  // (seconds, but minutes where the user's own rare play is solved on)
+  if (run?.slow && run.flopPct == null && isLast(run)) {
+    return ['finishing this hand', 'The flop is solved, and your decisions are being priced. A play the solve hardly makes is solved on first, which takes longer.'];
+  }
+  const all = timeLeft(checkLeft(run));
+  if (run?.slow && run.flopPct != null && run.flopLeft != null && (!all || isLast(run))) {
+    const goal = run.flopGoal == null ? '' : ` It ends at ${+run.flopGoal.toFixed(2)}%.`;
+    return [all || `${timeLeft(Math.max(run.flopLeft, 1))} for this flop`,
+      `A guess from how this flop has gone so far. A perfect opponent could still win ${run.flopPct.toFixed(2)}% of the pot from its solve.${goal}`];
+  }
+  // quickest first: the flops to come are bigger than the ones done
+  return [all, all && run.work > 0 && run.done > 0 ? 'The quickest flops are solved first, so the ones still to come take longer each. The time left goes by their size, not their number.' : ''];
+}
+
 /** How full the progress bar of a check is, 0 to 1: the share of the flops
  *  that are done, so it agrees with "flop 216 of 1,395" beside it (Pan,
  *  2026-12-11: a bar that went by the size of the flops stood near empty with
@@ -1176,7 +1214,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       let st;
       try { st = await api.handsStatus(); } catch { poll(); return; }
       if (st.running && st.name === run.name) {
-        Object.assign(run, { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
+        Object.assign(run, flopBits(run, st), { done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, ...runBits(st) });
         if (run.sizing) run.seen = 0;
         run.marks = run.sizing ? [] : notePace(run.marks, st.done - run.left, st.seconds);
         // the list fills in while the flops are solved (the worker saves every few hands)
@@ -1205,7 +1243,7 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
   // left out so far, the share of the work done
   const runBits = st => ({ sizing: st.phase === 'sizing', left: st.left || 0, work: st.work || 0 });
   function attach(st) {
-    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now(), ...runBits(st) };
+    S.run = { name: st.name, phase: 'flop', done: st.done, total: st.total, seconds: st.seconds, hand: st.hand, seen: st.done, since: Date.now(), ...runBits(st), ...flopBits(null, st) };
     if (S.run.sizing) S.run.seen = 0;
     poll();
   }
@@ -2138,16 +2176,13 @@ export function initMyHands({ els, toast, openHand, openModel, namesLab = () => 
       else {
         // the hand whose flop is on the solver now, then the pace and what is left
         const now = run.hand ? doc.hands.find(h => h.id === run.hand) : null;
-        // quickest first: the flops to come are bigger than the ones done
-        const bySize = run.work > 0 && run.done > 0;
+        const [say, tip] = leftText(run);
         const bits = [
           `<b>Solving flop ${many(Math.min(run.done + 1, run.total))} of ${many(run.total)}</b>`,
           now && now.board.length >= 3 ? `<span class="nw">${cards(now.cards)} on ${cards(now.board.slice(0, 3))}</span>` : '',
           // the server's clock moves when a flop ends: until the first one has, the page counts
           paceHtml(run),
-          bySize && timeLeft(secondsLeft(run))
-            ? `<span data-tip="The quickest flops are solved first, so the ones still to come take longer each. The time left goes by their size, not their number.">${esc(timeLeft(secondsLeft(run)))}</span>`
-            : esc(timeLeft(secondsLeft(run))),
+          tip ? `<span data-tip="${esc(tip)}">${esc(say)}</span>` : esc(say),
           run.left ? `<span data-tip="Too big for the graphics card, so not solved: GPU only is ticked. Their rows say so.">${many(run.left)} left out</span>` : '',
         ];
         what = bits.filter(Boolean).join(' · ');
