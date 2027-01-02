@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { STACK_OFF, STACK_OFF_3P, icmConfig, icmFromConfig, icmScenario } from '../web/js/preflop_icm.js';
+import { STACK_OFF, STACK_OFF_3P, icmConfig, icmFromConfig, icmScenario, typedStacks } from '../web/js/preflop_icm.js';
 
 const state = {
   on: true, payouts: '60, 25, 15', fieldCount: '144', fieldStack: '25',
@@ -38,6 +38,14 @@ assert.deepEqual(elsewhere('', ''), { field: undefined, field_groups: undefined 
 assert.deepEqual(elsewhere('5', '35, 22 3x18'), { field: [35, 22], field_groups: [{ count: 3, stack: 18 }] });
 assert.throws(() => elsewhere('6', '35, 22, 3x18'), /says 6, but there are 5 stacks/);
 assert.throws(() => elsewhere('2', '35, abc'), /positive numbers/);
+// Twelve and a half with a decimal comma is one stack, and the count next to it stays as it is.
+assert.equal(typedStacks('12,5'), null);
+assert.deepEqual(elsewhere('144', '12,5'), { field: undefined, field_groups: [{ stack: 12.5, count: 144 }] });
+assert.deepEqual(elsewhere('5', '12,5, 30 3x18,5'), { field: [12.5, 30], field_groups: [{ count: 3, stack: 18.5 }] });
+for (const [typed, field] of [['12, 5', [12, 5]], ['35,22', [35, 22]], ['9,8,7', [9, 8, 7]], ['12.5,8', [12.5, 8]], ['12.5 8', [12.5, 8]]]) {
+  assert.deepEqual(elsewhere(String(field.length), typed), { field, field_groups: undefined }, typed);
+}
+assert.deepEqual(elsewhere('4', '35,3x18'), { field: [35], field_groups: [{ count: 3, stack: 18 }] });
 // A saved game's stacks come back as they were, not as their average.
 const back = icm => icmFromConfig({ icm: { payouts: [50, 30, 20], ...icm } });
 const mixed = { field: [35, 22.125], field_groups: [{ count: 3, stack: 18 }] };
