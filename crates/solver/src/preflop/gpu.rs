@@ -361,6 +361,7 @@ pub struct PreflopGpu {
     eval_warmed: bool,
     // level spans into d_act_nodes: (start, count) top-down
     spans: Vec<(u32, u32)>,
+    three_seat_reach: Option<ThreeSeatReach>,
     nterms: u32,
     np: i32,
     arena_len: usize,
@@ -465,6 +466,41 @@ fn minimum_vram_mb(s: &PreflopSolver, value_blocks: usize) -> f64 {
         + n * (np * 12.0 + 44.0))
         / 1e6
         + 64.0
+}
+
+// A down pass reads only the acting seat's reach. Levels with disjoint actors
+// have no dependencies and can share a launch. The up pass still needs every
+// level, but during learning nothing above a seat's first decision updates it.
+struct ThreeSeatReach {
+    down: Vec<(u32, u32)>,
+    first: [usize; 3],
+}
+
+impl ThreeSeatReach {
+    fn new(spans: &[(u32, u32)], nodes: &[u32], actor: &[i32]) -> Self {
+        let mut down: Vec<(u32, u32)> = Vec::new();
+        let mut first = [spans.len(); 3];
+        let mut group = 0u32;
+        for (depth, &(at, len)) in spans.iter().enumerate() {
+            if len == 0 {
+                continue;
+            }
+            let mut seats = 0u32;
+            for &node in &nodes[at as usize..(at + len) as usize] {
+                let seat = actor[node as usize] as usize;
+                seats |= 1 << seat;
+                first[seat] = first[seat].min(depth);
+            }
+            if let Some(last) = down.last_mut().filter(|_| group & seats == 0) {
+                last.1 += len;
+            } else {
+                down.push((at, len));
+                group = 0;
+            }
+            group |= seats;
+        }
+        Self { down, first }
+    }
 }
 
 fn reach_sources(s: &PreflopSolver) -> Vec<u32> {
@@ -1922,6 +1958,13 @@ impl PreflopGpu {
         };
         let act_nodes = &values.action_nodes;
         let spans = values.spans.clone();
+        let three_seat_reach = (np == 3
+            && s.cfg.card_removal
+            && s.cfg.folded_cards
+            && large.is_none()
+            && s.rnr_active().is_none()
+            && !cfg!(feature = "preflop-research"))
+        .then(|| ThreeSeatReach::new(&spans, act_nodes, &actor));
         // trust dial: free arenas after the main ones, mixtures after the
         // forced policies
         let rnr_plan = if s.rnr_active().is_some() {
@@ -2681,6 +2724,7 @@ impl PreflopGpu {
                 .map_err(e)?,
             spans,
             nterms: terms.len() as u32,
+            three_seat_reach,
             np: np as i32,
             arena_len,
             d_eval_roots: stream.alloc_zeros::<f32>(2 * np * NUM_CLASSES).map_err(e)?,
@@ -2834,10 +2878,17 @@ impl PreflopGpu {
         if self.large.is_some() {
             return self.large_sweep(p, mode);
         }
-        self.down(mode, p)?;
+        // The first active seat wrote all three root ranges. No down pass
+        // overwrites a root. Keep standalone sweeps and checks complete.
+        let first = self
+            .three_seat_reach
+            .as_ref()
+            .filter(|_| mode == 0 && previous.is_some())
+            .map(|r| r.first[p as usize]);
+        self.down_after(mode, p, first.is_some())?;
         self.icm_project(0, previous)?;
         self.terminals_prepared(p, 1)?;
-        self.up(p, mode)?;
+        self.up_from(p, mode, first.unwrap_or(0))?;
         #[cfg(feature = "preflop-research")]
         if mode == 0 {
             self.research_rm_plus_clip(p)?;
@@ -2932,28 +2983,41 @@ impl PreflopGpu {
     /// Reach and sigma depend on the strategy source, not the traverser.
     /// Evaluation modes 1 and 2 both use the same average strategy.
     fn down(&mut self, mode: i32, p: i32) -> Result<(), String> {
+        self.down_after(mode, p, false)
+    }
+
+    fn down_after(&mut self, mode: i32, p: i32, reuse_root: bool) -> Result<(), String> {
         if self.large.is_some() {
             debug_assert_eq!((mode, p), (1, -1));
             return self.large_role_down();
         }
         #[cfg(test)]
         self.phase_mark("down", p)?;
-        unsafe {
-            self.stream
-                .launch_builder(&self.f_init)
-                .arg(&self.d_cprob)
-                .arg(&mut self.d_reach)
-                .arg(&self.np)
-                .launch(Self::cfg(4))
-                .map_err(e)?;
+        if !reuse_root {
+            unsafe {
+                self.stream
+                    .launch_builder(&self.f_init)
+                    .arg(&self.d_cprob)
+                    .arg(&mut self.d_reach)
+                    .arg(&self.np)
+                    .launch(Self::cfg(4))
+                    .map_err(e)?;
+            }
         }
         #[cfg(feature = "preflop-research")]
         if let Some((_, ranges)) = &self.research_root_ranges {
             let mut root = self.d_reach.slice_mut(0..self.np as usize * NUM_CLASSES);
             self.stream.memcpy_dtod(ranges, &mut root).map_err(e)?;
         }
-        for li in 0..self.spans.len() {
-            let (start, count) = self.spans[li];
+        let levels = self
+            .three_seat_reach
+            .as_ref()
+            .map_or(self.spans.len(), |r| r.down.len());
+        for li in 0..levels {
+            let (start, count) = self
+                .three_seat_reach
+                .as_ref()
+                .map_or(self.spans[li], |r| r.down[li]);
             if count == 0 {
                 continue;
             }
@@ -3457,6 +3521,10 @@ impl PreflopGpu {
     /// Only action-node values are overwritten. Terminal values and reach
     /// stay available for another read-only evaluation of this seat.
     fn up(&mut self, p: i32, mode: i32) -> Result<(), String> {
+        self.up_from(p, mode, 0)
+    }
+
+    fn up_from(&mut self, p: i32, mode: i32, first: usize) -> Result<(), String> {
         if self.large.is_some() {
             return self.large_role_up(p as usize, mode);
         }
@@ -3469,7 +3537,7 @@ impl PreflopGpu {
             },
             p,
         )?;
-        for li in (0..self.spans.len()).rev() {
+        for li in (first..self.spans.len()).rev() {
             #[cfg(feature = "preflop-research")]
             if self.research_behavioral_up(p, li, mode)? {
                 continue;

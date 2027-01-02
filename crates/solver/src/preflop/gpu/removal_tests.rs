@@ -335,6 +335,47 @@ fn warmed(cfg: PreflopConfig) -> PreflopSolver {
     s
 }
 
+/// Compare the three-seat schedule with one launch per level, including
+/// graph replay and a game where the first seat skips its learning pass.
+#[cfg(not(feature = "preflop-research"))]
+#[test]
+fn three_seat_reach_preserves_checks_and_learning() {
+    for (cfg, frozen) in [
+        (all_in_or_fold(3), false),
+        (payouts(game(3, "static", Some(vec![12., 25., 30.]))), true),
+    ] {
+        let mut s = PreflopSolver::new(cfg, table()).unwrap();
+        s.iterate();
+        s.seat_frozen[0] = frozen;
+        let mut fast = PreflopGpu::new(&s, 2000).unwrap();
+        let mut reference = PreflopGpu::new(&s, 2000).unwrap();
+        assert!(reference.three_seat_reach.take().is_some());
+        let (mut a, mut b) = (s.iteration, s.iteration);
+        for _ in 0..4 {
+            assert!(fast.try_iterate_counter(&mut a, None).unwrap());
+            assert!(reference.try_iterate_counter(&mut b, None).unwrap());
+            assert_eq!(
+                fast.gaps_and_evs().unwrap(),
+                reference.gaps_and_evs().unwrap()
+            );
+        }
+        let stop = AtomicBool::new(true);
+        assert!(!fast.try_iterate_counter(&mut a, Some(&stop)).unwrap());
+        assert_eq!(a, b);
+        for (x, y) in [
+            (&fast.d_regrets, &reference.d_regrets),
+            (&fast.d_strat, &reference.d_strat),
+        ] {
+            let x = fast.stream.clone_dtoh(x).unwrap();
+            let y = reference.stream.clone_dtoh(y).unwrap();
+            assert!(x[..fast.arena_len]
+                .iter()
+                .zip(y)
+                .all(|(u, v)| u.to_bits() == v.to_bits()));
+        }
+    }
+}
+
 /// The shared plan must learn exactly what the normal plan learns: the same
 /// regrets and strategy sums, bit for bit, with checks in between as the
 /// server runs them.
