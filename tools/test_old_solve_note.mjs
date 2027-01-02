@@ -81,6 +81,20 @@ await read();
 assert.match(tiles(), /90\.0% → 50\.0%/);
 delete node.without_locks;
 
+// nothing solved yet, or not since the trust level moved: that is no OLD SOLVE, and the locks changed nothing yet
+node.without_locks = structuredClone(node);
+await opens(true);
+for (const is of [true, false]) {
+  moved = is;
+  b.followSolve({ state: 'done', tree: {}, iteration: 0, solves, without_locks: { kept: {} } }, null);
+  await read();
+  assert.equal(old(), '');
+  assert.match(words(b.liveNoteEl), /^NOT SOLVED/);
+  assert.doesNotMatch(tiles(), /→/);
+  assert.notEqual(b.lockSwitch().why, '');
+}
+delete node.without_locks;
+
 // an older server does not say it: a lock that was set here counts until another solve has ended
 await opens(true, false);
 assert.equal(old(), '');

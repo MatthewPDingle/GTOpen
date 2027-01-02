@@ -936,17 +936,18 @@ export class Browser {
     return this.view === this.before || this.sizes || this.locksPend() ? null : this.before;
   }
 
-  /** A lock changed since what is on screen was solved. */
+  /** A lock changed since what is on screen was solved, or nothing was solved
+   *  yet (also once the trust level has moved). */
   locksPend() {
-    return this.pendingLockEdits > 0 && !this.subgame?.covers(this.viewPath);
+    return neverSolved(this.live?.st) || (this.pendingLockEdits > 0 && !this.subgame?.covers(this.viewPath));
   }
 
   /** Is the solve on screen older than the locks? True from a lock change
    *  until a solve has finished after it, or until the line on screen was solved
    *  further with them. EXPLOIT is never stale: it is worked out against the
-   *  locks as they stand. */
+   *  locks as they stand. Nor is a spot without a solve: it is NOT SOLVED. */
   staleSolve() {
-    return !!this.view && this.mode !== 'exploit' && this.locksPend();
+    return !!this.view && this.mode !== 'exploit' && this.locksPend() && !neverSolved(this.live?.st);
   }
 
   /** Say at the grid itself that it shows the solve from before the last
@@ -1202,11 +1203,11 @@ export class Browser {
     const el = this.liveNoteEl;
     if (!el) return;
     const { st, target, shown, ended } = this.live;
-    const even = neverSolved(st) && !this.view?.locked;
+    const even = neverSolved(st);
     // after a lock change the line about the locks stands there (renderStaleNote)
     const text = !st || !this.view || this.staleSolve() || this.sizes ? ''
       // (with another spot in SETUP the button would solve that one)
-      : even ? `This spot is not solved yet: every action is played equally often.${this.solveInfo?.().drift ? '' : ' Press SOLVE.'}`
+      : even ? `This spot is not solved yet: ${this.view.locked ? 'your lock shows here, but without one ' : ''}every action is played equally often.${this.solveInfo?.().drift ? '' : ' Press SOLVE.'}`
         : liveNote(st, target, shown, ended != null && solvesEnded(st) > ended);
     if (el._text === text) return;
     el._text = text;
@@ -2774,6 +2775,7 @@ export class Browser {
     }
     // the server gives no reasons off a solve that runs, and the numbers here move
     if (solve.running) return 'A solve is running. WHY shows when it stops or finishes.';
+    if (neverSolved(this.live?.st)) return `This spot is not solved yet, so there are no reasons to show. Press ${solve.label} first.`;
     return null;
   }
 
